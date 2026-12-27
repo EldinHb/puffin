@@ -6,7 +6,7 @@ import type { Now } from '../src/plugins/git/pull-facts.ts';
 import { eventually, online, stop, type TestClient } from './engine-client.ts';
 import { AT, last, opened, refusal } from './github-client.ts';
 import type { Pull } from './github.ts';
-import { github, plugin, pull, pushByOther, repo, run, tip } from './watch-client.ts';
+import { github, held, plugin, pull, pushByOther, repo, run, tip } from './watch-client.ts';
 import { doneOf, wentOut } from './went-out.ts';
 
 // Merging the user's own: only what somebody else approved, exactly that commit, once, and never around a rule of the repository.
@@ -182,6 +182,56 @@ test('when GitHub refuses, it comes to the user with the reason and is not tried
   await sleep(500);
   expect(sent()).toBe(1);
   expect(await wentOut(on.client)).toEqual([]);
+});
+
+test.each<PullSettings['merge']>(['never', 'ask', 'by-itself'])('with “%s” the Inbox says why it cannot be merged, and says it again when it can', async (merge) => {
+  ready();
+  pull.mergeState = 'BLOCKED';
+  const on = await turnedOn({ merge });
+  const wait = () => on.client.state.plugins.flatMap(({ waits = [] }) => waits).find(({ group }) => group === 'to-merge');
+  const why = 'The rules of the repository do not allow it yet.';
+  // Not once it says that it is ready.
+  const titles = () => on.client.messages.flatMap((one) => (one.type === 'change' && one.change.type === 'plugin' ? (one.change.plugin.waits ?? []) : [])).filter(({ group }) => group === 'to-merge').map(({ title }) => title);
+  await eventually(() => expect(wait()).toMatchObject({ title: 'Cannot be merged yet', blocked: why }));
+  expect(on.one()).toMatchObject({ status: { is: 'to-merge' }, blocked: why });
+  expect(new Set(titles())).toEqual(new Set(['Cannot be merged yet']));
+  if (merge === 'by-itself') return;
+  const { version } = wait()!;
+  pull.mergeState = 'CLEAN';
+  review('APPROVE', 'kim'); // Something is different, so it is asked again.
+  await eventually(() => expect(wait()).toMatchObject({ title: 'Ready to merge' }));
+  expect(wait()).not.toHaveProperty('blocked');
+  expect(wait()!.version).not.toBe(version);
+});
+
+test('with “Never” only what GitHub does not allow is in the way, and not what Puffin wants for a merge', async () => {
+  pull.checks = 'SUCCESS';
+  pull.decision = 'APPROVED';
+  review('APPROVE', 'robot[bot]');
+  const on = await turnedOn({ merge: 'never' });
+  await eventually(() => expect(github.calls).toContain('Now'));
+  await nothing();
+  expect(on.one()).toMatchObject({ status: { is: 'to-merge' } });
+  expect(on.one()).not.toHaveProperty('blocked');
+  await set(on, { merge: 'ask' });
+  await eventually(() => expect(on.one()).toMatchObject({ blocked: expect.stringContaining('Nobody else who can write there') as string }));
+});
+
+test.each<[string, (on: On) => Promise<unknown>]>([
+  ['“Never”', (on) => set(on, { merge: 'never' })],
+  ['Pause', (on) => on.client.call(plugin, 'pausePulls', { isPaused: true })],
+  ['“Nothing” for this one', (on) => on.client.call(plugin, 'setPull', { url: URL, own: 'nothing' })],
+  ['“Not this one”', (on) => on.client.call(plugin, 'leaveMerge', { url: URL, commit: tip() })],
+])('%s while it is asked right before: nothing is merged', async (_, stops) => {
+  ready();
+  const on = await turnedOn({ merge: 'ask' });
+  await eventually(() => expect(on.one()?.merge?.stops).toEqual([]));
+  const holds = held('Now');
+  await set(on, { merge: 'by-itself' });
+  await holds.isThere;
+  await stops(on);
+  holds.go();
+  await nothing();
 });
 
 const now: Now = {

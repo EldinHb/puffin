@@ -299,6 +299,8 @@ export const PluginWait = z.object({
   problem: Problem.nullable(),
   /** For a pull request that waits for the user and has no card in a chat: why, as in the list of all pull requests. Many of one group are one line. Absent for all else. */
   group: z.enum(['went-back', 'changed-after', 'to-merge', 'before', 'changed-often', 'stopped', 'comments', 'changes-asked', 'check-failed', 'asks-review']).optional(),
+  /** For "to-merge": why it cannot be merged now, a sentence of Puffin. `title` says then that it cannot. */
+  blocked: z.string().optional(),
   /** What it is about, for its title. Those are words of others: only as a quotation, never as the title of the row or on a button. */
   source: Source.optional(),
   /** What to say below that, such as for when it was meant. */

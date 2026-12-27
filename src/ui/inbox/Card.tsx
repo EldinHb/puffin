@@ -24,6 +24,8 @@ import { useStore } from '../lib/store.ts';
 import { inWords, withoutFix } from '../lib/problems.ts';
 import { listed } from '../lib/text.ts';
 import { PullRequestCard, ReviewCard } from '../plugins/git/Cards.tsx';
+import { canRead } from '../plugins/git/github.ts';
+import { MergeOf } from '../plugins/git/MergeCard.tsx';
 import { WatchCard } from '../plugins/git/WatchCards.tsx';
 import { pluginsOn } from '../plugins/registry.ts';
 import { openTerminalFor } from '../plugins/terminal/terminals.ts';
@@ -36,6 +38,7 @@ import { chosen, choose, haveRead } from './inbox.ts';
 export function Card({ one, isInView, tabId }: { one: Waiting; isInView: boolean; tabId: string }) {
   const chat = useEngine((state) => state.chats.get(one.chatId ?? ''));
   const isLoaded = useLoaded(chat);
+  if (one.wait?.group === 'to-merge' && one.wait.source && canRead()) return <MergeOf url={one.wait.source.url} otherwise={<PluginCard one={one} />} />;
   if (one.wait) return <PluginCard one={one} />;
   if (!chat || !isLoaded) return null; // In a moment. A chat that is gone has nothing to answer.
   const item = one.item && (itemIn(chat, one.item.id) as NeedsYouItem | undefined);

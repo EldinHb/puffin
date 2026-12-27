@@ -32,6 +32,9 @@ onBack(() => calls.set((all) => Object.fromEntries(Object.entries(all).filter(([
 /** What goes on about an item or an address, or went wrong with it. */
 export const useCall = (key: string) => useStore(calls, (all) => all[key] ?? IDLE);
 
+/** Also between a click and the next time that this is drawn. */
+export const isGoing = (key: string) => calls.get()[key]?.isBusy ?? false;
+
 /** One at a time for each. False when it did not work, or goes on already. */
 export async function act(key: string, work: () => Promise<unknown>): Promise<boolean> {
   if (calls.get()[key]?.isBusy) return false;

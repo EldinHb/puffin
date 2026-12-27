@@ -111,6 +111,16 @@ test('words in the reply box answer the one question that holds up the agent, an
   await expect(garden.view.locator('.waiting')).toHaveCount(0, { timeout: 20_000 });
 });
 
+test('a prompt that is put in an empty box while a question stands there answers it too', async ({ garden }) => {
+  await garden.ask('savePrompt', { name: 'Only frost', text: 'Only when it freezes', projectId: null });
+  await garden.send('Ask me a question');
+  await garden.asked(inChat(garden));
+  await garden.palette('Only frost');
+  await expect(garden.box).toHaveValue('Only when it freezes');
+  await garden.box.press('Enter');
+  await expect(garden.view).toContainText('You chose “Only when it freezes”.');
+});
+
 test('the line for an approval says the command, and the ring is around the whole open card', async ({ garden }) => {
   await longChat(garden);
   await garden.send('Ask for approval');

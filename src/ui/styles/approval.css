@@ -57,6 +57,12 @@
 .approval .answers .auto { order: -1; margin: 0 auto 0 -12px; padding: 0 12px; color: var(--go); box-shadow: none; }
 .approval button:hover { filter: brightness(1.12); }
 .approval :focus-visible { outline: 3px solid var(--go); outline-offset: 2px; }
+/* What holds for a merge, each with its check. */
+.approval .held { margin-top: 10px; }
+.approval .held li { flex-wrap: nowrap; gap: 8px; }
+.approval .held li span { min-width: 0; color: var(--ink); overflow-wrap: anywhere; }
+.approval .held .ic { flex: none; width: 18px; height: 18px; margin-top: 2px; color: var(--go); }
+.merging > .answers button { max-width: 100%; padding-block: 6px; overflow-wrap: anywhere; }
 .foot > .trust { margin-block: 14px 8px; }
 
 /* What a plugin wants, in the middle of the window. */

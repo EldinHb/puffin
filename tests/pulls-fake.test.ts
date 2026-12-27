@@ -1,6 +1,6 @@
 import { beforeEach, expect, test } from 'vitest';
 import { fakeGit } from '../src/plugins/git/fake.ts';
-import { eventually, firstOf, online, openTrusted, folder, start, stop } from './engine-client.ts';
+import { eventually, firstOf, naming, online, openTrusted, folder, start, stop } from './engine-client.ts';
 
 // What the window is built with: the list of all pull requests as the fake plays it.
 
@@ -75,4 +75,14 @@ test('in the played list Puffin approves and merges only after that choice, and 
   await eventually(() => expect(lists.at(-1)!.places[0]).toMatchObject({ settings: { approve: 'try' }, wentBack: { is: 'rules' } }));
   await client.call(plugin, 'setPulls', { repositoryId, approve: 'by-itself' });
   await eventually(() => expect(lists.at(-1)!.places[0]!.wentBack).toBeNull());
+});
+
+test('the played review has the change that it speaks of', async () => {
+  const client = await online();
+  const projectId = await openTrusted(client, folder);
+  const { chatId } = await client.call(plugin, 'startReview', { repositoryId: firstOf(client, projectId).id, projectId, number: 39, agentId: 'fake', modelId: 'fake-large', effortId: null });
+  const card = () => client.chat(chatId).items.find((item) => item.kind === 'review');
+  await eventually(() => expect(card()).toBeDefined());
+  const { commit, files } = await client.call(plugin, 'readChange', naming(card()!));
+  expect([commit, files!.map(({ path }) => path)]).toEqual(['39c0ffee', ['src/forecast.ts', 'docs/forecast.md']]);
 });

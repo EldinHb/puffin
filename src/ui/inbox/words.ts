@@ -57,6 +57,8 @@ const MANY: Record<Exclude<WaitingKind, 'agent-limit'>, string> = {
   answer: 'answers',
   'pull-request': 'pull requests to open',
   ready: 'answers to push',
+  'went-back': 'projects where Puffin stopped approving',
+  'changed-after': 'pull requests that changed after the approval',
   review: 'reviews to look at',
   stopped: 'pull requests that need you',
   'to-merge': 'pull requests to merge',
@@ -66,8 +68,6 @@ const MANY: Record<Exclude<WaitingKind, 'agent-limit'>, string> = {
   'check-failed': 'pull requests with a failed check',
   'asks-review': 'pull requests that ask for your review',
   'changed-often': 'pull requests that changed often',
-  'went-back': 'projects where Puffin stopped approving',
-  'changed-after': 'pull requests that changed after the approval',
 };
 
 export const isLine = ({ all }: WaitingRow) => all.length > 1;
@@ -88,7 +88,7 @@ export function placeOf(row: WaitingRow): string {
 const ICONS: Record<Exclude<WaitingKind, 'result' | 'plugin'>, IconName> = {
   question: 'help', approval: 'shield', plan: 'checklist', team: 'checklist', repository: 'folder', limit: 'pause_circle', 'agent-limit': 'pause_circle', watch: 'error',
   stuck: 'error', failed: 'error', cut: 'pause_circle', answer: 'forum', 'pull-request': 'arrow_upward', ready: 'merge', review: 'checklist',
-  stopped: 'error', 'to-merge': 'merge', before: 'forum', comments: 'forum', 'changes-asked': 'forum', 'check-failed': 'error', 'asks-review': 'merge', 'changed-often': 'merge', 'went-back': 'pause_circle', 'changed-after': 'merge',
+  stopped: 'error', 'to-merge': 'merge', before: 'forum', comments: 'forum', 'changes-asked': 'forum', 'check-failed': 'error', 'went-back': 'front_hand', 'changed-after': 'error', 'asks-review': 'merge', 'changed-often': 'merge',
 };
 export function iconOf({ kind, item, wait, limit }: Pick<Waiting, 'kind' | 'item' | 'wait' | 'limit'>): IconName {
   if (limit?.isOver) return 'play_arrow';

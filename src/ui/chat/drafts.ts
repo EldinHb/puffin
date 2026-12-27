@@ -2,6 +2,7 @@ import { Access, Source, type Agent, type AgentModel, type ClientState, type Pro
 import { isRecord, isTextList, isTextRecord } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
 import { ownProjects } from '../lib/places.ts';
+import { beginDraft } from './answers.ts';
 import { setFiles } from './files.ts';
 import { startingMode } from './modes.ts';
 import { setPoint } from './pointed.ts';
@@ -24,6 +25,7 @@ export function addFromPlugin(key: string, text: string, name: string) {
 }
 
 export function setDraft(key: string, text: string) {
+  if (text && !drafts.get()[key]) beginDraft(key);
   if (!text && draftFrom.get()[key]) draftFrom.set((now) => without(now, key));
   drafts.set((now) => (text ? { ...now, [key]: text } : without(now, key)));
 }

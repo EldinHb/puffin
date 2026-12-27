@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { AgentTool } from '../../plugin-api/index.ts';
 import { ProblemError, toProblem, visible, type ReviewItem, type Source } from '../../protocol/index.ts';
 import { placesOf } from './address.ts';
-import { NOT_WITH } from './contract.ts';
+import { NOT_WITH, type WholeChange } from './contract.ts';
 import { linesIn, type Line } from './diff-lines.ts';
 import { named, NotDone, type Address } from './github.ts';
 import { isAsSent, NoRoom, notSure, Otherwise, sourceOf } from './outward.ts';
@@ -11,9 +11,10 @@ import { askAboutKeys } from './sensitive.ts';
 import { askOne, asText, noRepository } from './questions.ts';
 import { byItselfMark } from './pull-facts.ts';
 import { filesRead, onlyBase } from './read-facts.ts';
-import { mustName, OnePerItem, openItem, signed, type ItemId, type Tools } from './shared.ts';
+import { findItem, mustName, OnePerItem, openItem, signed, type ItemId, type Tools } from './shared.ts';
 import { ask, type Git } from './state.ts';
 import { askShort } from './watch-questions.ts';
+import { wholeChange } from './whole-change.ts';
 
 const MOST_COMMENTS = 50;
 const LONGEST = 10_000;
@@ -45,6 +46,10 @@ interface Record {
   source: Source;
   commit: string;
   base: string;
+  /** The branch that it went into then. Absent, as the next one, for a review of an earlier version. */
+  into?: string;
+  /** `base` is the only place where the commit left that branch, so what differs from it is all that a merge brings. */
+  isWhole?: boolean;
   /** What the agent said last, until the user sees it. */
   proposed: { itemId: string; text: string; comments: ReviewItem['comments']; isClean?: boolean } | null;
   /** The item that the user has now. */
@@ -66,7 +71,10 @@ export class Reviews {
   private readonly signature: () => string;
   /** An approval was refused because of a newer commit. */
   private readonly lookAgain: (url: string) => void;
-  constructor(tools: Tools, signature: () => string, lookAgain: (url: string) => void) {
+  /** What the list knows of it. */
+  private readonly nowOf: (url: string) => { head: string; base: string } | undefined;
+  constructor(tools: Tools, signature: () => string, lookAgain: (url: string) => void, nowOf: (url: string) => { head: string; base: string } | undefined) {
+    this.nowOf = nowOf;
     this.tools = tools;
     this.signature = signature;
     this.lookAgain = lookAgain;
@@ -124,12 +132,12 @@ export class Reviews {
       if (isAlone && !host.chats.hasRoom(chat.agentId)) throw new NoRoom();
       const params = { ...chat, repositories: [{ repositoryId, access: 'read' as const }], text: `Review pull request ${number}`, source };
       const ofOthers = { commit: commit!, base };
-      const only = isAlone ? await onlyBase(git, tip!, commit!) : null;
-      const files = only === null ? null : (await filesRead(host, top, only, commit!));
+      const only = await onlyBase(git, tip!, commit!);
+      const files = !isAlone || only === null ? null : (await filesRead(host, top, only, commit!));
       const chatId = isAlone
         ? host.chats.open(params, { alone: { withLeftOut: false }, ofOthers, forPull: { url: source.url, does: 'review', chatId: null } })
         : await host.chats.start(params, { said: asText(read), ofOthers });
-      this.put(chatId, { repositoryId, at, source, commit: commit!, base, proposed: null, itemId: null });
+      this.put(chatId, { repositoryId, at, source, commit: commit!, base, into: pull.base, isWhole: only === base, proposed: null, itemId: null });
       if (isAlone) host.chats.goOn(chatId, { text: asText(read), source, instructions: ALONE });
       // The chat keeps the commit itself once it has its copy.
       this.tools.goOn(host.chats.afterTurn(chatId).then(async () => {
@@ -204,6 +212,23 @@ export class Reviews {
     const isNewer = now.proposed?.itemId !== next; // Another one came meanwhile.
     this.put(chatId, { ...now, proposed: isNewer ? now.proposed : null, itemId: next, isClean });
     if (isNewer) await this.show(chatId);
+  }
+
+  /** For the card on which the user says yes. From what is here, so a newer commit that nobody knows of yet is found at the yes. */
+  async change(id: ItemId): Promise<WholeChange> {
+    const { host, topOf } = this.tools;
+    const { commit = null, source } = findItem(host, id, 'review');
+    const record = this.of(id.chatId);
+    const not = (why: NonNullable<WholeChange['not']>): WholeChange => ({ commit, files: null, not: why });
+    if (!commit || !record?.isWhole) return not('not-read');
+    const now = this.nowOf(source.url);
+    if (record.commit !== commit || (now && (now.head !== commit || now.base !== record.into))) return not('moved');
+    try {
+      return { commit, ...(await wholeChange(host, await topOf(record.repositoryId), record.base, commit)) };
+    } catch (error) {
+      if (error instanceof ProblemError) return not('not-read'); // Such as when git does not have the commit any more.
+      throw error;
+    }
   }
 
   /** What a merge of this commit brings as the trunk is now, and null when that is too much or not sure. */
@@ -282,7 +307,7 @@ export class Reviews {
         // An approval counts for exactly what was read.
         if (says === 'approve' && before === undefined) {
           const [now] = await askShort(github, [{ at, number }]);
-          if (now?.headRefOid !== commit) {
+          if (now?.headRefOid !== commit || (record.into !== undefined && now.baseRefName !== record.into)) {
             this.lookAgain(record.source.url);
             throw new ProblemError('outdated', 'This changed while you looked, so nothing was approved. The agent looks again.');
           }

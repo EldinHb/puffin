@@ -39,4 +39,8 @@ test('everything under "Waits for you" without a card in a chat waits in the Inb
     expect(wait).toMatchObject({ title: inWords(status), about: 'Pull request 36', since: 5, projectId: 'p', opens: { tabId: 'pull-request', about: source.url }, source });
     expect(at(null, 'b')!.version).not.toBe(wait.version);
   }
+  const ready = (more: { blocked?: string } = {}) => waitOf({ source, status: { is: 'to-merge' }, chat: null, since: 5, head: 'a', problem: null, ...more }, 'p')!;
+  expect(ready()).not.toHaveProperty('blocked');
+  expect(ready({ blocked: 'Not yet.' })).toMatchObject({ title: 'Cannot be merged yet', blocked: 'Not yet.', group: 'to-merge' });
+  expect(ready({ blocked: 'Not yet.' }).version).not.toBe(ready().version); // The user hears it when it can be merged.
 });

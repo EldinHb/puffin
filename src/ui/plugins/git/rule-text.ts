@@ -1,8 +1,19 @@
-import type { Kind, TriedPull } from '../../../plugins/git/contract.ts';
+import type { TopicValue } from '../../../plugin-api/index.ts';
+import type { git, Kind, TriedPull } from '../../../plugins/git/contract.ts';
 
 // How the page of the rules reads what the user writes, and what it calls things.
 
 export const KIND_NAMES: Record<Kind, string> = { docs: 'Documentation', texts: 'Texts and translations', tests: 'Tests', styles: 'Styles', code: 'Code' };
+
+export const ofKinds = (kinds: Kind[]) => (kinds.length ? `Only ${kinds.map((kind) => KIND_NAMES[kind].toLowerCase()).join(', ')}` : 'No kind of file, so nothing is approved');
+
+/** What the rules did until now, in the words for whoever turns them on. */
+export function inTrial({ counts: { all, would, agreed, missed }, hasNoChecks }: Pick<TopicValue<typeof git, 'trial'>, 'counts' | 'hasNoChecks'>): string {
+  if (hasNoChecks) return 'This project has no checks, so nothing here is safe enough to approve by itself.';
+  if (!all) return 'The trial has nothing to compare yet.';
+  const saw = [agreed && `approved ${agreed} of those too`, missed && `did not agree with ${missed}`].filter(Boolean);
+  return `In the trial these rules would have approved ${would} of ${all}. ${saw.length ? `You ${saw.join(', and ')}.` : 'You did not look at any of those yet.'}`;
+}
 
 /** The whole numbers between these that somebody wrote, or null. */
 export function numberIn(text: string, least: number, most: number): number | null {

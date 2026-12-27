@@ -695,6 +695,7 @@ test('a new chat whose agent is gone while it waits does not go to another one',
     };
   });
   await garden.page.reload();
+  await expect(garden.box).toBeVisible(); // No key counts before that.
   await garden.newChat();
   const goOn = await sendWith(garden, 'With the logo', all.logo);
   await garden.paneKey('x');

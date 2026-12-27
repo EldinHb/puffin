@@ -162,6 +162,41 @@ test('a newer review takes the place of the one before, and a dropped one is not
   expect(repo.pulls[0]!.reviews).toEqual([]);
 });
 
+test('the card has the whole change of the commit that was read, for the window alone, until it changes', async () => {
+  const { client, item, headOid } = await reviewed();
+  const change = () => client.call(plugin, 'readChange', naming(item));
+  const before = client.messages.length;
+  const { commit, files, not } = await change();
+  expect([commit, not, files!.map(({ path, change }) => `${change} ${path}`)]).toEqual([headOid, null, ['added CLAUDE.md', 'deleted b.txt', 'changed long.txt']]);
+  expect(files![2]!.hunks).toHaveLength(2);
+  expect(JSON.stringify(client.messages.slice(before).filter(({ type }) => type === 'change'))).not.toContain('line two');
+  expect(inputs).toHaveLength(1);
+  const lists = await client.watch(plugin, 'allPulls', {});
+  const seen = (more: object) => eventually(() => expect(lists.at(-1)!.pulls.find(({ source }) => source.number === 38)).toMatchObject(more));
+  await seen({ head: headOid });
+  // It would bring something else there.
+  repo.pulls[0]!.base = 'warm';
+  await seen({ base: 'warm' });
+  expect(await change()).toEqual({ commit: headOid, files: null, not: 'moved' });
+  repo.pulls[0]!.base = 'main';
+  await seen({ base: 'main' });
+  expect((await change()).files).toHaveLength(3);
+  repo.pulls[0]!.headOid = 'a'.repeat(40);
+  await seen({ head: 'a'.repeat(40) });
+  expect(await change()).toEqual({ commit: headOid, files: null, not: 'moved' });
+});
+
+test.each<[string, () => void]>([
+  ['another commit', () => (repo.pulls[0]!.headOid = 'a'.repeat(40))],
+  ['another branch to go into', () => (repo.pulls[0]!.base = 'warm')],
+])('a yes is refused with %s that Puffin did not know of yet', async (_, change) => {
+  const { client, item } = await reviewed();
+  const approve = () => refusal(client.call(plugin, 'postReview', { ...naming(item), says: 'approve', commit: item.commit!, text: '', comments: named(item, []) }));
+  change();
+  expect(await approve()).toBe('This changed while you looked, so nothing was approved. The agent looks again.');
+  expect(repo.pulls[0]!.reviews).toEqual([]);
+});
+
 test('an issue, or what is closed, cannot be reviewed', async () => {
   theirs();
   repo.pulls[0]!.state = 'MERGED';

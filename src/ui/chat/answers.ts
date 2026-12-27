@@ -2,10 +2,9 @@ import { answeredBy, type ChatState } from '../../protocol/index.ts';
 import { engineState } from '../client.ts';
 import { isTextRecord } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
-import { drafts, setDraft } from './drafts.ts';
 
-// Which question the words in a reply box answer. Only the one that the box asked for when the user began to write: what
-// they wrote before it came was not about it, and waits as any other message.
+// Which question the words in a reply box answer. Only the one that the box asked for when the first words came in it,
+// also when those were pasted or are a prompt: what was there before the question was not about it, and waits as any other message.
 
 /** By chat, the question that the box asked for when its draft began. */
 const answers = savedStore<Record<string, string>>('answers-to', {}, (saved) => (isTextRecord(saved) ? saved : null));
@@ -19,13 +18,10 @@ export const ofLastTurn = ({ turns, items }: ChatState) => {
 /** The question that the box of this chat asks for now. */
 export const askedIn = (chat: ChatState | undefined) => (chat ? answeredBy(ofLastTurn(chat)) : null);
 
-/** What the user types in the box of a chat. */
-export function typeDraft(key: string, text: string) {
-  if (!drafts.get()[key]) {
-    const asked = askedIn(engineState().chats.get(key));
-    answers.set((all) => ({ ...Object.fromEntries(Object.entries(all).filter(([one]) => one !== key)), ...(asked && { [key]: asked.id }) }));
-  }
-  setDraft(key, text);
+/** The draft of this chat begins. `answered` is for words that come back, which answer what they did before. */
+export function beginDraft(key: string, answered: string | null = askedIn(engineState().chats.get(key))?.id ?? null) {
+  if ((answers.get()[key] ?? null) === answered) return;
+  answers.set((all) => ({ ...Object.fromEntries(Object.entries(all).filter(([one]) => one !== key)), ...(answered && { [key]: answered }) }));
 }
 
 /** What a message that is sent now answers. With files alone it is what the box says at that moment. */

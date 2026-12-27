@@ -3,7 +3,7 @@ import { contract } from '../../plugin-api/index.ts';
 import { FileDiff, KeptCommit, Manifest, Problem, Source } from '../../protocol/index.ts';
 import { PullStatus } from './pull-status.ts';
 
-export { ballOf, BALLS, inWords, sendsRound, type Ball, type PullStatus } from './pull-status.ts';
+export { backInWords, ballOf, BALLS, inWords, sendsRound, type Ball, type PullStatus } from './pull-status.ts';
 
 export const manifest = Manifest.parse({
   id: 'git', name: 'Git', description: 'Your own changes, commits, branches, push and pull, and GitHub through your own `gh`.', version: '1', api: 1,
@@ -210,6 +210,17 @@ export const Stop = z.object({
 });
 export type Stop = z.infer<typeof Stop>;
 
+export const DiffLine = z.object({
+  kind: z.enum(['same', 'added', 'removed']),
+  /** Its number in the old and in the new file, where it is there. */
+  old: z.number().int().nullable(),
+  new: z.number().int().nullable(),
+  text: z.string(),
+  /** The last line of the file, without an end. It can be all that changed. */
+  hasNoEnd: z.boolean().optional(),
+});
+export type DiffLine = z.infer<typeof DiffLine>;
+
 /** How a repository brings a pull request into its branch. */
 export const Way = z.enum(['merge', 'squash', 'rebase']);
 export type Way = z.infer<typeof Way>;
@@ -224,6 +235,30 @@ export const Merge = z.object({
   stops: z.array(z.object({ rule: z.enum(MERGE_RULES), /** A sentence of Puffin. */ why: z.string(), /** An account, as a quotation. */ about: z.string().nullable() })),
 });
 export type Merge = z.infer<typeof Merge>;
+
+/** All that a pull request of someone else brings, whole or not at all. Words of others: only for the eyes of the user, in the window. */
+export const WholeChange = z.object({
+  /** The `commit` of the item. A yes with `postReview` names it. */
+  commit: z.string().nullable(),
+  /** Null when `not` says why. */
+  files: z.array(z.object({
+    path: z.string(),
+    change: z.enum(['added', 'changed', 'deleted']),
+    /** Each part with three lines around it. None for an empty file. */
+    hunks: z.array(z.array(DiffLine)),
+  })).nullable(),
+  /** "moved": there is a newer commit, or it goes into another branch now. `NOT_WHOLE` has the words. */
+  not: z.enum(['moved', 'too-long', 'binary', 'renamed', 'hidden', 'not-read']).nullable(),
+});
+export type WholeChange = z.infer<typeof WholeChange>;
+export const NOT_WHOLE: Record<NonNullable<WholeChange['not']>, string> = {
+  moved: 'It changed after the agent read it.',
+  'too-long': 'It is too long to show here.',
+  binary: 'It has a file that is no text.',
+  renamed: 'It gives a file another name.',
+  hidden: 'It has something that you would not see here, such as hidden characters or a file that can be run now.',
+  'not-read': 'Puffin could not read all of it.',
+};
 
 export const AnyPull = PullRequest.omit({ cannotWatch: true }).extend({
   /** The newest commit. */
@@ -241,6 +276,8 @@ export const AnyPull = PullRequest.omit({ cannotWatch: true }).extend({
   stops: z.array(Stop).optional(),
   /** Of the user's own that are approved and ready, unless the user chose "never" for merging. */
   merge: Merge.optional(),
+  /** For "to-merge": why it cannot be merged now, a sentence of Puffin. Also when the user chose "never" for merging, and then only what GitHub does not allow. Absent when nothing is known to be in the way. */
+  blocked: z.string().optional(),
   /** The chat to open: the one that made it, or that has its review. `itemId` is the card that waits in it. */
   chat: z.object({ chatId: id, turnId: id.nullable(), itemId: id.nullable() }).nullable(),
   /** GitHub did not say how it is since then, because the repository has more open ones than Puffin reads. Absent when this is new. */
@@ -399,6 +436,8 @@ export const git = contract({
       params: z.strictObject({ ...item, says: z.enum(['comment', 'approve', 'ask-changes']), /** The `commit` of the item. */ commit: z.string().nullable(), text: z.string(), /** Each comment of the item, and null for one that is left out. */ comments: z.array(z.strictObject({ id, text: z.string().trim().min(1).nullable() })), /** The user saw that something in it looks like a key ("has-key"), and means it. */ isMeant: z.boolean().optional() }),
       result: z.object({ url: z.string() }),
     },
+    /** For the card of a "review" item: the change itself, when it is short and all of it can be seen. Reads only what is here, and asks nobody. */
+    readChange: { permission: null, params: z.strictObject({ ...item }), result: WholeChange },
     /** The user does not want this "pull-request" or "review" item. What is on GitHub already stays there. */
     drop: { permission: null, params: z.strictObject({ ...item }), result: nothing },
     /** For a new watch the agent is needed. `comments`: of those that are there already, the ones to work on. */

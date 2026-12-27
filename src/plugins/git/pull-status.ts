@@ -155,7 +155,7 @@ export const sendsRound = (why: WatchItem['why']) => why === 'ready' || why === 
 const isGroup = (is: PullStatus['is']): is is Exclude<NonNullable<PluginWait['group']>, 'went-back'> => is !== 'left' && is !== 'ready' && is !== 'reviewed' && BALL[is] === 'you';
 
 /** For the Inbox: what is under "Waits for you" where agents are on. What has a card in a chat is there with that. */
-export function waitOf({ source, status, chat, since, head, problem }: Pick<AnyPull, 'source' | 'status' | 'chat' | 'since' | 'head' | 'problem'>, projectId: string | null): PluginWait | null {
+export function waitOf({ source, status, chat, since, head, problem, blocked }: Pick<AnyPull, 'source' | 'status' | 'chat' | 'since' | 'head' | 'problem' | 'blocked'>, projectId: string | null): PluginWait | null {
   if (!isGroup(status.is) || chat?.itemId) return null;
-  return { id: `pull:${source.url}`, version: JSON.stringify([head, status]), since, projectId, title: inWords(status), about: `Pull request ${source.number}`, problem, note: null, opens: { tabId: 'pull-request', about: source.url }, group: status.is, source };
+  return { id: `pull:${source.url}`, version: JSON.stringify([head, status, blocked]), since, projectId, title: blocked ? 'Cannot be merged yet' : inWords(status), about: `Pull request ${source.number}`, problem, note: null, opens: { tabId: 'pull-request', about: source.url }, group: status.is, ...(blocked && { blocked }), source };
 }

@@ -75,6 +75,8 @@ export interface ByRules {
   stopsOf(facts: Facts, repositoryId: string): Stop[] | null;
   /** Of one of the user's own that is ready. Null when the user does not want to hear it. */
   mergeOf(facts: Facts): { merge?: Merge; /** "Not this one". */ isLeft: boolean; /** Puffin does it now, so it does not wait for the user. */ isGoing: boolean; problem: AnyPull['problem'] } | null;
+  /** Why one that is ready cannot be merged now. Null when nothing is known, and undefined while GitHub is asked for the first time. */
+  blockedOf(facts: Facts): string | null | undefined;
   /** When Puffin merged it by itself. */
   mergedAt(url: string): number | null;
 }
@@ -197,7 +199,7 @@ export class AllPulls {
       // Merging is a choice of its own: with "Nothing" for all of their own they can still be asked about it.
       if (!isOn || ((one.isMine ? one.own?.does : reviews) === 'nothing' && !one.merge)) return [];
       const facts = one.isMine ? this.find(one.source.url)?.facts : undefined;
-      if (facts && one.status.is === 'to-merge' && this.byRules.mergeOf(facts)?.isGoing) return [];
+      if (facts && one.status.is === 'to-merge' && (this.byRules.mergeOf(facts)?.isGoing || this.byRules.blockedOf(facts) === undefined)) return []; // Not ready before GitHub says so.
       return waitOf(one, projectOf(projects, one.repositoryId)?.id ?? null) ?? [];
     }));
   }
@@ -413,6 +415,7 @@ export class AllPulls {
     const settings = this.settingsOf(repositoryId);
     const work = this.workers.map((worker) => worker.doing(facts, settings)).find((one) => one !== null) ?? { status: byGitHub(facts), problem: null, chat: null, workId: null };
     const ready = isMine && work.status.is === 'to-merge' ? this.byRules.mergeOf(facts) : null;
+    const blocked = isMine && work.status.is === 'to-merge' && !ready?.isLeft ? this.byRules.blockedOf(facts) : null;
     const doing = ready ? { ...work, status: ready.isLeft ? { is: 'left-ready' as const } : work.status, problem: ready.problem ?? work.problem } : work;
     const home = doing.chat ? null : this.homeOf(url);
     const chat = doing.chat ?? (home ? { chatId: home, turnId: null, itemId: null } : null);
@@ -422,7 +425,7 @@ export class AllPulls {
     this.changedAt.set(url, { is: doing.status.is, at: since });
     return {
       source: { kind: 'pull-request', url, repository, number, title }, repositoryId, author, isMine, isDraft, state: 'open', branch, base, updatedAt, head, lines, files, review, checks, openComments: openThreads, asksYou,
-      ...doing, chat, since, own: isMine ? this.ownOf(url, settings) : null, ...(asOf && { asOf }), ...(stops && { stops }), ...(ready?.merge && { merge: ready.merge }),
+      ...doing, chat, since, own: isMine ? this.ownOf(url, settings) : null, ...(asOf && { asOf }), ...(stops && { stops }), ...(ready?.merge && { merge: ready.merge }), ...(blocked && { blocked }),
     };
   }
 }

@@ -218,7 +218,7 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
       const some = given as unknown as Record<string, string | number>;
       const count = Object.keys(some).length / 3;
       const pulls = Array.from({ length: count }, (_, n) => this.repos.get(`${some[`owner${n}`]}/${some[`name${n}`]}`)?.pulls.find(({ number }) => number === some[`number${n}`]));
-      return done({ data: Object.fromEntries(pulls.map((one, n) => [`p${n}`, { pullRequest: one ? { updatedAt: this.changedAt(one), state: one.state, headRefOid: this.headOf(one) } : null }])) });
+      return done({ data: Object.fromEntries(pulls.map((one, n) => [`p${n}`, { pullRequest: one ? { updatedAt: this.changedAt(one), state: one.state, headRefOid: this.headOf(one), baseRefName: one.base } : null }])) });
     }
     const at = `${given.owner}/${given.name}`;
     const repo = this.repos.get(at);

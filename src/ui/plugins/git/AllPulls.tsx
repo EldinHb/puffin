@@ -7,15 +7,16 @@ import { WorkingMark } from '../../components/Mark.tsx';
 import { Theirs } from '../../components/Theirs.tsx';
 import { Words } from '../../components/Words.tsx';
 import { drawNow, focusInside } from '../../lib/focus.ts';
-import { cx } from '../../lib/text.ts';
+import { cx, listed } from '../../lib/text.ts';
 import { openTab } from '../../panes/workspace.ts';
 import { Slow } from '../Refused.tsx';
 import { pluginsOn } from '../registry.ts';
 import { openTerminalFor } from '../terminal/terminals.ts';
-import { allPulls, FOR_ALL, nameOfPlace, pause, setPlace } from './all-pulls.ts';
+import { allPulls, FOR_ALL, nameOfPlace, setPlace } from './all-pulls.ts';
 import { nameOfAuthor, openSource } from './github.ts';
+import { PauseButton } from './PauseButton.tsx';
 import { useCall } from './proposals.ts';
-import { clock, grouped, GROUPS, isAtWork, saysOf, trouble, troubles, type Whose } from './pull-list.ts';
+import { clock, grouped, GROUPS, isAtWork, saysOf, trouble, troubles, withoutAsking, type Whose } from './pull-list.ts';
 
 const WHOSE: Record<Whose, string> = { all: 'All', mine: 'Yours', others: 'Of others' };
 const NONE: Record<Whose, string> = { all: 'No pull request is open.', mine: 'None of yours is open.', others: 'None of others is open.' };
@@ -54,12 +55,7 @@ function Shown({ isPaused, places, pulls }: { isPaused: boolean; places: PullPla
     <>
       <div className="pagehead">
         <h2>Pull requests</h2>
-        {isOn && (
-          <button type="button" className="tonal" onClick={() => void pause(!isPaused)}>
-            <Icon name={isPaused ? 'play_arrow' : 'pause_circle'} />
-            {isPaused ? 'Go on with pull requests' : 'Pause pull requests'}
-          </button>
-        )}
+        <PauseButton />
       </div>
       {isOn && isPaused && <p role="status">Paused. Nothing goes out by itself, and no agent begins. One that is at work finishes first. What you do yourself still works. After “Go on”, Puffin asks GitHub how everything is now, before it sends anything.</p>}
       {wrong.map(({ text, is }) => (
@@ -126,7 +122,7 @@ function Row({ pull, waitsForYou, isPaused }: { pull: AnyPull; waitsForYou: bool
           {asOf && ` · As of ${clock(asOf)}`}
         </small>
       </span>
-      <span className={cx('says', waitsForYou && 'needed', works && 'working')}>{saysOf(status, isPaused)}</span>
+      <span className={cx('says', waitsForYou && 'needed', works && 'working')}>{saysOf(pull, isPaused)}</span>
     </button>
   );
 }
@@ -153,14 +149,16 @@ function SignedOut({ text }: { text: string }) {
   );
 }
 
-const CAN = ['Your own: an agent fixes failing checks and comments, and shows you before it pushes', 'Of others: an agent reviews what is asked of you, and shows you before it posts', 'Nothing is approved or merged by itself'];
+const CAN = ['Your own: an agent fixes failing checks and comments, and shows you before it pushes', 'Of others: an agent reviews what is asked of you, and shows you before it posts'];
+const NOTHING_MERGED = 'Nothing is approved or merged by itself';
 
 function FirstTime({ places, pulls }: { places: PullPlace[]; pulls: AnyPull[] }) {
+  const can = places.some(({ settings }) => settings.approve === 'by-itself' || settings.merge === 'by-itself') ? CAN : [...CAN, NOTHING_MERGED];
   return (
     <>
       <p>Agents can take care of these for you. Turn it on for a project, and Puffin starts carefully: agents prepare, and you decide what is sent.</p>
       <ul className="can">
-        {CAN.map((text) => (
+        {can.map((text) => (
           <li key={text}>
             <Icon name="check" />
             <span>{text}</span>
@@ -182,6 +180,7 @@ function TurnOn({ place: { repositoryId, settings }, pulls }: { place: PullPlace
   const mine = pulls.filter(({ isMine }) => isMine).length;
   const asked = pulls.filter(({ asksYou }) => asksYou).length;
   const begins = settings.reviews === 'nothing' ? 0 : pulls.filter(({ status }) => status.is === 'asks-review').length;
+  const again = withoutAsking(settings);
   const turnOn = async () => {
     const page = button.current?.closest<HTMLElement>('.scroll');
     if (!(await setPlace(repositoryId, { isOn: true }))) return;
@@ -197,6 +196,7 @@ function TurnOn({ place: { repositoryId, settings }, pulls }: { place: PullPlace
           {mine ? `${mine} of yours ${mine === 1 ? 'is' : 'are'} open` : 'None of yours is open'}, {asked ? `${asked} ${asked === 1 ? 'waits' : 'wait'} for your review` : 'and none waits for your review'}
         </small>
         {begins > 0 && <small className="dim">Turn it on, and {begins === 1 ? 'an agent starts on this one now' : begins === 2 ? 'agents start on these 2 now' : `agents start on these ${begins} now, two at a time`}.</small>}
+        {again.length > 0 && <small className="dim">You said yes to this before, so it goes out again without asking: {listed(again.map(({ does }) => does.toLowerCase()))}.</small>}
       </span>
       <button ref={button} type="button" className="tonal" aria-label={`Turn on for ${name}`} aria-disabled={isBusy || undefined} onClick={() => void turnOn()}>
         Turn on

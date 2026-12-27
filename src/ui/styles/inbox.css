@@ -16,6 +16,7 @@
 .inbar .text { min-height: 28px; }
 .inbar kbd { min-width: 18px; padding: 0 5px; border-radius: 5px; background: var(--surface-container-high); color: var(--on-surface-variant); font-size: 11.5px; line-height: 18px; text-align: center; }
 .inbox .where-from { display: flex; flex-direction: column; gap: 2px; }
+.where-from .pagehead { flex-wrap: wrap; }
 .where-from h2 { overflow-wrap: anywhere; }
 .lastwords { padding-left: 14px; border-left: 2px solid var(--outline-variant); display: grid; gap: 4px; }
 .lastwords > div { max-height: 220px; overflow-y: auto; }

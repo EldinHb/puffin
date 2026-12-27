@@ -18,6 +18,8 @@ interface Known {
   of: string;
   at: number;
   merge: Merge | null;
+  /** What GitHub itself has against it. */
+  blocked: string | null;
   problem: Problem | null;
 }
 
@@ -35,6 +37,8 @@ interface Lists {
 export class Merges implements Worker {
   private readonly known = new Map<string, Known>();
   private readonly asking = new Set<string>();
+  /** GitHub did not say it yet, so nobody waits for that any more. */
+  private readonly silent = new Set<string>();
   private readonly settling = new Set<string>();
   private readonly queue: OneByOne;
   private readonly tools: Tools;
@@ -75,6 +79,21 @@ export class Merges implements Worker {
     return { ...(merge && { merge }), isLeft, isGoing: way === 'by-itself' && !isLeft && !problem && !merge?.stops.length && !this.tools.out.isPaused(), problem };
   };
 
+  /** Whoever chose "never" merges on GitHub, where only its own rules count. */
+  blockedOf: ByRules['blockedOf'] = ({ url }) => {
+    const known = this.known.get(url);
+    if (!known) return this.asking.has(url) && !this.silent.has(url) ? undefined : null;
+    const repositoryId = this.list().find(url)?.place.repositoryId;
+    if (repositoryId === undefined || this.wayOf(url, repositoryId) === 'never') return known.blocked;
+    return known.merge?.stops[0]?.why ?? (known.problem && known.problem.code !== 'github-unavailable' ? known.problem.message : null);
+  };
+
+  /** Agents look after it, so it can wait in the Inbox. */
+  private isShown(url: string, repositoryId: string) {
+    const settings = this.list().settingsOf(repositoryId);
+    return !this.hasStopped && settings.isOn && this.list().ownOf(url, settings).does !== 'nothing';
+  }
+
   mergedAt: ByRules['mergedAt'] = (url) => this.tools.out.sent('merge', (one) => one === url).find(({ isDone, isByHand }) => isDone && !isByHand)?.at ?? null;
 
   private isLeft = (facts: Facts) => this.tools.host.store.get(`left-merge:${facts.url}`) === versionOf(facts);
@@ -89,6 +108,7 @@ export class Merges implements Worker {
 
   gone(_: Place, { url }: Facts) {
     this.known.delete(url);
+    this.silent.delete(url);
     this.tools.host.store.write({ [`left-merge:${url}`]: undefined });
   }
 
@@ -100,7 +120,7 @@ export class Merges implements Worker {
       const { url, isMine, asOf } = facts;
       if (!isMine || asOf || this.list().statusOf(url)?.is !== 'to-merge') continue;
       const way = this.wayOf(url, repositoryId);
-      if (way === 'never') continue;
+      if (way === 'never' && !this.isShown(url, repositoryId)) continue;
       const last = this.known.get(url);
       const known = last?.of === versionOf(facts) ? last : undefined;
       const mayGo = way === 'by-itself' && !this.tools.out.isPaused();
@@ -128,6 +148,7 @@ export class Merges implements Worker {
     if (this.asking.has(url)) return;
     this.asking.add(url);
     this.tools.goOn(this.look(url).then(() => undefined, (error: unknown) => {
+      this.silent.add(url);
       if (!(error instanceof ProblemError)) throw error; // The next look asks again.
     }).finally(() => void this.asking.delete(url)));
   }
@@ -140,7 +161,7 @@ export class Merges implements Worker {
     const now = await askNow(this.tools.github, at, facts.number);
     const merge = judgeMerge(now);
     // GitHub can say something else than the list, which is a little older. Then the next look has it.
-    this.known.set(url, { of: versionOf(now.facts), at: now.mergeState === 'UNKNOWN' ? 0 : Date.now(), merge, problem: null }); // GitHub still works that out when it is not known.
+    this.known.set(url, { of: versionOf(now.facts), at: now.mergeState === 'UNKNOWN' ? 0 : Date.now(), merge, blocked: blockedAt(now), problem: null }); // GitHub still works that out when it is not known.
     if (versionOf(now.facts) !== versionOf(facts) || now.state !== 'OPEN') this.list().lookNow();
     else this.list().changed();
     return { now, merge };
@@ -231,11 +252,16 @@ export function judgeMerge({ login, facts, canWrite, way, mergeState, hasQueue, 
         : isDraft ? [stop('allowed', 'It is still a draft.')]
           : mergesItself ? [stop('allowed', 'GitHub merges it by itself.')]
             : hasQueue ? [stop('allowed', 'This branch has a merge queue. Add it to that on GitHub.')]
-              : !canWrite || !way ? [stop('allowed', 'The repository does not allow you to merge it.')]
-                : mergeState === 'CLEAN' || mergeState === 'HAS_HOOKS' ? [] : [stop('allowed', STATES[mergeState] ?? 'GitHub does not say yet that it can be merged.')]),
+              : !canWrite || !way ? [stop('allowed', NOT_YOURS)]
+                : isFree(mergeState) ? [] : [stop('allowed', STATES[mergeState] ?? 'GitHub does not say yet that it can be merged.')]),
     ],
   };
 }
+
+const NOT_YOURS = 'The repository does not allow you to merge it.';
+const isFree = (mergeState: string) => mergeState === 'CLEAN' || mergeState === 'HAS_HOOKS';
+/** What stops the user on GitHub too. While GitHub still works that out, nothing is known. A check that need not pass does not stop them. */
+const blockedAt = ({ canWrite, way, mergeState }: Now) => (!canWrite || !way ? NOT_YOURS : (isFree(mergeState) || mergeState === 'UNSTABLE' ? null : (STATES[mergeState] ?? null)));
 
 const STATES: Record<string, string> = {
   BEHIND: 'Its branch has to have the newest commits first.',

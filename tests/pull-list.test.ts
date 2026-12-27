@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'vitest';
-import { PullSettings, type AnyPull, type PullPlace } from '../src/plugins/git/contract.ts';
+import { PullSettings, type AnyPull, type Merge, type PullPlace } from '../src/plugins/git/contract.ts';
 import type { PullStatus } from '../src/plugins/git/pull-status.ts';
-import { grouped, loginOf, ownWay, saysOf, troubles } from '../src/ui/plugins/git/pull-list.ts';
-import { withTyped } from '../src/ui/plugins/git/rule-text.ts';
+import { grouped, loginOf, ownWay, saysOf, troubles, withoutAsking } from '../src/ui/plugins/git/pull-list.ts';
+import { inTrial, ofKinds, withTyped } from '../src/ui/plugins/git/rule-text.ts';
 import { withoutUnseen } from '../src/ui/lib/theirs.ts';
 
 const pull = (number: number, isMine: boolean, status: PullStatus, since = 0) => ({ source: { number }, isMine, status, since }) as unknown as AnyPull;
@@ -38,9 +38,12 @@ describe('the list of all pull requests', () => {
   });
 
   test('says of who is at work that it finishes before a pause', () => {
-    expect(saysOf({ is: 'reviews' }, true)).toBe('Reviews it now, then waits');
-    expect(saysOf({ is: 'reviews' }, false)).toBe('Reviews it now');
-    expect(saysOf({ is: 'paused' }, true)).toBe('Paused');
+    expect(saysOf({ status: { is: 'reviews' } }, true)).toBe('Reviews it now, then waits');
+    expect(saysOf({ status: { is: 'reviews' } }, false)).toBe('Reviews it now');
+    expect(saysOf({ status: { is: 'paused' } }, true)).toBe('Paused');
+    const merge = { commit: 'a', base: 'main', way: 'squash', approvedBy: ['noor'], stops: [] } as Merge;
+    expect(saysOf({ status: { is: 'to-merge' }, merge }, false)).toBe('Ready to merge');
+    expect(saysOf({ status: { is: 'to-merge' }, merge: { ...merge, stops: [{ rule: 'x', why: 'No.' }] as unknown as Merge['stops'] } }, false)).toBe('Approved, but cannot be merged yet');
   });
 
   test('names the account only when there is one', () => {
@@ -57,4 +60,23 @@ test('words of others keep their letters and lose what cannot be seen', () => {
 test('typing in a list does not undo what was added to it meanwhile', () => {
   expect(withTyped(['a', 'new'], ['a'], ['a', 'b'])).toEqual(['new', 'a', 'b']);
   expect(withTyped(['a', 'new'], ['a'], ['b'])).toEqual(['new', 'b']);
+});
+
+describe('what goes out without asking', () => {
+  const names = (settings: object) => withoutAsking(PullSettings.parse(settings)).map(({ does }) => does);
+
+  test('is nothing by default, and approving needs that others are read at all', () => {
+    expect(names({})).toEqual([]);
+    expect(names({ approve: 'by-itself', merge: 'ask' })).toEqual(['Approve']);
+    expect(names({ approve: 'by-itself', merge: 'by-itself', reviews: 'nothing' })).toEqual(['Merge']);
+  });
+});
+
+test('the yes to approving says what the trial did', () => {
+  const said = (all: number, would: number, agreed: number, missed: number, hasNoChecks = false) => inTrial({ counts: { all, would, agreed, missed }, hasNoChecks });
+  expect(said(10, 5, 3, 1)).toBe('In the trial these rules would have approved 5 of 10. You approved 3 of those too, and did not agree with 1.');
+  expect(said(4, 2, 0, 0)).toBe('In the trial these rules would have approved 2 of 4. You did not look at any of those yet.');
+  expect(said(0, 0, 0, 0)).toBe('The trial has nothing to compare yet.');
+  expect(said(3, 0, 0, 0, true)).toContain('has no checks');
+  expect([ofKinds(['docs', 'texts']), ofKinds([])]).toEqual(['Only documentation, texts and translations', 'No kind of file, so nothing is approved']);
 });

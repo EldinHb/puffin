@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { YES, type AnyPull, type Own, type Stop } from '../../../plugins/git/contract.ts';
+import { YES, type AnyPull, type Own, type PullPlace, type Stop } from '../../../plugins/git/contract.ts';
 import type { ChatState, RoundItem } from '../../../protocol/index.ts';
 import { AnsweringContext } from '../../chat/answering.ts';
 import { openChat } from '../../chat/actions.ts';
@@ -25,7 +25,7 @@ import { SayYes } from './SayYes.tsx';
 export const OWN: Record<Own, string> = { 'by-itself': 'By itself', prepare: 'Prepare, then ask me', nothing: 'Nothing' };
 
 /** What an agent does with this pull request, and what the user can choose about it. For where agents work on them. */
-export function PullPart({ pull, isPaused, login }: { pull: AnyPull; isPaused: boolean; login: string | null }) {
+export function PullPart({ pull, isPaused, place: { login, settings } }: { pull: AnyPull; isPaused: boolean; place: PullPlace }) {
   const { source, status, own, chat, workId, isMine } = pull;
   const { isBusy, problem } = useCall(source.url);
   const hasChat = useEngine((state) => chat !== null && state.chats.has(chat.chatId));
@@ -45,14 +45,14 @@ export function PullPart({ pull, isPaused, login }: { pull: AnyPull; isPaused: b
     part.current?.querySelector<HTMLElement>('.owns button')?.focus();
   };
   const isLeft = own?.does === 'nothing' && status.is !== 'works' && status.is !== 'sends';
-  const canLook = status.is === 'asks-review' || status.is === 'changed-often' || status.is === 'reviewed';
+  const canLook = status.is === 'asks-review' || status.is === 'changed-often' || status.is === 'changed-after' || status.is === 'reviewed';
   // The rules say no to what the agent has comments on. Both at once is never shown.
   const hasComments = status.is === 'reviewed' && status.comments > 0;
   const open = (id: string) => focusInside(openChat(id).id);
   return (
     <section ref={part} className="promptform pullnow" aria-label="What the agent does here">
       <div className="row">
-        <p role="status">{isLeft ? 'No agent looks at this one.' : `${saysOf(status, isPaused)}.`}</p>
+        <p role="status">{isLeft ? 'No agent looks at this one.' : `${saysOf(pull, isPaused)}.`}</p>
         {workId && hasWork && (
           <button type="button" className="text" onClick={() => open(workId)}>
             What the agent did
@@ -114,29 +114,34 @@ export function PullPart({ pull, isPaused, login }: { pull: AnyPull; isPaused: b
           </button>
         </div>
       )}
-      {pull.stops && (pull.stops.length > 0 || !hasComments) && <ByTheRules stops={pull.stops} repositoryId={pull.repositoryId} />}
+      {pull.stops && (pull.stops.length > 0 || !hasComments) && <ByTheRules stops={pull.stops} repositoryId={pull.repositoryId} isOwn={settings.approve === 'by-itself'} isPaused={isPaused} />}
       {wrong && <Notice problem={wrong} />}
     </section>
   );
 }
 
-/** What the rules of the user say of this one. Puffin approves nothing by itself. */
-function ByTheRules({ stops: [first], repositoryId }: { stops: Stop[]; repositoryId: string }) {
+/** What the rules of the user say of this one. `isOwn`: Puffin approves by itself there. */
+function ByTheRules({ stops: [first], repositoryId, isOwn, isPaused }: { stops: Stop[]; repositoryId: string; isOwn: boolean; isPaused: boolean }) {
+  const [says, about] = first
+    ? [isOwn ? 'Puffin does not approve this by itself' : 'Puffin would not approve this', <Reason key="why" stop={first} />]
+    : isOwn
+      ? ['By your rules Puffin approves this', isPaused ? 'Pull requests are paused, so it waits.' : 'Right before that it asks GitHub again.']
+      : ['By your rules Puffin would have approved this', 'It is only a trial, so it waits for you.'];
   return (
     <div className="setting">
       <span>
-        {first ? 'Puffin would not approve this' : 'By your rules Puffin would have approved this'}
-        <small className="dim">{first ? <Reason stop={first} /> : 'It is only a trial, so it waits for you.'}</small>
+        {says}
+        <small className="dim">{about}</small>
       </span>
       <button type="button" className="text" onClick={() => focusInside(openRules(repositoryId).id)}>
-        Rules and trial
+        {isOwn ? 'Rules' : 'Rules and trial'}
       </button>
     </div>
   );
 }
 
 /** Why a rule does not hold. The path or the account has a name that others gave it. */
-export const Reason = ({ stop: { why, about } }: { stop: Stop }) => (
+export const Reason = ({ stop: { why, about } }: { stop: Pick<Stop, 'why' | 'about'> }) => (
   <>
     {why}
     {about && (

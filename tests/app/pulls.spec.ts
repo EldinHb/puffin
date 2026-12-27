@@ -2,23 +2,9 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { weakText } from './contrast.ts';
 import { expect, test, type Puffin } from './driver.ts';
+import { group, openAll, openSettings, row, turnOn } from './pull-lists.ts';
 
 // The pull requests of all projects. GitHub is played here, and nothing is sent.
-
-async function openAll(garden: Puffin) {
-  const git = garden.category('Git');
-  if ((await git.getAttribute('aria-expanded')) !== 'true') await git.click();
-  await garden.page.locator('#side').getByRole('button', { name: 'Pull requests all projects' }).click();
-  await expect(garden.view.locator('.prrow').first()).toBeVisible();
-}
-const turnOn = (garden: Puffin) => garden.view.getByRole('button', { name: 'Turn on for garden-planner' }).press('Enter');
-const group = (garden: Puffin, name: string) => garden.view.getByRole('region', { name, exact: true });
-const row = (garden: Puffin, title: string) => garden.view.locator('.prrow').filter({ hasText: title });
-
-async function openSettings(garden: Puffin) {
-  await garden.category('Settings').click();
-  await garden.page.locator('#side').getByRole('button', { name: 'Pull requests' }).click();
-}
 
 async function watch(garden: Puffin, title: string) {
   await garden.openPull(title);
@@ -305,7 +291,7 @@ test('what goes out without asking is said first, and each needs one yes', async
   const settings = view.getByRole('region', { name: 'Settings' });
   await expect(settings).toContainText('Nothing goes out as sam without asking');
   await settings.getByRole('switch', { name: 'Let agents work on pull requests' }).click();
-  const own = settings.getByRole('group', { name: 'Your own' });
+  const own = settings.getByRole('group', { name: 'Your own', exact: true });
   await expect(own.getByRole('button', { name: 'Prepare, then ask me' })).toHaveAttribute('aria-pressed', 'true');
   await own.getByRole('button', { name: 'By itself' }).press('Enter');
   const ask = settings.getByRole('region', { name: 'Let agents push and answer without asking?' });
@@ -316,6 +302,7 @@ test('what goes out without asking is said first, and each needs one yes', async
   await expect(ask).toHaveCount(0);
   await expect(own.getByRole('button', { name: 'Prepare, then ask me' })).toBeFocused();
   await own.getByRole('button', { name: 'By itself' }).click();
+  await garden.asked(ask);
   await ask.getByRole('button', { name: 'Let them' }).click();
   await expect(settings).toContainText('What goes out as sam without asking');
   await expect(settings).toContainText('Push and answer on your own pull requests, in garden-planner');
@@ -336,7 +323,7 @@ test('the trial says what the rules would have approved, and a changed rule coun
   const settings = view.getByRole('region', { name: 'Settings' });
   await settings.getByRole('switch', { name: 'Let agents work on pull requests' }).click();
   const approve = settings.getByRole('group', { name: 'Approve what is safe' });
-  await expect(approve.getByRole('button')).toHaveText(['Never', 'Try it out first']);
+  await expect(approve.getByRole('button')).toHaveText(['Never', 'Try it out first', 'By itself']);
   await expect(approve.getByRole('button', { name: 'Try it out first' })).toHaveAttribute('aria-pressed', 'true');
   await expect(settings).toContainText(/Puffin approves nothing yet\. It would have approved \d+ of 10, and you did not agree with 1\./);
   await settings.getByRole('button', { name: 'Rules and trial' }).press('Enter');
@@ -435,12 +422,14 @@ test('"By itself" for one pull request needs a yes too, and the settings name it
   const ask = now.getByRole('region', { name: 'Let agents push and answer on this one without asking?' });
   await expect(ask).toBeFocused();
   await expect(ask).toContainText('On pull request 43, an agent then pushes to its branch and answers comments as sam');
+  await garden.asked(ask);
   await ask.getByRole('button', { name: 'Cancel' }).click();
   await expect(chip).toBeFocused();
   await expect(chip).toHaveText('Prepare, then ask me');
   await byItself();
   await expect(ask).toBeFocused();
   if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/pulls one by itself.png` });
+  await garden.asked(ask);
   await ask.getByRole('button', { name: 'Let them' }).click();
   await expect(chip).toHaveText('By itself');
   await openSettings(garden);
@@ -465,6 +454,64 @@ test('what others write comes in while it is read, and what is typed stays when 
   await expect(box).toHaveValue('Half a thought');
   await page.reload();
   await expect(box).toHaveValue('Half a thought');
+});
+
+test('a new reply that is clicked twice goes once, also when its answer got lost', async ({ garden }) => {
+  const { view } = garden;
+  await garden.openPull('Water the beds');
+  const plan = view.getByRole('group', { name: 'Comments on src/water/plan.ts:2' });
+  const box = plan.getByRole('textbox', { name: 'Reply as sam' });
+  await box.fill('Better than my first try, with a lost answer');
+  await box.press('Meta+Enter');
+  await plan.getByRole('button', { name: 'Send it as a new reply' }).evaluate((button: HTMLElement) => {
+    button.click();
+    button.click();
+  });
+  await expect(plan).toContainText('Puffin does not know yet whether this was sent.');
+  await plan.getByRole('button', { name: 'Reply', exact: true }).click();
+  await expect(box).toHaveValue('');
+  await expect(plan.getByRole('article', { name: 'Reply by you' }).filter({ hasText: 'with a lost answer' })).toHaveCount(1);
+});
+
+test('who makes a project more careful is asked about the pull requests with a choice of their own', async ({ garden }) => {
+  const { page, view } = garden;
+  await openAll(garden);
+  await turnOn(garden);
+  await garden.openPull('Faster plant names');
+  await view.getByRole('region', { name: 'What the agent does here' }).getByRole('button', { name: /^On this pull request/ }).press('Enter');
+  await page.getByRole('menuitemradio', { name: 'By itself' }).press('Enter');
+  const yes = async (name: string, button: string) => {
+    const ask = view.getByRole('region', { name });
+    await garden.asked(ask);
+    await ask.getByRole('button', { name: button }).click();
+    await expect(ask).toHaveCount(0);
+  };
+  await yes('Let agents push and answer on this one without asking?', 'Let them');
+  await openSettings(garden);
+  const own = view.getByRole('group', { name: 'Your own', exact: true });
+  const without = view.getByRole('region', { name: 'Without asking' });
+  const back = view.getByRole('region', { name: 'Change this to “Prepare, then ask me”?' });
+  const byItself = async () => {
+    await own.getByRole('button', { name: 'By itself' }).click();
+    await yes('Let agents push and answer without asking?', 'Let them');
+  };
+  await byItself();
+  await own.getByRole('button', { name: 'Prepare, then ask me' }).click();
+  await expect(back).toContainText('Pull request 43 has “By itself” as its own choice.');
+  const tick = back.getByRole('checkbox', { name: 'Change pull request 43 too' });
+  await expect(tick).toBeChecked();
+  await garden.asked(back);
+  await garden.settled();
+  if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/approving take back.png` });
+  await tick.uncheck();
+  await back.getByRole('button', { name: 'Change it' }).click();
+  await expect(own.getByRole('button', { name: 'Prepare, then ask me' })).toBeFocused();
+  await expect(without).toContainText('Push and answer on pull request 43 in garden-planner, as you chose there');
+  await byItself();
+  await own.getByRole('button', { name: 'Prepare, then ask me' }).click();
+  await garden.asked(back);
+  await back.getByRole('button', { name: 'Change it' }).click();
+  await expect(without).toContainText('Nothing goes out as sam without asking');
 });
 
 test('settings say that a project is not on GitHub, and do not show another one for it', async ({ garden }) => {

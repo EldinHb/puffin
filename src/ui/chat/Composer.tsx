@@ -10,9 +10,9 @@ import { useStore } from '../lib/store.ts';
 import { ownProjects, placed, placeOf } from '../lib/places.ts';
 import { tabById } from '../panes/workspace.ts';
 import { openMenu, type MenuItem } from '../shell/state.ts';
-import { askedIn, ofLastTurn, typeDraft } from './answers.ts';
+import { askedIn, ofLastTurn } from './answers.ts';
 import { attempt, modeOf, openFolder, problems, sendDraft, setLimit, setProblem, startChat, stopTurn, takeBack } from './actions.ts';
-import { choices, choose, draftFrom, drafts, lastChoice, newChatLimit, resolve, type Start } from './drafts.ts';
+import { choices, choose, draftFrom, drafts, lastChoice, newChatLimit, resolve, setDraft, type Start } from './drafts.ts';
 import { canRead, linkIn, nameOf as nameOfSource, takeAlong } from '../plugins/git/github.ts';
 import { PullLine, WhyItWaits } from '../plugins/git/PullPart.tsx';
 import { PluginLines } from '../plugins/outside/slots.tsx';
@@ -100,7 +100,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
         aria-label="Message"
         placeholder={!chat ? (isPlugin ? 'Say what you want to have' : 'Say what you want to make or fix') : isAsked ? 'Answer, or write something else' : isBusy ? `Add something while ${hasTeam ? 'they work' : 'it works'}` : 'Reply'}
         value={text}
-        onChange={(event) => typeDraft(key, event.target.value)}
+        onChange={(event) => setDraft(key, event.target.value)}
         onKeyDown={onKeyDown}
         onPaste={onPaste}
       />
