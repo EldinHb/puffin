@@ -130,6 +130,7 @@ test('from first launch to an answer with only the keyboard, and the focus can a
   await goTo('Choose a folder');
   await page.keyboard.press('Enter');
   await expect(view.getByRole('button', { name: 'Project: garden-planner' })).toBeVisible();
+  await puffin.asked();
   await goTo('Trust this folder');
   await page.keyboard.press('Enter');
   await expect(puffin.box).toBeFocused();
@@ -142,6 +143,7 @@ test('from first launch to an answer with only the keyboard, and the focus can a
   await page.keyboard.type('This needs approval');
   await page.keyboard.press('Enter');
   await expect(view.getByRole('region', { name: 'Approval' })).toBeVisible();
+  await puffin.asked();
   await goTo('Allow once');
   await page.keyboard.press('Enter');
   await expect(view).toContainText('Installed. You can use it now.');

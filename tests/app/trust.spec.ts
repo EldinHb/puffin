@@ -72,6 +72,7 @@ test('a chat from before the question keeps what you type until the folder is tr
   await garden.send('Go on');
   await expect(card.getByRole('button', { name: 'Trust this folder' })).toBeFocused();
   await expect(garden.box).toHaveValue('Go on');
+  await garden.asked();
   await garden.page.keyboard.press('Enter');
   await expect(card).toHaveCount(0);
   await garden.box.press('Enter');
@@ -89,6 +90,7 @@ test('when the Claude settings of a folder change, it asks again and says why', 
   await expect(view.getByRole('alert')).toContainText('The settings for agents or the MCP servers of garden-planner changed');
   await expect(garden.box).toHaveValue('Go on');
   await expect(card.getByRole('button', { name: 'Trust this folder' })).toBeFocused();
+  await garden.asked();
   await garden.page.keyboard.press('Enter');
   await expect(card).toHaveCount(0);
   await expect(view.getByRole('alert')).toHaveCount(0);
