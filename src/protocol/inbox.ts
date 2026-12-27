@@ -9,7 +9,7 @@ import { resultStatus, statusOf } from './status.ts';
 /** In the order of the Inbox: agents that cannot go on without you, then finished work, then pull requests, first your own. */
 const KINDS = [
   'question', 'approval', 'plan', 'team', 'repository', 'limit', 'agent-limit', 'watch', 'stopped', 'stuck', 'failed', 'cut', 'plugin', 'result', 'answer',
-  'pull-request', 'ready', 'to-merge', 'before', 'comments', 'changes-asked', 'check-failed', 'review', 'asks-review', 'changed-often',
+  'pull-request', 'ready', 'to-merge', 'before', 'comments', 'changes-asked', 'check-failed', 'went-back', 'changed-after', 'review', 'asks-review', 'changed-often',
 ] as const;
 export type WaitingKind = (typeof KINDS)[number];
 

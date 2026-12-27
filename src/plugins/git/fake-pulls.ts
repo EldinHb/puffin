@@ -2,12 +2,12 @@ import { existsSync } from 'node:fs';
 import type { CallParams, Host } from '../../plugin-api/index.ts';
 import { ProblemError, type Problem, type WatchItem } from '../../protocol/index.ts';
 import { Followers } from '../followers.ts';
-import { MOST_ROUNDS, PullSettings, PullsForAll, type AnyPull, type Chosen, type git as contract, type Own, type PullPlace, type Watch } from './contract.ts';
+import { Merge, MOST_ROUNDS, PullSettings, WentBack, PullsForAll, type AnyPull, type Chosen, type git as contract, type Own, type PullPlace, type Watch } from './contract.ts';
 import { fakeTrial } from './fake-trial.ts';
 import { Otherwise } from './outward.ts';
-import { waitOf, type PullStatus } from './pull-status.ts';
+import { backOf, waitOf, type PullStatus } from './pull-status.ts';
 import { askAboutKeys } from './sensitive.ts';
-import { projectOf } from './shared.ts';
+import { lookAgain, projectOf } from './shared.ts';
 
 /** While a file with this name is in the data folder, there is no connection, or GitHub takes no more questions. */
 const OFFLINE = 'github-offline';
@@ -24,10 +24,13 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
 }) {
   const settingsOf = (repositoryId: string) => PullSettings.parse(host.store.get(`pulls:${repositoryId}`) ?? {});
   const trial = fakeTrial(host, me);
+  const backIn = (repositoryId: string) => WentBack.nullable().parse(host.store.get(`back:${repositoryId}`) ?? null);
   const isPaused = () => host.store.get('pulls-paused') === true;
   const own = new Map<string, { does?: Own; agent?: Chosen | null }>();
   const taken = new Map<string, boolean>();
   const reviewed = new Map<string, PullStatus>();
+  const merged = new Map<string, PullStatus>();
+  const leftReady = new Set<string>();
   const solved = new Map<string, boolean>();
   const began = Date.now();
   const sent = new Map<string, { threadId: string; text: string; at: number }>();
@@ -39,8 +42,9 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
     if (existsSync(LIMIT)) return { is: 'limit', until: Date.now() + 40 * 60_000, problem: { code: 'github-unavailable', message: 'GitHub wants fewer questions from your account for now.', fix: 'Wait a few minutes, then try again.' } };
     return null;
   };
+  const mergeOf = ({ number }: { number: number }) => ({ commit: `${number}c0ffee`, base: 'main', way: 'squash' as const, approvedBy: ['noor'], stops: [] });
   /** What an agent does by itself needs it to be on. */
-  const statusOf = ({ source: { url }, isMine, status }: Given, { isOn }: PullSettings): PullStatus => {
+  const statusOf = ({ source: { url }, isMine, status }: Given, { isOn, approve, merge }: PullSettings): PullStatus => {
     const watch = watchOf(url);
     const card = cardOf(url);
     if (watch?.state === 'working') return { is: 'works', comments: 1, who: ['noor'], checks: 0, round: watch.rounds, of: MOST_ROUNDS };
@@ -49,6 +53,10 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
     if (watch?.state === 'ended') return { is: 'merged' };
     if (status.is === 'before' && taken.has(url)) return taken.get(url) ? { is: 'turn' } : { is: 'waits-review', who: ['noor'] };
     const played = reviewed.get(url) ?? status;
+    if (merged.has(url)) return merged.get(url)!;
+    if (played.is === 'to-merge' && isOn && merge !== 'never' && leftReady.has(url)) return { is: 'left-ready' };
+    // Of number 39, where nothing was found.
+    if (played.is === 'reviewed' && !played.comments && isOn && approve === 'by-itself' && !isPaused()) return { is: 'approved', at: began };
     const isAtWork = ['works', 'reviews', 'turn', 'agent-limit'].includes(played.is);
     // Who is at work finishes first.
     if (played.is === 'turn' && isPaused()) return { is: 'paused' };
@@ -62,7 +70,7 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
     return {
       isPaused: isPaused(),
       forAll: PullsForAll.parse(host.store.get('pulls-for-all') ?? {}),
-      places: repositories.map(({ id }): PullPlace => ({ repositoryId: id, repository: 'garden/greenhouse', login: bad?.is === 'signed-out' ? null : me, settings: settingsOf(id), alsoFrom: [], lookedAt: Date.now() - (bad ? HOUR : 0), wrong: bad })),
+      places: repositories.map(({ id }): PullPlace => ({ repositoryId: id, repository: 'garden/greenhouse', login: bad?.is === 'signed-out' ? null : me, settings: settingsOf(id), alsoFrom: [], wentBack: backIn(id), lookedAt: Date.now() - (bad ? HOUR : 0), wrong: bad })),
       pulls: repositories.flatMap(({ id }) => list().map((one): AnyPull => {
         const { url, number } = one.source;
         const settings = settingsOf(id);
@@ -74,6 +82,7 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
           source, author, isMine, isDraft, checks, review, repositoryId: id, status: statusOf(one, settings), state: statusOf(one, settings).is === 'merged' ? 'merged' : 'open', branch: `work-${number}`, base: 'main', updatedAt: began - number * 60_000 + (existsSync(REPLIED) ? 1 : 0), head: `${number}c0ffee`,
           openComments: 1, lines: { added: number, removed: number % 7 }, files: 1 + (number % 4), asksYou: !isMine && one.status.is !== 'posted', since: began - number * 60_000, problem: watch?.problem ?? null,
           chat: watch ? { chatId: watch.chatId, turnId: card?.turnId ?? null, itemId: card?.id ?? null } : null, workId: null, own: isMine ? { does: own.get(url)?.does ?? settings.own, isChosen: own.get(url)?.does !== undefined, agent: own.get(url)?.agent ?? null } : null, ...(stops && { stops }), ...(asOf && { asOf }),
+          ...(isMine && settings.isOn && settings.merge !== 'never' && ['to-merge', 'left-ready'].includes(statusOf(one, settings).is) && { merge: Merge.parse(mergeOf(one.source)) }),
         };
       })),
     };
@@ -84,7 +93,12 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
     host.changed(); // For the Inbox.
   };
   /** Those of the list that wait for the user, where agents are on. */
-  const forUser = () => value().pulls.flatMap((one) => (settingsOf(one.repositoryId).isOn && one.own?.does !== 'nothing' ? (waitOf(one, projectOf(host.projects(), one.repositoryId)?.id ?? null) ?? []) : []));
+  const backs = () => host.repositories().slice(0, 1).flatMap(({ id }) => {
+    const back = backIn(id);
+    return (back && settingsOf(id).isOn && backOf(id, back, projectOf(host.projects(), id)?.id ?? null)) || [];
+  });
+  const forUser = () => backs().concat(waiting());
+  const waiting = () => value().pulls.flatMap((one) => (settingsOf(one.repositoryId).isOn && one.own?.does !== 'nothing' ? (waitOf(one, projectOf(host.projects(), one.repositoryId)?.id ?? null) ?? []) : []));
   const tried = new Followers(trial.value);
   // A file in the data folder says what is wrong, and nobody tells when it comes.
   const timer = setInterval(() => changed(), 1000);
@@ -96,14 +110,19 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
     changed();
     return {};
   };
-  type Calls = 'setRules' | 'setPulls' | 'setPullsForAll' | 'setPull' | 'pausePulls' | 'takeBefore' | 'reviewPull' | 'reply' | 'solve';
+  type Calls = 'mergePull' | 'leaveMerge' | 'setRules' | 'setPulls' | 'setPullsForAll' | 'setPull' | 'pausePulls' | 'takeBefore' | 'reviewPull' | 'reply' | 'solve';
   const calls: { [K in Calls]: (params: CallParams<typeof contract, K>) => K extends 'reply' ? Promise<{ url: string }> : Record<string, never> } = {
     setPulls: ({ repositoryId, ...change }) => {
-      host.store.write({ [`pulls:${repositoryId}`]: { ...settingsOf(repositoryId), ...change } });
+      host.store.write({ [`pulls:${repositoryId}`]: { ...settingsOf(repositoryId), ...change }, ...(change.approve && { [`back:${repositoryId}`]: undefined }) });
+      // By itself, as soon as it may.
+      const { isOn, merge } = settingsOf(repositoryId);
+      if (isOn && merge === 'by-itself' && !isPaused()) for (const { source, status } of list()) if (status.is === 'to-merge') merged.set(source.url, { is: 'merged', at: Date.now() });
       return done();
     },
     setRules: ({ repositoryId, ...change }) => {
       trial.set(repositoryId, change);
+      const settings = settingsOf(repositoryId);
+      if (settings.approve === 'by-itself') host.store.write({ [`pulls:${repositoryId}`]: { ...settings, approve: 'try' }, [`back:${repositoryId}`]: { is: 'rules', who: null, source: null, at: Date.now() } satisfies WentBack });
       tried.changed();
       return done();
     },
@@ -121,6 +140,18 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
     },
     pausePulls: ({ isPaused: next }) => {
       host.store.write({ 'pulls-paused': next });
+      return done();
+    },
+    mergePull: ({ url, commit, base, way }) => {
+      known(url);
+      const there = value().pulls.find(({ source }) => source.url === url)?.merge;
+      if (!there || there.stops.length || there.commit !== commit || there.base !== base || there.way !== way) throw lookAgain();
+      merged.set(url, { is: 'merged' });
+      return done();
+    },
+    leaveMerge: ({ url }) => {
+      known(url);
+      leftReady.add(url);
       return done();
     },
     takeBefore: ({ url, isYes }) => {

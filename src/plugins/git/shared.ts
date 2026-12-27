@@ -83,7 +83,7 @@ export function checkPart(host: Host, { leavesPart }: { leavesPart: boolean }, a
 }
 
 /** Nobody says yes to what they did not see, so a yes names exactly what goes out: the commit, and each answer or comment. */
-const lookAgain = () => new ProblemError('outdated', 'Look at it again, it changed.', 'Nothing was sent. What is there now is shown.');
+export const lookAgain = () => new ProblemError('outdated', 'Look at it again, it changed.', 'Nothing was sent. What is there now is shown.');
 interface Named {
   commit?: string | null;
   ids: string[];

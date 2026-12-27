@@ -93,7 +93,7 @@ function WithoutAsking({ places, pulls }: { places: PullPlace[]; pulls: AnyPull[
 }
 
 const REVIEWS: Record<Settings['reviews'], string> = { asked: 'When my review is asked', all: 'All of them', nothing: 'Nothing' };
-const APPROVE: Record<Settings['approve'], string> = { never: 'Never', try: 'Try it out first' };
+const APPROVE: Record<Settings['approve'], string> = { never: 'Never', try: 'Try it out first', 'by-itself': 'By itself' };
 const COMMENTS: Record<Settings['comments'], string> = { ask: 'Ask me first', post: 'Post them by itself' };
 
 /** `now` is absent for a project that is in none of the places. */
@@ -112,20 +112,24 @@ function WhichProject({ name, now, places, onChoose }: { name: string; now?: str
   );
 }
 
+type Asks = keyof typeof YES_FOR;
+/** What the settings become with that yes. */
+const YES_FOR = { own: { own: 'by-itself' }, comments: { comments: 'post' }, approve: { approve: 'by-itself' } } as const;
+
 function OfPlace({ place: { repositoryId, login, settings }, places, onChoose }: { place: PullPlace; places: PullPlace[]; onChoose: (id: string) => void }) {
   const { problem } = useCall(repositoryId);
-  const [asks, setAsks] = useState<'own' | 'comments' | null>(null);
+  const [asks, setAsks] = useState<Asks | null>(null);
   const part = useRef<HTMLElement>(null);
   const name = nameOfPlace(repositoryId);
   const { isOn, own, reviews, comments } = settings;
   /** Back to the button that asked it. */
-  const close = (id: 'own' | 'comments') => {
+  const close = (id: Asks) => {
     setAsks(null);
     drawNow();
     part.current?.querySelector<HTMLElement>(`[data-of=${id}] [aria-pressed=true]`)?.focus();
   };
-  const ask = (id: 'own' | 'comments') => (
-    <SayYes title={YES[id].title} text={YES[id].text.replace('{project}', () => name).replace('{login}', () => login ?? 'you')} onNo={() => close(id)} onYes={() => void setPlace(repositoryId, id === 'own' ? { own: 'by-itself' } : { comments: 'post' }).then(() => close(id))} />
+  const ask = (id: Asks) => (
+    <SayYes title={YES[id].title} text={YES[id].text.replace('{project}', () => name).replace('{login}', () => login ?? 'you')} onNo={() => close(id)} onYes={() => void setPlace(repositoryId, YES_FOR[id]).then(() => close(id))} />
   );
   return (
     <section ref={part} className="part" aria-label={`In ${name}`}>
@@ -145,7 +149,11 @@ function OfPlace({ place: { repositoryId, login, settings }, places, onChoose }:
               {asks === 'comments' && ask('comments')}
             </Choice>
           )}
-          {reviews !== 'nothing' && <Approve repositoryId={repositoryId} now={settings.approve} />}
+          {reviews !== 'nothing' && (
+            <Approve repositoryId={repositoryId} now={settings.approve} onChoose={(approve) => (approve === 'by-itself' && settings.approve !== approve ? setAsks('approve') : (setAsks(null), void setPlace(repositoryId, { approve })))}>
+              {asks === 'approve' && ask('approve')}
+            </Approve>
+          )}
         </>
       )}
       {problem && <Notice problem={problem} />}
@@ -154,7 +162,7 @@ function OfPlace({ place: { repositoryId, login, settings }, places, onChoose }:
 }
 
 /** Nothing is approved yet. The trial says what the rules would have done. */
-function Approve({ repositoryId, now }: { repositoryId: string; now: Settings['approve'] }) {
+function Approve({ repositoryId, now, onChoose, children }: { repositoryId: string; now: Settings['approve']; onChoose: (approve: Settings['approve']) => void; children: ReactNode }) {
   const { value } = trials.use({ repositoryId });
   const { all = 0, would = 0, missed = 0 } = value?.counts ?? {};
   const about = now === 'never' ? 'Each one waits for you.' : `Puffin approves nothing yet.${all ? ` It would have approved ${would} of ${all}, and you did not agree with ${missed || 'none'}.` : ' It shows you what it would have approved.'}`;
@@ -165,7 +173,7 @@ function Approve({ repositoryId, now }: { repositoryId: string; now: Settings['a
       about={about}
       all={APPROVE}
       now={now}
-      onChoose={(approve: Settings['approve']) => void setPlace(repositoryId, { approve })}
+      onChoose={onChoose}
       beside={
         now === 'try' && (
           <button type="button" className="text" onClick={() => focusInside(openRules(repositoryId).id)}>
@@ -173,7 +181,9 @@ function Approve({ repositoryId, now }: { repositoryId: string; now: Settings['a
           </button>
         )
       }
-    />
+    >
+      {children}
+    </Choice>
   );
 }
 

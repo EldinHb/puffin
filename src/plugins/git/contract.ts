@@ -155,8 +155,10 @@ export const PullSettings = z.object({
   reviews: z.enum(['asked', 'all', 'nothing']).default('asked'),
   /** When a review has comments. "post": only as comments, never as asking for changes. */
   comments: z.enum(['ask', 'post']).default('ask'),
-  /** "try": Puffin approves nothing, and shows which ones it would have by the rules. */
-  approve: z.enum(['never', 'try']).default('try'),
+  /** "try": Puffin approves nothing, and shows which ones it would have by the rules. "by-itself": it approves those. It goes back to "try" by itself: see `wentBack`. */
+  approve: z.enum(['never', 'try', 'by-itself']).default('try'),
+  /** The user's own, once somebody else approved the last commit. "ask": it waits for the user, with `merge` of the pull request. */
+  merge: z.enum(['never', 'ask', 'by-itself']).default('never'),
 });
 export type PullSettings = z.infer<typeof PullSettings>;
 
@@ -206,6 +208,21 @@ export const Stop = z.object({
 });
 export type Stop = z.infer<typeof Stop>;
 
+/** How a repository brings a pull request into its branch. */
+export const Way = z.enum(['merge', 'squash', 'rebase']);
+export type Way = z.infer<typeof Way>;
+const MERGE_RULES = ['approval', 'comments', 'checks', 'target', 'allowed'] as const;
+/** What a merge would bring where, for one of the user's own that is ready. */
+export const Merge = z.object({
+  /** These three are what the user says yes to: `mergePull` names them. */
+  commit: z.string(), base: z.string(), way: Way,
+  /** Who approved exactly this commit, and counts: a person who can write there, and not the user. */
+  approvedBy: z.array(z.string()),
+  /** What is in the way, the most telling first. Empty: it can be merged. */
+  stops: z.array(z.object({ rule: z.enum(MERGE_RULES), /** A sentence of Puffin. */ why: z.string(), /** An account, as a quotation. */ about: z.string().nullable() })),
+});
+export type Merge = z.infer<typeof Merge>;
+
 export const AnyPull = PullRequest.omit({ cannotWatch: true }).extend({
   /** The newest commit. */
   head: z.string(),
@@ -220,6 +237,8 @@ export const AnyPull = PullRequest.omit({ cannotWatch: true }).extend({
   problem: Problem.nullable(),
   /** Of others, once the agent read the newest commit: the rules that do not hold for approving it, the most telling first. Empty: Puffin would approve it. Absent when that is not known, or the user chose "never". */
   stops: z.array(Stop).optional(),
+  /** Of the user's own that are approved and ready, unless the user chose "never" for merging. */
+  merge: Merge.optional(),
   /** The chat to open: the one that made it, or that has its review. `itemId` is the card that waits in it. */
   chat: z.object({ chatId: id, turnId: id.nullable(), itemId: id.nullable() }).nullable(),
   /** GitHub did not say how it is since then, because the repository has more open ones than Puffin reads. Absent when this is new. */
@@ -232,6 +251,17 @@ export const AnyPull = PullRequest.omit({ cannotWatch: true }).extend({
 export type AnyPull = z.infer<typeof AnyPull>;
 
 /** One repository of the user that is on GitHub. Its pull requests stay as they were while something is wrong. */
+/** Approving by itself went back to the trial. It stays there until the user turns it on again. */
+export const WentBack = z.object({
+  /** "changes-asked" and "reverted": of something that Puffin approved. "rules": the user changed the rules. */
+  is: z.enum(['changes-asked', 'reverted', 'rules']),
+  /** Who asked for changes. */
+  who: z.string().nullable(),
+  source: Source.nullable(),
+  at: z.number(),
+});
+export type WentBack = z.infer<typeof WentBack>;
+
 export const PullPlace = z.object({
   ...one,
   /** Null until GitHub said it. */
@@ -241,6 +271,8 @@ export const PullPlace = z.object({
   settings: PullSettings,
   /** Whose comments count although GitHub does not say that they can write there. */
   alsoFrom: z.array(z.string()),
+  /** Gone once the user chose again. `backInWords` says it. */
+  wentBack: WentBack.nullable().optional(),
   lookedAt: z.number().nullable(),
   /** "limit": GitHub takes no more questions, until `until` when that is known. Only "signed-out" is for the user to solve. */
   wrong: z.object({ is: z.enum(['signed-out', 'offline', 'limit', 'other']), until: z.number().nullable(), problem: Problem }).nullable(),
@@ -276,6 +308,8 @@ export const TrialValue = z.object({
   /** Null: none yet. */
   since: z.number().nullable(),
   counts: z.object({ all: z.number().int(), would: z.number().int(), agreed: z.number().int(), missed: z.number().int() }),
+  /** How many Puffin approved there today, of `perDay` in the rules. */
+  today: z.number().int().optional(),
   /** The user looked at ten of them or more, and agreed with each. */
   isProven: z.boolean(),
   /** No pull request there had a check, so none can be approved. */
@@ -284,11 +318,19 @@ export const TrialValue = z.object({
   pulls: z.array(TriedPull),
 });
 
+/** Said beside the choice "by-itself", as long as it is so. Null once it was tried on a real repository. */
+export const NOT_TRIED: { approve: string | null; merge: string | null } = {
+  approve: 'Not tried on the real GitHub yet, only on a played one.',
+  merge: 'Not tried on the real GitHub yet, only on a played one.',
+};
+
 /** What the user says yes to when they choose "by-itself" or "post", in the place of `{project}` and `{login}`. */
 export const YES = {
   own: { title: 'Let agents push and answer without asking?', text: 'In {project}, agents then push to the branches of your pull requests and answer comments as {login}. They may say no to a comment, with the reason. After three rounds it comes to you. Never with force, and never to another branch.' },
   one: { title: 'Let agents push and answer on this one without asking?', text: 'On pull request {number}, an agent then pushes to its branch and answers comments as {login}, whatever you chose for the project. It may say no to a comment, with the reason. After three rounds it comes to you. Never with force, and never to another branch.' },
   comments: { title: 'Post comments without asking?', text: 'In {project}, agents then post what they find as {login}. Only as comments: asking for changes, which holds a colleague up, stays yours.' },
+  approve: { title: 'Approve without asking?', text: 'In {project}, Puffin then approves pull requests as {login} when all your rules hold. Each approval is for exactly the commit that was read. A colleague can merge it after that. Puffin checks the rules, not the agent, so no text in a pull request can talk its way in.' },
+  merge: { title: 'Merge without asking?', text: 'In {project}, Puffin then merges your own pull requests as {login} when somebody else who can write there approved exactly the last commit, all checks passed on it and no comment is open. Your own approval and that of a bot do not count. Puffin cannot know whether that person looked themselves or let an agent approve. A merge can start a release, and cannot be taken back from here.' },
 };
 /** What an agent that cannot work closed off says in the chat. */
 export const INSTEAD = 'Antigravity cannot do this safely, so Claude Code goes on with it.';
@@ -373,9 +415,9 @@ export const git = contract({
      */
     answerWatch: { permission: null, params: z.strictObject({ ...item, goOn: z.boolean(), text: z.string().trim().min(1).nullable(), /** With `answers`, for a yes that `sendsRound`: the `commit` of the round. */ commit: z.string().nullable().optional(), /** Each answer of the round as the user left it, and null for one that does not go. When one is missing, or the round has others, nothing goes ("outdated"). With `text` the agent works again, and nothing is named. */ answers: z.array(z.strictObject({ commentId: id, text: z.string().trim().min(1).nullable() })).optional(), /** As with `openPulls`, for those answers. */ isMeant: z.boolean().optional(), /** For "left": do what they ask, keep it and say why, or the user answers there themselves. */ how: z.enum(['as-asked', 'keep', 'myself']).optional(), also: z.array(z.string()).default([]), open: z.array(z.string().trim().min(1)).max(50).optional() }), result: nothing },
 
-    /** What is not named stays. Say `YES` first for "by-itself" and "post". Turning it off stops what agents do there; what is being sent is finished. */
-    setPulls: { permission: null, params: z.strictObject({ ...one, isOn: z.boolean().optional(), own: Own.optional(), reviews: PullSettings.shape.reviews.unwrap().optional(), comments: PullSettings.shape.comments.unwrap().optional(), approve: PullSettings.shape.approve.unwrap().optional() }), result: nothing },
-    /** What is safe to approve there. What is not named stays, and all of it counts for the past at once. `people` null: again those whom the user approved. */
+    /** What is not named stays. Say `YES` first for "by-itself" and "post", with `NOT_TRIED`. Turning it off stops what agents do there; what is being sent is finished. */
+    setPulls: { permission: null, params: z.strictObject({ ...one, isOn: z.boolean().optional(), own: Own.optional(), reviews: PullSettings.shape.reviews.unwrap().optional(), comments: PullSettings.shape.comments.unwrap().optional(), approve: PullSettings.shape.approve.unwrap().optional(), merge: PullSettings.shape.merge.unwrap().optional() }), result: nothing },
+    /** What is safe to approve there. What is not named stays, and all of it counts for the past at once. Approving by itself goes back to "try". `people` null: again those whom the user approved. */
     setRules: { permission: null, params: z.strictObject({ ...one, lines: SafeRules.shape.lines.unwrap().optional(), kinds: SafeRules.shape.kinds.unwrap().optional(), people: SafeRules.shape.people.unwrap().optional(), paths: SafeRules.shape.paths.unwrap().optional(), perDay: SafeRules.shape.perDay.unwrap().optional() }), result: nothing },
     setPullsForAll: { permission: null, params: z.strictObject({ reviewer: PullsForAll.shape.reviewer.unwrap().optional(), leavesPart: z.boolean().optional(), signature: PullsForAll.shape.signature.unwrap().optional() }), result: nothing },
     /**
@@ -389,6 +431,10 @@ export const git = contract({
     takeBefore: { permission: null, params: z.strictObject({ url: z.string(), isYes: z.boolean() }), result: nothing },
     /** One of someone else, now, whatever the settings say. The user's own: `startReview`. */
     reviewPull: { permission: null, params: z.strictObject({ url: z.string() }), result: nothing },
+    /** The click of the user on one that is ready. It names what `merge` of the pull request shows; anything else is refused with "outdated", and so is what is not ready any more. Also while everything is paused. */
+    mergePull: { permission: null, params: z.strictObject({ url: z.string(), commit: z.string(), base: z.string(), way: Way }), result: nothing },
+    /** "Not this one". It is quiet until something changes in it. */
+    leaveMerge: { permission: null, params: z.strictObject({ url: z.string(), commit: z.string() }), result: nothing },
     /** In the user's own words and name. `sendId` is one of the window, the same when it is tried again: then Puffin first looks whether it is there. The agent leaves this thread alone after it. */
     reply: { permission: null, params: z.strictObject({ url: z.string(), threadId: id, sendId: z.string().regex(/^[\w-]{8,64}$/), text: z.string().trim().min(1).max(60_000), /** The user saw that something in it looks like a key ("has-key"), and means it. */ isMeant: z.boolean().optional() }), result: z.object({ url: z.string() }) },
     /** Marks a thread as solved, or opens it again. */

@@ -52,3 +52,27 @@ test('what waits for the user in the played list waits in the Inbox too, where a
   await client.call(plugin, 'takeBefore', { url: client.state.plugins.find(({ id }) => id === 'git')!.waits!.find(({ group }) => group === 'before')!.source!.url, isYes: true });
   await eventually(() => expect(groups()).toHaveLength(2));
 });
+
+test('in the played list Puffin approves and merges only after that choice, and a yes to a merge names what is merged', async () => {
+  const client = await online();
+  const repositoryId = firstOf(client, await openTrusted(client, folder)).id;
+  const lists = await client.watch(plugin, 'allPulls', {});
+  const one = (number: number) => lists.at(-1)!.pulls.find(({ source }) => source.number === number)!;
+  const words = (number: number) => one(number).status.is;
+  await client.call(plugin, 'setPulls', { repositoryId, isOn: true });
+  await eventually(() => expect([words(36), one(36).merge, words(39)]).toEqual(['to-merge', undefined, 'reviewed']));
+  await client.call(plugin, 'setPulls', { repositoryId, merge: 'ask', approve: 'by-itself' });
+  await eventually(() => expect([words(36), words(39)]).toEqual(['to-merge', 'approved']));
+  const { source: { url }, merge } = one(36);
+  const { commit, base, way } = merge!;
+  expect(merge).toMatchObject({ approvedBy: ['noor'], stops: [] });
+  await expect(client.call(plugin, 'mergePull', { url, commit: 'other', base, way })).rejects.toThrow('Look at it again, it changed.');
+  await client.call(plugin, 'leaveMerge', { url, commit });
+  await eventually(() => expect(words(36)).toBe('left-ready'));
+  await client.call(plugin, 'mergePull', { url, commit, base, way });
+  await eventually(() => expect(words(36)).toBe('merged'));
+  await client.call(plugin, 'setRules', { repositoryId, lines: 50 });
+  await eventually(() => expect(lists.at(-1)!.places[0]).toMatchObject({ settings: { approve: 'try' }, wentBack: { is: 'rules' } }));
+  await client.call(plugin, 'setPulls', { repositoryId, approve: 'by-itself' });
+  await eventually(() => expect(lists.at(-1)!.places[0]!.wentBack).toBeNull());
+});
