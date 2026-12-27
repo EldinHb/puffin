@@ -201,9 +201,9 @@ function closeGone() {
   const { connection, plugins } = engineState();
   if (connection !== 'online' || !plugins.length) return;
   const isOn = canBrowse();
-  const canComeBack = (chatId: string) => undos.get().some((undo) => undo.chatId === chatId);
+  const canComeBack = ({ projectId, chatId }: Origin) => undos.get().some((undo) => (chatId === null ? undo.projectId === projectId : undo.chatIds?.includes(chatId)));
   for (const page of pages.get()?.values() ?? []) {
-    if (!isOn || (!isOriginThere(page) && !(page.chatId !== null && canComeBack(page.chatId)))) tell('close', { pageId: page.id });
+    if (!isOn || (!isOriginThere(page) && !canComeBack(page))) tell('close', { pageId: page.id });
   }
 }
 

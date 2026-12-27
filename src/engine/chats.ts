@@ -15,6 +15,7 @@ import {
   type ChangedRepository,
   type TestRun,
   type AskItem,
+  type AgentMode,
   type Chat,
   type ChatRepository,
   type Item,
@@ -55,7 +56,7 @@ import { describePush, planPush, push, tellOwner, type PushRequest } from './pus
 import { allowAddress, allowAlways, findRepository, openRepository, settingsIfTrusted, repository, trustedSettings, trustRepository } from './repositories.ts';
 import { Queue } from './queue.ts';
 import { Results, titleFrom } from './results.ts';
-import { newId, type Store } from './store.ts';
+import { isTooOld, newId, type Store } from './store.ts';
 import { fromAgents, Teams } from './teams.ts';
 import { explained } from '../system/problems.ts';
 
@@ -67,8 +68,6 @@ const TEXT_INTERVAL = 40;
 const KEPT_OUTPUT = 20_000;
 /** In characters. */
 const LONGEST_MESSAGE = 5000;
-/** How long a removed chat can be brought back, at least. */
-const KEEP_REMOVED = 24 * 60 * 60 * 1000;
 /** With less than this, in bytes, the user hears what Puffin keeps. */
 const LITTLE_ROOM = 5e9;
 /** After how long without a message the copies of a chat make room. */
@@ -294,21 +293,21 @@ export class Chats {
 
   /** Deletes chats that were removed long ago. A checkpoint that cannot be deleted now is tried again later. */
   async purge() {
-    const before = Date.now() - KEEP_REMOVED;
+    const now = Date.now();
     if (this.copies) {
-      for (const { id } of this.store.removedChats(before)) {
+      for (const { id } of this.store.removedChats(now)) {
         if (!this.store.isOpen) return;
         // The user can have brought it back while the copies of another one went.
         const chat = this.store.chat(id);
-        if (chat && chat.removedAt !== null && chat.removedAt < before) await this.withCopies(chat, (copies) => copies.remove(chat));
+        if (chat && isTooOld(chat, now)) await this.withCopies(chat, (copies) => copies.remove(chat));
       }
       if (!this.store.isOpen) return;
       await this.copies.empty(this.results!.tellSaved).catch((error: unknown) => logFault('emptying what was taken away', error));
       if (!this.store.isOpen) return;
     }
     // At once, or an undo in between would bring back a chat without its files.
-    const deleteFiles = this.files?.takeAway(this.store.removedChats(before).map(({ id }) => id));
-    this.store.purgeRemoved(before);
+    const deleteFiles = this.files?.takeAway(this.store.removedChats(now).map(({ id }) => id));
+    this.store.purgeRemoved(now);
     await deleteFiles?.();
     if (!this.store.isOpen) return;
     for (const { id, repository, commit } of this.store.oldCheckpoints()) {
@@ -761,20 +760,63 @@ export class Chats {
 
   removeChat(chatId: string) {
     this.chat(chatId);
+    this.endAll(chatId, 'chat');
+    // Its team stopped just now.
+    this.store.removeChat({ ...this.store.chat(chatId)!, removedAt: Date.now(), wentWithProject: false });
+  }
+
+  /** Those of a project, before it goes with them. */
+  endIn(projectId: string) {
+    for (const { id } of this.chatsIn(projectId)) this.endAll(id, 'project');
+  }
+
+  removeWith(projectId: string, removedAt: number) {
+    for (const { id } of this.chatsIn(projectId)) this.store.removeChat({ ...this.store.chat(id)!, removedAt, wentWithProject: true });
+  }
+
+  /** Those that are too old are going already. */
+  restoreWith(projectId: string) {
+    for (const chat of this.store.chatsGoneWith(projectId)) if (!isTooOld(chat, Date.now())) this.restoreChat(chat.id);
+  }
+
+  /** What the user should know before a project goes, in sentences. */
+  goesOnIn(projectId: string): { stops: string[]; waits: string[] } {
+    const all = this.chatsIn(projectId);
+    const agents = all.reduce((sum, { id }) => sum + [id, ...this.store.workers(id).map((one) => one.id)].filter((one) => this.running.has(one)).length, 0);
+    const programs = all.reduce((sum, { id }) => sum + this.programs.of(id).length, 0);
+    const open = all.filter(({ id }) => this.store.lastItems(id).some((item) => item.kind === 'result' && (item.state === 'open' || item.state === 'partly-accepted')));
+    const [one] = open;
+    return {
+      stops: [
+        ...(agents ? [agents === 1 ? '1 agent is at work. It stops.' : `${agents} agents are at work. They stop.`] : []),
+        ...(programs ? [programs === 1 ? '1 program is running. It stops.' : `${programs} programs are running. They stop.`] : []),
+      ],
+      waits: [
+        ...(one ? [open.length === 1 ? `“${one.title}” has work that you did not accept.` : `${open.length} chats have work that you did not accept.`] : []),
+        ...all.flatMap(({ title, repositories }) => {
+          const names = repositories.flatMap(({ worktree }) => (worktree?.kept ?? []).map(({ name }) => name));
+          return names.length ? [`“${title}” has work on ${new Intl.ListFormat('en-GB').format(names)} that is in no branch of yours.`] : [];
+        }),
+      ],
+    };
+  }
+
+  private chatsIn = (projectId: string) => this.store.chats().filter((chat) => chat.projectId === projectId && !chat.lead);
+
+  private endAll(chatId: string, what: 'chat' | 'project') {
     this.stop(chatId);
     this.results?.endTests(chatId);
-    void this.endPrograms(chatId, 'Puffin stopped this when you removed the chat.');
-    // Its team stopped just now.
-    this.store.removeChat({ ...this.store.chat(chatId)!, removedAt: Date.now() });
+    void this.endPrograms(chatId, `Puffin stopped this when you removed the ${what}.`);
   }
 
   restoreChat(chatId: string) {
     const chat = this.store.chat(chatId);
     if (!chat) throw new ProblemError('not-found', 'This chat was removed too long ago to bring it back.');
     if (chat.removedAt === null) return;
+    if (!this.store.project(chat.projectId)) throw new ProblemError('invalid', 'The project of this chat was removed too.', 'Bring that back first: open its folder again.');
     // Its copies are going. Short after it was removed, Puffin only looks at them.
-    if (this.changing.has(chatId) && chat.removedAt < Date.now() - KEEP_REMOVED) throw new ProblemError('too-late', 'This chat was removed too long ago to bring it back.');
-    this.store.restoreChat({ ...chat, removedAt: null });
+    if (this.changing.has(chatId) && isTooOld(chat, Date.now())) throw new ProblemError('too-late', 'This chat was removed too long ago to bring it back.');
+    this.store.restoreChat({ ...chat, removedAt: null, wentWithProject: false });
     this.teams?.pause(chatId, null); // An earlier version left it at work, with nobody in it.
   }
 
@@ -1020,6 +1062,28 @@ export class Chats {
     });
     if (forProject) always?.onChosen();
     resolve(allowed);
+  }
+
+  /** Yes to this one, and from now on the agent judges by itself. The agent first: when it does not go to Auto, the question stays. */
+  async allowInAuto(ask: AskId) {
+    const { item } = this.openItem(ask, 'approval');
+    const { chatId } = item;
+    const auto = item.canGoToAuto ? this.autoFor(chatId) : undefined;
+    if (!auto) throw new ProblemError('invalid', 'This chat cannot go to Auto now.', 'Answer yes or no.');
+    await this.running.get(chatId)?.setMode?.(auto.id);
+    this.store.putChat({ ...this.chat(chatId), modeId: auto.id });
+    const { resolve } = this.openItem(ask, 'approval'); // Meanwhile the user can have stopped it.
+    this.store.putItem({ ...item, state: 'answered', allowed: true, wentToAuto: true });
+    resolve(true);
+  }
+
+  /** Auto, when the user can put this chat in it in the middle of a turn. Not where it makes no difference, or where nobody of the user reads along. */
+  private autoFor(chatId: string): AgentMode | undefined {
+    const { agentId, modelId, team, lead, byItself, schedule } = this.store.chat(chatId)!;
+    const { agent, adapter } = this.agent(agentId);
+    if (lead || byItself || schedule || !['ask', 'edits'].includes(this.kindOfMode(chatId) ?? '') || (team && adapter.mixesVoices)) return undefined;
+    const without = agent.models.find(({ id }) => id === modelId)?.withoutModes ?? [];
+    return agent.modes.find(({ id, kind, onlyBetweenTurns }) => kind === 'auto' && !onlyBetweenTurns && !without.some(({ modeId }) => modeId === id));
   }
 
   answerQuestion(ask: AskId, answer: Answer) {
@@ -1306,6 +1370,11 @@ export class Chats {
     });
   }
 
+  /** Of a schedule, until the user writes in it. What its team does afterwards belongs to it too. */
+  private isRun({ chatId }: Turn): boolean {
+    return this.store.chat(chatId)!.schedule !== undefined && this.store.turns(chatId).findLast(({ startedBy }) => startedBy !== 'team')?.number === 1;
+  }
+
   /** What the user can change while a turn goes on, as it is now. */
   private givenNow(turn: Turn, adapter: AgentAdapter, repositories: TurnRepository[], running: RunningTurn, events: TurnEvents, over: AbortSignal): Omit<TurnInput, 'prompt' | 'session' | 'isRewound'> {
     const chat = this.store.chat(turn.chatId)!;
@@ -1318,7 +1387,7 @@ export class Chats {
       return { ...one, access, sandbox: sandbox || byItself !== undefined, allowRules: one.isOfOthers || byItself ? [] : rulesFor(allowed, agentId) };
     });
     return {
-      repositories: now as [TurnRepository], ...this.around(turn, now, running), notes: this.notesFor(chat), modelId, effortId, modeId: this.modeOfTurn(turn, adapter), signal, isAlone: byItself !== undefined, opened: byItself?.open, team, ...(!byItself && this.files && { files: this.files.forTurn(turn.chatId, adapter.seesVideo ?? false) }),
+      repositories: now as [TurnRepository], ...this.around(turn, now, running), notes: this.notesFor(chat), modelId, effortId, modeId: this.modeOfTurn(turn, adapter), signal, isAlone: byItself !== undefined, opened: byItself?.open, nobodyAnswers: byItself !== undefined || lead !== undefined || this.isRun(turn), team, ...(!byItself && this.files && { files: this.files.forTurn(turn.chatId, adapter.seesVideo ?? false) }),
       tools: [...(lead ? [] : this.toolsFor(turn.chatId, this.toolTurn(turn, AbortSignal.any([signal, over]), now, events))), ...teamTools(team)],
     };
   }
@@ -1697,7 +1766,7 @@ export class Chats {
         running.aliveAt = Date.now();
         showStep(key, given);
       },
-      approve: async ({ title, detail, reason, note, helper, address, always, repositoryId = store.chat(turn.chatId)!.repositories[0]!.repositoryId }) => {
+      approve: async ({ title, detail, reason, note, helper, address, always, repositoryId = store.chat(turn.chatId)!.repositories[0]!.repositoryId, inAuto = false }) => {
         if (isAlone) return false; // Also not an address that the user allowed the project.
         const isAllowed = () => running.addresses.has(address!) || store.repository(repositoryId)?.addresses.some((one) => one.address === address);
         if (address !== undefined && isAllowed()) return true;
@@ -1712,6 +1781,7 @@ export class Chats {
           address: address ?? null,
           repositoryId,
           always: always ? visible(always.rule) : null,
+          ...(inAuto && this.autoFor(turn.chatId) && { canGoToAuto: true }),
         }, always);
         if (allowed && address !== undefined) running.addresses.add(address);
         return allowed;

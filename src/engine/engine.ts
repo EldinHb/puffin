@@ -9,7 +9,7 @@ import type { AgentAdapter } from './agents/agent.ts';
 import { Chats } from './chats.ts';
 import { Files } from './files.ts';
 import type { Copies } from './copies.ts';
-import { addProject, updateProject } from './projects.ts';
+import { addProject, lookAtProject, purgeProjects, removeProject, restoreProject, updateProject } from './projects.ts';
 import { forgetAddress, forgetAllowed, openRepository, refreshUntrusted, trustRepository, updateRepository } from './repositories.ts';
 import { Moves } from './moves.ts';
 import { OutsidePlugins } from './outside-plugins.ts';
@@ -63,6 +63,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
   queue.onDone = plugins.acted;
   chats.onSignedIn = plugins.signedIn;
   plugins.start();
+  purgeProjects(store);
   const reserved = builtIn.map(({ manifest: { id, name } }) => ({ id, name }));
   const outside = new OutsidePlugins(store, plugins, join(folder, 'plugins'), fetchPlugin, reserved);
   const contracts = Object.fromEntries(builtIn.map(({ manifest, contract }) => [manifest.id, contract]));
@@ -94,7 +95,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
     onReplaced: () => (isReplaced = true),
     onDamaged,
     handlers: {
-      addProject: async ({ folder }) => ({ projectId: await addProject(store, folder) }),
+      addProject: async ({ folder }) => ({ projectId: await addProject(store, folder, (projectId) => restoreProject(store, chats, plugins, projectId)) }),
       openRepository: async ({ folder }) => ({ repositoryId: (await openRepository(store, folder)).id }),
       trustRepository: async ({ repositoryId, brings }) => {
         await trustRepository(store, repositoryId, brings);
@@ -106,6 +107,15 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
       },
       updateProject: (params) => {
         updateProject(store, params);
+        return {};
+      },
+      lookAtProject: ({ projectId }) => lookAtProject(store, chats, plugins, projectId),
+      removeProject: ({ projectId }) => {
+        removeProject(store, chats, plugins, projectId);
+        return {};
+      },
+      restoreProject: ({ projectId }) => {
+        restoreProject(store, chats, plugins, projectId);
         return {};
       },
       startChat: async (params) => {
@@ -185,8 +195,10 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
         forgetAllowed(store, repositoryId, id);
         return {};
       },
-      answerApproval: ({ allowed, forProject, ...ask }) => {
-        chats.answerApproval(ask, allowed, forProject ?? false);
+      answerApproval: async ({ allowed, forProject = false, toAuto = false, ...ask }) => {
+        if (toAuto && (!allowed || forProject)) throw new ProblemError('invalid', 'Only a yes for this one goes together with Auto.');
+        if (toAuto) await chats.allowInAuto(ask);
+        else chats.answerApproval(ask, allowed, forProject);
         return {};
       },
       answerRepository: async ({ answer, ...ask }) => {
@@ -357,7 +369,10 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
     if (mayLeave()) return void leave();
     if (now - purgedAt >= PURGE_CHECK) {
       purgedAt = now;
-      void chats.purge().then(() => chats.parkOld());
+      void chats.purge().then(() => {
+        if (store.isOpen) purgeProjects(store);
+        return chats.parkOld();
+      });
       void files.purge().catch((error: unknown) => logFault('deleting files that were not sent', error));
       void outside.purge().catch((error: unknown) => logFault('emptying removed plugins', error));
     }

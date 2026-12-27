@@ -12,6 +12,7 @@ import { placeOf } from '../lib/places.ts';
 import { useStore } from '../lib/store.ts';
 import { activeTab } from '../panes/workspace.ts';
 import { ProjectBrowser } from '../plugins/browser/ProjectBrowser.tsx';
+import { removeProject } from '../shell/remove-project.ts';
 import { showSnack } from '../shell/state.ts';
 import { wantedPart } from './open.ts';
 
@@ -29,7 +30,10 @@ const attempt = async (work: Promise<unknown>) => {
 /** The projects of several repositories, and then what counts for each repository, wherever it is used. */
 export function Projects() {
   const projects = useEngine((state) => state.projects);
-  const repositories = useEngine((state) => state.repositories);
+  const all = useEngine((state) => state.repositories);
+  // As one text, so that streaming does not draw the page again. A repository whose project was removed is not here any more.
+  const used = useEngine((state) => [...new Set([...state.projects, ...[...state.chats.values()].map(({ chat }) => chat)].flatMap((one) => one.repositories.map(({ repositoryId }) => repositoryId)))].join(' '));
+  const repositories = all.filter(({ id }) => used.split(' ').includes(id));
   const page = useRef<HTMLDivElement>(null);
   const wanted = useStore(wantedPart);
 
@@ -114,9 +118,22 @@ function Several({ project }: { project: Project }) {
       />
       <ProjectBrowser projectId={projectId} name={name} />
       <AddButton project={project} />
+      <Remove project={project} />
     </section>
   );
 }
+
+const Remove = ({ project: { id, name } }: { project: Project }) => (
+  <div className="setting">
+    <span>
+      Remove from Puffin
+      <small className="dim">Your folder and everything in it stays as it is.</small>
+    </span>
+    <button type="button" className="tonal" aria-label={`Remove ${name} from Puffin`} onClick={() => void removeProject(id, () => focusInside(activeTab().id))}>
+      Remove
+    </button>
+  </div>
+);
 
 const AddButton = ({ project }: { project: Project }) => (
   <button type="button" className="text add" aria-haspopup="menu" aria-label={`Add a repository to ${project.name}`} onClick={(event) => add(event.currentTarget, project)}>
@@ -243,6 +260,7 @@ function RepositorySettings({ repository, place, alone }: { repository: Reposito
       )}
       {alone && <ProjectBrowser projectId={alone.id} name={name} />}
       {alone && !noWorktrees && <AddButton project={alone} />}
+      {alone && !alone.studio && <Remove project={alone} />}
     </section>
   );
 }

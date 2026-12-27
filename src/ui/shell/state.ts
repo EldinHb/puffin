@@ -148,13 +148,29 @@ export interface Removal {
 
 export const removal = createStore<Removal | null>(null);
 
+/** A project that the user wants to remove, and in which something still goes on. */
+export interface LeavingProject {
+  projectId: string;
+  name: string;
+  /** In sentences. */
+  goesOn: string[];
+  /** Something of it stops, and does not only wait. */
+  stops: boolean;
+  /** Moves the focus, once the project really goes. */
+  leave: () => void;
+}
+
+export const leavingProject = createStore<LeavingProject | null>(null);
+
 /** Something that can be taken back. */
 export interface Undo {
   /** As a command: "Bring back “Fix the date”". */
   name: string;
   run: () => void;
-  /** A chat that can come back this way. What belongs to it stays until then. */
-  chatId?: string;
+  /** Chats that can come back this way. What belongs to them stays until then. */
+  chatIds?: string[];
+  /** The project that they come back with. */
+  projectId?: string;
 }
 
 /** The last things that can still be taken back, newest last. */

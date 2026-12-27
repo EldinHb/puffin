@@ -106,8 +106,13 @@ export const Project = z.object({
   notes: z.string().nullable().default(null),
   /** It is a plugin that is being made here, with this id. Its chats have the preview and “Review and install”. */
   studio: z.string().nullable().default(null),
+  /** When the user removed it. Windows never see removed projects. */
+  removedAt: time.nullable().optional(),
 });
 export type Project = z.infer<typeof Project>;
+
+/** How long a removed project can come back with its chats, in milliseconds. */
+export const KEEP_WITH_PROJECT = 14 * 24 * 60 * 60 * 1000;
 
 /** Something on GitHub that a chat or message is about. */
 export const Source = z.object({
@@ -373,6 +378,8 @@ export const Chat = z.object({
   rewoundAt: time.nullable().default(null),
   /** When the user removed it. Windows never see removed chats. */
   removedAt: time.nullable().default(null),
+  /** It was not removed by itself but with its project, so it stays longer and comes back with that. */
+  wentWithProject: z.boolean().optional(),
   /** Its last team, since the user approved it. The agent of this chat is the lead. */
   team: Team.optional(),
   /**
@@ -524,6 +531,10 @@ export const ApprovalItem = z.object({
   allowed: z.boolean().nullable(),
   /** True when the yes was for the project, and not only for this turn. */
   forProject: z.boolean().default(false),
+  /** In Auto the agent itself would judge this one. Then there is one more answer in the chat: yes, and the chat goes to Auto (`toAuto`). Never for a push, a post or an address. */
+  canGoToAuto: z.boolean().optional(),
+  /** That was the answer. */
+  wentToAuto: z.boolean().optional(),
 });
 export type ApprovalItem = z.infer<typeof ApprovalItem>;
 

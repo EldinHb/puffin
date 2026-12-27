@@ -1,23 +1,74 @@
-import { ProblemError, type Chat, type ChatRepository, type Params, type Project, type ProjectRepository } from '../protocol/index.ts';
+import { KEEP_WITH_PROJECT, ProblemError, type Chat, type ChatRepository, type Params, type Project, type ProjectRepository } from '../protocol/index.ts';
 import { gitPlacesOf } from './folder.ts';
+import type { Chats } from './chats.ts';
 import { isInside } from './paths.ts';
+import type { Plugins } from './plugins.ts';
 import { openRepository, repository } from './repositories.ts';
 import { newId, type Store } from './store.ts';
 
-export async function addProject(store: Store, folder: string): Promise<string> {
+/** One that was removed comes back with `bringBack`. */
+export async function addProject(store: Store, folder: string, bringBack: (projectId: string) => void = () => {}): Promise<string> {
   const { id, name } = await openRepository(store, folder);
-  const known = store.projects().find(({ repositories }) => repositories[0]!.repositoryId === id);
-  if (known) return known.id;
+  const itsOwn = store.allProjects().filter(({ repositories }) => repositories[0]!.repositoryId === id);
+  const open = itsOwn.find(({ removedAt }) => !removedAt);
+  if (open) return open.id;
+  const removed = itsOwn.at(-1);
+  if (removed) {
+    bringBack(removed.id);
+    return removed.id;
+  }
   const project: Project = { id: newId(), name, createdAt: Date.now(), repositories: [{ repositoryId: id, access: 'change' }], notes: null, studio: null };
   store.putProject(project);
   return project.id;
 }
 
 export function updateProject(store: Store, { projectId, repositories, ...given }: Params<'updateProject'>) {
-  const project = store.project(projectId);
-  if (!project) throw new ProblemError('not-found', 'This project does not exist any more.');
+  const project = known(store, projectId);
   if (repositories) checkTogether(store, repositories);
   store.putProject({ ...project, ...given, repositories: repositories ?? project.repositories });
+}
+
+/** Stops what works in it first: when Puffin is cut off there, the project is still whole. */
+export function removeProject(store: Store, chats: Chats, plugins: Plugins, projectId: string) {
+  const project = known(store, projectId);
+  if (project.studio) throw new ProblemError('invalid', 'This is a plugin that you are making, and not a folder of yours.');
+  chats.endIn(projectId);
+  store.write(() => {
+    const removedAt = Date.now();
+    plugins.onProject(projectId, 'removed');
+    chats.removeWith(projectId, removedAt);
+    store.putProject({ ...project, removedAt });
+  });
+}
+
+export function restoreProject(store: Store, chats: Chats, plugins: Plugins, projectId: string) {
+  const project = store.allProjects().find(({ id }) => id === projectId);
+  if (!project) throw new ProblemError('not-found', 'This project was removed too long ago to bring it back.', 'Open its folder again.');
+  store.write(() => {
+    store.putProject({ ...project, removedAt: null });
+    chats.restoreWith(projectId);
+    plugins.onProject(projectId, 'restored');
+  });
+}
+
+/** What goes on in it, for the question before it is removed. */
+export function lookAtProject(store: Store, chats: Chats, plugins: Plugins, projectId: string) {
+  known(store, projectId);
+  const { stops, waits } = chats.goesOnIn(projectId);
+  const others = plugins.inProject(projectId);
+  return { goesOn: [...stops, ...waits, ...others], stops: stops.length + others.length > 0 };
+}
+
+function known(store: Store, projectId: string): Project {
+  const project = store.project(projectId);
+  if (!project) throw new ProblemError('not-found', 'This project does not exist any more.');
+  return project;
+}
+
+/** After the chats that are too old are deleted. */
+export function purgeProjects(store: Store) {
+  const before = Date.now() - KEEP_WITH_PROJECT;
+  for (const project of store.allProjects()) if (project.removedAt && project.removedAt < before) store.purgeProject(project);
 }
 
 /** Whether these can be in one project or chat. One alone always can. */

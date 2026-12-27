@@ -105,6 +105,8 @@ export interface TurnInput {
   isAlone?: boolean;
   /** Then: what the user opened for it, to read. Ports of this computer in it are not for the agent. */
   opened?: string[];
+  /** The user may not be there to answer: a turn alone, one of a worker, and a run of a schedule. What asks waits all the same, but nothing asks that could also go another way. */
+  nobodyAnswers?: boolean;
   /** What the user gave with messages in this chat. The words of a message name each file; `namedIn` has what the agent gets with them. */
   files?: GivenFiles;
   /** Tools for this turn from elsewhere in Puffin, also those of `team`. They only propose something, speak in the team, or ask by themselves. */
@@ -190,9 +192,10 @@ export interface TurnEvents {
   /**
    * Waits for the user. Rejects when the turn is stopped. With a network address there is no question
    * when the user allowed it before, in this turn or for this repository. `repositoryId` says where it
-   * happens; without it, that is the first one.
+   * happens; without it, that is the first one. `inAuto` when this is known to be nothing that Auto would ask the user too, such as a push:
+   * then the user can put the chat in Auto with the same yes.
    */
-  approve(ask: { title: string; detail: string; reason: string | null; note?: string | null; helper?: string | null; address?: string; always?: Always; repositoryId?: string }): Promise<boolean>;
+  approve(ask: { title: string; detail: string; reason: string | null; note?: string | null; helper?: string | null; address?: string; always?: Always; repositoryId?: string; inAuto?: boolean }): Promise<boolean>;
   /** Waits for the user. Rejects when the turn is stopped. */
   ask(question: Question): Promise<Answer>;
   /** Shows a finished plan and waits. With a mode in the answer, the agent goes on in that mode. */

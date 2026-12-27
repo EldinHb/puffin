@@ -111,7 +111,7 @@ body.right.noside { grid-template-columns: var(--rail) minmax(0, 1fr) 0; }
   color: var(--on-surface-variant);
   padding: 6px 12px 4px;
 }
-#side section > h3 button { display: flex; align-items: center; gap: 2px; max-width: 100%; margin-left: -8px; font-weight: 600; }
+#side section > h3 [aria-expanded]:not(.icon) { display: flex; align-items: center; gap: 2px; max-width: 100%; margin-left: -8px; font-weight: 600; }
 #side section > h3 span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #side section > h3 small { font-weight: 400; margin-left: 4px; min-width: 40px; flex: 0 2 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #side h3 .ic { width: 18px; height: 18px; transition: transform var(--fast) var(--spring); }
@@ -138,6 +138,10 @@ body.right.noside { grid-template-columns: var(--rail) minmax(0, 1fr) 0; }
 .item .running { width: 16px; height: 16px; opacity: .8; }
 .item .problem { color: var(--error); }
 .item .working { color: var(--primary); font-weight: 600; }
+
+#side .projecthead { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding-block: 0; padding-right: 4px; }
+#side .projecthead .icon { flex: none; }
+#side .projecthead .icon .ic { transform: none; }
 
 /* A chat in the list. Its menu button takes the place of the status while you point at it. */
 .chatrow { position: relative; }

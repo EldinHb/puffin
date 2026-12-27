@@ -9,7 +9,7 @@ import { Entering } from './Entering.tsx';
 import { Exact, ReadAll } from './Exact.tsx';
 import { money, raised } from './limit.ts';
 import { Markdown } from './markdown/Markdown.tsx';
-import { modeItems, modesAfterPlan } from './modes.ts';
+import { MODE_ICONS, modeItems, modesAfterPlan } from './modes.ts';
 import { WhatItBrings } from './Trust.tsx';
 
 const naming = ({ chatId, turnId, id }: AskItem | LimitItem) => ({ chatId, turnId, itemId: id });
@@ -17,7 +17,7 @@ const naming = ({ chatId, turnId, id }: AskItem | LimitItem) => ({ chatId, turnI
 /** `unanswered` says why there is no answer, for when it is too late to give one. `from` is for what a worker of a team asks: it stands in the chat of the lead. */
 export function Approval({ item, unanswered, from }: { item: ApprovalItem; unanswered: string; from?: { chatId: string; name: string } }) {
   if (item.state !== 'open') return <AnsweredApproval item={item} unanswered={unanswered} />;
-  const give = (allowed: boolean, forProject = false) => answer(from?.chatId ?? item.chatId, () => request('answerApproval', { ...naming(item), allowed, forProject }));
+  const give = (allowed: boolean, more: { forProject?: boolean; toAuto?: boolean } = {}) => answer(from?.chatId ?? item.chatId, () => request('answerApproval', { ...naming(item), allowed, ...more }));
   return (
     <Entering as="section" kind="grow" className="approval" id={item.id} label="Approval">
       <p className="by">
@@ -65,8 +65,14 @@ export function Approval({ item, unanswered, from }: { item: ApprovalItem; unans
           {item.address || item.always ? 'Allow once' : 'Allow'}
         </button>
         {(item.address || item.always) && (
-          <button type="button" onClick={() => void give(true, true)}>
+          <button type="button" onClick={() => void give(true, { forProject: true })}>
             {item.address ? 'Allow for this project' : 'Always allow'}
+          </button>
+        )}
+        {/* At the left, and last for Tab: never the one that is hit by habit. */}
+        {item.canGoToAuto && !from && (
+          <button type="button" className="auto" onClick={() => void give(true, { toAuto: true })}>
+            Allow, and switch this chat to Auto
           </button>
         )}
       </div>
@@ -127,27 +133,36 @@ function AnsweredLine({ item: { title, detail, always, allowed, forProject }, un
 export function Allowed({ items }: { items: ApprovalItem[] }) {
   const [isOpen, setOpen] = useState(false);
   const what = items.every(({ title }) => title === 'Run a command') ? 'commands' : 'things';
+  const last = items.at(-1)!;
   return (
-    <Entering as="div" kind="rise" className="msg answered" id={`${items[0]!.id}-answer`}>
-      {items.length > 1 && (
-        <button type="button" className="fold line" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
-          <Icon name="chevron_right" />
-          <span>
-            <Icon name="check" /> You allowed {items.length} {what}
-          </span>
-        </button>
+    <>
+      <Entering as="div" kind="rise" className="msg answered" id={`${items[0]!.id}-answer`}>
+        {items.length > 1 && (
+          <button type="button" className="fold line" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
+            <Icon name="chevron_right" />
+            <span>
+              <Icon name="check" /> You allowed {items.length} {what}
+            </span>
+          </button>
+        )}
+        {items.length === 1 && <AnsweredLine item={items[0]!} unanswered="" />}
+        {items.length > 1 && isOpen && (
+          <ul>
+            {items.map((item) => (
+              <li key={item.id}>
+                <AnsweredLine item={item} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </Entering>
+      {last.wentToAuto && (
+        <Entering as="div" kind="rise" className="msg told" id={`${last.id}-auto`}>
+          <Icon name={MODE_ICONS.auto} />
+          <p>You switched this chat to Auto. The agent judges by itself what is safe, and asks about the rest.</p>
+        </Entering>
       )}
-      {items.length === 1 && <AnsweredLine item={items[0]!} unanswered="" />}
-      {items.length > 1 && isOpen && (
-        <ul>
-          {items.map((item) => (
-            <li key={item.id}>
-              <AnsweredLine item={item} />
-            </li>
-          ))}
-        </ul>
-      )}
-    </Entering>
+    </>
   );
 }
 

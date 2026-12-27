@@ -12,8 +12,9 @@ import { enter } from '../lib/motion.ts';
 import { useStore } from '../lib/store.ts';
 import { cx, plural } from '../lib/text.ts';
 import { useCopy } from './copy.ts';
+import { ProjectRemoval } from './ProjectRemoval.tsx';
 import { Removal } from './Removal.tsx';
-import { closeMenu, holdSnack, kept, knowsLowRoom, menu, paletteOpen, paneKeys, removal, showSnack, snack, spoken, undo, type Kept } from './state.ts';
+import { closeMenu, holdSnack, kept, knowsLowRoom, leavingProject, menu, paletteOpen, paneKeys, removal, showSnack, snack, spoken, undo, type Kept } from './state.ts';
 
 /** Everything that floats over the window, in a tree of its own. */
 export function Overlays() {
@@ -31,6 +32,7 @@ function CloseAll({ onDone }: { onDone: () => void }) {
     paletteOpen.set(false);
     paneKeys.set(false);
     removal.set(null);
+    leavingProject.set(null);
     snack.set(null);
     const timer = setTimeout(onDone, 500);
     return () => clearTimeout(timer);
@@ -43,6 +45,7 @@ function All() {
   const isPaletteOpen = useStore(paletteOpen);
   const hasPaneKeys = useStore(paneKeys);
   const asked = useStore(removal);
+  const leaving = useStore(leavingProject);
   const text = useStore(spoken);
   return (
     <>
@@ -51,6 +54,7 @@ function All() {
       {openMenu && <Menu key={openMenu.label} />}
       {isPaletteOpen && <Palette />}
       {asked && <Removal key={asked.chatId} {...asked} />}
+      {leaving && <ProjectRemoval key={leaving.projectId} {...leaving} />}
       <Tip />
       <div className="sr" aria-live="polite">
         {text}

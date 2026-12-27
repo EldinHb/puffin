@@ -189,3 +189,56 @@ test('a mode that an agent only takes between two turns is told beforehand, and 
   await until(client, planned, 'Done');
   expect(modeOf(client, planned)).toBe('auto');
 });
+
+const inMode = async (client: TestClient, agentId: string, modelId: string, modeId: string, text: string) => {
+  await eventually(() => expect(client.state.agents).toHaveLength(3));
+  const projectId = await openTrusted(client, folder);
+  const { chatId } = await client.ask('startChat', { projectId, agentId, modelId, effortId: null, modeId, text });
+  await until(client, chatId, 'Asks for approval');
+  return { chatId, item: last(client, chatId) };
+};
+
+test('a yes can put the chat in Auto, and then the same turn asks no more', async () => {
+  const client = await online();
+  const { chatId, item } = await inMode(client, 'fake', 'fake-large', 'ask', 'Hello');
+  expect(item).toMatchObject({ canGoToAuto: true });
+  expect(await client.request('answerApproval', { ...naming(item), allowed: false, toAuto: true })).toMatchObject({ problem: { code: 'invalid' } });
+  await client.ask('answerApproval', { ...naming(item), allowed: true, toAuto: true });
+  await until(client, chatId, 'Done');
+  expect(modeOf(client, chatId)).toBe('auto');
+  expect(client.chat(chatId).items.filter(({ kind }) => kind === 'approval')).toMatchObject([{ allowed: true, wentToAuto: true, state: 'answered' }]);
+  expect(await client.request('answerApproval', { ...naming(item), allowed: true, toAuto: true })).toMatchObject({ problem: { code: 'already-answered' } });
+});
+
+test('Auto is not offered for a push, without Auto in the model, or by an agent that only takes it between two turns', async () => {
+  const client = await online();
+  const offered = async (modelId: string, modeId: string, text: string) => (await inMode(client, 'fake', modelId, modeId, text)).item;
+  const push = await offered('fake-large', 'edits', 'push');
+  expect(push).not.toHaveProperty('canGoToAuto');
+  expect(await client.request('answerApproval', { ...naming(push), allowed: true, toAuto: true })).toMatchObject({ problem: { message: 'This chat cannot go to Auto now.' } });
+  expect(last(client, push.chatId)).toMatchObject({ state: 'open' });
+  expect(await offered('fake-small', 'ask', 'Hello')).not.toHaveProperty('canGoToAuto');
+  expect((await inMode(client, 'antigravity', 'fake-gemini', 'ask', 'Hello')).item).not.toHaveProperty('canGoToAuto');
+  // The user can also choose a model without Auto while the question is there.
+  const asked = await offered('fake-large', 'ask', 'Hello');
+  await client.ask('updateChat', { chatId: asked.chatId, modelId: 'fake-small' });
+  expect(await client.request('answerApproval', { ...naming(asked), allowed: true, toAuto: true })).toMatchObject({ problem: { code: 'invalid' } });
+});
+
+test('when the agent does not go to Auto, nothing is answered', async () => {
+  stop();
+  await start(0, agentThat(async (_, events) => {
+    events.onMode(() => Promise.reject(new ProblemError('agent-failed', 'It did not go to the other mode.')));
+    events.text('said', String(await events.approve({ title: 'Run a command', detail: 'npm test', reason: null, inAuto: true })));
+  }));
+  const client = await online();
+  await eventually(() => expect(client.state.agents).toHaveLength(1));
+  const chatId = await chat(client, 'Hello', 'ask');
+  await until(client, chatId, 'Asks for approval');
+  const item = last(client, chatId);
+  expect(await client.request('answerApproval', { ...naming(item), allowed: true, toAuto: true })).toMatchObject({ problem: { message: 'It did not go to the other mode.' } });
+  expect([modeOf(client, chatId), last(client, chatId)]).toMatchObject(['ask', { state: 'open', allowed: null }]);
+  await client.ask('answerApproval', { ...naming(item), allowed: true });
+  await until(client, chatId, 'Done');
+  expect(client.texts(chatId)).toContain('true');
+});
