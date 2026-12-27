@@ -267,7 +267,7 @@ The plugin asks `fetch` with `{ account: 'teams', url: 'https://graph.microsoft.
 - `authorize` and `token` are both on `login.microsoftonline.com`;
 - the plugin does not name a client ID, and the user typed it.
 
-It is off until the user chooses it. An update that ends one of the two ends the choice too, and deletes the tokens. All other sites always keep the path, so an answer of Microsoft on the plain address never fits a sign-in that began at another site.
+It is off until the user chooses it. **For many this is the ordinary case and not a rare one:** the app belongs to their organisation, and they only have its ID. So the page asks it openly, before the first sign-in and beside the address: "Which address does your app have?", with `http://localhost/login.microsoftonline.com` (recommended) and `http://localhost`. Puffin then sends `http://localhost:<port>`, with nothing after the port. An update that ends one of the two ends the choice too, and deletes the tokens. All other sites always keep the path, so an answer of Microsoft on the plain address never fits a sign-in that began at another site.
 
 ### What you register at Microsoft
 
@@ -275,7 +275,7 @@ The page of the plugin says exactly this, with the address to copy:
 
 > In the Microsoft Entra admin center, open your app registration, then **Authentication**. Add the platform **Mobile and desktop applications** with this address: `http://localhost/login.microsoftonline.com`. No secret is needed.
 
-The address has a button to copy it. Under it stands: "Does Microsoft say **AADSTS50011**? Then this address is not in your app registration, or not exactly so. Add it, or ask who looks after the app. If it only has `http://localhost`, choose that here." Microsoft shows that error on a page of its own and the browser does not come back, so the page of the plugin says this too while it waits.
+The address has a button to copy it. Under it stands: "Does Microsoft say **AADSTS50011**? Then this address is not in your app registration, or not exactly so. Add it, or ask who looks after the app. If it only has `http://localhost`, choose that." The last words are a button: it chooses the plain address, ends the sign-in that waits and begins a new one. Microsoft shows that error on a page of its own and the browser does not come back, so the page of the plugin says this too while it waits.
 
 For another sign-in site it says: register this address for a desktop app, without a secret.
 
@@ -402,7 +402,7 @@ Its documents and the checker know `accounts`. The checker refuses a secret in `
 
 ### Tests
 
-Against a sign-in server of our own, on this computer: signing in, a wrong `state`, a wrong path, the plain address where it is allowed and where it is not, a second answer, Cancel, the time limit, a taken port on one of the two addresses, mixed-up sites, rotation, a server that withdraws the old token, two requests at the same time, expiry, refusal, a full disk and a crash at each step of a renewal, an update that changes each bound part, and tokens in answers, errors, the log and the database, each field that a plugin may not fill, each part of an ID token that does not fit, an IV that is never the same, and sending without a click, with one click for two requests, and outside an allowed call. Of a tool that only fetches: each other method, account, key, site, header and call is refused, and a second call knows nothing of the first. The app tests use a stand-in for the browser. **Nothing goes to Microsoft.** The user tries that, and with it what is not proven above.
+Against a sign-in server of our own, on this computer: signing in, a wrong `state`, a wrong path, **every one of these also with the plain address,** the plain address where it is not allowed, the button in the explanation of AADSTS50011, a second answer, Cancel, the time limit, a taken port on one of the two addresses, mixed-up sites, rotation, a server that withdraws the old token, two requests at the same time, expiry, refusal, a full disk and a crash at each step of a renewal, an update that changes each bound part, and tokens in answers, errors, the log and the database, each field that a plugin may not fill, each part of an ID token that does not fit, an IV that is never the same, and sending without a click, with one click for two requests, and outside an allowed call. Of a tool that only fetches: each other method, account, key, site, header and call is refused, and a second call knows nothing of the first. The app tests use a stand-in for the browser. **Nothing goes to Microsoft.** The user tries that, and with it what is not proven above.
 
 ### Decisions of the feature owner
 
