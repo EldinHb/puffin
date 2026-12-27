@@ -10,6 +10,7 @@ import { withoutMarks } from '../src/engine/agents/fake-team.ts';
 import { LIMITS } from '../src/engine/from-before.ts';
 import { identify } from '../src/engine/leftovers.ts';
 import { LONGEST } from '../src/engine/run-command.ts';
+import type { Store } from '../src/engine/store.ts';
 import { taskStatus, type Task, type TeamItem } from '../src/protocol/index.ts';
 import { asCommand } from './as-command.ts';
 import { agentThat, eventually, firstOf, folder, naming, online, openTrusted, start, stop, TestClient } from './engine-client.ts';
@@ -478,13 +479,14 @@ test('a link by full path into the project leads into the copy of each agent, an
 test.each(['project', 'chat'])('a message that waits while a task comes in stays when the %s is removed, and starts nothing', async (what) => {
   stop();
   let atTake = () => Promise.resolve();
-  let isTaken = false;
-  await start(0, teamAgent, undefined, (store) => {
-    const copies = Object.assign(copiesOf(store), { isBusy: () => false });
+  let store!: Store;
+  await start(0, teamAgent, undefined, (own) => {
+    store = own;
+    const copies = Object.assign(copiesOf(own), { isBusy: () => false });
     const takeIn = copies.takeIn.bind(copies);
     copies.takeIn = async (...given) => {
       await atTake();
-      return takeIn(...given).finally(() => (isTaken = true));
+      return takeIn(...given);
     };
     return copies;
   });
@@ -504,7 +506,10 @@ test.each(['project', 'chat'])('a message that waits while a task comes in stays
     else await client.ask('removeChat', { chatId });
   };
   open();
-  await eventually(() => expect(isTaken).toBe(true), 60_000);
+  // What waited went to the lead once Puffin had looked at the work that came in.
+  await eventually(() => expect(store.lastItems(chatId).some((item) => item.kind === 'result')).toBe(true), 60_000);
+  await sleep(500);
+  expect(store.turns(chatId)).toHaveLength(turns);
   expect(said).toEqual([
     { goesOn: ['1 team is at work. It stops.'], stops: true },
     { goesOn: [expect.stringMatching(/^Puffin is still busy with the files of “.*”\. It finishes that\.$/)], stops: false },
