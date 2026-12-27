@@ -64,6 +64,13 @@ export class GitHub {
     throw problemOf(ended, host, false);
   }
 
+  /** Reads what is only there as text, such as a log. */
+  async text({ host }: Pick<Address, 'host'>, path: string): Promise<string> {
+    const ended = await this.run(['api', '--hostname', host, '--method', 'GET', path], '');
+    if (ended.code === 0) return ended.output;
+    throw problemOf(ended, host, false);
+  }
+
   /** Changes something at GitHub, once. When it throws and `isCertain` is false, look first whether it happened. */
   async send<T>(_: Ticket, { host }: Pick<Address, 'host'>, method: 'POST' | 'PATCH', path: string, body: object): Promise<T> {
     const ended = await this.run(['api', '--hostname', host, '--method', method, path, '--input', '-'], JSON.stringify(body));

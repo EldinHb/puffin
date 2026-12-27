@@ -1,7 +1,7 @@
 import type { TopicValue } from '../../plugin-api/index.ts';
 import { ProblemError, toProblem } from '../../protocol/index.ts';
 import { isOfGitHub, placesOf } from './address.ts';
-import { PullSettings, PullsForAll, type AnyPull, type git as contract, type Own, type PullPlace } from './contract.ts';
+import { NOT_WITH, PullSettings, PullsForAll, type AnyPull, type Chosen, type git as contract, type Own, type PullPlace } from './contract.ts';
 import { named, NotDone, type Address } from './github.ts';
 import { askOpen, type Facts } from './pull-facts.ts';
 import type { PullStatus } from './pull-status.ts';
@@ -40,6 +40,8 @@ export interface Worker {
   doing(facts: Facts, settings: PullSettings): Doing | null;
   /** After each look at a repository, whether agents are on there or not. */
   seen?(place: Place, pulls: Facts[]): void;
+  /** The user chose something else, or let everything go on. */
+  judge?(): void;
 }
 
 export interface Place {
@@ -51,6 +53,11 @@ export interface Place {
   wrong: PullPlace['wrong'];
   nextAt: number;
 }
+/** What the user chose for one of their own. */
+interface OfOne {
+  own?: Own | null;
+  agent?: Chosen | null;
+}
 interface Done {
   pull: AnyPull;
   at: number;
@@ -60,23 +67,26 @@ export class AllPulls {
   private readonly tools: Tools;
   private readonly paces: ListPaces;
   private readonly workers: Worker[];
+  /** The chat in which this pull request was made, when Puffin made it. */
+  readonly homeOf: (url: string) => string | null;
   /** By the id of the repository. Only what is on GitHub. */
   private readonly places = new Map<string, Place>();
   private readonly addresses = new Map<string, { at: Address | null; until: number }>();
   /** By the id of the repository. */
   private readonly facts = new Map<string, Facts[]>();
   /** By address: since when the status is what it is. */
-  private readonly since = new Map<string, { is: PullStatus['is']; at: number }>();
+  private readonly changedAt = new Map<string, { is: PullStatus['is']; at: number }>();
   private readonly followers = new Set<{ told: string; send: (value: TopicValue<typeof contract, 'allPulls'>) => void }>();
   private timer: NodeJS.Timeout | undefined;
   private isLooking = false;
   private looksAgain = false;
   private hasStopped = false;
 
-  constructor(tools: Tools, paces: ListPaces, workers: Worker[]) {
+  constructor(tools: Tools, paces: ListPaces, workers: Worker[], homeOf: (url: string) => string | null) {
     this.tools = tools;
     this.paces = paces;
     this.workers = workers;
+    this.homeOf = homeOf;
     this.later(0);
   }
 
@@ -91,30 +101,70 @@ export class AllPulls {
   forAll = () => PullsForAll.parse(this.tools.host.store.get(FOR_ALL) ?? {});
   /** For one of the user's own. */
   ownOf = (url: string, { own }: PullSettings): NonNullable<AnyPull['own']> => {
-    const chosen = this.tools.host.store.get(`pull:${url}`) as { own: Own } | undefined;
-    return { does: chosen?.own ?? own, isChosen: chosen !== undefined };
+    const chosen = this.tools.host.store.get(`pull:${url}`) as OfOne | undefined;
+    return { does: chosen?.own ?? own, isChosen: chosen?.own !== undefined, agent: chosen?.agent ?? null };
   };
 
   set(repositoryId: string, change: Partial<PullSettings>) {
     if (!this.tools.host.repositories().some(({ id }) => id === repositoryId)) throw new ProblemError('not-trusted', 'You do not trust this folder.', 'Look at what it brings, and trust it first.');
-    this.tools.host.store.write({ [`pulls:${repositoryId}`]: { ...this.settingsOf(repositoryId), ...change } });
-    this.lookNow();
+    const before = this.settingsOf(repositoryId);
+    const now = { ...before, ...change };
+    const doesOwn = ({ isOn, own }: PullSettings) => isOn && own !== 'nothing';
+    this.tools.host.store.write({ [`pulls:${repositoryId}`]: now, ...(doesOwn(now) && !doesOwn(before) && { [`pulls-on:${repositoryId}`]: Date.now() }) });
+    this.judge();
   }
 
   setForAll(change: Partial<PullsForAll>) {
     this.tools.host.store.write({ [FOR_ALL]: { ...this.forAll(), ...change } });
+    this.judge();
+  }
+
+  setOne(url: string, { own, agent }: { own?: Own | null; agent?: Chosen | null }) {
+    const known = this.find(url);
+    if (!known?.facts.isMine) throw new ProblemError('invalid', 'This is not an open pull request of yours.');
+    const settings = this.settingsOf(known.place.repositoryId);
+    const { host } = this.tools;
+    if (agent) {
+      const not = NOT_WITH.find(({ agentId }) => agentId === agent.agentId);
+      if (not) throw new ProblemError('invalid', not.reason, 'Choose another agent.');
+      if (!host.agents.get(agent.agentId)?.models.some(({ id }) => id === agent.modelId)) throw new ProblemError('not-found', 'This agent does not have this model any more.', 'Choose another one.');
+    }
+    const before = this.ownOf(url, settings).does;
+    const { own: ownNow, agent: agentNow } = { ...(host.store.get(`pull:${url}`) as OfOne | undefined), ...(own !== undefined && { own }), ...(agent !== undefined && { agent }) };
+    host.store.write({ [`pull:${url}`]: ownNow || agentNow ? { ...(ownNow && { own: ownNow }), ...(agentNow && { agent: agentNow }) } : undefined });
+    if (before === 'nothing' && this.ownOf(url, settings).does !== 'nothing') this.tools.host.store.write({ [`pull-on:${url}`]: Date.now() });
+    this.judge();
+  }
+
+  /** When agents were turned on for this one of the user. */
+  since = (repositoryId: string, url: string) => Math.max(...[`pulls-on:${repositoryId}`, `pull-on:${url}`].map((key) => (this.tools.host.store.get(key) as number | undefined) ?? 0));
+  letCount = (repositoryId: string, names: string[]) => this.tools.host.store.write({ [`pulls-from:${repositoryId}`]: [...new Set([...this.alsoFrom(repositoryId), ...names.map((name) => name.toLowerCase())])] });
+
+  private judge() {
+    for (const worker of this.workers) worker.judge?.();
     this.lookNow();
   }
 
-  setOne(url: string, own: Own | null) {
-    if (!this.find(url)?.facts.isMine) throw new ProblemError('invalid', 'This is not an open pull request of yours.');
-    this.tools.host.store.write({ [`pull:${url}`]: own === null ? undefined : { own } });
-    this.lookNow();
+  /** The engine stays for this, also when all windows are closed. */
+  running = (): string[] => (this.tools.host.repositories().some(({ id }) => this.settingsOf(id).isOn) ? ['looking after pull requests'] : []);
+
+  /** Of the repositories in this project that no other one has. */
+  private onlyIn(projectId: string): string[] {
+    const { host } = this.tools;
+    const others = new Set(host.projects().filter(({ id }) => id !== projectId).flatMap(({ repositories }) => repositories.map((one) => one.repositoryId)));
+    return (host.project(projectId)?.repositories ?? []).map(({ repositoryId }) => repositoryId).filter((id) => !others.has(id) && this.settingsOf(id).isOn);
+  }
+
+  inProject = (projectId: string): string[] => (this.onlyIn(projectId).length ? ['Agents work on its pull requests. That stops. On GitHub they stay as they are.'] : []);
+
+  /** It stays off when the project comes back: nothing begins to speak in the user's name by that. */
+  onProject(projectId: string, change: 'removed' | 'restored') {
+    if (change === 'removed') for (const id of this.onlyIn(projectId)) this.set(id, { isOn: false });
   }
 
   pause(isPaused: boolean) {
     this.tools.out.setPaused(isPaused);
-    if (!isPaused) this.lookNow(); // What was true before the pause may not be so any more.
+    if (!isPaused) this.judge(); // What was true before the pause may not be so any more.
     else this.changed();
   }
 
@@ -229,8 +279,8 @@ export class AllPulls {
   private finish(pull: AnyPull) {
     const { store } = this.tools.host;
     const isNow = ({ at, pull: { source } }: Done) => new Date(at).toDateString() === new Date().toDateString() && source.url !== pull.source.url;
-    store.write({ [DONE]: [...this.done().filter(isNow), { pull, at: Date.now() }], [`pull:${pull.source.url}`]: undefined });
-    this.since.delete(pull.source.url);
+    store.write({ [DONE]: [...this.done().filter(isNow), { pull, at: Date.now() }], [`pull:${pull.source.url}`]: undefined, [`pull-on:${pull.source.url}`]: undefined });
+    this.changedAt.delete(pull.source.url);
   }
 
   private done = () => ((this.tools.host.store.get(DONE) ?? []) as Done[]).filter(({ at }) => new Date(at).toDateString() === new Date().toDateString());
@@ -290,12 +340,14 @@ export class AllPulls {
     const { url, repository, number, title, author, isMine, isDraft, updatedAt, branch, base, head, lines, files, review, checks, openThreads, asksYou } = facts;
     const settings = this.settingsOf(repositoryId);
     const doing = this.workers.map((worker) => worker.doing(facts, settings)).find((one) => one !== null) ?? { status: byGitHub(facts), problem: null, chat: null, workId: null };
-    const known = this.since.get(url);
+    const home = doing.chat ? null : this.homeOf(url);
+    const chat = doing.chat ?? (home ? { chatId: home, turnId: null, itemId: null } : null);
+    const known = this.changedAt.get(url);
     const since = known?.is === doing.status.is ? known.at : known ? Date.now() : updatedAt;
-    this.since.set(url, { is: doing.status.is, at: since });
+    this.changedAt.set(url, { is: doing.status.is, at: since });
     return {
       source: { kind: 'pull-request', url, repository, number, title }, repositoryId, author, isMine, isDraft, state: 'open', branch, base, updatedAt, head, lines, files, review, checks, openComments: openThreads, asksYou,
-      ...doing, since, own: isMine ? this.ownOf(url, settings) : null,
+      ...doing, chat, since, own: isMine ? this.ownOf(url, settings) : null,
     };
   }
 }

@@ -18,7 +18,7 @@ const URL = `https://github.com/${AT}/pull/`;
 const thread = (id: string, resolved = false) => ({ id, resolved, path: 'a.txt', line: 1, comments: [{ id: `r${id.replace(/\D/g, '')}`, author: 'noor', body: 'Why?' }] });
 
 const facts: Facts = {
-  repository: AT, number: 1, url: '', title: '', author: { login: 'sam', isBot: false }, isMine: true, isDraft: false, updatedAt: 0, branch: 'b', base: 'main', head: 'c', from: AT, lines: { added: 1, removed: 1 }, files: 1,
+  repository: AT, number: 1, url: '', title: '', author: { login: 'sam', isBot: false }, isMine: true, isDraft: false, createdAt: 0, updatedAt: 0, branch: 'b', base: 'main', head: 'c', from: AT, lines: { added: 1, removed: 1 }, files: 1,
   review: 'none', checks: 'none', openThreads: 0, asked: [], asksYou: false, yours: null, verdicts: [], mergesItself: false,
 };
 test.each<[string, Partial<Facts>, string]>([
@@ -112,11 +112,11 @@ test('settings are kept, and one pull request can differ', async () => {
   await client.call(plugin, 'setPulls', { repositoryId, own: 'by-itself' });
   await client.call(plugin, 'setPull', { url: `${URL}1`, own: 'nothing' });
   await client.call(plugin, 'setPullsForAll', { signature: null });
-  await eventually(() => expect(of(1)!.own).toEqual({ does: 'nothing', isChosen: true }));
+  await eventually(() => expect(of(1)!.own).toEqual({ does: 'nothing', isChosen: true, agent: null }));
   expect([now().places[0]!.settings.own, now().places[0]!.settings.isOn, now().forAll]).toEqual(['by-itself', false, { reviewer: null, leavesPart: true, signature: null }]);
   expect(await refusal(client.call(plugin, 'setPull', { url: `${URL}2`, own: 'nothing' }))).toContain('not an open pull request of yours');
   await client.call(plugin, 'setPull', { url: `${URL}1`, own: null });
-  await eventually(() => expect(of(1)!.own).toEqual({ does: 'by-itself', isChosen: false }));
+  await eventually(() => expect(of(1)!.own).toEqual({ does: 'by-itself', isChosen: false, agent: null }));
 });
 
 describe('by hand', () => {

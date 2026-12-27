@@ -91,6 +91,7 @@ export interface Written {
   /** Whoever changed it last, when somebody did. */
   editor: Said['author'] | null;
   isMine: boolean;
+  at: number;
   text: string;
   /** As it is there. Holds the marks that nobody sees. */
   raw: string;
@@ -139,7 +140,7 @@ export const nameOf = ({ login, isBot }: Said['author']) => (isBot && !login.end
 const person = (one: Person | null): Said['author'] => ({ login: one?.login ?? 'ghost', isBot: one !== null && one.__typename !== 'User' });
 const written = (one: CommentNode): Written => ({
   id: one.id, hash: createHash('sha256').update(one.body).digest('hex').slice(0, 16), author: person(one.author), editor: one.lastEditedAt ? person(one.editor) : null,
-  isMine: one.viewerDidAuthor, raw: one.body, url: one.url,
+  isMine: one.viewerDidAuthor, at: Date.parse(one.createdAt), raw: one.body, url: one.url,
   text: visible(one.body.replace(/\r\n?/g, '\n').trim()).slice(0, LONGEST),
 });
 

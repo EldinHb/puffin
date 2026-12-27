@@ -29,6 +29,8 @@ export interface Errand<T> {
   find: () => Promise<T | null>;
   /** Sends it, once. */
   go: (ticket: Ticket) => Promise<T>;
+  /** Asked at the last moment. When it says no, nothing goes. */
+  may?: () => boolean;
   /** An earlier version began it, and nobody knows whether it came. */
   mayBeThere?: boolean;
 }
@@ -43,7 +45,7 @@ interface Entry {
   result?: unknown;
 }
 
-/** Agents do nothing in pull requests until the user says Go on. */
+/** Agents do nothing in pull requests until the user says Go on, or not in this one any more. */
 export class IsPaused extends Error {}
 /** It went out twice, and GitHub neither said that it took it nor shows it. */
 export class Unsure extends Error {}
@@ -72,7 +74,7 @@ export class Outward {
   }
 
   async send<T>(errand: Errand<T>): Promise<T> {
-    const { id = randomUUID(), what, url, isByHand, find, go, mayBeThere = false } = errand;
+    const { id = randomUUID(), what, url, isByHand, find, go, may = () => true, mayBeThere = false } = errand;
     const known = this.get(id);
     if (known?.state === 'done') return known.result as T;
     const entry = (state: Entry['state'], tries: number, result?: T): Entry => ({ what, url, isByHand, state, tries, at: Date.now(), ...(result !== undefined && { result }) });
@@ -88,7 +90,7 @@ export class Outward {
       if (!isByHand && tries >= MOST_SENDS) throw new Unsure();
     }
     // Nothing waits between this look and the note, so a pause that came first always holds.
-    if (!isByHand && this.isPaused()) throw new IsPaused();
+    if ((!isByHand && this.isPaused()) || !may()) throw new IsPaused();
     this.put(id, entry('sending', tries + 1));
     let result: T;
     try {

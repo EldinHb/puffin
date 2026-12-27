@@ -18,12 +18,15 @@ import { Outward } from './outward.ts';
 import { Pulls } from './pulls.ts';
 import { askAccount, askIssues, askOne, askPulls, asText, readLink } from './questions.ts';
 import { Reviews } from './review.ts';
+import { AtOnce } from './shared.ts';
 import { Watching, WATCH_PACES, type WatchPaces } from './watch.ts';
 import { doPush, idOf, planOf, shownPlan } from './push.ts';
 import { ask, backTo, busyIn, logOf, stateOf, upstreamOf, type Git } from './state.ts';
 
 /** In bytes, of one side of a diff. */
 const LARGEST = 1024 * 1024;
+/** Rounds and reviews together that agents do by themselves at the same time. */
+const MOST_AT_ONCE = 2;
 
 export interface Paces {
   /** Between two looks at GitHub for what is on the screen, in milliseconds. */
@@ -81,9 +84,10 @@ export const gitWith = (paces: Paces) => ({
     };
     const pullRequests = new Pulls(tools);
     const reviews = new Reviews(tools);
-    const watching = new Watching(tools, paces.watch ?? WATCH_PACES);
+    const atOnce = new AtOnce(MOST_AT_ONCE);
+    const watching = new Watching(tools, paces.watch ?? WATCH_PACES, () => pulls, atOnce);
 
-    const pulls = new AllPulls(tools, paces.list ?? LIST_PACES, [watching]);
+    const pulls: AllPulls = new AllPulls(tools, paces.list ?? LIST_PACES, [watching], (url) => pullRequests.madeBy(url));
     const byHand = new ByHand(tools, (url) => {
       const known = pulls.find(url);
       return known ? { at: known.place.at, number: known.facts.number } : readLink(url, null);
@@ -357,15 +361,21 @@ export const gitWith = (paces: Paces) => ({
           pulls.setForAll(change);
           return {};
         },
-        setPull: ({ url, own: does }) => {
-          pulls.setOne(url, does);
+        setPull: ({ url, ...change }) => {
+          pulls.setOne(url, change);
           return {};
         },
         pausePulls: ({ isPaused }) => {
           pulls.pause(isPaused);
           return {};
         },
-        takeBefore: notYet, reviewPull: notYet,
+        takeBefore: (given) => {
+          watching.takeBefore(given);
+          return {};
+        },
+        reviewPull: () => {
+          throw new ProblemError('invalid', 'This is not built yet.');
+        },
         reply: (given) => during('a reply on GitHub', () => byHand.reply(given)),
         solve: async (given) => {
           await during('solving a thread on GitHub', () => byHand.solve(given));
@@ -389,9 +399,12 @@ export const gitWith = (paces: Paces) => ({
         watches: (_, send) => watching.follow(send),
         allPulls: (_, send) => pulls.follow(send),
       },
-      running: () => [...new Set([...busy].map(({ what }) => what)), ...watching.running()],
-      inProject: (projectId) => watching.inProject(projectId),
-      onProject: (projectId, change) => watching.onProject(projectId, change),
+      running: () => [...new Set([...busy].map(({ what }) => what)), ...watching.running(), ...pulls.running()],
+      inProject: (projectId) => [...watching.inProject(projectId), ...pulls.inProject(projectId)],
+      onProject: (projectId, change) => {
+        watching.onProject(projectId, change);
+        pulls.onProject(projectId, change);
+      },
       stop: () => {
         hasStopped = true;
         watching.stop();
@@ -404,10 +417,6 @@ export const gitWith = (paces: Paces) => ({
 });
 
 export const gitPlugin = gitWith({ look: 2 * 60_000, again: 15_000, pause: 3000 });
-
-const notYet = (): never => {
-  throw new ProblemError('invalid', 'This is not built yet.');
-};
 
 /** `origin/feature/x` is `feature/x` here. */
 const withoutRemote = (name: string) => name.slice(name.indexOf('/') + 1);

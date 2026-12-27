@@ -158,10 +158,14 @@ export const PullSettings = z.object({
 });
 export type PullSettings = z.infer<typeof PullSettings>;
 
+/** Which one works. */
+export const Chosen = z.object({ agentId: id, modelId: id, effortId: id.nullable() });
+export type Chosen = z.infer<typeof Chosen>;
+
 /** Of all projects. */
 export const PullsForAll = z.object({
   /** Null: that of new chats. */
-  reviewer: z.object({ agentId: id, modelId: id, effortId: id.nullable() }).nullable().default(null),
+  reviewer: Chosen.nullable().default(null),
   /** Agents begin nothing in pull requests once 80% of the week of their subscription is used. */
   leavesPart: z.boolean().default(true),
   /** The last line of what agents write there. Null: none. */
@@ -186,7 +190,7 @@ export const AnyPull = PullRequest.omit({ cannotWatch: true }).extend({
   /** The chat in which the agent works or read, closed off from the other. */
   workId: id.nullable(),
   /** For the user's own. `isChosen`: for this one apart, and not by the repository. */
-  own: z.object({ does: Own, isChosen: z.boolean() }).nullable(),
+  own: z.object({ does: Own, isChosen: z.boolean(), /** Who works in its rounds, when the user chose that. Null: the agent of its chat. */ agent: Chosen.nullable().optional() }).nullable(),
 });
 export type AnyPull = z.infer<typeof AnyPull>;
 
@@ -297,8 +301,11 @@ export const git = contract({
     /** What is not named stays. Say `YES` first for "by-itself" and "post". Turning it off stops what agents do there; what is being sent is finished. */
     setPulls: { permission: null, params: z.strictObject({ ...one, isOn: z.boolean().optional(), own: Own.optional(), reviews: PullSettings.shape.reviews.unwrap().optional(), comments: PullSettings.shape.comments.unwrap().optional() }), result: nothing },
     setPullsForAll: { permission: null, params: z.strictObject({ reviewer: PullsForAll.shape.reviewer.unwrap().optional(), leavesPart: z.boolean().optional(), signature: PullsForAll.shape.signature.unwrap().optional() }), result: nothing },
-    /** For one of the user's own. Null goes back to that of the repository. */
-    setPull: { permission: null, params: z.strictObject({ url: z.string(), own: Own.nullable() }), result: nothing },
+    /**
+     * For one of the user's own. What is not named stays. `own` null goes back to that of the repository, and `agent` null to the agent
+     * of its chat. Another agent works from the next round on, and one of `notWith` in the topic `watches` is refused.
+     */
+    setPull: { permission: null, params: z.strictObject({ url: z.string(), own: Own.nullable().optional(), agent: Chosen.nullable().optional() }), result: nothing },
     /** At once, in all projects, and also after a restart. What is being sent is finished. By hand all still works. After it everything is judged again. */
     pausePulls: { permission: null, params: z.strictObject({ isPaused: z.boolean() }), result: nothing },
     /** The answer to status "before". No leaves them as they are; what is new in them counts. */

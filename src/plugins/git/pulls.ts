@@ -76,6 +76,15 @@ export class Pulls {
   private jobs = () => this.tools.host.store.list('draft:').map(({ value }) => value as Job);
   private put = (job: Job) => this.tools.host.store.write({ [`draft:${job.resultId}`]: job });
 
+  /** The chat with the work of this pull request. Null when it was made elsewhere, or the chat is gone. */
+  madeBy(url: string): string | null {
+    const { chats } = this.tools.host;
+    return this.jobs().find(({ chatId, itemId }) => {
+      const item = chats.item(itemId);
+      return item?.kind === 'pull-request' && item.drafts.some(({ opened }) => opened?.url === url) && chats.get(chatId)?.removedAt === null;
+    })?.chatId ?? null;
+  }
+
   /** While the agent has to write one. */
   toolsFor(chatId: string): AgentTool[] {
     const job = this.jobs().find((one) => one.chatId === chatId && !one.isShown);

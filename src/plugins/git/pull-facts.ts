@@ -9,7 +9,7 @@ const MOST = 50;
 /** In one question, so that GitHub has time for it. */
 const AT_ONCE = 5;
 
-const FACTS = `number url title isDraft state updatedAt headRefName headRefOid baseRefName additions deletions changedFiles viewerDidAuthor reviewDecision isInMergeQueue
+const FACTS = `number url title isDraft state createdAt updatedAt headRefName headRefOid baseRefName additions deletions changedFiles viewerDidAuthor reviewDecision isInMergeQueue
   author { login __typename } headRepository { nameWithOwner } autoMergeRequest { enabledAt } assignees(first: 20) { nodes { login } }
   reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Team { slug } } } }
   viewerLatestReview { state submittedAt commit { oid } }
@@ -33,6 +33,7 @@ interface Node {
   title: string;
   isDraft: boolean;
   state: 'OPEN' | 'MERGED' | 'CLOSED';
+  createdAt: string;
   updatedAt: string;
   headRefName: string;
   headRefOid: string;
@@ -63,6 +64,7 @@ export interface Facts {
   author: PullRequest['author'];
   isMine: boolean;
   isDraft: boolean;
+  createdAt: number;
   updatedAt: number;
   branch: string;
   base: string;
@@ -118,7 +120,7 @@ function factsOf(one: Node, repository: string, login: string, asks: Set<string>
   const asked = (one.reviewRequests?.nodes ?? []).flatMap((it) => it?.requestedReviewer ?? []);
   const { viewerLatestReview: yours } = one;
   return {
-    repository, number: one.number, url: one.url, title: visible(one.title.replace(/\s+/g, ' ').trim()), author: person(one.author), isMine: one.viewerDidAuthor, isDraft: one.isDraft, updatedAt: Date.parse(one.updatedAt),
+    repository, number: one.number, url: one.url, title: visible(one.title.replace(/\s+/g, ' ').trim()), author: person(one.author), isMine: one.viewerDidAuthor, isDraft: one.isDraft, createdAt: Date.parse(one.createdAt), updatedAt: Date.parse(one.updatedAt),
     branch: one.headRefName, base: one.baseRefName, head: one.headRefOid, from: one.headRepository?.nameWithOwner ?? null, lines: { added: one.additions, removed: one.deletions }, files: one.changedFiles,
     review: one.reviewDecision === 'APPROVED' ? 'approved' : one.reviewDecision === 'CHANGES_REQUESTED' ? 'changes-asked' : asked.length ? 'asked' : 'none',
     checks: CHECKS[one.commits.nodes[0]?.commit.statusCheckRollup?.state ?? ''] ?? 'none',
