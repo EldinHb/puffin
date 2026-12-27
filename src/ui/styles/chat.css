@@ -227,7 +227,7 @@
 .askbar .icon { width: 28px; height: 28px; }
 .askbar .text { min-height: 28px; }
 .askcard { flex: 1; min-height: 0; overflow: auto; border-radius: var(--r-l); }
-.askcard > .card { background: none; color: inherit; padding-top: 6px; }
+.asks .askcard > .card { background: none; color: inherit; padding-top: 6px; }
 .askcard > .approval { width: auto; margin: 6px 10px 10px; }
 .asks.open :is(.input, .option:not([aria-pressed=true])) { background: var(--surface-container-highest); color: var(--on-surface); }
 .asks ::placeholder { color: var(--on-surface-variant); opacity: 1; }
