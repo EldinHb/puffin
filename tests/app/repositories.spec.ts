@@ -334,3 +334,39 @@ test('all of it can be read, and nothing is cut off: light, dark and Ledger, bot
   for (let step = 0; step < 12; step++) await page.keyboard.press('Meta+=');
   await look('as large as it goes');
 });
+
+test('what stands beside Send fits in a pane of any width, also with Stop and a long name of a model', async ({ puffin }) => {
+  await puffin.chooseTwo();
+  await puffin.paneKey('|');
+  await puffin.say('An expensive one');
+  await puffin.palette('limit: stop at $25');
+  const fits = async (what: string) => {
+    await puffin.settled();
+    const wrong = await puffin.view.locator('.composer').evaluate((box) => {
+      const [chips, send] = [box.querySelector('.chips')!, box.querySelector('.send')!];
+      const cut = [...chips.querySelectorAll('.chip:not(.model) > span')].filter((one) => one.scrollWidth > one.clientWidth + 1).map((one) => one.textContent);
+      const model = chips.querySelector('.model > span')!;
+      return [...cut, ...(chips.scrollWidth > chips.clientWidth + 1 || chips.getBoundingClientRect().right > send.getBoundingClientRect().left ? ['too wide'] : []), ...(model.clientWidth > 0 && model.clientWidth < Math.min(60, model.scrollWidth) ? ['the model cannot be read'] : [])];
+    });
+    expect(wrong, what).toEqual([]);
+  };
+  const all = [1440, 1300, 1200, 1100, 1000, 900, 840, 820, 780, 720];
+  puffin.holdAfter('Paragraph 1.');
+  await puffin.send('Give me a long reply');
+  await puffin.wrote('Paragraph 1.');
+  await puffin.box.fill('And this');
+  await expect(puffin.view.locator('.composer .send')).toHaveCount(2);
+  for (const width of all) {
+    await puffin.size(width, 700);
+    await fits(`with Stop, at ${width}`);
+  }
+  await puffin.view.locator('.model > span').evaluate((one) => (one.firstChild!.textContent = 'GPT-5.5 Codex Max'));
+  for (const width of all) {
+    await puffin.size(width, 700);
+    await fits(`with a long name, at ${width}`);
+  }
+  await puffin.box.fill('');
+  puffin.goOn();
+  await puffin.wrote('This is the end of the long reply.');
+  await puffin.finished();
+});

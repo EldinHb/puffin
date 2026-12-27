@@ -70,42 +70,64 @@
 .chat:not(.new) .composer.stacked { display: block; padding: 12px 8px 8px 16px; }
 .chat:not(.new) .composer.stacked textarea { margin-bottom: 4px; }
 .chat:not(.new) .composer.stacked .row { margin-left: -8px; max-width: none; }
-/* With less room the text gets a line of its own, and then the rest says less, but never half a word.
-   The menu and the tip have all of it. */
-.composer .model .ic:first-child { display: none; }
-@container (max-width: 640px) {
+/* With less room the text gets a line of its own. */
+@container (max-width: 680px) {
   .chat:not(.new) .composer { display: block; padding: 12px 8px 8px 16px; }
   .chat:not(.new) .composer textarea { margin-bottom: 4px; }
   .chat:not(.new) .composer .row { margin-left: -8px; max-width: none; }
+  .chat:not(.new) .composer .chips { flex: 1; }
+  .chat:not(.new) .composer .grow { display: none; }
 }
-.composer .unit-short { display: none; }
-@container (max-width: 600px) {
-  .chat:not(.new) .composer .unit { display: none; }
-  .chat:not(.new) .composer .unit-short { display: inline; }
-  .composer.stacked .model .effort { display: none; }
+.chat:not(.new) .composer.stacked .chips { flex: 1; }
+.chat:not(.new) .composer.stacked .grow { display: none; }
+/* Then the rest says less by the room that it really has, but never half a word. Only a very long name of a model is cut.
+   The menu and the tip have all of it. Not behind another tab: what is said in panes.css about a container that is not drawn. */
+.content:not(.behind) .chat:not(.new) .composer.stacked .chips { container: chips / inline-size; }
+@container (max-width: 680px) { .content:not(.behind) .chat:not(.new) .composer .chips { container: chips / inline-size; } }
+.composer .model .ic:first-child, .composer .unit-short { display: none; }
+.composer :is(.mode, .use, .eye) { flex: none; }
+@container chips (max-width: 580px) {
+  .composer .unit { display: none; }
+  .composer .unit-short { display: inline; }
 }
-@container (max-width: 480px) { .composer.stacked .of { display: none; } }
-@container (max-width: 420px) { .chat:not(.new) .composer.stacked .use { display: none; } }
-@container (max-width: 520px) { .composer .model .effort { display: none; } }
-@container (max-width: 560px) { .composer .eye > span { display: none; } }
-@container (max-width: 480px) { .chat.new h1 { font-size: var(--t-title); } }
-@container (max-width: 440px) {
+@container chips (max-width: 520px) { .composer .chips:has(.repositories) .effort { display: none; } }
+@container chips (max-width: 458px) { .composer .chips:has(.repositories) .of { display: none; } }
+@container chips (max-width: 425px) {
+  .composer .chips:has(.repositories) .use { display: none; }
+  .composer .effort { display: none; }
+}
+@container chips (max-width: 352px) {
+  .composer .of { display: none; }
+  .composer .chips:has(.repositories) .model { width: 28px; padding: 0; flex: none; justify-content: center; }
+  .composer .chips:has(.repositories) .model .ic:first-child { display: block; width: 18px; height: 18px; }
+  .composer .chips:has(.repositories) .model > :not(:first-child) { display: none; }
+}
+@container chips (max-width: 330px) { .composer .use { display: none; } }
+@container chips (max-width: 278px) {
+  .composer .chips:has(.repositories) .mode { width: 28px; padding: 0; justify-content: center; }
+  .composer .chips:has(.repositories) .mode > span { display: none; }
+}
+@container chips (max-width: 270px) {
   .composer .model { width: 28px; padding: 0; flex: none; justify-content: center; }
   .composer .model .ic:first-child { display: block; width: 18px; height: 18px; }
   .composer .model > :not(:first-child) { display: none; }
-  .chat:not(.new) .composer .of { display: none; }
 }
-@container (max-width: 300px) {
-  .chat:not(.new) .composer .mode { width: 28px; padding: 0; flex: none; justify-content: center; }
-  .chat:not(.new) .composer .mode .ic { margin: 0; }
-  .chat:not(.new) .composer .mode > span { display: none; }
+@container chips (max-width: 195px) {
+  .composer .mode { width: 28px; padding: 0; justify-content: center; }
+  .composer .mode > span { display: none; }
 }
+/* Only while Stop stands beside Send. */
+@container chips (max-width: 175px) {
+  .composer .repositories { width: 28px; padding: 0; justify-content: center; }
+  .composer .repositories > span { display: none; }
+}
+@container (max-width: 340px) { .chat:not(.new) .composer .chips { gap: 2px; } }
+@container (max-width: 480px) { .chat.new h1 { font-size: var(--t-title); } }
 /* A low pane has room for the box, not for a question above it. */
 @container (max-height: 300px) {
   .chat.new { padding-block: 8px; gap: 12px; }
   .chat.new h1 { display: none; }
 }
-@container (max-width: 380px) { .chat:not(.new) .composer .use { display: none; } }
 
 /* Files with a message: above its text while it is a draft, and above its bubble once it is sent. */
 .givenfiles { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
