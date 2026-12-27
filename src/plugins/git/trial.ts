@@ -53,7 +53,11 @@ export class Trial implements Worker {
     this.tools = tools;
     this.settingsOf = settingsOf;
     this.changed = changed;
-    for (const { value } of tools.host.store.list(KEY)) this.all.set((value as Tried).url, value as Tried);
+    for (const { value } of tools.host.store.list(KEY)) {
+      const one = value as Tried;
+      if (lastOf(one) > Date.now() - KEEP) this.all.set(one.url, one);
+      else tools.host.store.write({ [KEY + one.url]: undefined });
+    }
   }
 
   // ---- The rules ----
@@ -90,8 +94,7 @@ export class Trial implements Worker {
     if (JSON.stringify(this.all.get(one.url)) === JSON.stringify(one)) return;
     this.all.set(one.url, one);
     const { store } = this.tools.host;
-    const last = ({ looks }: Tried) => looks.at(-1)!.at;
-    const old = this.of(one.repositoryId).sort((a, b) => last(b) - last(a)).filter((other, index) => other !== one && (index >= MOST || last(other) < Date.now() - KEEP));
+    const old = this.of(one.repositoryId).sort((a, b) => lastOf(b) - lastOf(a)).filter((other, index) => other !== one && (index >= MOST || lastOf(other) < Date.now() - KEEP));
     for (const { url } of old) this.all.delete(url);
     store.write({ [KEY + one.url]: one, ...Object.fromEntries(old.map(({ url }) => [KEY + url, undefined])) });
     this.tell(one.repositoryId);
@@ -236,6 +239,7 @@ export class Trial implements Worker {
   }
 }
 
+const lastOf = ({ looks }: Tried) => looks.at(-1)!.at;
 const settled = (look: Look): Look => (look.settledAt === null && isSettled(look) ? { ...look, settledAt: Date.now() } : look);
 /** Asking for changes stays what it was, also when the user says yes to it after a talk. */
 const later = (before: Look['you'], now: Look['you']) => (before === 'changes-asked' ? before : now);

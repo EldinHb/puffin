@@ -60,6 +60,7 @@ test.each<[string, Partial<Look>, string, (string | null)?, Partial<SafeRules>?]
   ['characters that nobody sees', files(file('docs/a.md', { sign: 'unseen' })), 'hides'],
   ['a name that turns around', files('docs/a\u202Edm.md'), 'hides'],
   ['a file that Puffin did not look through', files(file('docs/a.md', { sign: 'unread' })), 'hides'],
+  ['what GitHub said of another commit', github({ head: 'c3' }), 'open', null],
   ['a draft', github({ isDraft: true }), 'open', null],
   ['an open comment', github({ openThreads: 1 }), 'open'],
   ['more threads than Puffin reads', github({ hasMoreThreads: true }), 'open'],

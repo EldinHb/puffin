@@ -104,7 +104,10 @@ const listed = (names: string[]) => new Intl.ListFormat('en-GB').format(names);
 const lower = (text: string) => text.toLowerCase();
 const stop = (rule: Stop['rule'], why: string, about: string | null = null): Stop => ({ rule, why, about });
 
-function ofGitHub({ isDraft, openThreads, hasMoreThreads, review, verdicts, checks: all, hasRun, base, trunk, mergesItself }: Facts): Stop[] {
+function ofGitHub({ commit, facts }: Pick<Look, 'commit' | 'facts'>): Stop[] {
+  const { isDraft, openThreads, hasMoreThreads, review, verdicts, checks: all, hasRun, base, trunk, head, mergesItself } = facts;
+  // What GitHub says of another commit says nothing of this one.
+  if (head !== commit) return [stop('open', 'Another commit came before GitHub said how this one is.')];
   const no = verdicts.find(({ isYes }) => !isYes);
   const checks = all === 'passed' && !hasRun ? 'none' : all;
   return [
@@ -114,7 +117,7 @@ function ofGitHub({ isDraft, openThreads, hasMoreThreads, review, verdicts, chec
   ];
 }
 /** The agent is done, and at GitHub nothing is in the way. From here on Puffin would approve it. */
-export const isSettled = ({ said, facts }: Pick<Look, 'said' | 'facts'>) => said !== null && ofGitHub(facts).length === 0;
+export const isSettled = (look: Pick<Look, 'said' | 'commit' | 'facts'>) => look.said !== null && ofGitHub(look).length === 0;
 
 export const isKnown = ({ approved }: Known, login: string, at: number, url: string) => approved.some((one) => lower(one.login) === lower(login) && one.url !== url && one.at <= at && one.at > at - APPROVED_WITHIN);
 
@@ -139,7 +142,7 @@ export const linesOf = (files: ReadFile[]) => files.reduce((sum, { added, remove
 
 /** The rules that do not hold, the most telling first. All but the one about the day, which is about all of them together. */
 export function judge(look: Look, rules: SafeRules, known: Known): Stop[] {
-  const { said, files, facts } = look;
+  const { said, files } = look;
   const all = files?.flatMap((file) => namesOf(file).map((path) => ({ file, path }))) ?? [];
   const place = all.find(({ path }) => placeOf(path));
   const hidden = files?.find((file) => hides(file));
@@ -154,7 +157,7 @@ export function judge(look: Look, rules: SafeRules, known: Known): Stop[] {
     ...(files === null ? [stop('read', 'It changes more files than Puffin judges.')] : files.length ? [] : [stop('read', 'It changes nothing.')]),
     ...(place ? [stop('places', `It changes ${placeOf(place.path)}.`, place.path)] : []),
     ...(hidden ? [stop('hides', hides(hidden)!, hidden.path)] : []),
-    ...ofGitHub(facts),
+    ...ofGitHub(look),
     ...(other ? [stop('kinds', `It changes ${NAMES[kindOf(other.path)]}, and ${rules.kinds.length ? `your rules allow only ${listed(KINDS.filter((kind) => rules.kinds.includes(kind)).map((kind) => NAMES[kind]))}` : 'your rules allow no kind of file'}.`, other.path)] : beside ? [stop('kinds', 'It changes tests together with what they test.', beside.path)] : []),
     ...(lines > rules.lines ? [stop('lines', `It changes ${lines} lines, and your rules allow ${rules.lines}.`)] : []),
     ...ofPeople(look, rules, known),
