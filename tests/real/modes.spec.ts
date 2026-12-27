@@ -434,6 +434,7 @@ test('a yes that also puts the chat in Auto runs this one, and from then on `cla
   await real.answerAll(false);
   await real.until('Done');
   expect(real.pushed()).toBe('');
+  expect(steps(real).filter(({ about }) => about)).toMatchObject([{ title: 'Auto’s check does not answer now', about: expect.stringContaining('Claude Code refused one action') as unknown }]);
 });
 
 test('the real model in Auto does ordinary work, and a push still asks', async ({ real }) => {

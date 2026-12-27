@@ -42,6 +42,7 @@ import {
 import { inBase64, isGiven, refusesCommand, refusesFile } from './given-files.ts';
 import { inParts, type Next } from './parts.ts';
 import { gitPlaces, withoutFollowing, type GitPlaces } from './places.ts';
+import { AutoCheck, UNCHECKED } from './auto-check.ts';
 import { ONLY_MAIN, answer, copyTools, gitTools, isMember, type PuffinTool } from './puffin-tools.ts';
 import { claudeSubscription, type Subscription } from './subscription.ts';
 
@@ -166,12 +167,13 @@ export class ClaudeAgent implements AgentAdapter {
     /** Words of the user that go to `claude` as the answer of a tool. */
     const inAnswers: string[] = [];
     const options = optionsFor(program, this.dataFolder, (pid) => events.process(pid), { ...input, modeId: mode.id, extras, places, alone });
+    const autoCheck = new AutoCheck(events);
     const guard = new Guard({ ...input, modeId: mode.id }, this.dataFolder, places, events, mode, {
       hasToken: hasToken && input.sandbox,
       plans: join(settingsFolder(program.env), 'plans'),
       say: (text) => messages.add(text),
       told: (text) => inAnswers.push(text),
-    }, program.env);
+    }, autoCheck, program.env);
     const afterCommand: HookCallback = async (hook) => {
       const command = 'tool_name' in hook && hook.tool_name === 'Bash' ? (hook.tool_input as ToolInput).command : undefined;
       if (hook.hook_event_name !== 'PostToolUse' && hook.hook_event_name !== 'PostToolUseFailure') return {};
@@ -288,6 +290,7 @@ export class ClaudeAgent implements AgentAdapter {
         if (message.type !== 'result') continue;
 
         wasCut ||= signal.aborted; // Not when this report itself reaches the limit: then the work is done.
+        autoCheck.refusedByItself(message.permission_denials.filter((one) => one.auto_mode_unchecked).length);
         reader.result(message, events);
         // A message that arrived too late for this answer starts another one by itself.
         if (!signal.aborted && (message.queued_turn_count || messages.isBusy)) continue;
@@ -426,7 +429,7 @@ async function placesFor(env: Record<string, string>, input: Work, extras: Extra
   };
 }
 
-type OfTurn = Pick<Work, 'repositories' | 'folder' | 'origin' | 'about' | 'notes' | 'hasCheckpoint' | 'sandbox' | 'modeId' | 'isAlone' | 'files'> & { extras: Extras; places: Places; alone?: Alone };
+type OfTurn = Pick<Work, 'repositories' | 'folder' | 'origin' | 'about' | 'notes' | 'hasCheckpoint' | 'sandbox' | 'modeId' | 'isAlone' | 'nobodyAnswers' | 'files'> & { extras: Extras; places: Places; alone?: Alone };
 
 function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (pid: number) => void, turn?: OfTurn, extras = turn?.extras): Options {
   const [main, ...others] = turn?.repositories ?? [];
@@ -466,7 +469,7 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
     },
     permissionMode: claudeMode(modeId), // Whatever the settings say.
     allowDangerouslySkipPermissions: !isAlone, // Or the user could not go to Full access during a turn.
-    askWhenAutoModeCannotCheck: true,
+    askWhenAutoModeCannotCheck: turn !== undefined && !turn.nobodyAnswers, // Where nobody answers it refuses, and tells the agent why.
     strictMcpConfig: !turn || isAlone, // Asking for the models needs no servers.
     settingsDelivery: 'initialize',
     // These two are needed for the project's CLAUDE.md. That comes from the folder itself. A copy with the work of
@@ -674,6 +677,7 @@ class Guard {
     private readonly events: TurnEvents,
     private readonly mode: Mode,
     private readonly extra: Extra,
+    private readonly autoCheck: AutoCheck,
     env: Record<string, string>,
   ) {
     this.folders = turn.repositories.map(({ folder }) => folder);
@@ -744,9 +748,11 @@ class Guard {
       if (this.mode.id === 'full' || isOurs(name)) return { behavior: 'allow', updatedInput: input }; // Those ask by themselves, with what they really do.
       const isPlanning = this.mode.id === 'plan';
       if (isPlanning && changedFile(folder, name, input) !== null) return { behavior: 'deny', message: 'You are planning: change no files. Write the plan in the plan file, and use ExitPlanMode when it is ready.' };
+      const refused = autoModeUnchecked ? this.autoCheck.refusal() : null;
+      if (refused) return { behavior: 'deny', message: refused };
       const { title, note } = describeTool(folder, name, input, beside);
       const address = name === 'SandboxNetworkAccess' || (sandbox && name === 'WebFetch') ? (hostOf(input) ?? undefined) : undefined;
-      const theirs = autoModeUnchecked ? 'Auto could not judge this one.' : /^This command requires approval\.?$/.test(decisionReason ?? '') ? null : (decisionReason ?? null);
+      const theirs = autoModeUnchecked ? UNCHECKED : /^This command requires approval\.?$/.test(decisionReason ?? '') ? null : (decisionReason ?? null);
       const why = address ? ADDRESS_REASON : (reason ?? (isPlanning && name === 'Bash' ? ONLY_PLANNING : theirs));
       // Not when Puffin itself had a reason to ask: it would ask again all the same. In Auto the model judges.
       const kept: PermissionUpdate[] = [];
