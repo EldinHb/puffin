@@ -37,6 +37,7 @@ test('a folder is trusted once before anything runs, and the message waits in th
   // What it brings changes while you look: it says so and shows the new list.
   writeFileSync(join(folder, '.git/hooks/pre-push'), '#!/bin/sh\n', { mode: 0o755 });
   const yes = card.getByRole('button', { name: 'Trust this folder' });
+  await puffin.asked();
   await yes.click();
   await expect(card.getByRole('alert')).toContainText('The folder changed while you were looking.');
   await expect(card).toContainText('pre-push');
@@ -47,6 +48,7 @@ test('a folder is trusted once before anything runs, and the message waits in th
   await expect(card).toContainText('garden-planner');
   await expect(card).not.toContainText('pre-commit');
   await expect(puffin.box).toHaveValue('Print recipes on one page');
+  await puffin.asked();
   await yes.click();
   await expect(card).toHaveCount(0);
   await expect(puffin.box).toBeFocused();
@@ -70,6 +72,7 @@ test('a chat from before the question keeps what you type until the folder is tr
   await garden.send('Go on');
   await expect(card.getByRole('button', { name: 'Trust this folder' })).toBeFocused();
   await expect(garden.box).toHaveValue('Go on');
+  await garden.asked();
   await garden.page.keyboard.press('Enter');
   await expect(card).toHaveCount(0);
   await garden.box.press('Enter');
@@ -87,6 +90,7 @@ test('when the Claude settings of a folder change, it asks again and says why', 
   await expect(view.getByRole('alert')).toContainText('The settings for agents or the MCP servers of garden-planner changed');
   await expect(garden.box).toHaveValue('Go on');
   await expect(card.getByRole('button', { name: 'Trust this folder' })).toBeFocused();
+  await garden.asked();
   await garden.page.keyboard.press('Enter');
   await expect(card).toHaveCount(0);
   await expect(view.getByRole('alert')).toHaveCount(0);

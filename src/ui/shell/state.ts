@@ -22,6 +22,7 @@ export interface Category {
   isHidden?: boolean;
 }
 
+const INBOX: Category = { id: 'inbox', name: 'Inbox', icon: 'inbox' };
 const CHATS: Category = { id: 'chats', name: 'Projects and chats', icon: 'forum' };
 const PLUGINS: Category = { id: 'plugins', name: 'Plugins', icon: 'extension' };
 const SETTINGS: Category = { id: 'settings', name: 'Settings', icon: 'settings', isLast: true };
@@ -29,6 +30,7 @@ const SETTINGS: Category = { id: 'settings', name: 'Settings', icon: 'settings',
 /** What is in the rail now, from the top. */
 export const categoriesOf = (state: Pick<ClientState, 'plugins'>, order: Pick<Arrangement, 'rail' | 'hidden'> = arrangement()): Category[] =>
   inOrder([
+    INBOX,
     CHATS,
     ...pluginsOn(state)
       .flatMap(({ id, manifest, half }) => manifest.categories.filter((one) => half.sidebars[one.id]).map((one) => ({ ...one, id: nameIn(id, one.id), icon: iconNamed(one.icon) })))
@@ -97,9 +99,6 @@ export function openPalette() {
 
 /** Whether the pane keys are on. */
 export const paneKeys = createStore(false);
-
-/** Someone is at buttons in the list of chats that must not move, so nothing above them comes or goes. */
-export const sideHeld = createStore(false);
 
 /** The chat whose title is being changed in the sidebar. */
 export const renaming = createStore<string | null>(null);

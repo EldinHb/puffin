@@ -157,6 +157,8 @@ export interface Kept {
   /** Why it waits for the user. */
   card: { id: string; why: Why; text: string; note: string | null; units: Unit[]; asksFor?: string[]; /** It is about signing in, so it goes away when the agent said no and then yes. */ signIn?: { saidNo: boolean } } | null;
   problem: Problem | null;
+  /** Since when the problem is that nobody is signed in to GitHub. */
+  signedOutAt?: number;
   troubles: number;
   /** Only of one that the user turned on in the list of all pull requests. `chatId` is then the closed chat of its rounds, and empty before the first one. */
   own?: OwnPull;

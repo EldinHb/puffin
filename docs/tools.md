@@ -11,7 +11,7 @@ A plugin is a **manifest**, a **contract**, a half in the engine and a half in t
 - **`permission` per call.** An outside plugin gets a call only when it was granted that name. `null` means never: only the plugin's own window half, after something the user did. Terminal, push, commit, discard, and all that is posted are `null`.
 - **Off without a trace.** `setPlugin` stops its half, ends what follows it, and refuses its calls. The window draws rail, tabs, commands and settings from `snapshot.plugins`, so they go too. `plugin.running` says before what stops, such as “watching 2 pull requests”. What it stored stays for when it is on again.
 - **In the window** a tab knows what it is about (one text, saved with the layout), whether it is in view, and what it kept, such as a draft. Closing a tab with a draft can be undone, as with chats. Tabs draw with our components and tokens only.
-- **Needs you** is not in the API. The three items for GitHub are records of Puffin itself, so the notification of the system works for them too.
+- **The Inbox** is not in the API for plugins of others. The three items for GitHub are records of Puffin itself. What waits without a chat, such as a schedule that cannot start or a sign-in that is gone, comes from `waits` of the built-in plugin.
 - **After a lost connection a topic starts over**, also that of a terminal. Going on from a number would need a history per window; the whole screen of 5,000 lines takes 31 ms and a lost connection is rare.
 - **`Host`** is all that an engine half gets: the folder of a place, one queue per repository, the environment of the user's shell, a store of its own, and chats. The queue (`src/engine/queue.ts`) is the one of Accept and of agents' pushes too, and counts all worktrees of a repository as one.
 
@@ -134,7 +134,7 @@ The agent proposes with `propose_review`. Puffin checks each line against the di
 - A hidden mark (`<!-- … -->`) is in the text of a comment that GitHub gives back.
 - Looking for the pull request of a branch also finds those of forks with the same branch name. Only one from the same repository counts.
 
-**All pull requests** (`all-pulls.ts`, `pull-facts.ts`). One question asks for the open ones of up to five repositories, with everything that says who has the ball. It is asked every minute for repositories where agents are on, every two minutes for the others while the list is on the screen, and otherwise never. When GitHub takes no more questions, Puffin waits until the time that GitHub names. After any other fault the list stays as it was, says since when, and is asked for again every half a minute. A pull request that is no longer among the open ones is asked for once more, so that a list that is cut off never says “merged”. Puffin reads 50 at a time, and at most 300 of one repository. One that is further down stays as it was, with `asOf`: since when.
+**All pull requests** (`all-pulls.ts`, `pull-facts.ts`). One question asks for the open ones of up to five repositories, with everything that says who has the ball. It is asked every minute for repositories where agents are on, every two minutes for the others while the list is on the screen, and otherwise never. When GitHub takes no more questions, Puffin waits until the time that GitHub names. After any other fault the list stays as it was, says since when, and is asked for again every half a minute. A pull request that is no longer among the open ones is asked for once more, so that a list that is cut off never says “merged”. Puffin reads 50 at a time, and at most 300 of one repository. One that is further down stays as it was, with `asOf`: since when. While nobody is signed in to GitHub, the Inbox has one row for it, for the list and the watches together, and only when agents are on or something is watched.
 
 **The one way out** (`outward.ts`). Whatever others can see goes through `Outward.send`: a push, a new pull request, a reply, an answer, a review, solving a thread, asking for a review. `GitHub` only sends with a ticket, and only that file gives tickets. It does three things:
 - **It writes down before, and checks after.** What has an id is noted as “sending” before it goes. When that note is there already, after a crash or a lost answer, Puffin looks at GitHub twice before it sends again. What nobody asked for by hand goes at most twice; then the user is asked. The same one, asked for again while the first is on its way, waits for that and has its answer.
@@ -178,7 +178,7 @@ The database holds each comment by GitHub's own id, with what was decided and a 
 - **A comment that was edited** counts as new, and only when the editor counts too.
 
 ### When it stops
-It stops with a card in its chat, which is also in Needs you, and pushes and answers nothing of that round when:
+It stops with a card in its chat, which is also in the Inbox, and pushes and answers nothing of that round when:
 - the agent disagrees, does not understand, or is asked for much more than the pull request is about;
 - the tests still fail after two tries;
 - somebody else pushed while the agent worked, for the second time in a round;

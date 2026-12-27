@@ -78,6 +78,7 @@ test('with the window closed the app goes on: several are one, it says no comman
   await does(garden, 'click');
   await expect(garden.view.locator('.bubble')).toHaveText('approval one');
   expect(garden.app.windows()).toHaveLength(1); // The same page, so nothing in it was lost.
+  await garden.asked();
   await garden.view.getByRole('button', { name: 'Allow once' }).click();
   await garden.finished();
 });

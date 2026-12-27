@@ -512,6 +512,12 @@ export class Plugins {
     this.stops.set(one.manifest.id, stopping);
     const topOf = (id: string) => repositoryOf(this.trusted(id).folder);
     const own = (key: string) => ownKey(one.manifest.id, key);
+    const write = (changes: Record<string, unknown>) => store.write(() => {
+      for (const [key, value] of Object.entries(changes)) {
+        if (value === undefined) store.removeSetting(own(key));
+        else store.setSetting(own(key), JSON.stringify(value));
+      }
+    });
     return {
       folderOf: (place) => this.chats.folderOf(place),
       inTurn: (repositoryId, work) => this.moves.inTurn(repositoryId, work),
@@ -543,15 +549,14 @@ export class Plugins {
       changed: () => {
         if (this.halves.has(one.manifest.id)) this.tell(one); // Something of it can end after it was turned off.
       },
+      did: ({ id, ...rest }, changes = {}) => store.write(() => {
+        write(changes);
+        store.did({ ...rest, id: `${one.manifest.id}:${id}` });
+      }),
       store: {
         get: (key) => json(store.setting(own(key))),
         list: (prefix) => store.settings(own(prefix)).map(({ name, value }) => ({ key: name.slice(own('').length), value: json(value) })),
-        write: (changes) => store.write(() => {
-          for (const [key, value] of Object.entries(changes)) {
-            if (value === undefined) store.removeSetting(own(key));
-            else store.setSetting(own(key), JSON.stringify(value));
-          }
-        }),
+        write,
       },
       listener: async (port) => {
         const found = (await ports.listeners()).get(port);
@@ -617,7 +622,7 @@ export class Plugins {
   /** Only when something is different, because it is asked after each call. */
   private tell(one: EnginePlugin) {
     const plugin = this.shown(one);
-    const now = JSON.stringify([plugin.isOn, plugin.running, plugin.outside]);
+    const now = JSON.stringify([plugin.isOn, plugin.running, plugin.waits, plugin.outside]);
     if (this.told.get(plugin.id) === now) return;
     this.told.set(plugin.id, now);
     this.store.announce({ type: 'plugin', plugin });
@@ -625,7 +630,9 @@ export class Plugins {
 
   private shown({ manifest }: EnginePlugin): Plugin {
     const half = this.halves.get(manifest.id);
-    return { id: manifest.id, manifest, isOn: !!half, running: half?.running?.() ?? [], outside: this.outsideOf(manifest.id) };
+    const outside = this.outsideOf(manifest.id);
+    const waits = outside ? [] : (half?.waits?.() ?? []); // The Inbox is one list that nobody from outside writes in.
+    return { id: manifest.id, manifest, isOn: !!half, running: half?.running?.() ?? [], ...(waits.length && { waits }), outside };
   }
 
   private outsideOf(id: string): Outside | null {

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { sendsSomething } from '../src/engine/guard.ts';
+import { sendsSomething, sentBy } from '../src/engine/guard.ts';
 
 test.each([
   'git push',
@@ -142,6 +142,11 @@ test.each([
   `git commit -m "$(cat <<'EOF'\nFix the warning\n\n* one\n- two\nEOF\n)"`,
 ])('does not ask because of: %s', (command) => {
   expect(sendsSomething(command)).toBeNull();
+});
+
+test('the record has what goes to another computer, and not a server on this one or what nobody can read', () => {
+  for (const command of ['git push', 'gh pr create', 'npm publish', 'scp a b:', 'rsync -a . b:', '/bin/zsh -lc "git push"']) expect(sentBy(command), command).toEqual(expect.any(String));
+  for (const command of ['git fetch', 'curl -d x http://localhost:3000/a', 'sh -c "$X"', './deploy.sh']) expect(sentBy(command), command).toBeNull();
 });
 
 test('only what is certain is refused; the rest is for the user', () => {

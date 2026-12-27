@@ -14,6 +14,7 @@ import { ScriptedCopies } from './scripted-copies.ts';
 import { rescue } from './rescue.ts';
 import { fakeFetch } from '../plugins/fake-outside.ts';
 import { fakePlugins } from '../plugins/fakes.ts';
+import { fakeClock } from '../plugins/schedules/fake.ts';
 import { browserPlugin } from '../plugins/browser/engine.ts';
 import { boardPlugin } from '../plugins/board/engine.ts';
 import { filesPlugin } from '../plugins/files/engine.ts';
@@ -88,7 +89,7 @@ const engine = await startEngine({
   build: __BUILD__,
   agents: scripted ? (['fake', 'codex', 'antigravity'] as const).map((id) => new FakeAgent(undefined, id, scripted)) : [new ClaudeAgent(folder), new CodexAgent(folder), new AntigravityAgent(folder)],
   plugins: scripted ? fakePlugins() : [filesPlugin, searchPlugin, terminalPlugin, gitPlugin, boardPlugin, schedulesPlugin(), browserPlugin, ledger],
-  ...(scripted && { fetchPlugin: fakeFetch() }),
+  ...(scripted && { fetchPlugin: fakeFetch(), clock: fakeClock }),
   copies: scripted ?? ((store, queue, kept) => new Worktrees(store, copiesFolder(folder), kept, queue)),
   onDamaged: stop,
   onDone: stop,

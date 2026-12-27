@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { When } from '../src/plugins/schedules/contract.ts';
 import type { Agent, AgentMode, ChatState, Repository, ResultItem } from '../src/protocol/index.ts';
-import { isQuietRun, runStatus, withoutOldRuns } from '../src/ui/chat/runs.ts';
+import { runStatus, withoutOldRuns } from '../src/ui/chat/runs.ts';
 import type { Written } from '../src/ui/plugins/schedules/draft.ts';
 import { meantFor, nameOf, shortMoment } from '../src/ui/plugins/schedules/words.ts';
+import { newsOfChats } from '../src/ui/shell/news.ts';
 import { aChat, aTurn } from './records.ts';
 
 vi.stubGlobal('window', { puffin: { listen: () => {} } });
@@ -103,22 +104,24 @@ test('the list has the last run of each schedule, and older ones that work or ne
   expect(withoutOldRuns(all).map(({ chat }) => chat.id)).toEqual(['chat', 'ready', 'works', 'last', 'other']);
 });
 
-test('a run that changed nothing says so, and is silent until the user writes in it', () => {
+test('a run that changed nothing says so', () => {
   expect(runStatus(run('a', 's', 1, 'done')).text).toBe('Nothing changed');
   expect(runStatus(run('a', 's', 1, 'done', { changed: true })).text).toBe('Ready to accept');
   expect(runStatus(run('a', 's', 1, 'failed')).text).toBe('Failed');
-  expect(isQuietRun(run('a', 's', 1, 'done'))).toBe(true);
-  expect(isQuietRun(run('a', 's', 1, 'done', { number: 2 }))).toBe(false);
-  expect(isQuietRun(run('a', null, 1, 'done'))).toBe(false);
-  expect(isQuietRun(run('a', 's', 1, 'failed'))).toBe(false);
+});
+
+const chats = (...all: ChatState[]) => new Map(all.map((one) => [one.chat.id, one]));
+
+test('a run tells nothing outside the Inbox, also when it failed, until the user writes in it', () => {
+  expect(newsOfChats(chats(run('a', 's', 1, 'done', { changed: true }), run('b', 's', 1, 'failed')))).toEqual([]);
+  expect(newsOfChats(chats(run('a', 's', 1, 'done', { number: 2 }), run('b', null, 1, 'done'))).map(({ id }) => id)).toEqual(['a', 'b']);
 });
 
 test('what the team of a run does afterwards belongs to that run', () => {
   const withTeam = (first: ChatState, startedBy: 'team' | 'user'): ChatState => ({ ...first, turns: [...first.turns, aTurn('later', first.chat.id, { number: 2, state: 'done', endedAt: 2, startedBy })] });
-  expect(isQuietRun(withTeam(run('a', 's', 1, 'done'), 'team'))).toBe(true);
-  expect(isQuietRun(withTeam(run('a', 's', 1, 'done'), 'user'))).toBe(false);
+  expect(newsOfChats(chats(withTeam(run('a', 's', 1, 'done'), 'team')))).toEqual([]);
+  expect(newsOfChats(chats(withTeam(run('a', 's', 1, 'done'), 'user')))).toHaveLength(1);
   const changed = run('a', 's', 1, 'done', { changed: true });
   const accepted = { ...changed, items: changed.items.map((item) => ({ ...item, state: 'accepted' }) as ResultItem) };
-  expect(isQuietRun(withTeam(accepted, 'team'))).toBe(false);
   expect(runStatus(withTeam(accepted, 'team')).text).not.toBe('Nothing changed');
 });

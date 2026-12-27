@@ -419,6 +419,10 @@ export const gitWith = (paces: Paces) => ({
         watching.onProject(projectId, change);
         pulls.onProject(projectId, change);
       },
+      waits: () => {
+        const watched = watching.waiting(); // One sign-in is enough for both.
+        return watched.length ? watched : pulls.waiting();
+      },
       stop: () => {
         hasStopped = true;
         watching.stop();

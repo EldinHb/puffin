@@ -46,13 +46,13 @@ The kanban board is a view of these same tasks, not a second system.
 - Agents: Claude Code, Codex, Antigravity. More through plugins.
 - Chat, tabs and splits, files and editor, terminal, git, agent teams, board, scheduled tasks.
 - Built-in browser shared by the user and agents, with "point at something and tell the agent what to change".
-- "Needs you": one list of open questions, approvals and finished results.
+- **Inbox**: one list of everything that waits for the user: questions, approvals, finished work, answers and what cannot go on by itself.
 - A spending limit per task, and checkpoints that rewind chat and code together.
 - Plugins with permission levels (data only, commands, sandboxed panels, trusted code). They can add themes, panels, agents, roles, skills and team workflows. Built-in categories use the same plugin API. Approval dialogs cannot be themed or replaced.
 - Plugin Studio: the user describes a plugin, an agent builds it with a live preview, the user reviews its permissions and installs it, and can roll back.
 
 ## Added by the user on 24 December 2026
-1. **Notification** of the system when an agent asks something or is done, only while the user is not looking at Puffin. A click opens that chat. No sound and no list of old ones; "Needs you" is that list.
+1. **Notification** of the system when an agent asks something or is done, in a chat that the user started, only while the user is not looking at Puffin. A click opens that chat. No sound and no list of old ones; the Inbox is that list.
 2. **Start from a GitHub issue:** paste a link or choose one, and the chat starts with its text.
 3. **Pull request after Accept:** the agent writes title and description, the user reviews them, Puffin opens it. With several repositories one each, linked to each other.
 4. **Review a pull request** of someone else in a copy of its own. The user decides which comments are posted.

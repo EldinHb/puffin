@@ -29,7 +29,7 @@ export function testsOf({ repositories }: Pick<ResultItem, 'repositories'>): Tes
   return (['running', 'failed', 'stopped', 'passed'] as const).find((state) => states.includes(state)) ?? null;
 }
 
-/** What an open result says of itself, wherever it is shown: its card, Needs you, the sidebar and tabs. */
+/** What an open result says of itself, wherever it is shown: its card, the Inbox, the sidebar and tabs. */
 export function resultStatus(result: ResultItem): Pick<Status, 'text' | 'icon'> {
   // It can be cut off before any repository has the work.
   if (result.state === 'partly-accepted') return { text: result.repositories.some(({ accepted }) => accepted) ? 'Accepted in part' : 'Accept was broken off', icon: 'problem' };

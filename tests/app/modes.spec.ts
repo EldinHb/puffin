@@ -97,13 +97,15 @@ test('a plan waits, also over a restart, can be changed, and goes on in a chosen
   await pick(garden, 'Plan');
   await garden.send('Fix the warning');
   await expect(plan(garden)).toContainText('Use the time zone of the garden');
-  await expect(garden.page.getByRole('region', { name: 'Needs you' })).toContainText('A plan is ready');
+  await garden.waits('A plan is ready');
   await plan(garden).getByRole('textbox').fill('Leave the tests out');
+  await garden.asked();
   await plan(garden).getByRole('button', { name: 'Change the plan' }).press('Enter');
   await expect(garden.view.getByRole('button', { name: /^Go on in/ })).toHaveCount(1);
   await expect(garden.view).toContainText('Leave the tests out');
   await expect(chip(garden)).toHaveAccessibleName('Mode: Plan');
 
+  await garden.asked();
   await garden.view.getByRole('button', { name: 'Another mode' }).press('Enter');
   const menu = garden.page.getByRole('menu').getByRole('menuitemradio').or(garden.page.getByRole('menu').getByRole('menuitem'));
   await expect(menu.filter({ hasText: /^Plan/ })).toHaveCount(0);
@@ -128,6 +130,7 @@ test('a turn names the model that worked when it was not the chosen one, and a s
   await model('Fake Small');
   await pick(garden, 'Plan');
   await garden.send('Fix it once more');
+  await garden.asked();
   await view.getByRole('button', { name: /^Go on in/ }).press('Enter');
   await garden.finished();
   await expect(view.getByText('Planned with Fake Large')).toHaveCount(1);
@@ -240,6 +243,7 @@ test('no quick Enter gives full access, whatever is typed, was used lately, or o
   await expect(page.getByRole('menuitemradio', { name: /^Plan/ })).toBeFocused();
   await page.keyboard.press('Escape');
   await garden.send('Fix the warning');
+  await garden.asked();
   await view.getByRole('button', { name: 'Another mode' }).press('Enter');
   await expect(page.getByRole('menu').getByRole('button').or(page.getByRole('menuitem')).or(page.getByRole('menuitemradio')).first()).toBeFocused();
   await expect(page.locator('.menu button:focus')).toHaveText(/^Ask/);

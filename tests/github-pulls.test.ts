@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
+import { inboxOf } from '../src/protocol/index.ts';
 import { SIGNATURE } from '../src/plugins/git/contract.ts';
 import { eventually, naming, stop } from './engine-client.ts';
 import { git, gitIn, home, project, settled, write } from './worktree-client.ts';
@@ -71,6 +72,14 @@ test('when the agent writes nothing, the commit message is there; a dropped one 
   await client.call(plugin, 'draftPulls', naming(result));
   await eventually(() => expect(pullItems(client, chatId).map(({ state }) => state)).toEqual(['dropped', 'open']));
   expect(repo.pulls).toEqual([]);
+});
+
+test('who puts it away has seen the turn it came from, also for a window that opens later', async () => {
+  const { client, chatId, item } = await drafted();
+  const kinds = (of: typeof client) => inboxOf(of.state, Date.now()).now.flatMap(({ all }) => all).filter((one) => one.chatId === chatId).map(({ kind }) => kind);
+  expect(kinds(client)).toEqual(['pull-request']);
+  await client.call(plugin, 'drop', naming(item));
+  expect([kinds(client), kinds(await connected())]).toEqual([[], []]);
 });
 
 test('without a new branch there is nothing to open', async () => {

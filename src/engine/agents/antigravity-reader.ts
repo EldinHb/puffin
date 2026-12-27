@@ -97,7 +97,7 @@ export class AntigravityReader {
     this.failure = null;
     const output = typeof rawOutput === 'string' ? rawOutput : (rawOutput?.output ?? '');
     const hasFailed = status === 'failed' || (typeof rawOutput === 'object' && (rawOutput.exit_code ?? 0) !== 0);
-    this.close(bareId(toolCallId), hasFailed ? 'failed' : 'done', outputOf(withoutFrame(output)));
+    this.close(bareId(toolCallId), hasFailed ? 'failed' : 'done', outputOf(withoutFrame(output)), typeof rawOutput === 'object' && typeof rawOutput.exit_code === 'number');
   }
 
   private text(id: string, piece: string) {
@@ -109,14 +109,14 @@ export class AntigravityReader {
     this.events.text(id, isFirst ? piece.trimStart() : piece);
   }
 
-  private put(id: string, step: Step) {
+  private put(id: string, step: Step, isEndKnown = true) {
     this.steps.set(id, step);
-    this.events.step(id, step);
+    this.events.step(id, step, isEndKnown);
   }
 
-  private close(id: string, state: 'done' | 'failed', output: string | null) {
+  private close(id: string, state: 'done' | 'failed', output: string | null, isEndKnown = true) {
     const step = this.steps.get(id);
-    if (step) this.put(id, { ...step, state, output: output || step.output });
+    if (step) this.put(id, { ...step, state, output: output || step.output }, isEndKnown);
   }
 
   /** Antigravity counts for each message of ours from the beginning. */

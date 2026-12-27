@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { access } from 'node:fs/promises';
 import { readlinkSync } from 'node:fs';
 import type { CallParams, EngineHalf, Host } from '../../plugin-api/index.ts';
-import { KEEP_WITH_PROJECT, ProblemError, toProblem, type Problem } from '../../protocol/index.ts';
+import { KEEP_WITH_PROJECT, ProblemError, toProblem, type PluginWait, type Problem } from '../../protocol/index.ts';
 import { Followers } from '../followers.ts';
 import { FULL_ACCESS, manifest, schedules as contract, type Moment, type Run, type Schedule, type Waits } from './contract.ts';
 import { dateInWords, inWords, lastTime, minutesOf, momentOf, nextTimes, wallAt } from './when.ts';
@@ -63,6 +63,8 @@ interface Stored extends Written {
   /** Times up to here had their turn. In minutes on the wall. */
   after: number;
   offBecause: string | null;
+  /** When Puffin turned it off. */
+  offAt?: number;
   removedAt: number | null;
   /** It was not removed by itself but with its project, and comes back with that. */
   wentWithProject?: boolean;
@@ -88,6 +90,7 @@ export const schedulesPlugin = (clock: Clock = systemClock) => ({
       },
       topics: { list: half.list.topic, runs: half.runs.topic },
       running: () => half.running(),
+      waits: () => half.waiting(),
       inProject: (projectId) => half.inProject(projectId),
       onProject: (projectId, change) => half.onProject(projectId, change),
       stop: () => half.stop(),
@@ -152,6 +155,24 @@ class Schedules {
     return on ? [on === 1 ? '1 schedule is on' : `${on} schedules are on`] : [];
   }
 
+  /** What never became a chat. A run that asks something is one. */
+  waiting(): PluginWait[] {
+    return [...this.all.values()].filter(isThere).flatMap((one): PluginWait[] => {
+      const { id, name, text, projectId, offBecause, offAt, createdAt } = one;
+      const about = { id, projectId, about: name.trim() || text.trim().split('\n')[0]!.slice(0, 60) || 'New schedule', opens: { tabId: 'schedule', about: id } };
+      const waits = this.waits.get(id);
+      if (offBecause !== null) return [{ ...about, version: `off ${offBecause}`, since: offAt ?? createdAt, title: 'Puffin turned it off', problem: { code: 'invalid', message: offBecause, fix: null }, note: null }];
+      const due = this.dueNow(one);
+      if (waits?.kind !== 'problem' || due === null) return []; // As in `shown`, so that both change at the same moment.
+      return [{ ...about, version: waits.problem.message, since: waits.since, title: 'Cannot start', problem: waits.problem, note: `Meant for ${due.slice(11)}${due.slice(0, 10) === momentOf(this.wall()).slice(0, 10) ? '' : ` on ${dateInWords(due)}`}.` }];
+    });
+  }
+
+  private dueNow(one: Stored): Moment | null {
+    const time = lastTime(one.when, one.after, this.wall());
+    return time === null ? null : momentOf(time);
+  }
+
   /** In minutes. */
   wall = () => wallAt(this.clock.now(), this.clock.zone());
 
@@ -176,7 +197,8 @@ class Schedules {
     if (isOn) await this.checkCopy(this.get(scheduleId));
     const one = this.get(scheduleId);
     if (isOn) checkCanRun(one, this.wall());
-    if (isOn !== one.isOn) this.put({ ...one, isOn, offBecause: null, ...(isOn && { after: this.wall() }) });
+    // With "off" the user also leaves off what Puffin turned off.
+    if (isOn !== one.isOn || one.offBecause !== null) this.put({ ...one, isOn, offBecause: null, ...(isOn && { after: this.wall() }) });
     return {};
   }
 
@@ -245,7 +267,7 @@ class Schedules {
     if (this.clock.now() < (this.settles.get(id)?.at ?? 0) || this.working() >= AT_ONCE) return void this.waits.set(one.id, { kind: 'soon' });
     if (!this.host.project(one.projectId)) {
       this.waits.delete(one.id);
-      return this.put({ ...one, isOn: false, offBecause: 'Its project is not there any more.' });
+      return this.put({ ...one, isOn: false, offBecause: 'Its project is not there any more.', offAt: this.clock.now() });
     }
     const before = this.waits.get(one.id);
     const wait = ({ fix, ...problem }: Problem) => this.waits.set(one.id, { kind: 'problem', problem: { ...problem, fix: fix?.replace(THEN_CONTINUE, 'The run starts by itself after that.') ?? null }, since: before?.kind === 'problem' ? before.since : this.clock.now() });
@@ -290,7 +312,7 @@ class Schedules {
     if (time !== null && !hadIt) return { id, meantFor: momentOf(time) };
     this.waits.delete(id);
     this.settles.delete(id);
-    if (this.isOver(one)) this.put({ ...one, after: now, ...OVER });
+    if (this.isOver(one)) this.put({ ...one, after: now, ...OVER, offAt: this.clock.now() });
     return null;
   }
 

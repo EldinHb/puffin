@@ -88,7 +88,8 @@ function entries({ chats, projects, repositories, plugins, agents, prompts }: Kn
         writeCommand(command);
       },
     })),
-    ...categoriesOf({ plugins }).map(({ id, name, icon }) => ({
+    // The Inbox is there as a command, with its key.
+    ...categoriesOf({ plugins }).filter(({ id }) => id !== 'inbox').map(({ id, name, icon }) => ({
       id: `cat:${id}`,
       title: name,
       icon,

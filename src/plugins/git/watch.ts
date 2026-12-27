@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { AgentTool, NewItem, TopicValue } from '../../plugin-api/index.ts';
-import { ProblemError, toProblem, visible, type Source, type WatchItem } from '../../protocol/index.ts';
+import { ProblemError, toProblem, visible, type PluginWait, type Source, type WatchItem } from '../../protocol/index.ts';
 import { placesOf } from './address.ts';
 import { byGitHub, type Doing, type Place } from './all-pulls.ts';
 import { askChecks, type Checks, type Failed } from './checks.ts';
 import { INSTEAD, MEANS, MOST_ROUNDS, NOT_WITH, type Chosen, type git as contract, type Own, type PullSettings, type PullsForAll } from './contract.ts';
-import { isSame, named, NotDone, type Address } from './github.ts';
+import { isSame, named, NotDone, SignInNeeded, type Address } from './github.ts';
 import { IsPaused, Unsure } from './outward.ts';
 import type { Facts } from './pull-facts.ts';
 import {
@@ -304,6 +304,15 @@ export class Watching {
     return length ? [length === 1 ? 'watching 1 pull request' : `watching ${length} pull requests`] : [];
   }
 
+  /** One for all pull requests, because one sign-in is enough. */
+  waiting(): PluginWait[] {
+    const out = [...this.all.values()].filter((one) => !one.hasEnded && one.problem && one.signedOutAt !== undefined && (!one.own || this.goesOn(one))).sort((a, b) => a.signedOutAt! - b.signedOutAt!);
+    const [first] = out;
+    if (!first) return [];
+    const note = `${out.length === 1 ? 'The pull request that Puffin watches waits' : `${out.length} pull requests that Puffin watches wait`} until then. Nothing that came in is lost.`;
+    return [{ id: 'sign-in', version: first.problem!.message, since: first.signedOutAt!, projectId: null, title: 'Sign in to GitHub again', about: 'Pull requests wait until then', problem: first.problem!, note, opens: null }];
+  }
+
   stop() {
     clearTimeout(this.timer);
     this.stopping.abort();
@@ -509,6 +518,7 @@ export class Watching {
       return true;
     }
     this.held.add(url);
+    delete one.signedOutAt; // This one is about the agent.
     Object.assign(one, { problem: { ...problem, ...(problem.fix && { fix: problem.fix.replace(THEN_CONTINUE, 'Puffin goes on by itself after that.') }) }, nextAt: askAt });
     this.save(one);
     this.show(one);
@@ -577,6 +587,9 @@ export class Watching {
     if (this.stopping.signal.aborted) return;
     if (!(error instanceof ProblemError)) this.tools.host.fault('watching a pull request', error);
     one.troubles++;
+    const since = one.problem ? one.signedOutAt : undefined;
+    if (error instanceof SignInNeeded) one.signedOutAt = since ?? Date.now();
+    else delete one.signedOutAt;
     one.problem = toProblem(error);
     one.nextAt = Date.now() + Math.min(LONGEST_PAUSE, this.paces.short * 2 ** Math.min(Math.max(one.troubles, one.round?.signedOut ?? 0) - 1, 10));
     try {
@@ -614,7 +627,7 @@ export class Watching {
     const askedAt = Date.now();
     const pull = await askFull(this.tools.github, one.at, one.number);
     if (one.own && isJustBefore(askedAt, pull)) one.own.facts = ''; // So the next look at the list comes back to it.
-    if (pull.login !== one.account) throw new ProblemError('github-unavailable', `\`gh\` is signed in as ${pull.login}, and this pull request is of ${one.account}.`, `Run \`gh auth switch --user ${one.account}\` in a terminal. Puffin notices it by itself.`);
+    if (pull.login !== one.account) throw new SignInNeeded(`\`gh\` is signed in as ${pull.login}, and this pull request is of ${one.account}.`, `Run \`gh auth switch --user ${one.account}\` in a terminal. Puffin notices it by itself.`);
     return pull;
   }
 

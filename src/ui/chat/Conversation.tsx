@@ -218,7 +218,7 @@ const UserText = ({ item: { text, source, pointed, files } }: { item: TextItem }
     <div className="bubble">{text}</div>
   );
 
-const ENGINE_STOPPED = 'Puffin’s engine stopped while the agent was working.';
+export const ENGINE_STOPPED = 'Puffin’s engine stopped while the agent was working.';
 
 /** Why Puffin does not know what a stopped turn changed, for as long as it does not. */
 const unseenIn = ({ state, isUnseen, problem }: Turn): Problem | null => (state === 'stopped' && isUnseen ? problem : null);

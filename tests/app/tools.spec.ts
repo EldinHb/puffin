@@ -20,7 +20,7 @@ async function openFile(garden: Puffin, ...path: string[]) {
 
 test('the rail, tabs, commands and keys come from the plugins, and go when one is turned off', async ({ garden }) => {
   const { page } = garden;
-  await expect(page.locator('#rail button')).toHaveCount(8); // Chats, files, search, git, board, schedules, plugins, settings.
+  await expect(page.locator('#rail button')).toHaveCount(9); // Inbox, chats, files, search, git, board, schedules, plugins, settings.
   await openFile(garden, 'src', 'frost', 'warning.ts');
   await expect(garden.tab('warning.ts')).toBeVisible();
   await garden.paneKey('t');
@@ -426,7 +426,7 @@ test('terminals without a tab do not move while the pointer or the keyboard is t
   await last.hover();
   await ends(0);
   await expect(list).toContainText('Ended');
-  // Neither does a question that comes above it.
+  // Neither does a question that comes meanwhile.
   await garden.send('Ask me a question');
   await expect(garden.view.locator('.card.ask')).toBeVisible();
   await garden.settled();
@@ -434,7 +434,6 @@ test('terminals without a tab do not move while the pointer or the keyboard is t
   await expect(stops).toHaveCount(3);
   await page.mouse.move(800, 5);
   await expect(stops).toHaveCount(2);
-  await expect(page.locator('#side').getByRole('region', { name: 'Needs you' })).toBeVisible();
 
   await stops.nth(1).press('Shift'); // With the keyboard in the list.
   const there = await stops.nth(1).boundingBox();

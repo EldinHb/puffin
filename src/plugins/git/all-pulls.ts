@@ -1,8 +1,8 @@
 import type { TopicValue } from '../../plugin-api/index.ts';
-import { ProblemError, toProblem } from '../../protocol/index.ts';
+import { ProblemError, toProblem, type PluginWait } from '../../protocol/index.ts';
 import { isOfGitHub, placesOf } from './address.ts';
 import { NOT_WITH, PullSettings, PullsForAll, type AnyPull, type Chosen, type git as contract, type Own, type PullPlace, type Stop } from './contract.ts';
-import { named, NotDone, type Address } from './github.ts';
+import { named, NotDone, SignInNeeded, type Address } from './github.ts';
 import { askOpen, type Facts } from './pull-facts.ts';
 import type { PullStatus } from './pull-status.ts';
 import type { Tools } from './shared.ts';
@@ -55,6 +55,8 @@ export interface Place {
   login: string | null;
   lookedAt: number | null;
   wrong: PullPlace['wrong'];
+  /** Since when what is wrong is that nobody is signed in to GitHub. */
+  signedOutAt?: number;
   nextAt: number;
 }
 /** What the user chose for one of their own. */
@@ -165,6 +167,14 @@ export class AllPulls {
 
   inProject = (projectId: string): string[] => (this.onlyIn(projectId).length ? ['Agents work on its pull requests. That stops. On GitHub they stay as they are.'] : []);
 
+  /** One for all repositories in which agents are on, because one sign-in is enough. */
+  waiting(): PluginWait[] {
+    const [first] = [...this.places.values()].filter(({ repositoryId, signedOutAt }) => signedOutAt !== undefined && this.settingsOf(repositoryId).isOn).sort((a, b) => a.signedOutAt! - b.signedOutAt!);
+    const { problem } = first?.wrong ?? {};
+    if (!first || !problem) return [];
+    return [{ id: 'sign-in', version: problem.message, since: first.signedOutAt!, projectId: null, title: 'Sign in to GitHub again', about: 'Pull requests wait until then', problem, note: 'The agents that work on pull requests wait until then. Nothing that came in is lost.', opens: null }];
+  }
+
   /** It stays off when the project comes back: nothing begins to speak in the user's name by that. */
   onProject(projectId: string, change: 'removed' | 'restored') {
     if (change === 'removed') for (const id of this.onlyIn(projectId)) this.set(id, { isOn: false });
@@ -258,14 +268,14 @@ export class AllPulls {
     if (found instanceof Error) {
       if (!(found instanceof ProblemError)) this.tools.host.fault('looking at pull requests', found);
       const wrong = await this.wrongOf(found, places[0]!.at);
-      for (const one of places) Object.assign(one, { wrong, nextAt: wrong.is === 'limit' ? (wrong.until ?? now + LIMITED) : next(one, now + this.paces.again) });
+      for (const one of places) Object.assign(one, { signedOutAt: wrong.is !== 'signed-out' ? undefined : one.wrong?.is === 'signed-out' ? one.signedOutAt : now, wrong, nextAt: wrong.is === 'limit' ? (wrong.until ?? now + LIMITED) : next(one, now + this.paces.again) });
       return;
     }
     for (const [index, same] of byName.entries()) {
       const answer = found.repositories[index];
       for (const one of same) {
         const before = one.lookedAt;
-        Object.assign(one, { login: found.login, lookedAt: now, nextAt: next(one, now + (this.settingsOf(one.repositoryId).isOn ? this.paces.on : this.paces.seen)) });
+        Object.assign(one, { login: found.login, lookedAt: now, signedOutAt: undefined, nextAt: next(one, now + (this.settingsOf(one.repositoryId).isOn ? this.paces.on : this.paces.seen)) });
         if (!answer) {
           one.wrong = { is: 'other', until: null, problem: { code: 'not-found', message: `GitHub has no repository ${named(one.at)}, or does not show it to your account.`, fix: 'Look at the address with `git remote -v`, and with `gh auth status` which account is signed in.' } };
           continue;
@@ -307,7 +317,7 @@ export class AllPulls {
   private async wrongOf(error: Error, at: Address): Promise<NonNullable<PullPlace['wrong']>> {
     const problem = toProblem(error);
     if (error instanceof NotDone && error.status === 429) return { is: 'limit', until: await this.tools.github.limitedUntil(at), problem };
-    if (problem.fix?.includes('gh auth')) return { is: 'signed-out', until: null, problem };
+    if (error instanceof SignInNeeded) return { is: 'signed-out', until: null, problem };
     return { is: problem.code === 'github-unavailable' ? 'offline' : 'other', until: null, problem };
   }
 
@@ -332,6 +342,7 @@ export class AllPulls {
 
   /** A worker has something else to show. */
   changed() {
+    this.tools.host.changed(); // For the Inbox.
     for (const one of this.followers) this.tell(one);
   }
 

@@ -618,6 +618,21 @@ describe('nothing waits for the long look', () => {
   });
 });
 
+test('while nobody is signed in to GitHub the Inbox has one row for it, whatever else waits for that, and only where agents are on', async () => {
+  const on = await turnedOn();
+  const waits = () => on.client.state.plugins.find(({ id }) => id === 'git')!.waits ?? [];
+  expect(waits()).toEqual([]);
+  says('Make it better.');
+  github.fail(/./, 'signed-out', 100_000);
+  await eventually(() => expect(waits()).toMatchObject([{ id: 'sign-in', problem: { message: 'You are not signed in to GitHub.' } }]));
+  await on.client.call(plugin, 'setPulls', { repositoryId: on.repositoryId, isOn: false });
+  await eventually(() => expect(waits()).toEqual([]));
+  await on.client.call(plugin, 'setPulls', { repositoryId: on.repositoryId, isOn: true });
+  await eventually(() => expect(waits()).toHaveLength(1));
+  github.faults.length = 0;
+  await eventually(() => expect(waits()).toEqual([]));
+});
+
 describe('stopping it', () => {
   const waits = () => {
     let go!: () => void;

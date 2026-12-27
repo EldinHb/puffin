@@ -35,7 +35,7 @@ SQLite, from the module built into Node, behind one file so it can be swapped. T
 
 **A project is one or more repositories,** anywhere on the computer. Most have one, and then nothing shows of this. Trust, settings, rules and the sandbox belong to the repository, so that a yes in one never counts in another. A chat starts with the list of its project and keeps its own from then on: a repository can be added, by the user or after a question from the agent, but not taken out. A folder without git, or without a first commit, can only stand alone, and so can a chat that works in the folder itself: without a copy, Accept could not be one step for all.
 
-**One status.** A task has a stage (Plan, Build, Check, Finish) and a state (waiting, working, needs you, stopped, accepted, dropped). One function turns them into the text and icon that chat, board and Needs you all show. Needs you is not stored: it is every open item that needs the user.
+**One status.** A task has a stage (Plan, Build, Check, Finish) and a state (waiting, working, needs you, stopped, accepted, dropped). One function turns them into the text and icon that chat, board and Inbox all show. What waits in the Inbox is not stored: `inboxOf` works it out from the state.
 
 **When the engine hangs** the app notices by itself, and the user chooses whether to restart it. A message has a number, so sending it again after a lost connection never does it twice.
 
@@ -226,7 +226,7 @@ A folder with `plugin.json`: id, version, API version, permissions, contribution
 
 **Designed for milestone 3** in [tools.md](tools.md): manifest, calls and topics, permissions per call, and turning off. The terminal is a plugin too.
 
-**Never reachable:** approval windows, Needs you, permission checks, spending, other plugins' data, agent logins. Approval windows are separate native windows with fixed colours, answered over a channel no plugin has.
+**Never reachable:** approval windows, the Inbox, permission checks, spending, other plugins' data, agent logins. Approval windows are separate native windows with fixed colours, answered over a channel no plugin has.
 
 **Plugin Studio** is a chat whose worktree is the plugin. Preview loads that folder with the permissions it declares. Install copies it to a folder per version, after review. Rollback returns to the earlier version and its data. New permissions always need a new review.
 

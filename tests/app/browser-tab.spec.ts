@@ -311,6 +311,7 @@ test('a step of the agent in the browser shows what the page looked like', async
 test('the settings of a project say which sites its agents may use, and can forget what the browser keeps', async ({ garden }) => {
   await garden.say('Hello');
   await garden.send('browser: open {"address":"example.com"}');
+  await garden.asked();
   await garden.view.getByRole('button', { name: 'Always allow' }).click();
   await garden.finished();
   await garden.page.keyboard.press('Meta+k');
@@ -359,6 +360,7 @@ test('the script that an agent wants to run in a page can be read in full before
   await all.focus();
   await page.keyboard.press('End');
   await expect(card).not.toContainText('There is more below.');
+  await garden.asked();
   await card.getByRole('button', { name: 'Allow', exact: true }).click();
   const worked = garden.view.getByRole('button', { name: /^Worked for/ });
   await expect(worked).toHaveCount(2);
