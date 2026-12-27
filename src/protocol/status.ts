@@ -66,7 +66,7 @@ export function statusOf({ turn, need, result, team }: Work): Status {
     case 'stopped':
       return { state: 'stopped', text: 'Stopped', icon: 'stopped' };
     case 'failed':
-      return { state: 'failed', text: 'Failed', icon: 'failed' };
+      return turn!.problem?.code === 'agent-at-limit' ? { state: 'failed', text: 'The agent is at its limit', icon: 'limit' } : { state: 'failed', text: 'Failed', icon: 'failed' };
     case 'done':
       if (isOfTurn && result.state === 'accepted') return { state: 'accepted', text: 'Accepted', icon: 'accepted' };
       if (isOfTurn && result.state === 'thrown-away') return { state: 'thrown-away', text: 'Thrown away', icon: 'thrown-away' };

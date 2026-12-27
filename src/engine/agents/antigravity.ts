@@ -362,7 +362,7 @@ class AntigravityTurn {
   private async open() {
     const { folder } = this.repository;
     // Antigravity reads the instructions in the folder itself, but not those that git ignores and a copy does not have.
-    const append = instructionsFor(this.turn, this.tools.length && !isMember(this.turn) ? `${RULES} ${MESSAGE_RULE}` : RULES, { names: ['GEMINI.md'], isOnlyLeftOut: true });
+    const append = instructionsFor(this.turn, folder !== this.repository.origin && !isMember(this.turn) ? `${RULES} ${MESSAGE_RULE}` : RULES, { names: ['GEMINI.md'], isOnlyLeftOut: true });
     const { url, authorization } = this.server;
     const servers = this.tools.length ? [{ type: 'http', name: 'puffin', url, headers: [{ name: 'Authorization', value: authorization }] }] : [];
     const params = { cwd: folder, mcpServers: servers, _meta: { antigravity: { systemPrompt: { append } } } };

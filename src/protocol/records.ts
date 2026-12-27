@@ -189,8 +189,20 @@ export type Attachment = z.infer<typeof Attachment>;
 export const MOST_FILES = 10;
 const files = z.array(Attachment).max(MOST_FILES).optional();
 
+/**
+ * What this message of the user is about: an open question that they answer with it, or something that they kept in view
+ * and reply to. Show `text` above their words. The engine makes it: the window never writes a message for an answer itself.
+ */
+export const RepliesTo = z.object({ itemId: id, text: z.string() });
+export type RepliesTo = z.infer<typeof RepliesTo>;
+
+/** What the user keeps above the reply box of a chat until they reply to it or take it away. A note of their own: no agent knows of it, and it counts nowhere. */
+export const KeptInView = z.object({ itemId: id, /** What the user selected, or a sentence of that message. */ text: z.string().trim().min(1).max(500), keptAt: time });
+export type KeptInView = z.infer<typeof KeptInView>;
+export const MOST_IN_VIEW = 20;
+
 /** A message the user sent while the agent was working, and that the agent does not have yet. */
-export const WaitingMessage = z.object({ id, /** Can be empty when there are files. */ text: z.string(), createdAt: time, source: Source.optional(), pointed: Pointed.optional(), files });
+export const WaitingMessage = z.object({ id, /** Can be empty when there are files. */ text: z.string(), createdAt: time, source: Source.optional(), pointed: Pointed.optional(), files, repliesTo: RepliesTo.optional() });
 export type WaitingMessage = z.infer<typeof WaitingMessage>;
 
 export const Usage = z.object({
@@ -378,6 +390,20 @@ export const Chat = z.object({
   used: Usage.nullable().default(null),
   /** The turn that ended without the user having seen how, with `seeChat`. It only counts while that is the last one. Not for what nobody waits for, such as a scheduled run that went well. */
   unread: id.optional(),
+  /** The user chose that this turn, which ended at the limit of its agent, goes on by itself at that time. It only counts while that turn is the last one. */
+  goesOn: z.object({ turnId: id, at: time }).optional(),
+  /** Other agents worked in this chat, up to and with `turn`. */
+  tookOver: z
+    .object({
+      turn: z.number().int(),
+      /** Up to this turn the agent of now has it in its own memory: more than 0 when the user came back to it. */
+      knows: z.number().int(),
+      /** Those agents, the last one at the end. `turn` is the last one of which it knows. `returnToAgent` goes back to one of them. */
+      before: z.array(z.object({ agentId: id, name: z.string(), modelId: id, effortId: id.nullable(), turn: z.number().int() })),
+    })
+    .optional(),
+  /** What the user keeps in view, the oldest first. */
+  inView: z.array(KeptInView).optional(),
   /** When the user rewound it. Until the next message, undoRewind brings back what was taken away. */
   rewoundAt: time.nullable().default(null),
   /** When the user removed it. Windows never see removed chats. */
@@ -473,6 +499,7 @@ export const TextItem = z.object({
   source: Source.optional(),
   pointed: Pointed.optional(),
   files,
+  repliesTo: RepliesTo.optional(),
 });
 export type TextItem = z.infer<typeof TextItem>;
 
@@ -503,8 +530,20 @@ export const QuestionItem = z.object({
   options: z.array(z.object({ label: z.string(), description: z.string().nullable() })),
   /** More than one option may be chosen. */
   multiple: z.boolean(),
+  /**
+   * What the agent does until there is an answer, as a sentence: "I keep them for 30 days." With it the agent does not
+   * wait: the question stays open after its turn, a stop and a restart. Without it the agent stands still until the
+   * answer, and the question expires with its turn.
+   */
+  meanwhile: z.string().optional(),
+  /** "answered" also for "Fine as it is". "expired" when nobody needs an answer any more; `settled` says why, for one with `meanwhile`. */
   state: askState,
   answer: z.object({ choices: z.array(z.string()), text: z.string().nullable() }).nullable(),
+  /**
+   * How one with `meanwhile` ended. Only read it when the question is not open: after going back, an open one can still have it. "answered": `answer` has it. "fine": the user leaves it as it is. "taken-back": by
+   * the agent, and `why` is its reason. "accepted" and "thrown-away": with the result of the chat.
+   */
+  settled: z.object({ how: z.enum(['answered', 'fine', 'taken-back', 'accepted', 'thrown-away']), why: z.string().nullable(), at: time }).optional(),
 });
 export type QuestionItem = z.infer<typeof QuestionItem>;
 

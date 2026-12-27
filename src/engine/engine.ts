@@ -24,6 +24,8 @@ import { Studio } from './studio.ts';
 
 /** How often it looks again for an agent that has a problem, in milliseconds. */
 const AGENT_CHECK = 5000;
+/** How often it looks which chats go on by themselves after a limit, in milliseconds. */
+const GO_ON_CHECK = 2000;
 /** How often removed chats are looked through, in milliseconds. */
 const PURGE_CHECK = 60 * 60 * 1000;
 /** How often it looks whether the disk is nearly full, in milliseconds. */
@@ -79,6 +81,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
   let idleSince = Date.now();
   let agentsCheckedAt = Date.now();
   let purgedAt = Date.now();
+  let goneOnAt = 0;
   let roomAt = Date.now();
   const server = new EngineServer({
     socketPath,
@@ -170,6 +173,21 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
         plugins.userActed();
         return {};
       },
+      goOnLater: ({ chats: which, isOn }) => {
+        const refused = chats.goOnLater(which, isOn);
+        plugins.userActed();
+        return { refused };
+      },
+      goOnWith: async (params) => {
+        const refused = await chats.goOnWith(params);
+        plugins.userActed();
+        return { refused };
+      },
+      returnToAgent: ({ chatId, agentId }) => {
+        chats.returnToAgent(chatId, agentId);
+        plugins.userActed();
+        return {};
+      },
       stopTurn: ({ chatId }) => {
         chats.stop(chatId);
         return {};
@@ -242,6 +260,14 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
       undoRewind: ({ chatId }) => chats.undoRewind(chatId),
       answerQuestion: ({ choices, text, ...ask }) => {
         chats.answerQuestion(ask, { choices, text });
+        return {};
+      },
+      leaveQuestion: (ask) => {
+        chats.leaveQuestion(ask);
+        return {};
+      },
+      keepInView: (params) => {
+        chats.keepInView(params);
         return {};
       },
       answerPlan: ({ modeId, text, ...ask }) => {
@@ -375,6 +401,10 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
     if (isNeeded()) idleSince = now;
     if (isLeaving) return;
     if (mayLeave()) return void leave();
+    if (now - goneOnAt >= GO_ON_CHECK) {
+      goneOnAt = now;
+      chats.goOnDue(now);
+    }
     if (now - purgedAt >= PURGE_CHECK) {
       purgedAt = now;
       void chats.purge().then(() => {

@@ -52,6 +52,16 @@ export const shellAgent = agentThat(async (input, events) => {
     const added = await events.repository({ folder: asked, access: access as 'change', note: 'I need it.' });
     command = added ? `cd '${added.folder}' && ${then}` : 'echo no';
   }
+  // "@later command" asks something without waiting for the answer, and runs the command.
+  if (command.startsWith('@later ')) {
+    await input.tools!.find(({ name }) => name === 'ask_without_waiting')!.call({ question: 'How long?', options: [], multiple: false, meanwhile: 'I keep them for 30 days.' } as never);
+    command = command.slice('@later '.length);
+  }
+  const [, taken] = /@take back (\S+)$/.exec(command) ?? [];
+  if (taken) {
+    await input.tools!.find(({ name }) => name === 'take_back_question')!.call({ id: taken, reason: 'You said it.' } as never);
+    command = 'true';
+  }
   // "@message ..." proposes a commit message.
   if (command.startsWith('@message ')) {
     events.commitMessage(command.slice('@message '.length));

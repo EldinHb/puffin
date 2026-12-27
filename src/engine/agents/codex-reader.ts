@@ -5,6 +5,7 @@ import { commandIn, filesInPatch } from './codex-commands.ts';
 import { describePatch, withoutPrefix } from './agent-guard.ts';
 import type { HookCall } from './codex-guard.ts';
 import { dollarsFor, notSignedIn, type Tokens } from './codex-program.ts';
+import { againAt, atLimit } from './subscription.ts';
 
 /** A part of the work, as far as we use it. Each kind has some of these. */
 export interface Item {
@@ -228,22 +229,33 @@ export class CodexReader {
   }
 
   /** Throws when the turn did not end well. */
-  result({ status, error }: CodexEnd, wasStopped: boolean) {
+  result({ status, error }: CodexEnd, wasStopped: boolean, freeAt: number | null = null) {
     if (status === 'completed') for (const name of [null, ...[...this.helpers.values()].map(({ name }) => name)]) this.endSilent(name);
     if (status === 'completed') return;
     if (wasStopped) throw new ProblemError('agent-failed', 'Codex stopped in the middle of its work.', 'Choose Continue to go on.');
-    if (error) throw problemFor(error);
+    if (error) throw problemFor(error, freeAt);
     throw new ProblemError('agent-failed', 'Codex broke off its work by itself.', 'Choose Continue to go on.');
   }
 }
 
-function problemFor({ message, codexErrorInfo: info }: NonNullable<CodexEnd['error']>): ProblemError {
-  const kind = typeof info === 'string' ? info : Object.keys(info ?? {})[0];
+/** The limit of a subscription, or one that the user set for their account. */
+export const isAtLimit = ({ error }: CodexEnd) => {
+  const kind = kindOf(error);
+  return kind === 'usageLimitExceeded' || kind === 'sessionBudgetExceeded' || kind?.endsWith('SpendLimitExceeded') === true;
+};
+const kindOf = (error: CodexEnd['error']) => {
+  const info = error?.codexErrorInfo;
+  return typeof info === 'string' ? info : Object.keys(info ?? {})[0];
+};
+
+function problemFor(error: NonNullable<CodexEnd['error']>, freeAt: number | null): ProblemError {
+  const { message, codexErrorInfo: info } = error;
+  const kind = kindOf(error);
   const status = typeof info === 'object' && info ? Object.values(info)[0]?.httpStatusCode : null;
   if (kind === 'unauthorized' || status === 401) return notSignedIn();
   const failed = (text: string, fix: string) => new ProblemError('agent-failed', text, fix);
-  if (kind === 'usageLimitExceeded') return failed(`Your Codex limit is reached. ${message}`, 'Wait until it is free again, then choose Continue. Or choose another agent in a new chat.');
-  if (kind?.endsWith('SpendLimitExceeded') || kind === 'sessionBudgetExceeded') return failed(`A spending limit of your OpenAI account is reached. ${message}`, 'Raise it in your OpenAI account, then choose Continue.');
+  if (kind === 'usageLimitExceeded') return atLimit('Codex', message, freeAt ?? againAt(message, new Date()));
+  if (kind?.endsWith('SpendLimitExceeded') || kind === 'sessionBudgetExceeded') return new ProblemError('agent-at-limit', `A spending limit of your OpenAI account is reached. ${message}`, 'Raise it in your OpenAI account, then choose Continue.');
   if (kind === 'rateLimitExceeded' || kind === 'serverOverloaded' || status === 429) return failed('OpenAI is too busy for this at the moment.', 'Wait a minute, then choose Continue.');
   if (kind === 'contextWindowExceeded') return failed('This chat has become too long for the model.', 'Start a new chat, or choose a model with more room.');
   if (kind === 'modelNotFound') return failed('Codex cannot use this model with your account.', 'Choose another model, then choose Continue.');

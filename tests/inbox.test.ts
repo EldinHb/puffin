@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { chatStatus, inboxOf, type ChatState, type Item, type Plugin, type PluginWait, type Waiting } from '../src/protocol/index.ts';
+import { chatStatus, inboxOf, limitOf, type ChatState, type Item, type Plugin, type PluginWait, type Waiting } from '../src/protocol/index.ts';
 import { laterTimes, timeBack } from '../src/ui/inbox/later.ts';
 import { after, choiceOf, find, inPlace, step, type Found } from '../src/ui/inbox/places.ts';
 import { aChat, aTurn } from './records.ts';
@@ -69,6 +69,32 @@ test('a line that was there stays one line and counts as one, until one thing is
   const left = (count: number) => inboxOf(state(asks.slice(-count)), 100, undefined, lines).now.map(({ id, all }) => [id, all.length]);
   expect([left(3), left(2)]).toEqual([[['many:approval:p', 3]], [['many:approval:p', 2]]]);
   expect(left(1)).toEqual([[rows(asks.slice(-1))[0]!.id, 1]]);
+});
+
+test('all chats of an agent at its limit are one line, of whatever project, until the limit is over', () => {
+  const full = (id: string, until: number | undefined, more: object = {}) => {
+    const one = chat(id, [], { state: 'failed', ...more });
+    return { ...one, turns: [{ ...one.turns[0]!, problem: { code: 'agent-at-limit' as const, message: 'Full.', fix: null, ...(until !== undefined && { until }) } }] };
+  };
+  const chats = [full('a', 300), full('b', 200, { project: 'q' }), full('c', 300, { agentId: 'codex' })];
+  const at = (now: number, all = chats) => inboxOf(state(all), now).now;
+  expect(at(100).map(({ id, projectId, all }) => [id, projectId, all.map(({ chatId }) => chatId)])).toEqual([['limit:fake', null, ['a', 'b']], ['limit:codex', 'p', ['c']]]);
+  // It goes by itself, each at its own time. Nobody has to have seen it.
+  expect(at(200).map(({ all }) => all.length)).toEqual([1, 1]);
+  expect(at(300)).toEqual([]);
+  // Without an end it waits as any failure does, until it was seen.
+  expect(at(100, [full('d', undefined, { unread: 'd-t' })]).map(({ kind }) => kind)).toEqual(['agent-limit']);
+  expect(at(100, [full('d', undefined)])).toEqual([]);
+  expect(chatStatus(chats[0]!)).toMatchObject({ state: 'failed', text: 'The agent is at its limit' });
+});
+
+test('whether an agent is at its limit comes from what it says of the plan, and from where its chats ended', () => {
+  const at = (windows: { name: string; usedPercent: number; resetsAt: number | null }[], chats: ChatState[] = []) => limitOf({ agents: [{ id: 'fake', subscription: { name: 'Max', windows, readAt: 0 } }], chats }, 'fake', 100);
+  expect([at([]), at([{ name: 'Week', usedPercent: 99, resetsAt: 300 }]), at([{ name: 'Week', usedPercent: 100, resetsAt: 90 }]), at([{ name: 'Week, Opus', usedPercent: 100, resetsAt: 300 }])]).toEqual([null, null, null, null]);
+  expect(at([{ name: 'Week', usedPercent: 100, resetsAt: 300 }, { name: '5 hours', usedPercent: 100, resetsAt: 200 }])).toEqual({ until: 300 });
+  expect(at([{ name: 'Week', usedPercent: 100, resetsAt: null }])).toEqual({ until: null });
+  const full = (until: number) => ({ ...chat('a', [], { state: 'failed' }), turns: [aTurn('t', 'a', { state: 'failed', problem: { code: 'agent-at-limit', message: '', fix: null, until } })] });
+  expect([at([], [full(300)]), at([], [full(90)])]).toEqual([{ until: 300 }, null]);
 });
 
 test('what was put away counts from its time on, or as soon as the thing itself is another one', () => {

@@ -262,9 +262,9 @@ test('codex: a message during a turn, a question from its tool, and another mode
   await real.start('Go.');
   const open = () => real.chat.items.find((item) => item.kind === 'question' && item.state === 'open');
   await expect.poll(open, { timeout: 20_000 }).toMatchObject({ question: 'Which colour?', options: [{ label: 'Red' }] });
-  await real.ask('sendMessage', { chatId: real.chatId, text: 'And a bit more.' });
   await real.ask('answerQuestion', { chatId: real.chatId, turnId: real.turn.id, itemId: open()!.id, choices: ['Red'], text: null });
   await real.until('Asks for approval');
+  await real.ask('sendMessage', { chatId: real.chatId, text: 'And a bit more.' });
   await real.ask('updateChat', { chatId: real.chatId, modeId: 'full' });
   const item = real.chat.items.findLast(({ kind }) => kind === 'approval')!;
   await real.ask('answerApproval', { chatId: real.chatId, turnId: real.turn.id, itemId: item.id, allowed: true });
@@ -273,6 +273,21 @@ test('codex: a message during a turn, a question from its tool, and another mode
   expect(real.output('node -p 2')).toMatch(/^done: .*2/);
   expect(model.requests.at(-1)).toContain('And a bit more.');
   expect(real.chat.turns).toHaveLength(1);
+});
+
+test('codex: it asks without waiting and goes on, and the answer starts a turn that knows the question', async ({ codex: real }) => {
+  let count = 0;
+  const asked = { question: 'Which colour?', options: [{ label: 'Red' }], meanwhile: 'I take blue.' };
+  const model = await real.openCodex(() => [[tool('puffin', 'ask_without_waiting', asked)]][count++] ?? 'Ready.');
+  await real.start('Go.');
+  await real.until('Has a question');
+  const item = real.chat.items.find((one) => one.kind === 'question')!;
+  expect(item).toMatchObject({ ...asked, options: [{ label: 'Red', description: null }], state: 'open' });
+  expect([real.turn.state, steps(real)]).toEqual(['done', []]);
+  await real.ask('answerQuestion', { chatId: real.chatId, turnId: item.turnId, itemId: item.id, choices: ['Red'], text: null });
+  await real.until('Done');
+  expect(real.chat.turns).toHaveLength(2);
+  expect(model.requests.at(-1)).toMatch(/The user answers your question:.*Which colour\?.*Until now you did this: I take blue\./s);
 });
 
 test('codex: a stop ends everything, and after a hard kill the chat goes on with its memory', async ({ codex: real }) => {
@@ -334,6 +349,17 @@ test('codex: a limit, a lost connection and a lost memory are said in words', as
   rmSync(join(real.home, 'codex/sessions'), { recursive: true });
   await real.ask('sendMessage', { chatId: real.chatId, text: 'hello' });
   await expect.poll(() => real.turn.problem?.message, { timeout: 30_000 }).toContain('no longer has the memory');
+});
+
+test('codex: the end of a limit is there when Codex knows it', async ({ codex: real }) => {
+  const until = Math.ceil(Date.now() / 1000) + 7200;
+  const headers = { 'x-codex-primary-used-percent': '100', 'x-codex-primary-window-minutes': '300', 'x-codex-primary-reset-at': `${until}` };
+  await real.openCodex(() => ({ status: 429, headers, error: { type: 'usage_limit_reached', message: 'The usage limit has been reached', plan_type: 'plus', resets_at: until } }));
+  await real.start('KIWI');
+  // Nobody is signed in here, so it comes from its text, which has no seconds.
+  await expect.poll(() => real.turn?.problem?.code, { timeout: 30_000 }).toBe('agent-at-limit');
+  expect(real.turn.problem!.until! - until * 1000).toBeGreaterThanOrEqual(0);
+  expect(real.turn.problem!.until! - until * 1000).toBeLessThanOrEqual(60_000);
 });
 
 test('codex: the steps and questions of a helper agent carry its name, and its tokens count', async ({ codex: real }) => {

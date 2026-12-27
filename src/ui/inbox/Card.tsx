@@ -20,7 +20,7 @@ import { Icon } from '../components/Icon.tsx';
 import { Words } from '../components/Words.tsx';
 import { isFront } from '../lib/front.ts';
 import { useStore } from '../lib/store.ts';
-import { listed } from '../lib/text.ts';
+import { listed, moment } from '../lib/text.ts';
 import { PullRequestCard, ReviewCard } from '../plugins/git/Cards.tsx';
 import { WatchCard } from '../plugins/git/WatchCards.tsx';
 import { pluginsOn } from '../plugins/registry.ts';
@@ -40,7 +40,7 @@ export function Card({ one, isInView, tabId }: { one: Waiting; isInView: boolean
   return (
     <>
       {one.kind !== 'answer' && one.kind !== 'review' && <LastWords chat={chat} before={item} />}
-      {item ? <ItemCard item={item} chat={chat} one={one} /> : one.kind === 'answer' ? <Answer one={one} chat={chat} isInView={isInView} tabId={tabId} /> : one.kind === 'failed' || one.kind === 'cut' ? <Failed one={one} chat={chat} /> : <Stuck one={one} chat={chat} />}
+      {item ? <ItemCard item={item} chat={chat} one={one} /> : one.kind === 'answer' ? <Answer one={one} chat={chat} isInView={isInView} tabId={tabId} /> : one.kind === 'stuck' ? <Stuck one={one} chat={chat} /> : <Failed one={one} chat={chat} />}
     </>
   );
 }
@@ -247,7 +247,7 @@ function Failed({ one, chat }: { one: Waiting; chat: ChatState }) {
       {one.kind === 'cut' && <p>{ENGINE_STOPPED} What it did until then is still there.</p>}
       {problem && (
         <p>
-          <Words text={[problem.message, problem.fix].filter(Boolean).join(' ')} />
+          <Words text={[problem.message, problem.until !== undefined && `It is over ${moment(problem.until)}.`, problem.fix].filter(Boolean).join(' ')} />
         </p>
       )}
       <div className="row">
