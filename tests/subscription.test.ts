@@ -23,8 +23,10 @@ test('what an agent says about the plan is each limit apart, and nothing when it
 
 test('a limit is over when the last window that is full begins again, and nobody guesses it', () => {
   const window = (usedPercent: number, resetsAt: number | null) => ({ name: 'x', usedPercent, resetsAt });
-  const at = (...windows: ReturnType<typeof window>[]) => freeAt({ name: 'Plus', windows, readAt: 0 });
+  const at = (...windows: ReturnType<typeof window>[]) => freeAt({ name: 'Plus', windows, readAt: 0 }, 4);
   expect([at(window(100, 5), window(100, 9), window(40, 99)), at(window(99, 5)), at(window(100, 5), window(100, null)), freeAt(undefined)]).toEqual([9, null, null, null]);
+  // It began again since that was read.
+  expect([at(window(100, 3)), at(window(100, 3), window(100, 9))]).toEqual([null, 9]);
 });
 
 test('how long a limit lasts is read from what an agent says of it, and only from that', () => {

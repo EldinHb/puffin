@@ -60,3 +60,18 @@ test('going back opens what was answered or taken back since then, and going for
   expect(states()).toEqual(['answered', 'expired']);
   expect(questions(begun)).toMatchObject([{ settled: { how: 'answered' } }, { settled: { how: 'taken-back', why: 'You said it.' } }]);
 });
+
+test('how a question ended in turns that never come back does not count after a later going back and forward', async () => {
+  const begun = await begin('@later echo six >> a.txt');
+  const { client, chatId } = begun;
+  const back = () => client.ask('rewind', { chatId, turnId: client.chat(chatId).turns.at(-1)!.id });
+  await begun.say(`@take back ${questions(begun)[0]!.id}`);
+  await back();
+  await begun.say('echo seven >> a.txt');
+  expect(questions(begun)).toMatchObject([{ state: 'open' }]);
+  expect(questions(begun)[0]!.settled).toBeUndefined();
+  await begun.say('true');
+  await back();
+  await client.ask('undoRewind', { chatId });
+  expect(questions(begun).map(({ state }) => state)).toEqual(['open']);
+});

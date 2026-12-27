@@ -127,8 +127,9 @@ export const requests = {
    * waits for an answer, the message goes to the agent at once, and the plan gets the state "expired": the agent can propose it again.
    */
   /**
-   * While exactly one question holds up the agent, and nothing else does, this is the answer to it (`answeredBy` says which).
-   * With anything else that waits, such as an approval, it waits behind that. `repliesTo`: something in `chat.inView`, which goes away then.
+   * `repliesTo`: the id of what the box said that this answers. That is a question without a wait, something in `chat.inView`, or the one
+   * question that holds up the agent while nothing else does (`answeredBy`): send that id when the box says “Answer, or write something
+   * else”. Without it the message waits, as it can be written before the question came. Refused with "not-found" when that is not open any more.
    */
   sendMessage: { params: z.strictObject({ chatId: id, text: anyText, files, pointed: Pointed.optional(), messageId, repliesTo: id.optional() }).refine(hasWords, WRITE), result: nothing },
   /** Keeps a message in view, or with null takes it away. Of the same message there is one. */

@@ -17,6 +17,7 @@ import { modesFor, type ModeChoice } from './modes.ts';
 import { addPoint, points, setPoint } from './pointed.ts';
 import { isWorking } from './turns.ts';
 import { programCount } from './programs.ts';
+import { answerOf, askedIn } from './answers.ts';
 import { carryOut, isStarting, putOnItsWay, sending, type Sending } from './sending.ts';
 import { addToDraft, choices, choose, drafts, forgetDraft, lastChoice, resolve, setDraft, type Choice, type Start } from './drafts.ts';
 
@@ -271,6 +272,7 @@ async function start(tabId: string, asked?: Start) {
 /** Sends the draft. The box is emptied at once, and gets its text back when the engine refuses it. False when it was not sent. */
 export async function sendDraft(chatId: string): Promise<boolean> {
   const isWaiting = isAdding(chatId);
+  const answers = answerOf(chatId, drafts.get()[chatId]?.trim() ?? '');
   if (!(await whenAdded(chatId))) {
     if (problems.get()[chatId]) tellNotSent(chatId);
     return false;
@@ -282,10 +284,12 @@ export async function sendDraft(chatId: string): Promise<boolean> {
   const isSent = await attempt(chatId, async () => {
     needConnection();
     const pointed = points.get()[chatId];
+    // Files can take a while, and the question can be gone by then.
+    const repliesTo = askedIn(engineState().chats.get(chatId))?.id === answers ? answers : undefined;
     setDraft(chatId, '');
     setPoint(chatId, null);
     setFiles(chatId, []);
-    await deliver(putOnItsWay(chatId, text, null, { pointed, files }));
+    await deliver(putOnItsWay(chatId, text, null, { pointed, files, repliesTo }));
   });
   if (!isSent && isWaiting && engineState().chats.has(chatId)) tellNotSent(chatId);
   return isSent;

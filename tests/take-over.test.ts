@@ -1,10 +1,12 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { inboxOf, ProblemError } from '../src/protocol/index.ts';
 import { aboutBefore } from '../src/engine/take-over.ts';
-import type { TurnInput } from '../src/engine/agents/agent.ts';
+import type { TurnEvents, TurnInput } from '../src/engine/agents/agent.ts';
 import { FakeAgent } from '../src/engine/agents/fake.ts';
 import { atLimit } from '../src/engine/agents/subscription.ts';
-import { agentThat, eventually, online, openTrusted, start, stop, until, type TestClient } from './engine-client.ts';
+import { agentThat, eventually, naming, online, openTrusted, start, stop, until, type TestClient } from './engine-client.ts';
 import { aTurn } from './records.ts';
 import { copiesOf, project, write } from './worktree-client.ts';
 
@@ -16,10 +18,11 @@ type Got = Pick<TurnInput, 'prompt' | 'session' | 'about' | 'modeId' | 'modelId'
 async function two(end: () => number | null = () => Date.now() + HOUR) {
   const got = { fake: [] as Got[], codex: [] as Got[] };
   const agent = (id: 'fake' | 'codex') =>
-    agentThat(({ prompt, session, about, modeId, modelId, isRewound }, events) => {
+    agentThat(({ prompt, session, about, modeId, modelId, isRewound, repositories: [{ folder }] }, events) => {
       got[id].push({ prompt, session, about, modeId, modelId, isRewound });
       events.session(`${id}-${got[id].length}`);
       events.text('a', `${id} says ${got[id].length}.`);
+      if (prompt?.includes('write')) writeFileSync(join(folder, 'made.txt'), `${prompt}\n`);
       return id === 'fake' && prompt?.includes('full') ? Promise.reject(atLimit('Fake agent', '', end())) : Promise.resolve();
     }, () => new FakeAgent(0, id).describe());
   stop();
@@ -144,6 +147,63 @@ test('what cannot go on by itself then is a failure that says why', async () => 
   expect(waits(later)).toEqual(['failed']);
 });
 
+test('after the end a chat that nobody chose for stays in the Inbox, and goes on at once when the user says so', async () => {
+  const end = Date.now() + 5000;
+  const { client, got } = await two(() => end);
+  const [chatId, past] = [await begin(client, 'full'), await begin(client, 'full 2')];
+  for (const id of [chatId, past]) await until(client, id, LIMIT);
+  await eventually(() => expect(Date.now()).toBeGreaterThan(end));
+  const over = () => inboxOf(client.state, Date.now()).now.map(({ kind, all }) => [kind, all.length, all[0]!.limit?.isOver]);
+  expect(over()).toEqual([['agent-limit', 2, true]]);
+  expect(await client.ask('goOnLater', { chats: [last(client, chatId), last(client, past)], isOn: true })).toEqual({ refused: [] });
+  expect(over()).toEqual([]);
+  await eventually(() => expect(got.fake).toHaveLength(4));
+});
+
+test('a later limit that is over too holds up no chat', async () => {
+  let end = 0;
+  const { client, got } = await two(() => (end = Date.now() + 1500));
+  const ids: string[] = [];
+  for (const text of ['full', 'full 2']) {
+    ids.push(await begin(client, text));
+    await until(client, ids.at(-1)!, LIMIT);
+    await eventually(() => expect(Date.now()).toBeGreaterThan(end)); // The second one ends after the limit of the first.
+  }
+  expect(await client.ask('goOnLater', { chats: ids.map((id) => last(client, id)), isOn: true })).toEqual({ refused: [] });
+  await eventually(() => expect(got.fake).toHaveLength(4));
+  expect(waits(client)).not.toContain('agent-limit');
+});
+
+test('an end that is past already is no end, so the chat is in the Inbox', async () => {
+  const { client } = await two(() => Date.now() - 60_000);
+  const chatId = await begin(client, 'full');
+  await until(client, chatId, LIMIT);
+  expect(client.chat(chatId).turns.at(-1)!.problem!.until).toBeUndefined();
+  expect(waits(client)).toEqual(['agent-limit']);
+});
+
+test('Throw away also takes back that the chat goes on by itself; Accept does not', async () => {
+  const end = Date.now() + 8000;
+  const { client, got } = await two(() => end);
+  const ids: string[] = [];
+  for (const text of ['full, write 1', 'full, write 2']) {
+    ids.push(await begin(client, text));
+    await until(client, ids.at(-1)!, 'The agent is at its limit');
+  }
+  const [thrown, accepted] = ids as [string, string];
+  expect(await client.ask('goOnLater', { chats: ids.map((id) => last(client, id)), isOn: true })).toEqual({ refused: [] });
+  const resultOf = (id: string) => naming(client.chat(id).items.findLast((item) => item.kind === 'result')!);
+  await client.ask('throwAwayResult', resultOf(thrown));
+  await client.ask('acceptResult', resultOf(accepted));
+  expect(client.chat(thrown).chat.goesOn).toBeUndefined();
+  expect(client.chat(accepted).chat.goesOn).toMatchObject({ at: end });
+  await eventually(() => expect(client.chat(accepted).turns).toHaveLength(2));
+  await eventually(() => expect(got.fake).toHaveLength(3));
+  await eventually(() => expect(Date.now()).toBeGreaterThan(end + 2500));
+  expect(client.chat(thrown).turns).toHaveLength(1);
+  expect(got.fake).toHaveLength(3);
+});
+
 test('a limit without an end cannot be waited for, and a message of the user takes the place of the waiting', async () => {
   let end: number | null = null;
   const { client, got } = await two(() => end);
@@ -235,7 +295,7 @@ test('an agent does not come back to a chat that went back to before it left, an
 });
 
 /** Five chats at the limit. What works after that goes on until the test lets it. */
-async function many(end: () => number, isFullAgain: () => boolean = () => false) {
+async function many(end: () => number, isFullAgain: () => boolean = () => false, asks?: (events: TurnEvents) => Promise<unknown>) {
   const began: string[] = [];
   const open: (() => void)[] = [];
   let isAfter = false;
@@ -245,6 +305,7 @@ async function many(end: () => number, isFullAgain: () => boolean = () => false)
       if (!isAfter) throw atLimit('Fake agent', '', end());
       began.push(`${id} ${prompt ?? repositories[0].folder}`);
       if (isFullAgain()) throw atLimit(id, '', end());
+      await asks?.(events);
       await new Promise<void>((resolve) => open.push(resolve));
     }, () => new FakeAgent(0, id).describe());
   stop();
@@ -275,6 +336,13 @@ test('another agent gets three chats at a time, the oldest first, and the next w
   for (let left = 3; left; left--) end();
   await until(client, ids[4]!, 'Done');
   expect(client.chat(ids[3]!).chat.agentId).toBe('fake');
+});
+
+test('a chat that waits for the user leaves its place to the next', async () => {
+  const { client, began, chats } = await many(() => Date.now() + HOUR, undefined, (events) => events.approve({ title: 'Run a command', detail: 'ls', reason: null }));
+  await client.ask('goOnWith', { chats, ...other });
+  await eventually(() => expect(began).toHaveLength(5));
+  expect(waits(client)).toEqual(Array(5).fill('approval'));
 });
 
 test('at the limit again no other chat starts: those that waited for the end wait for the new one, those for another agent are in the Inbox again', async () => {

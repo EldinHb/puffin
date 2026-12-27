@@ -35,7 +35,7 @@ export function nameOfItem(item: NeedsYouItem): string {
 const agentName = (id: string) => engineState().agents.find((agent) => agent.id === id)?.name ?? 'The agent';
 const PLAIN: Partial<Record<WaitingKind, string>> = { stuck: 'The team got stuck', failed: 'The agent could not finish this', cut: 'Stopped, because Puffin restarted' };
 export const nameOf = ({ kind, item, wait, limit }: Waiting): string =>
-  item ? nameOfItem(item) : wait ? wait.title : limit ? `${agentName(limit.agentId)} is at its limit` : (PLAIN[kind] ?? 'Has answered');
+  item ? nameOfItem(item) : wait ? wait.title : limit ? `${agentName(limit.agentId)} ${limit.isOver ? 'can go on again' : 'is at its limit'}` : (PLAIN[kind] ?? 'Has answered');
 
 /** Of three or more. */
 const MANY: Record<Exclude<WaitingKind, 'agent-limit'>, string> = {
@@ -68,7 +68,8 @@ const ICONS: Record<Exclude<WaitingKind, 'result' | 'plugin'>, IconName> = {
   question: 'help', approval: 'shield', plan: 'checklist', team: 'checklist', repository: 'folder', limit: 'pause_circle', 'agent-limit': 'pause_circle', watch: 'error',
   stuck: 'error', failed: 'error', cut: 'pause_circle', answer: 'forum', 'pull-request': 'arrow_upward', review: 'checklist',
 };
-export function iconOf({ kind, item, wait }: Pick<Waiting, 'kind' | 'item' | 'wait'>): IconName {
+export function iconOf({ kind, item, wait, limit }: Pick<Waiting, 'kind' | 'item' | 'wait' | 'limit'>): IconName {
+  if (limit?.isOver) return 'play_arrow';
   if (kind === 'result') return item?.kind === 'result' && resultStatus(item).icon === 'problem' ? 'error' : 'check_circle';
   if (kind !== 'plugin') return ICONS[kind];
   const manifest = engineState().plugins.find(({ id }) => id === wait?.pluginId)?.manifest;

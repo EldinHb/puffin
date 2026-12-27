@@ -49,12 +49,18 @@ export function WaysOn({ chats, agentId, until, canTry = false }: { chats: Stopp
   const goOn = async () => {
     for (const { chatId } of chats) await request('continueChat', { chatId });
   };
-  const tryNow = (
-    <button type="button" className={isOver ? 'tonal' : 'text'} onClick={() => void give(first, goOn, 'It goes on')}>
-      Try now
-    </button>
-  );
-  if (isOver) return <div className="row">{tryNow}</div>;
+  if (isOver) {
+    return (
+      <>
+        {chats.length > 3 && <p className="dim">Three of them go on at a time. The others follow by themselves.</p>}
+        <div className="row">
+          <button type="button" className="filled" onClick={() => void give(first, () => goOnLater(chats, true), isOne ? 'It goes on' : 'They go on')}>
+            Let {isOne ? 'it' : 'them'} go on
+          </button>
+        </div>
+      </>
+    );
+  }
   return (
     <>
       {free.length > 0 && (
@@ -79,7 +85,11 @@ export function WaysOn({ chats, agentId, until, canTry = false }: { chats: Stopp
             Let {name} do {isOne ? 'this' : 'these'}
           </button>
         ))}
-        {canTry && until !== undefined && tryNow}
+        {canTry && until !== undefined && (
+          <button type="button" className="text" onClick={() => void give(first, goOn, 'It goes on')}>
+            Try now
+          </button>
+        )}
       </div>
     </>
   );

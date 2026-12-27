@@ -1,5 +1,5 @@
 import type { Locator } from '@playwright/test';
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { weakText } from './contrast.ts';
@@ -82,7 +82,7 @@ const held = (garden: Puffin) =>
 
 /** All files that Puffin has of the user, of every chat and of none. */
 const onDisk = ({ home }: Pick<Puffin, 'home'>) =>
-  readdirSync(`${home}-files`, { recursive: true, withFileTypes: true }).flatMap((one) => (one.isFile() ? [join(one.parentPath, one.name)] : []));
+  (existsSync(`${home}-files`) ? readdirSync(`${home}-files`, { recursive: true, withFileTypes: true }) : []).flatMap((one) => (one.isFile() ? [join(one.parentPath, one.name)] : []));
 
 const has = (garden: Puffin, name: string) => onDisk(garden).some((path) => path.endsWith(`/${name}`));
 

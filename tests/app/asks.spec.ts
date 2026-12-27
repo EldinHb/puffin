@@ -211,10 +211,48 @@ test('after the last answer a new question is a line again, and only the user ma
   await expect(inStrip(garden)).toHaveCount(0);
 });
 
-test('a time that is past is not offered, and “Try now” is all that is left', async ({ garden }) => {
+test('a limit that is over stays in the Inbox until the user lets those chats go on', async ({ garden }) => {
+  await garden.inFront();
   await garden.send('use up the limit shortly');
-  await expect(garden.view.getByRole('button', { name: 'Try now' })).toBeVisible({ timeout: 20_000 });
-  await expect(garden.view.getByRole('button', { name: /^(Wait until|Let )/ })).toHaveCount(0);
+  const letIt = garden.view.getByRole('button', { name: 'Let it go on' });
+  await expect(letIt).toBeVisible({ timeout: 20_000 });
+  await expect(garden.view.getByRole('button', { name: /^(Wait until|Try now|Let .+ do)/ })).toHaveCount(0);
+  await expect(row(garden)).toContainText('Can go on again');
+
+  const { projectId } = await garden.ask('addProject', { folder: `${garden.home}/garden-planner` });
+  for (const text of ['use up the limit shortly, two', 'use up the limit shortly, three', 'use up the limit shortly, four']) await garden.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: null, text });
+  await garden.palette('inbox');
+  await expect(garden.waiting.locator('.inrow')).toHaveText([/can go on again\s*4 chats wait/], { timeout: 20_000 });
+  await garden.waiting.locator('.inrow').click();
+  const card = garden.view.locator('.card.ask');
+  await expect(card).toContainText('Three of them go on at a time.');
+  await inBothModes(garden, 'limit-over');
+  await garden.asked(card);
+  await card.getByRole('button', { name: 'Let them go on' }).click();
+  // All four went on, so what is there now is what they said.
+  await expect(garden.waiting.locator('.inrow')).toHaveText([/4 answers/]);
+});
+
+test('what was typed before the question came is no answer to it, and what was typed after it is, also over a restart', async ({ garden }) => {
+  garden.holdAfter('Paragraph 1.');
+  await garden.send('A long reply');
+  await garden.wrote('Paragraph 1.');
+  await garden.send('Ask me a question'); // It waits for the end of this turn.
+  await expect(garden.view.locator('.waiting')).toContainText('Ask me a question');
+  await garden.box.pressSequentially('Water the roses too');
+  garden.goOn();
+  const question = inChat(garden);
+  await expect(question).toBeVisible({ timeout: 20_000 });
+  await garden.box.press('Enter');
+  await expect(garden.view.locator('.waiting')).toContainText('Water the roses too');
+  await expect(question).toBeVisible();
+
+  await garden.box.pressSequentially('Only when it freezes');
+  await garden.page.reload();
+  await expect(garden.box).toHaveValue('Only when it freezes');
+  await garden.box.press('Enter');
+  await expect(garden.view).toContainText('You chose “Only when it freezes”.');
+  await expect(garden.view.locator('.waiting')).toHaveCount(0, { timeout: 20_000 });
 });
 
 test('a message that the user keeps in view stays until they reply to it, and is no question', async ({ garden }) => {
