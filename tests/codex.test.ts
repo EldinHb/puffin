@@ -13,6 +13,7 @@ import { instructionsFor, projectInstructions } from '../src/engine/agents/codex
 import { dollarsFor } from '../src/engine/agents/codex-program.ts';
 import { CodexReader } from '../src/engine/agents/codex-reader.ts';
 import type { TurnEvents } from '../src/engine/agents/agent.ts';
+import type { ProblemError } from '../src/protocol/index.ts';
 import { HOOK_KEY, hookCommand, signed, startTurnServer } from '../src/engine/agents/turn-server.ts';
 import { whatFolderBrings } from '../src/engine/folder.ts';
 
@@ -374,4 +375,19 @@ test('a patch that does not fit fails as a step when Codex goes on, because Code
   patch('four');
   reader.result({ status: 'completed' } as never, false);
   expect([...steps]).toEqual([['one', 'failed'], ['two', 'done'], ['three', 'failed'], ['four', 'failed']]);
+});
+
+test('a limit of the subscription and one of the account are told from a service that is too busy', () => {
+  const problem = (codexErrorInfo: unknown, freeAt: number | null = null, message = 'Said by it.') => {
+    try {
+      new CodexReader(folder, [], { chosenModel: () => {} } as unknown as TurnEvents, 'gpt-6-luna', (model) => model).result({ status: 'failed', error: { message, codexErrorInfo } } as never, false, freeAt);
+    } catch (error) {
+      return (error as ProblemError).problem;
+    }
+  };
+  expect(problem('usageLimitExceeded', 5)).toMatchObject({ code: 'agent-at-limit', until: 5 });
+  expect(problem('usageLimitExceeded', null, 'Or try again at 11:58 PM.')).toMatchObject({ until: expect.any(Number) as number });
+  expect(problem('usageLimitExceeded')).not.toHaveProperty('until');
+  expect(problem('sessionBudgetExceeded')).toMatchObject({ code: 'agent-at-limit', fix: expect.stringContaining('OpenAI account') as string });
+  expect(problem('rateLimitExceeded', 5)).toMatchObject({ code: 'agent-failed' });
 });

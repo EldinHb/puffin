@@ -327,6 +327,17 @@ test('antigravity: a limit, no login and a lost memory are said in words, and it
   await say('hello', 'The sandbox is on');
 });
 
+test('antigravity: the end of a limit is there when its text has it, and Antigravity leaves out what Google says beside it', async ({ antigravity: real }) => {
+  const before = Date.now();
+  const beside = [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'QUOTA_EXHAUSTED', domain: 'cloudcode-pa.googleapis.com', metadata: { quotaResetDelay: '2h0m0s' } }];
+  await real.openAntigravity(({ text }) => (text.includes('KIWI') ? { status: 400, message: 'Your quota will reset after 2h0m0s.' } : { status: 429, message: 'You have reached your quota.', details: beside }));
+  await real.start('Go.');
+  // When this fails because there is an `until`, Antigravity passes it on now: read it, and say so in docs/tools.md.
+  await expect.poll(() => real.turn?.problem, { timeout: 60_000 }).toEqual({ code: 'agent-at-limit', message: 'Your Antigravity limit is reached. You have exhausted your quota on this model.', fix: expect.any(String) });
+  await real.ask('sendMessage', { chatId: real.chatId, text: 'KIWI' });
+  await expect.poll(() => real.turn.problem?.until ?? 0, { timeout: 60_000 }).toBeGreaterThanOrEqual(before + 2 * 60 * 60_000);
+});
+
 test('antigravity: the steps and questions of a helper agent carry its name', async ({ antigravity: real }) => {
   await real.openAntigravity(({ text, results }) => {
     if (text.includes('Check it.') && !text.includes('PLUM')) return results ? 'Child done.' : [run('git push origin main')];

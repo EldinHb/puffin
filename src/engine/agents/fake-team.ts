@@ -1,5 +1,6 @@
 import { ProblemError } from '../../protocol/index.ts';
 import type { Plan, Step, TeamCalls, TurnEvents } from './agent.ts';
+import { atLimit } from './subscription.ts';
 
 /** What the fake agent can do in a turn. */
 export interface Hands {
@@ -13,7 +14,7 @@ export interface Hands {
 export const withoutMarks = (text: string) => text.replaceAll(/<\/?teammate-message>\n?/g, '').trim();
 
 /** What the workers do, by a word in the message of the user. docs/development.md lists them. */
-const PLAYS = ['asks the lead', 'asks the user', 'approval', 'overlap', 'red tests', 'message', 'forgets', 'breaks', 'finding', 'slow', 'circle', 'new task', 'more hands'];
+const PLAYS = ['asks the lead', 'asks the user', 'approval', 'overlap', 'red tests', 'message', 'forgets', 'breaks', 'uses up the limit', 'finding', 'slow', 'circle', 'new task', 'more hands'];
 
 const planFor = (prompt: string): Plan => {
   const plays = PLAYS.filter((word) => prompt.toLowerCase().includes(word));
@@ -128,6 +129,7 @@ export class FakeTeam {
       await say('I told Frontend what the function is called.');
     }
     if (plays('approval') && !(await approve({ title: 'Run a command', detail: 'npm install nanoid', reason: 'It downloads from the internet.', note: 'For a link that nobody can guess.' }))) await say('Then I do it without.');
+    if (plays('uses up the limit')) throw atLimit('Fake agent', '', Date.now() + 2 * 60 * 60_000);
     if (plays('breaks')) throw new ProblemError('agent-failed', 'The fake agent lost its connection.', 'Choose Continue to go on.');
     if (plays('forgets', 2)) return say('This is a good start.');
     if (plays('slow')) for (let part = 1; part <= 10; part++) await step({ action: 'command', title: 'Match the gardens', detail: `part ${part} of 10` }, null);

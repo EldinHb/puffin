@@ -61,7 +61,7 @@ function refresh() {
   if (!isSame(before.now, now) || !isSame(before.whenTime, next.whenTime) || !isSame(before.later, next.later) || before.count !== next.now.length || there.size !== before.there.size || [...there].some((id) => !before.there.has(id)))
     inbox.set({ now, whenTime: next.whenTime, later: next.later, count: next.now.length, there });
   clearTimeout(timer);
-  const [soonest] = state.later.map(({ until }) => until).filter((until) => until > time).sort((a, b) => a - b);
+  const [soonest] = [...state.later.map(({ until }) => until), ...[...next.now, ...next.later].flatMap(({ all }) => all.flatMap(({ limit }) => limit?.until ?? []))].filter((until) => until > time).sort((a, b) => a - b);
   if (soonest) timer = setTimeout(refresh, Math.min(soonest - time + 50, LONGEST));
 }
 

@@ -8,6 +8,7 @@ import { ProblemError, toProblem, type Agent, type AgentMode } from '../../proto
 import { spawnRecorded } from '../leftovers.ts';
 import type { ScriptedCopies } from '../scripted-copies.ts';
 import { FakeTeam, withoutMarks } from './fake-team.ts';
+import { atLimit } from './subscription.ts';
 import { ADDRESS_REASON, MODES, SENDS_REASON, type AgentAdapter, type Step, type TurnEvents, type TurnInput } from './agent.ts';
 
 /** While a file with this name is in the data folder, where the engine runs, nobody is signed in. */
@@ -335,6 +336,12 @@ export class FakeAgent implements AgentAdapter {
         report();
       }
       return say('All rows are in.');
+    }
+
+    // "use up the limit" ends at the limit of the subscription, for two hours; with "shortly" for two seconds, and with "for good" without an end.
+    if (asks('use up the limit')) {
+      await say('Let me look at that.');
+      throw atLimit(KINDS[this.id].name, '', asks('for good') ? null : Date.now() + (asks('shortly') ? 2000 : 2 * 60 * 60_000));
     }
 
     if (asks('error')) {

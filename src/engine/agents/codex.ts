@@ -19,13 +19,13 @@ import { CodexGuard, type HookCall } from './codex-guard.ts';
 import { instructionsFor } from './codex-instructions.ts';
 import { checkCodex, codexHome, findCodex, hasPrice, notSignedIn, TESTED } from './codex-program.ts';
 import { checkHook, type Subject } from './hook-check.ts';
-import { CodexReader, type Item, type CodexEnd, type Note } from './codex-reader.ts';
+import { CodexReader, isAtLimit, type Item, type CodexEnd, type Note } from './codex-reader.ts';
 import { LinePeer, PeerEnded, RpcError } from './line-peer.ts';
 import { inParts, type Next } from './parts.ts';
 import { placesOf, withoutFollowing, type TurnPlaces } from './places.ts';
 import { versionOf, type AgentProgram } from './program.ts';
 import { askTool, copyTools, gitTools, isMember, ONLY_MAIN } from './puffin-tools.ts';
-import { codexSubscription, type CodexUse, type Subscription } from './subscription.ts';
+import { codexSubscription, freeAt, type CodexUse, type Subscription } from './subscription.ts';
 import { HOOK_KEY, hookCommand, LONG_WAIT, NOT_CHECKED, startTurnServer, type TurnServer } from './turn-server.ts';
 
 // Codex through `codex app-server`, the one the user installed and signed in to. One turn is one
@@ -486,7 +486,7 @@ class CodexTurn {
     for (;;) {
       const end = await this.say(text, ofUser, instructions);
       if (this.added !== null && !signal.aborted) return;
-      this.reader.result(end, signal.aborted);
+      this.reader.result(end, signal.aborted, isAtLimit(end) ? freeAt(await subscriptionOf(this.peer)) : null);
       const plan = this.reader.takePlan();
       const next: string[] = [];
       ofUser = [];

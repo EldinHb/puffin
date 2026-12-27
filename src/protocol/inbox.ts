@@ -7,7 +7,7 @@ import { resultStatus, statusOf } from './status.ts';
 // this. It is worked out from the state each time, so nothing in it can be old.
 
 /** In the order of the Inbox: agents that cannot go on without you, then finished work, then pull requests, first your own. */
-const KINDS = ['question', 'approval', 'plan', 'team', 'repository', 'limit', 'watch', 'stuck', 'failed', 'plugin', 'result', 'answer', 'pull-request', 'review'] as const;
+const KINDS = ['question', 'approval', 'plan', 'team', 'repository', 'limit', 'agent-limit', 'watch', 'stuck', 'failed', 'plugin', 'result', 'answer', 'pull-request', 'review'] as const;
 export type WaitingKind = (typeof KINDS)[number];
 
 export interface Waiting {
@@ -23,13 +23,18 @@ export interface Waiting {
   since: number;
   /** An agent stands still in the middle of its work until there is an answer. */
   agentWaits: boolean;
+  /** For "agent-limit": which agent takes no more, and until when. Absent when the agent does not say when. */
+  limit?: { agentId: string; until?: number };
   /** What asks, for everything in a chat but an answer, a failure and a team that got stuck. */
   item?: NeedsYouItem;
   /** What a plugin that comes with Puffin waits for. */
   wait?: PluginWait & { pluginId: string };
 }
 
-/** One line in the Inbox. Three or more of a kind in one project share one, and count as one. */
+/**
+ * One line in the Inbox. Three or more of a kind in one project share one, and count as one. All chats that stand still because
+ * their agent is at its limit share one for each agent, of whatever project: it is one thing, with one end.
+ */
 export interface WaitingRow {
   id: string;
   kind: WaitingKind;
@@ -98,6 +103,11 @@ function lookAt(state: ChatState): Waiting[] {
   const status = statusOf({ turn, need: undefined, result: items.findLast((item) => item.kind === 'result'), team: chat.team }).state;
   const one = (kind: WaitingKind): Waiting[] => [{ id: `${kind}:${chat.id}`, version: turn.id, kind, projectId: chat.projectId, chatId: chat.id, since: turn.endedAt ?? turn.startedAt, agentWaits: false }];
   if (status === 'needs-you') return one('stuck');
+  if (status === 'failed' && turn.problem?.code === 'agent-at-limit') {
+    const { until } = turn.problem;
+    // It is so for as long as it lasts, also when the user saw it. Without an end it goes as any other failure does.
+    return until === undefined && chat.unread !== turn.id ? [] : one('agent-limit').map((it) => ({ ...it, limit: { agentId: chat.agentId, ...(until !== undefined && { until }) } }));
+  }
   // Who accepted its work, or answered what it left behind, has seen it.
   if (chat.unread !== turn.id || items.some((item) => item.turnId === turn.id && isSettled(item))) return [];
   return status === 'failed' ? one('failed') : status === 'done' ? one('answer') : [];
@@ -111,7 +121,7 @@ const waitsOfPlugins = (plugins: ClientState['plugins']): Waiting[] =>
 /** `isSeen` leaves out what the user has in front of them at this moment. */
 export function inboxOf(state: State, now: number, isSeen: (one: Waiting) => boolean = () => false): Inbox {
   const later = new Map(state.later.filter(({ until }) => until > now).map((one) => [one.id, one.version]));
-  const all = [...[...state.chats.values()].flatMap(waitsOfChat), ...waitsOfPlugins(state.plugins)].filter((one) => !isSeen(one));
+  const all = [...[...state.chats.values()].flatMap(waitsOfChat), ...waitsOfPlugins(state.plugins)].filter((one) => !isSeen(one) && !(one.limit?.until !== undefined && one.limit.until <= now));
   const isLater = ({ id, version }: Waiting) => later.get(id) === version;
   const whenTime = [...state.chats.values()].flatMap(whenTimeOf).filter((one) => !isSeen(one) && !isLater(one));
   return { whenTime: rowsOf(whenTime, 'time:'), now: rowsOf(all.filter((one) => !isLater(one))), later: rowsOf(all.filter(isLater), 'later:') };
@@ -121,11 +131,11 @@ export function inboxOf(state: State, now: number, isSeen: (one: Waiting) => boo
 function rowsOf(all: Waiting[], where = ''): WaitingRow[] {
   const groups = new Map<string, Waiting[]>();
   for (const one of all.sort((a, b) => a.since - b.since || (a.id < b.id ? -1 : 1))) {
-    const key = `${where}many:${one.kind}:${one.projectId ?? ''}`;
+    const key = one.limit ? `${where}limit:${one.limit.agentId}` : `${where}many:${one.kind}:${one.projectId ?? ''}`;
     groups.set(key, [...(groups.get(key) ?? []), one]);
   }
-  const rowOf = (id: string, members: Waiting[]): WaitingRow => ({ id, kind: members[0]!.kind, projectId: members[0]!.projectId, since: members[0]!.since, all: members });
+  const rowOf = (id: string, members: Waiting[]): WaitingRow => ({ id, kind: members[0]!.kind, projectId: members.every(({ projectId }) => projectId === members[0]!.projectId) ? members[0]!.projectId : null, since: members[0]!.since, all: members });
   return [...groups]
-    .flatMap(([key, members]) => (members.length >= ENOUGH ? [rowOf(key, members)] : members.map((one) => rowOf(one.id, [one]))))
+    .flatMap(([key, members]) => (members.length >= ENOUGH || members[0]!.limit ? [rowOf(key, members)] : members.map((one) => rowOf(one.id, [one]))))
     .sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || a.since - b.since);
 }

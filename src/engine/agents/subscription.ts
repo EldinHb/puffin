@@ -1,6 +1,34 @@
-import type { Agent } from '../../protocol/index.ts';
+import { ProblemError, type Agent } from '../../protocol/index.ts';
 
 export type Subscription = NonNullable<Agent['subscription']>;
+
+/** What the user may use of an agent is used up. `said` is what the agent itself says of it. */
+export const atLimit = (agent: string, said: string, until: number | null | undefined) =>
+  new ProblemError('agent-at-limit', [`Your ${agent} limit is reached.`, said].filter(Boolean).join(' '), 'Choose Continue when it is over, or go on with another agent in a new chat.', until ?? undefined);
+
+/** When the last window that is full begins again. */
+export const freeAt = (subscription: Subscription | undefined): number | null => {
+  const full = (subscription?.windows ?? []).filter(({ usedPercent }) => usedPercent >= 100).map(({ resetsAt }) => resetsAt);
+  return full.length && full.every((one) => one !== null) ? Math.max(...full) : null;
+};
+
+const LENGTHS: Record<string, number> = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1000 };
+const PARTS = String.raw`((?:\d+(?:\.\d+)?\s?(?:d(?:ays?)?|h(?:ours?)?|m(?:in(?:ute)?s?)?|s(?:ec(?:ond)?s?)?)[\s,]*)+)`;
+const REST = [new RegExp(String.raw`\b(?:resets?|again)\s+(?:in|after)\s+${PARTS}`, 'i'), new RegExp(String.raw`quotaResetDelay["']?:\s?["']?${PARTS}`, 'i')];
+/** How long it lasts, of a text such as "Resets in 163h40m27s" or "reset after 2 hours 5 minutes". */
+export function restIn(text: string): number | null {
+  const rest = REST.map((one) => one.exec(text)?.[1]).find((one) => one !== undefined);
+  return rest ? [...rest.matchAll(/([\d.]+)\s?([dhms])/gi)].reduce((sum, [, count, unit]) => sum + Number(count) * LENGTHS[unit!.toLowerCase()]!, 0) : null;
+}
+
+/** When it is over, of the text of Codex: "try again at 6:39 PM", or "at Dec 28th, 2026 6:39 PM" when that is another day. It is the clock of this computer, without the seconds. */
+export function againAt(text: string, now: Date): number | null {
+  const [, day, year, hour, minute, half] = /\bagain at (?:([A-Z][a-z]{2} \d{1,2})(?:st|nd|rd|th)?, (\d{4}) )?(\d{1,2}):(\d{2}) ([AP]M)\b/.exec(text) ?? [];
+  if (!hour) return null;
+  const at = new Date(day ? `${day}, ${year}` : now);
+  at.setHours((Number(hour) % 12) + (half === 'PM' ? 12 : 0), Number(minute) + 1, 0, 0);
+  return Number.isNaN(at.getTime()) ? null : at.getTime();
+}
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 

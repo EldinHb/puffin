@@ -208,6 +208,7 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
   - `leaveQuestion` is "Fine as it is". It starts nothing.
   - `settled` says how it ended, and only counts when it is not `open`: `answered`, `fine`, `taken-back` with the agent's reason in `why`, or `accepted` and `thrown-away` with the work of the chat. Bringing thrown away work back opens those again, and so does going back over an answer.
   - They are no "Needs you" while the turn runs, and are once it is over (`needsOf`). In the Inbox they are in `whenTime` until then. A result waits behind them. `asksOf(chat)` gives all that a chat asks, in the order for above the reply box.
+- **An agent at its limit** ends its turn with the problem `agent-at-limit`: what the user may use of it is used up. `until` is when that is over, when the agent says it. `chatStatus` says “The agent is at its limit”. In the Inbox all chats of that agent are one row of the kind `agent-limit`, of whatever project (`limit: { agentId, until? }`; `projectId` is null when they are of several). It stays until `until`, also when the chat was seen, and then goes by itself; count again at that moment. Without `until` it goes once it was seen, as a failure does. Nothing goes on by itself after it: the chat keeps its status and Continue. A service that is only too busy for a moment is `agent-failed`. A team that stands still because of it has the same problem in `team.problem`, and stays `stuck` until the user chooses Continue.
 - **A message while a question holds up the agent** is its answer, when that is the only thing it waits for (`answeredBy`). Files go along; then the message stands in the chat too, with `repliesTo`. With an approval, or with several things, it waits as any other.
 - **Keep in view:** `keepInView` with the id of a message and the words to show, or null to take it away. They are in `chat.inView`. A message with `repliesTo` of one takes it away. No agent hears of it before that.
 - **Helper agents:** a step or approval with a `helper` comes from that helper agent. Show its name. The step “Ask the helper agent …” that started it has the task in `detail` and the answer in `output`. The fake agent shows one with the word `helper`.
@@ -533,6 +534,7 @@ A word in the message chooses what it does:
 | `ask later` | A question that it does not wait for. With `slowly` too: it works on long enough to answer meanwhile. With `second` too: another question. `take back <id>` takes one back |
 | `leave running` | Starts a real server on a free port, which goes on after the turn. With lines such as `leave running: npm run dev` it starts those instead |
 | `error` | A failed step, then a failed turn |
+| `use up the limit` | The agent is at its limit for two hours. With `shortly`: for two seconds; with `for good`: it does not say until when |
 | `long` | About eight seconds of Markdown: headings, code, a table, many paragraphs |
 | `job` in the first message | Work in copies, with an open result. Of a repository with commands, the setup and tests run; one with `fail` in it fails |
 | `clash`, `editing`, `unplugged`, `halfway` in that same message | The first Accept is refused by newer commits, by a file you are editing, because the repository is away, or is done in part (with two repositories) |
@@ -573,6 +575,7 @@ It takes a message you send during a turn after its next step. During `long` the
 | `overlap`, `red tests`, `finding` | The task comes back once: a clash, failed tests (the repository needs a test command), or the reviewer found something |
 | `new task`, `more hands` | The lead adds a task, or asks you for one more worker |
 | `circle` | A worker keeps asking and does nothing, until Puffin stops the team |
+| `uses up the limit` | The worker is at the limit of its agent for two hours, and the team stands still |
 | `forgets`, `breaks` | The worker ends twice without handing in, or its turn fails; both end with the lead |
 | `slow` | Ten more steps, to try Stop and Continue. With `limit` on the card: reaching it |
 | `chain` | The engine refuses the plan, because nothing in it could be done at the same time |

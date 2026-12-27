@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test, type RealApp } from './app.ts';
-import { closedEnv, standInsOf } from './closed.ts';
+import { closedEnv, FAKE_TOKEN, standInsOf } from './closed.ts';
 import { bash, scriptedModel, type Call } from './scripted-model.ts';
 
 // The real `claude` in the sandbox, with a scripted model, so what the agent tries is always the same,
@@ -362,6 +362,16 @@ test('it asks without waiting and goes on, and the answer starts a turn that kno
   await real.until('Done');
   expect(real.chat.turns).toHaveLength(2);
   expect(requests.at(-1)).toMatch(/The user answers your question:.*Which colour\?.*Until now you did this: I take blue\./s);
+});
+
+test('the limit of the subscription is said, with its end, and is another thing than a service that is too busy', async ({ real }) => {
+  const until = Math.ceil(Date.now() / 1000) + 7200;
+  const said = { status: 429, error: { type: 'rate_limit_error', message: 'Too many.' } };
+  const headers = { 'anthropic-ratelimit-unified-status': 'rejected', 'anthropic-ratelimit-unified-reset': `${until}`, 'anthropic-ratelimit-unified-representative-claim': 'five_hour', 'anthropic-ratelimit-unified-5h-utilization': '1', 'anthropic-ratelimit-unified-5h-reset': `${until}` };
+  // Only somebody with a subscription has this limit, so nobody here has a key. The token is made up, and goes to the script.
+  await real.openScripted(({ text }) => (text.includes('KIWI') ? { ...said, headers } : 'Ready.'), { apiKeyHelper: undefined }, { CLAUDE_CODE_OAUTH_TOKEN: FAKE_TOKEN, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' });
+  await real.start('KIWI');
+  await expect.poll(() => real.turn?.problem, { timeout: 60_000 }).toMatchObject({ code: 'agent-at-limit', until: until * 1000 });
 });
 
 test('the settings of a project cannot send the conversation elsewhere', async ({ real }) => {

@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { inboxOf } from '../src/protocol/index.ts';
-import { eventually, folder, online, openTrusted, start, stop, until, type TestClient } from './engine-client.ts';
+import { eventually, folder, online, openTrusted, start, startChat, stop, until, type TestClient } from './engine-client.ts';
 
 const HOUR = 3600_000;
 const garden = () => {
@@ -77,4 +77,21 @@ test('an answer to something that was settled in the meantime is refused', async
   const give = () => client.request('answerApproval', { chatId, turnId: one!.item!.turnId, itemId: one!.id, allowed: true });
   expect(await give()).toMatchObject({ ok: true });
   expect(await give()).toMatchObject({ ok: false });
+});
+
+test('an agent at its limit waits until the limit is over, also over a restart, and then goes by itself', async () => {
+  stop();
+  await start(0);
+  const before = await online();
+  const chatId = await startChat(before, 'use up the limit');
+  await until(before, chatId, 'The agent is at its limit');
+  const { problem, id } = before.chat(chatId).turns[0]!;
+  expect(problem).toMatchObject({ code: 'agent-at-limit', until: expect.any(Number) as number });
+  await before.ask('seeChat', { chatId, turnId: id });
+  stop();
+  await start(0);
+  const client = await online();
+  const at = (now: number) => inboxOf(client.state, now).now.map(({ id }) => id);
+  expect(at(Date.now())).toEqual(['limit:fake']);
+  expect(at(problem!.until!)).toEqual([]);
 });

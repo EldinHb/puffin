@@ -58,6 +58,23 @@ test('three of a kind in one project are one line and count as one; two are not,
   expect(other!.all).toHaveLength(1);
 });
 
+test('all chats of an agent at its limit are one line, of whatever project, until the limit is over', () => {
+  const full = (id: string, until: number | undefined, more: object = {}) => {
+    const one = chat(id, [], { state: 'failed', ...more });
+    return { ...one, turns: [{ ...one.turns[0]!, problem: { code: 'agent-at-limit' as const, message: 'Full.', fix: null, ...(until !== undefined && { until }) } }] };
+  };
+  const chats = [full('a', 300), full('b', 200, { project: 'q' }), full('c', 300, { agentId: 'codex' })];
+  const at = (now: number, all = chats) => inboxOf(state(all), now).now;
+  expect(at(100).map(({ id, projectId, all }) => [id, projectId, all.map(({ chatId }) => chatId)])).toEqual([['limit:fake', null, ['a', 'b']], ['limit:codex', 'p', ['c']]]);
+  // It goes by itself, each at its own time. Nobody has to have seen it.
+  expect(at(200).map(({ all }) => all.length)).toEqual([1, 1]);
+  expect(at(300)).toEqual([]);
+  // Without an end it waits as any failure does, until it was seen.
+  expect(at(100, [full('d', undefined, { unread: 'd-t' })]).map(({ kind }) => kind)).toEqual(['agent-limit']);
+  expect(at(100, [full('d', undefined)])).toEqual([]);
+  expect(chatStatus(chats[0]!)).toMatchObject({ state: 'failed', text: 'The agent is at its limit' });
+});
+
 test('what was put away counts from its time on, or as soon as the thing itself is another one', () => {
   const one = chat('a', [], { state: 'done', unread: 'a-t' });
   const { id, version } = rows([one])[0]!.all[0]!;

@@ -351,6 +351,17 @@ test('codex: a limit, a lost connection and a lost memory are said in words', as
   await expect.poll(() => real.turn.problem?.message, { timeout: 30_000 }).toContain('no longer has the memory');
 });
 
+test('codex: the end of a limit is there when Codex knows it', async ({ codex: real }) => {
+  const until = Math.ceil(Date.now() / 1000) + 7200;
+  const headers = { 'x-codex-primary-used-percent': '100', 'x-codex-primary-window-minutes': '300', 'x-codex-primary-reset-at': `${until}` };
+  await real.openCodex(() => ({ status: 429, headers, error: { type: 'usage_limit_reached', message: 'The usage limit has been reached', plan_type: 'plus', resets_at: until } }));
+  await real.start('KIWI');
+  // Nobody is signed in here, so it comes from its text, which has no seconds.
+  await expect.poll(() => real.turn?.problem?.code, { timeout: 30_000 }).toBe('agent-at-limit');
+  expect(real.turn.problem!.until! - until * 1000).toBeGreaterThanOrEqual(0);
+  expect(real.turn.problem!.until! - until * 1000).toBeLessThanOrEqual(60_000);
+});
+
 test('codex: the steps and questions of a helper agent carry its name, and its tokens count', async ({ codex: real }) => {
   await real.openCodex(({ text, results }) => {
     if (!text.includes('PLUM')) return results ? 'Child done.' : [run('git push origin main')];
