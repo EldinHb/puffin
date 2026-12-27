@@ -1,0 +1,128 @@
+import { existsSync } from 'node:fs';
+import type { CallParams, Host } from '../../plugin-api/index.ts';
+import { ProblemError, type Problem, type WatchItem } from '../../protocol/index.ts';
+import { Followers } from '../followers.ts';
+import { MOST_ROUNDS, PullSettings, PullsForAll, type AnyPull, type git as contract, type PullPlace, type Watch } from './contract.ts';
+import type { PullStatus } from './pull-status.ts';
+
+/** While a file with this name is in the data folder, there is no connection, or GitHub takes no more questions. */
+const OFFLINE = 'github-offline';
+const LIMIT = 'github-limit';
+const HOUR = 60 * 60 * 1000;
+
+type Given = Pick<AnyPull, 'source' | 'author' | 'isMine' | 'isDraft'> & { status: PullStatus; checks?: AnyPull['checks']; review?: AnyPull['review'] };
+
+/** Plays the list of all pull requests: every status once, and what the calls change. */
+export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
+  host: Host; me: string; list: () => Given[]; problem: () => Problem | null; watchOf: (url: string) => Watch | undefined; cardOf: (url: string) => WatchItem | undefined;
+}) {
+  const settingsOf = (repositoryId: string) => PullSettings.parse(host.store.get(`pulls:${repositoryId}`) ?? {});
+  const isPaused = () => host.store.get('pulls-paused') === true;
+  const own = new Map<string, AnyPull['own']>();
+  const taken = new Map<string, boolean>();
+  const reviewed = new Map<string, PullStatus>();
+  const solved = new Map<string, boolean>();
+  const sent = new Map<string, { threadId: string; text: string; at: number }>();
+
+  const wrong = (): PullPlace['wrong'] => {
+    const signedOut = problem();
+    if (signedOut) return { is: 'signed-out', until: null, problem: signedOut };
+    if (existsSync(OFFLINE)) return { is: 'offline', until: null, problem: { code: 'github-unavailable', message: 'GitHub did not answer.', fix: 'Look whether you are online, then try again.' } };
+    if (existsSync(LIMIT)) return { is: 'limit', until: Date.now() + 40 * 60_000, problem: { code: 'github-unavailable', message: 'GitHub wants fewer questions from your account for now.', fix: 'Wait a few minutes, then try again.' } };
+    return null;
+  };
+  /** What an agent does by itself needs it to be on. */
+  const statusOf = ({ source: { url }, isMine, status }: Given, { isOn }: PullSettings): PullStatus => {
+    const watch = watchOf(url);
+    const card = cardOf(url);
+    if (watch?.state === 'working') return { is: 'works', comments: 1, who: ['noor'], checks: 0, round: watch.rounds, of: MOST_ROUNDS };
+    if (watch?.state === 'sending') return { is: 'sends' };
+    if (watch?.state === 'needs-you' && card) return card.why === 'ready' ? { is: 'ready' } : card.why === 'left' ? { is: 'left', who: card.comments.map(({ author }) => author) } : { is: 'stopped', why: card.why };
+    if (watch?.state === 'ended') return { is: 'merged' };
+    if (status.is === 'before' && taken.has(url)) return taken.get(url) ? { is: 'turn' } : { is: 'waits-review', who: ['noor'] };
+    const played = reviewed.get(url) ?? status;
+    const isAtWork = ['works', 'reviews', 'turn'].includes(played.is);
+    if (isAtWork && isPaused()) return { is: 'paused' };
+    if (isOn || reviewed.has(url)) return played;
+    if (isMine) return isAtWork || played.is === 'before' || played.is === 'left' || played.is === 'ready' ? { is: 'comments', comments: 2 } : played;
+    return isAtWork || played.is === 'reviewed' || played.is === 'changed-often' ? { is: 'asks-review' } : played;
+  };
+  const all = new Followers(() => {
+    const repositories = host.repositories().slice(0, 1);
+    const bad = wrong();
+    return {
+      isPaused: isPaused(),
+      forAll: PullsForAll.parse(host.store.get('pulls-for-all') ?? {}),
+      places: repositories.map(({ id }): PullPlace => ({ repositoryId: id, repository: 'garden/greenhouse', login: bad?.is === 'signed-out' ? null : me, settings: settingsOf(id), alsoFrom: [], lookedAt: Date.now() - (bad ? HOUR : 0), wrong: bad })),
+      pulls: repositories.flatMap(({ id }) => list().map((one): AnyPull => {
+        const { url, number } = one.source;
+        const settings = settingsOf(id);
+        const watch = watchOf(url);
+        const card = cardOf(url);
+        const { source, author, isMine, isDraft, checks = 'passed', review = isMine ? 'none' : 'asked' } = one;
+        return {
+          source, author, isMine, isDraft, checks, review, repositoryId: id, status: statusOf(one, settings), state: statusOf(one, settings).is === 'merged' ? 'merged' : 'open', branch: `work-${number}`, base: 'main', updatedAt: Date.now() - number * 60_000, head: `${number}c0ffee`,
+          openComments: 1, lines: { added: number, removed: number % 7 }, files: 1 + (number % 4), asksYou: !isMine, since: Date.now() - number * 60_000, problem: watch?.problem ?? null,
+          chat: watch ? { chatId: watch.chatId, turnId: card?.turnId ?? null, itemId: card?.id ?? null } : null, workId: null, own: isMine ? (own.get(url) ?? { does: settings.own, isChosen: false }) : null,
+        };
+      })),
+    };
+  });
+  // A file in the data folder says what is wrong, and nobody tells when it comes.
+  const timer = setInterval(() => all.changed(), 1000);
+
+  const known = (url: string) => {
+    if (!list().some(({ source }) => source.url === url)) throw new ProblemError('not-found', 'GitHub does not show this pull request any more.');
+  };
+  const done = () => {
+    all.changed();
+    return {};
+  };
+  type Calls = 'setPulls' | 'setPullsForAll' | 'setPull' | 'pausePulls' | 'takeBefore' | 'reviewPull' | 'reply' | 'solve';
+  const calls: { [K in Calls]: (params: CallParams<typeof contract, K>) => K extends 'reply' ? { url: string } : Record<string, never> } = {
+    setPulls: ({ repositoryId, ...change }) => {
+      host.store.write({ [`pulls:${repositoryId}`]: { ...settingsOf(repositoryId), ...change } });
+      return done();
+    },
+    setPullsForAll: (change) => {
+      host.store.write({ 'pulls-for-all': { ...PullsForAll.parse(host.store.get('pulls-for-all') ?? {}), ...change } });
+      return done();
+    },
+    setPull: ({ url, own: does }) => {
+      known(url);
+      if (does) own.set(url, { does, isChosen: true });
+      else own.delete(url);
+      return done();
+    },
+    pausePulls: ({ isPaused: next }) => {
+      host.store.write({ 'pulls-paused': next });
+      return done();
+    },
+    takeBefore: ({ url, isYes }) => {
+      known(url);
+      taken.set(url, isYes);
+      return done();
+    },
+    reviewPull: ({ url }) => {
+      known(url);
+      reviewed.set(url, { is: 'reviews' });
+      setTimeout(() => {
+        reviewed.set(url, { is: 'reviewed', comments: 2 });
+        all.changed();
+      }, 500);
+      return done();
+    },
+    reply: ({ url, threadId, sendId, text }) => {
+      known(url);
+      if (wrong()) throw new ProblemError('github-unavailable', 'GitHub did not answer.', 'Look whether you are online, then try again.');
+      if (!sent.has(sendId)) sent.set(sendId, { threadId, text, at: Date.now() });
+      return { url: `${url}#${sendId}` };
+    },
+    solve: ({ url, threadId, isSolved }) => {
+      known(url);
+      solved.set(threadId, isSolved);
+      return done();
+    },
+  };
+  return { topic: all.topic, changed: () => all.changed(), calls, solved, repliesTo: (threadId: string) => [...sent].filter(([, one]) => one.threadId === threadId).map(([id, one]) => ({ id, text: one.text, at: one.at })), stop: () => clearInterval(timer) };
+}

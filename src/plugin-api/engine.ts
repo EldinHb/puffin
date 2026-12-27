@@ -151,11 +151,14 @@ export interface Host {
   /** The folders of the user that they trust. */
   repositories(): { id: string; folder: string }[];
   project(projectId: string): Project | undefined;
+  projects(): Project[];
   agents: {
     /** Undefined when it is not known yet, just after the start. */
     get(agentId: string): Agent | undefined;
     /** Looks again for those that had a problem. With a window open, Puffin does this by itself. */
     lookAgain(): Promise<void>;
+    /** What the user chose for their newest chat, for work that begins without them. Null when no agent of those can work. */
+    usual(can?: (agentId: string) => boolean): { agentId: string; modelId: string; effortId: string | null } | null;
   };
   chats: {
     get(chatId: string): Chat | undefined;

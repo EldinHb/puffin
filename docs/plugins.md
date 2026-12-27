@@ -71,7 +71,7 @@ Asked in the fixed window of the prototype, answered over a channel that no plug
 | `git:read`, `git:write`, `github:read` | See commits and changes; choose what goes in a commit; read issues and pull requests, also private ones | No commit, push or post |
 | `chats:status`, `chats:read` | See which chats are at work; read what is said in them | Two rights, because the second shows a lot |
 | `chats:draft` | Put text in your reply box | You send it |
-| `network`, with hosts | Talk to api.example.com | Exact names, no `*`. The engine asks, over HTTPS and without your sign-ins. The address that it really connects to is never a private one. A redirect is checked again and never goes to another host. Of its own headers only harmless ones go along, so no `Authorization` or `Cookie`. 20 s and 5 MB at most. It does not go through the proxy of a company |
+| `network`, with hosts | Talk to api.example.com | Exact names, no `*`. The engine asks, over HTTPS and without your sign-ins. The address that it really connects to is never a private one. A redirect is checked again and never goes to another host. Of its own headers only harmless ones go along, so no `Authorization` or `Cookie`. A key that you gave for it is added by Puffin (section 12). 20 s and 5 MB at most. It does not go through the proxy of a company |
 | `commands`, exactly | Run `npm run size` | In a chat's copy while its agent rests, in the strict sandbox for work alone: it sees only the copy and programs, and no network. 10 minutes, one at a time. What it changed comes on the open card, and a step names the plugin, the command and, when there are more, the repository. When nobody knows what it changed, that counts as changed. Without an open card the chat says that the next result has it |
 | `agents:tools`, `agents:words` | Give agents tools; give agents instructions | Section 4 |
 | `notify` | Send you notifications | |
@@ -79,7 +79,7 @@ Asked in the fixed window of the prototype, answered over a channel that no plug
 - **Together they can be more.** Reading files or chats with a host is a consent of its own, marked: “Can send files of your project to api.example.com”.
 - **Checked in the engine at every call,** by the `permission` in the contract. `null` stays never. **What is open is one list** (`src/engine/plugin-gate.ts`): a call that is not in it is refused, also when its contract names a right, and a test fails until somebody decided. The list says which paths a call reads, changes or lists; those are checked as asked and at the end of all links, and again with every value that is sent. Answers lose the names that were not agreed to. A link to GitHub is refused, only a number of the project's own repository counts.
 - **What Puffin itself offers** is in `src/plugin-api/core.ts`: where the panel is open, what the plugin keeps (5 MB), its project's chats, their texts without what looks like a key, a draft, a notification, a site, a command, its slots. A draft and copying only count for a panel while the user is in it, and slots only for code.
-- **Never, and so without a name:** sign-ins and keys, approving, accepting, sending a message, committing, pushing, posting, the terminal, the pages of the browser, modes, spending, other plugins and their data.
+- **Never, and so without a name:** sign-ins, seeing a key, approving, accepting, sending a message, committing, pushing, posting, the terminal, the pages of the browser, modes, spending, other plugins and their data.
 - **The clipboard.** A page can write there after any click, and could swap a command that you copied. A panel cannot: Puffin's own script in it, in every frame, stops each such try before the page hears of it (`src/app/panels/preload.ts`). What you copy with Command C or the menu, the app takes from the panel and writes itself. A plugin has the call `copy` of Puffin, up to 5 s after you clicked or typed in its panel, and Puffin says “Copied by <plugin>”.
 - **What is left:** in its own box a panel can draw anything, also something that looks like an approval. The bar above it is Puffin's and names the plugin, no real approval is ever in a plugin's tab, and Puffin never asks for a password. A plugin can also misuse a right that it has.
 
@@ -144,6 +144,7 @@ This is looked at in each call: a lead whose team begins during its turn is refu
   - `blocks`: `kinds` of code blocks, and the tab that `opens` with the text.
   - `settings`: fields that Puffin draws and keeps (switch, text, number, choice). The plugin follows the topic `settings`, and cannot write them.
   - `theme` with its parts, and `layout`: the order of the rail, what is hidden, the side of the sidebar, density. Both count when the user chooses the look of this plugin in Appearance, and what they set there themselves comes first.
+  - `keys`: section 12.
   - `code`: a .js file. `slots`: a badge on a category, or a line at the reply box or on a result, with the tab that it `opens`. A command with `runs` is done by the code.
   - `agent`: `tools` (name, title, description, `onlyReads`, `input`), `skills` (an .md file and when to read it) and `prompts`. `needs` is there. `permissions` also takes a right with its paths, hosts or commands.
 - **Requests:** `lookAtPlugin` (folder or address, gives a proposal with its hash), `installPlugin` (that hash, and what was agreed), `usePluginVersion`, `removePlugin` with undo, `lookForUpdates`, `startStudio`, `showPlugins` (the projects on the screen), `runPluginCommand`, `leaveOutPlugins`. `callPlugin` and `watchPlugin` get `from`, which the window fills in by the port. `Plugin` also tells origin, versions, rights and what is wrong.
@@ -169,18 +170,58 @@ This is looked at in each call: a lead whose team begins during its turn is refu
 
 P1 and P2 can start together, and so can P4 and the window's half of P3. After P3 themes and panels from a folder are of use. **Hardest:** a rights window that people read (short, with the dangerous sentence first), parts that stay stable while our screens change, and words for agents, which are only as safe as your reading of them.
 
-**Not in this round:** a store, translations, other agents as plugins (each needs a guard of its own, as with the three we have), keys for services in a plugin.
+**Not in this round:** a store, translations, other agents as plugins (each needs a guard of its own, as with the three we have).
 
 ## 11. Decisions of the feature owner
 
-All as recommended below, in *italics*. For 3: neither at first. For 5: without keys in this round. When a kind turns out to need much code for little, such as blocks or workflows, that is said before it is built.
+All as recommended below, in *italics*. For 3: neither at first. For 5: without keys at first. When a kind turns out to need much code for little, such as blocks or workflows, that is said before it is built.
 
 1. **Drop “trusted code”** (a plugin that may do anything, in `architecture.md`)? *Yes.* One careless yes would undo all the rest.
 2. **Free CSS, or parts with a fixed list?** *Parts.* Free CSS can hide or fake an approval.
 3. **May a plugin replace the conversation or the list of chats?** *Not the conversation; the list of chats neither at first,* because the way to every chat is there. Slots, parts and layout do work in both.
 4. **Plugin code in the engine, sealed?** *Yes.* Without it there are no tools for agents and nothing works with the window closed.
-5. **Network for plugins in this round?** *Yes, by host.* But without keys, so only for what is public. Keys that Puffin adds itself, unseen by the plugin, could come next.
+5. **Network for plugins in this round?** *Yes, by host.* But without keys, so only for what is public. Keys that Puffin adds itself, unseen by the plugin, came after that: section 12.
 6. **Other agents as plugins,** which the brief names: *later,* with the reason above. Or in this round?
 7. **Looking for updates only on a click?** *Yes.* It costs that people run old versions longer.
 8. **Font files in a theme?** *Yes,* but never in approvals, commands and changes.
 9. **Real turns:** 12 at the end of P6, on the cheapest models. *Yes, and I ask again then.*
+
+## 12. Keys for services
+
+A plugin names the keys of services in `keys` of `plugin.json` (API 1.1). You type one once on the page of the plugin, and Puffin adds it to requests to that one site. Without it, what needs no key still works.
+
+`{ "id": "weather", "host": "api.example.com", "header": "Authorization", "prefix": "Bearer " }`, or `"query": "appid"` in the place of `header`. The host has to be in the right `network` too. The plugin then asks `fetch` with `{ key: 'weather', url: '/v1/forecast' }`: it names the key, and Puffin fills in `https`, the site and the key.
+
+**Where it is.** Encrypted in `plugin-keys.json` in Puffin's data folder, with a key that only Puffin's app can get from the Keychain (`safeStorage`). The app opens it when it connects, and the engine has it in memory. So the engine works on with the window closed, and nothing touches the Keychain while you have no such key. **Measured** in Electron 45.8.2:
+
+| | |
+| --- | --- |
+| The engine has no `safeStorage` | It is plain Node. The app starts every engine, so the app can always open them |
+| An entry made with `security`, or another program of macOS | **Every program gets it, without a question.** So not that |
+| `safeStorage` | Another program is refused, or macOS asks you. Opening takes 15 ms |
+
+**What a key is bound to:** the plugin's id, where it came from, the site, and how it goes along. That is encrypted together with it.
+
+| Attack | What stops it |
+| --- | --- |
+| The plugin asks for the key | No call gives one, also not to the window. That hears whether there is one, since when, when it was used, and whether the service took it |
+| It sends the key elsewhere | Together with a key the plugin gives only what comes after the site. Puffin adds it after all checks of section 3, when scheme, host and port of this very request fit, also after a redirect. One to another site is never followed. Each request has a connection of its own |
+| The service says it back, in the text, a header or an address | Taken out before the plugin gets it: as it is, in capitals or not, in percent form, as a number or `\u` of JSON or HTML, in hex, and in base64 at each of the three places where it can begin |
+| It guesses the key by what is taken out | Only a whole key is taken out. Taking out parts would tell a plugin whether a part is right, and then it finds the rest letter by letter. A key has 8 characters at least |
+| It puts its own header or field of that name | The header is refused, and the field makes way for that of Puffin. It can never set `Host` |
+| An update wants another host or another way | The window with rights comes, and the old key is deleted. Also when you go back to another version |
+| Another plugin with the same id | An id belongs to its address (section 5), and the key to both |
+| A program swaps the files, so that the key goes to another plugin or site | What was encrypted says what it is for, and that has to fit |
+| The plugin is removed | Its key is deleted at once, also when the plugin can still come back |
+| It is in a log, an error, a backup or an export | Puffin's log has no messages, and errors only the name of the site. The database and what is saved of a damaged one never have it. Time Machine copies the encrypted file, and the Keychain with it is locked with your password |
+| Someone looks into the engine | Node opens its debugger for every program that sends one signal, and `NODE_DEBUG` writes headers in the log. Both are shut |
+| The author asks for the key in a panel, a setting or the chat | The checker warns about such a setting. Agents are told never to ask for one. The only field for a key is Puffin's own, on the page of the plugin |
+
+**What is left**
+
+- **A key can do there what the service lets it do,** also change and send things. The window with rights says so. Choose one that can do little.
+- **The site gets it.** Whoever has that site has the key. That is why its name stands beside the field.
+- **A service can change it beyond recognition** before it says it back, or show a part of it. Puffin does not know that form.
+- **A query field** can end up in the logs of the service. The checker and the window with rights say so.
+- **What macOS really stops.** Puffin has no signature of a known maker yet, so the Keychain knows it by the exact bytes of its Electron. Another program is refused or macOS asks you. But a program that runs under your name can start that same Electron with a script of its own, or read the memory of the engine, and macOS does not stop that. Only a signed app with a hardened runtime will. After an update of Electron, macOS can ask you once whether Puffin may still open it.
+- **In a preview of the Studio** no key goes anywhere, because it reaches no real site.

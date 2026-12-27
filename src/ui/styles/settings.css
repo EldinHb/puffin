@@ -130,6 +130,8 @@
 .plugin .pagehead h2 { flex: 1; }
 .plugin .own { align-self: flex-start; }
 .plugin .notice { padding: 0; }
+.servicekey { display: flex; flex-direction: column; gap: 8px; }
+.servicekey .input { flex: 1; min-width: 0; }
 .can li { display: flex; gap: 8px; align-items: flex-start; padding: 2px 0; overflow-wrap: anywhere; }
 .can li > :is(span, div) { min-width: 0; }
 .can .fold { margin-left: -10px; }

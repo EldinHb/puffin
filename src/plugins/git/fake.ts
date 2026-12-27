@@ -3,7 +3,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { EngineHalf, Host } from '../../plugin-api/index.ts';
 import { ProblemError, type Problem, type PullRequestItem, type ReviewItem, type Source, type WatchItem } from '../../protocol/index.ts';
 import { Followers } from '../followers.ts';
+import { fakePulls } from './fake-pulls.ts';
 import { git as contract, manifest, type Commit, type GitFile, type GitState, type PullRequest, type Thread, MEANS, NOT_WITH, type Watch, SIGNATURE } from './contract.ts';
+import type { PullStatus } from './pull-status.ts';
 
 /** While a file with this name is in the data folder, where the engine runs, nobody is signed in to GitHub. */
 const SIGNED_OUT = 'github-signed-out';
@@ -37,7 +39,7 @@ interface Remark {
 const REPLIED = 'github-replied';
 
 /** What each pull request plays when it is watched. */
-const PULLS: { number: number; title: string; isMine: boolean; says: Remark[]; stops: Pick<WatchItem, 'why' | 'text' | 'note' | 'asksFor'> | null }[] = [
+const PULLS: { number: number; title: string; isMine: boolean; says: Remark[]; stops: Pick<WatchItem, 'why' | 'text' | 'note' | 'asksFor' | 'checks'> | null }[] = [
   { number: 41, title: 'Use the time zone of the garden', isMine: true, stops: null, says: [{ id: 'c1', author: 'noor', text: 'Please add a test with a garden in Tokyo.', path: 'src/frost/warning.ts' }] },
   {
     number: 42, title: 'Warn two days before', isMine: true, says: [{ id: 'c2', author: 'noor', text: 'Remove the check for an empty forecast.', path: 'src/frost/warning.ts' }],
@@ -53,6 +55,18 @@ const PULLS: { number: number; title: string; isMine: boolean; says: Remark[]; s
   },
   { number: 38, title: 'Read the forecast in parts', isMine: false, stops: null, says: [] },
   {
+    number: 46, title: 'Close the windows when it rains', isMine: true, says: [{ id: 'c15', author: 'noor', text: 'Also when it only drizzles?', path: 'src/windows.ts' }],
+    stops: { why: 'ready', text: 'The change and the answer are ready. Nothing was pushed or answered.', note: null },
+  },
+  {
+    number: 47, title: 'One pump for all beds', isMine: true, says: [{ id: 'c16', author: 'noor', text: 'I still think that each bed needs a pump of its own.', path: 'src/water/pump.ts' }],
+    stops: { why: 'left', text: 'After three rounds this is the one point that is left. Nothing of it was pushed or answered.', note: 'One pump reaches all beds, as the test shows. A second one costs more and does nothing.' },
+  },
+  {
+    number: 48, title: 'Shorter names in the log', isMine: true, says: [],
+    stops: { why: 'check', text: 'This check fails without your change too, so the agent does not work on it. Nothing was pushed or answered.', note: null, checks: [{ id: 'k1', name: 'integration', url: 'https://example.com/garden/greenhouse/runs/1', said: 'Error: the test garden did not answer', isOlder: true }] },
+  },
+  {
     number: 45, title: 'Water the beds at night', isMine: true, stops: null, says: [
       { id: 'c5', author: 'noor', text: 'Does this wait for the rain of the forecast?', path: 'src/water/plan.ts', replies: [{ id: 'c6', author: 'sam', text: 'Not yet. Is an hour before enough?' }, { id: 'c7', author: 'kim', text: 'An hour is fine, but look at the wind too:\n\n```ts\nif (forecast.wind > 8) return later(plan);\n```' }] },
       { id: 'c8', author: 'kim', text: 'The name `plan2` says little.', path: 'src/water/beds.ts', isSolved: true, replies: [{ id: 'c9', author: 'sam', text: 'It is `nightPlan` now.' }, { id: 'c10', author: 'kim', text: 'Better.' }, { id: 'c11', author: 'renovate', isBot: true, text: 'All checks passed.' }] },
@@ -60,6 +74,19 @@ const PULLS: { number: number; title: string; isMine: boolean; says: Remark[]; s
       { id: 'c13', author: 'noor', text: 'How long does the pump run?', path: 'src/water/pump.ts', more: 12, replies: [{ id: 'c14', author: 'kim', text: 'So ten minutes it is.' }] },
     ],
   },
+];
+
+/** What the list of all pull requests plays, beside what is watched. */
+const ALL: { number: number; title: string; by: string; status: PullStatus; checks?: PullRequest['checks']; review?: PullRequest['review'] }[] = [
+  ...PULLS.filter(({ isMine }) => isMine).map(({ number, title }) => ({ number, title, by: 'sam', status: ({ 42: { is: 'works', comments: 2, who: ['noor'], checks: 0, round: 1, of: 3 }, 43: { is: 'before', comments: 3, checks: 0 }, 44: { is: 'works', comments: 0, who: [], checks: 1, round: 2, of: 3 }, 45: { is: 'turn' } } as Record<number, PullStatus>)[number] ?? { is: 'waits-review' as const, who: ['noor'] } })),
+  { number: 36, title: 'Sort the plants by thirst', by: 'sam', status: { is: 'to-merge' }, review: 'approved' },
+  { number: 37, title: 'A colour for each bed', by: 'sam', status: { is: 'checks' }, checks: 'running' },
+  { number: 38, title: 'Read the forecast in parts', by: 'noor', status: { is: 'reviewed', comments: 2 } },
+  { number: 39, title: 'Say thank you in the footer', by: 'mila', status: { is: 'reviewed', comments: 0 } },
+  { number: 40, title: 'Translate the names of the months', by: 'mila', status: { is: 'reviews' } },
+  { number: 34, title: 'Another way to count the leaves, with a title that is so long that it does not fit in one line of a list, whichever window it is in', by: 'kim', status: { is: 'changed-often' } },
+  { number: 33, title: 'Try a new parser', by: 'kim', status: { is: 'draft' } },
+  { number: 32, title: 'Correct a word in the guide', by: 'mila', status: { is: 'posted' } },
 ];
 
 const file = (path: string, change: GitFile['change'], staged: GitFile['staged'] = 'no'): GitFile => ({ path, from: null, change, staged, version: '1' });
@@ -157,9 +184,26 @@ export const fakeGit = (pace = 15) => ({
       const now = { ...(watchOf(watch.source.url) ?? watch), ...next };
       host.store.write({ [`watch:${watch.source.url}`]: now });
       watches.changed();
+      played.changed();
       host.changed();
       return now;
     };
+    const played = fakePulls({
+      host, me: ME.login, problem, watchOf,
+      cardOf: (url) => {
+        const card = host.chats.item(cards.get(url) ?? '');
+        return card?.kind === 'watch' && card.state === 'open' ? card : undefined;
+      },
+      list: () => ALL.map(({ number, title, by, ...rest }) => ({ source: sourceOf('pull-request', number, title), author: { login: by, isBot: false }, isMine: by === ME.login, isDraft: rest.status.is === 'draft', ...rest })),
+    });
+    /** With what the user answered and solved since. */
+    const talkIn = (says: Remark[]) => threadsOf(says).map((one): Thread => ({
+      ...one,
+      isSolved: played.solved.get(one.id) ?? one.isSolved,
+      said: [...one.said.map((it) => ({ ...it, ...(it.isMine && it.text.startsWith('It is `') && { isByAgent: true }) })), ...played.repliesTo(one.id).map(({ id, text, at }) => ({ id, author: ME, isMine: true, at, text }))],
+      ...(one.path && { can: { reply: true, solve: true, reopen: true } }),
+    }));
+
     /** One time through the comments: work, send, and go on looking. */
     const round = async (watch: Watch, extra: string | null) => {
       const { says } = pullOf(watch.source.number);
@@ -336,7 +380,7 @@ export const fakeGit = (pace = 15) => ({
           if (issue) return { source: issue.source, repositoryId, author: issue.author, isMine: false, at: Date.now() - 30 * HOUR, text: issue.text, threads: [], notShown: { comments: 0, reviews: 0, threads: 0 } };
           const { title, says } = pullOf(number);
           const { isMine } = pullOf(number);
-          return { source: sourceOf('pull-request', number, title), repositoryId, author: isMine ? ME : NOOR, isMine, at: Date.now() - 50 * HOUR, text: 'The warning used the date of the server.', threads: threadsOf(says), notShown: { comments: 0, reviews: 0, threads: number === 45 ? 3 : 0 } };
+          return { source: sourceOf('pull-request', number, title), repositoryId, author: isMine ? ME : NOOR, isMine, at: Date.now() - 50 * HOUR, text: 'The warning used the date of the server.', threads: talkIn(says), notShown: { comments: 0, reviews: 0, threads: number === 45 ? 3 : 0 } };
         },
         draftPulls: ({ chatId, itemId }) => {
           signedIn();
@@ -420,6 +464,7 @@ export const fakeGit = (pace = 15) => ({
           if (card?.kind === 'watch' && card.state === 'open') host.chats.changeItem(card.id, { state: 'done' });
           return {};
         },
+        ...played.calls,
         answerWatch: async ({ itemId, goOn: isOn, text, also, open = [] }) => {
           const { source, chatId, why } = openItem(itemId, 'watch');
           if (open.length) await host.chats.openFor(chatId, open);
@@ -454,6 +499,7 @@ export const fakeGit = (pace = 15) => ({
         },
         pulls: pulls.topic,
         watches: watches.topic,
+        allPulls: played.topic,
       },
       running: () => {
         const on = host.store.list('watch:').filter(({ value }) => (value as Watch).state !== 'ended').length;
@@ -464,7 +510,10 @@ export const fakeGit = (pace = 15) => ({
         if (!wrong || !host.store.list('watch:').some(({ value }) => (value as Watch).state !== 'ended')) return [];
         return [{ id: 'sign-in', version: wrong.message, since: Date.now(), projectId: null, title: 'Sign in to GitHub again', about: 'Pull requests wait until then', problem: wrong, note: 'The pull request that Puffin watches waits until then. Nothing that came in is lost.', opens: null }];
       },
-      stop: () => stopping.abort(),
+      stop: () => {
+        played.stop();
+        stopping.abort();
+      },
     };
   },
 });

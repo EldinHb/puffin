@@ -67,3 +67,20 @@ test('what agents give a tool can leave with a site, unless the tool only reads'
   expect(rightsOf(plugin(false), null)[0]).toMatchObject({ id: 'sends', isMarked: true, items: [{ text: 'what your agents give its tools to a.example.com' }] });
   expect(rightsOf(plugin(false), plugin(true))[0]).toMatchObject({ id: 'sends', isNew: true });
 });
+
+test('what a key allows is said first and in the words of Puffin, and another site or way asks again', () => {
+  const key = (change: object = {}) => ({ keys: [{ id: 'main', host: 'a.example.com', header: 'X-Key', ...change }] });
+  const both = [net('a.example.com', 'b.example.com')];
+  const said = rightsOf(manifest(['git:read', ...both], key()), null).map(({ id, text, isMarked, items }) => [id, isMarked, text, ...items.map((one) => one.text)]);
+  expect(said[1]).toEqual(['keys', true, 'With your key it can do what you can do there', expect.stringMatching(/^It can ask a\.example\.com anything that your key allows, also when that costs money/)]);
+  expect(said[2]).toEqual(['key', false, 'Use your key for this site, and never see it', 'a.example.com']);
+  expect(rightsOf(manifest(both), null).map(({ id }) => id)).toEqual(['network']);
+
+  const before = manifest(both, key());
+  expect(wantsMore(manifest(both, key()), before)).toBe(false);
+  expect(wantsMore(manifest(both, key({ id: 'other', header: 'x-key' })), before)).toBe(false);
+  expect(wantsMore(manifest(both), before)).toBe(false);
+  expect(wantsMore(before, manifest(both))).toBe(true);
+  for (const change of [{ host: 'b.example.com' }, { header: 'X-Other' }, { prefix: 'Bearer ' }, { header: undefined, query: 'key' }]) expect([change, wantsMore(manifest(both, key(change)), before)]).toEqual([change, true]);
+  expect(rightsOf(manifest(both, key({ header: undefined, query: 'key' })), null).find(({ id }) => id === 'key')!.items[0]!.text).toContain('often write in their logs');
+});

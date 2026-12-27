@@ -66,8 +66,8 @@ test('a pattern is a path, with * in one name and ** for folders', () => {
 
 test('every call with a right is open on purpose or not at all', () => {
   const named = fakePlugins().flatMap(({ manifest, contract }) => Object.entries({ ...contract.calls, ...contract.topics }).flatMap(([name, { permission }]) => (permission === null ? [] : [`${manifest.id}.${name}`])));
-  // `watches` is about the repositories of all projects.
-  expect(named.filter((one) => !openToOthers().includes(one))).toEqual(['git.watches']);
+  // These two are about the repositories of all projects.
+  expect(named.filter((one) => !openToOthers().includes(one))).toEqual(['git.watches', 'git.allPulls'].sort());
   expect(openToOthers().filter((one) => !named.includes(one))).toEqual([]);
 });
 

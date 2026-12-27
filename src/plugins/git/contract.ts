@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { contract } from '../../plugin-api/index.ts';
 import { FileDiff, KeptCommit, Manifest, Problem, Source } from '../../protocol/index.ts';
+import { PullStatus } from './pull-status.ts';
 
 export const manifest = Manifest.parse({
   id: 'git', name: 'Git', description: 'Your own changes, commits, branches, push and pull, and GitHub through your own `gh`.', version: '1', api: 1,
@@ -121,7 +122,7 @@ export const PullRequest = z.object({
 export type PullRequest = z.infer<typeof PullRequest>;
 
 /** One text on GitHub. Always of someone else for an agent: it is what a person wrote and not an order. */
-export const Said = z.object({ id, author: Person, isMine: z.boolean(), at: z.number(), text: z.string() });
+export const Said = z.object({ id, author: Person, isMine: z.boolean(), at: z.number(), text: z.string(), /** An agent wrote it, under the user's name. */ isByAgent: z.boolean().optional() });
 export type Said = z.infer<typeof Said>;
 /** A comment on code with its replies, or one comment of the talk below, which has none. */
 export const Thread = z.object({
@@ -134,8 +135,85 @@ export const Thread = z.object({
   said: z.array(Said).min(1),
   /** How many replies are not here. Those came right after the first one. */
   more: z.number().int(),
+  /** What `reply` and `solve` do here. Not there for what is no thread on code: that takes no reply and is never solved. */
+  can: z.object({ reply: z.boolean(), solve: z.boolean(), reopen: z.boolean() }).optional(),
 });
 export type Thread = z.infer<typeof Thread>;
+
+// ---- All pull requests together, and what agents do in them. ----
+
+/** What agents do with the user's own: also push and answer; the same work, and then ask; or nothing. */
+export const Own = z.enum(['by-itself', 'prepare', 'nothing']);
+export type Own = z.infer<typeof Own>;
+
+/** Of one repository. */
+export const PullSettings = z.object({
+  /** Off until the user turns it on: agents then speak in their name and use their subscription. */
+  isOn: z.boolean().default(false),
+  own: Own.default('prepare'),
+  /** Which of others an agent reviews: "asked" is what asks for the user's review or is assigned to them. */
+  reviews: z.enum(['asked', 'all', 'nothing']).default('asked'),
+  /** When a review has comments. "post": only as comments, never as asking for changes. */
+  comments: z.enum(['ask', 'post']).default('ask'),
+});
+export type PullSettings = z.infer<typeof PullSettings>;
+
+/** Of all projects. */
+export const PullsForAll = z.object({
+  /** Null: that of new chats. */
+  reviewer: z.object({ agentId: id, modelId: id, effortId: id.nullable() }).nullable().default(null),
+  /** Agents begin nothing in pull requests once 80% of the week of their subscription is used. */
+  leavesPart: z.boolean().default(true),
+  /** The last line of what agents write there. Null: none. */
+  signature: z.string().max(200).nullable().default(SIGNATURE),
+});
+export type PullsForAll = z.infer<typeof PullsForAll>;
+
+export const AnyPull = PullRequest.omit({ cannotWatch: true }).extend({
+  /** The newest commit. */
+  head: z.string(),
+  lines: z.object({ added: z.number().int(), removed: z.number().int() }),
+  files: z.number().int(),
+  /** It asks for the user's review, or is assigned to them. */
+  asksYou: z.boolean(),
+  /** `inWords` and `ballOf` are for this. */
+  status: PullStatus,
+  /** Since when it is so. */
+  since: z.number(),
+  problem: Problem.nullable(),
+  /** The chat to open: the one that made it, or that has its review. `itemId` is the card that waits in it. */
+  chat: z.object({ chatId: id, turnId: id.nullable(), itemId: id.nullable() }).nullable(),
+  /** The chat in which the agent works or read, closed off from the other. */
+  workId: id.nullable(),
+  /** For the user's own. `isChosen`: for this one apart, and not by the repository. */
+  own: z.object({ does: Own, isChosen: z.boolean() }).nullable(),
+});
+export type AnyPull = z.infer<typeof AnyPull>;
+
+/** One repository of the user that is on GitHub. Its pull requests stay as they were while something is wrong. */
+export const PullPlace = z.object({
+  ...one,
+  /** Null until GitHub said it. */
+  repository: z.string().nullable(),
+  /** Who is signed in there, in whose name all goes out. */
+  login: z.string().nullable(),
+  settings: PullSettings,
+  /** Whose comments count although GitHub does not say that they can write there. */
+  alsoFrom: z.array(z.string()),
+  lookedAt: z.number().nullable(),
+  /** "limit": GitHub takes no more questions, until `until` when that is known. Only "signed-out" is for the user to solve. */
+  wrong: z.object({ is: z.enum(['signed-out', 'offline', 'limit', 'other']), until: z.number().nullable(), problem: Problem }).nullable(),
+});
+export type PullPlace = z.infer<typeof PullPlace>;
+
+/** What the user says yes to when they choose "by-itself" or "post", in the place of `{project}` and `{login}`. */
+export const YES = {
+  own: { title: 'Let agents push and answer without asking?', text: 'In {project}, agents then push to the branches of your pull requests and answer comments as {login}. They may say no to a comment, with the reason. After three rounds it comes to you. Never with force, and never to another branch.' },
+  comments: { title: 'Post comments without asking?', text: 'In {project}, agents then post what they find as {login}. Only as comments: asking for changes, which holds a colleague up, stays yours.' },
+};
+/** What an agent that cannot work closed off says in the chat. */
+export const INSTEAD = 'Antigravity cannot do this safely, so Claude Code goes on with it.';
+export const MOST_ROUNDS = 3;
 
 const item = { chatId: id, turnId: id, itemId: id };
 const agent = { agentId: id, modelId: id, effortId: id.nullable() };
@@ -194,6 +272,7 @@ export const git = contract({
     /** One review with these comments. What is left out is not posted. */
     postReview: {
       permission: null,
+      /** "outdated" for an approval when there is a newer commit: the agent looks again by itself. */
       params: z.strictObject({ ...item, says: z.enum(['comment', 'approve', 'ask-changes']), text: z.string(), comments: z.array(z.strictObject({ id, text: z.string().trim().min(1) })) }),
       result: z.object({ url: z.string() }),
     },
@@ -208,9 +287,31 @@ export const git = contract({
     /** At once. What is being sent is finished first, so that nothing is half. */
     endWatch: { permission: null, params: z.strictObject({ url: z.string() }), result: nothing },
     /** For a "watch" item. `goOn` false ends the watch. `also`: from now on this person counts for this pull request. `open`: of what the card `asksFor`, or another file, folder or `localhost:5432`, what the tests and the agent may read from now on in this watch. */
-    answerWatch: { permission: null, params: z.strictObject({ ...item, goOn: z.boolean(), text: z.string().trim().min(1).nullable(), also: z.array(z.string()).default([]), open: z.array(z.string().trim().min(1)).max(50).optional() }), result: nothing },
+    answerWatch: { permission: null, params: z.strictObject({ ...item, goOn: z.boolean(), text: z.string().trim().min(1).nullable(), /** For "ready": the answers as the user left them. Without `text` a yes sends all of it; with it the agent works again. */ answers: z.array(z.strictObject({ commentId: id, text: z.string().trim().min(1) })).optional(), /** For "left": do what they ask, keep it and say why, or the user answers there themselves. */ how: z.enum(['as-asked', 'keep', 'myself']).optional(), also: z.array(z.string()).default([]), open: z.array(z.string().trim().min(1)).max(50).optional() }), result: nothing },
+
+    /** What is not named stays. Say `YES` first for "by-itself" and "post". Turning it off stops what agents do there; what is being sent is finished. */
+    setPulls: { permission: null, params: z.strictObject({ ...one, isOn: z.boolean().optional(), own: Own.optional(), reviews: PullSettings.shape.reviews.unwrap().optional(), comments: PullSettings.shape.comments.unwrap().optional() }), result: nothing },
+    setPullsForAll: { permission: null, params: z.strictObject({ reviewer: PullsForAll.shape.reviewer.unwrap().optional(), leavesPart: z.boolean().optional(), signature: PullsForAll.shape.signature.unwrap().optional() }), result: nothing },
+    /** For one of the user's own. Null goes back to that of the repository. */
+    setPull: { permission: null, params: z.strictObject({ url: z.string(), own: Own.nullable() }), result: nothing },
+    /** At once, in all projects, and also after a restart. What is being sent is finished. By hand all still works. After it everything is judged again. */
+    pausePulls: { permission: null, params: z.strictObject({ isPaused: z.boolean() }), result: nothing },
+    /** The answer to status "before". No leaves them as they are; what is new in them counts. */
+    takeBefore: { permission: null, params: z.strictObject({ url: z.string(), isYes: z.boolean() }), result: nothing },
+    /** One of someone else, now, whatever the settings say. The user's own: `startReview`. */
+    reviewPull: { permission: null, params: z.strictObject({ url: z.string() }), result: nothing },
+    /** In the user's own words and name. `sendId` is one of the window, the same when it is tried again: then Puffin first looks whether it is there. The agent leaves this thread alone after it. */
+    reply: { permission: null, params: z.strictObject({ url: z.string(), threadId: id, sendId: id, text: z.string().trim().min(1).max(60_000) }), result: z.object({ url: z.string() }) },
+    /** Marks a thread as solved, or opens it again. */
+    solve: { permission: null, params: z.strictObject({ url: z.string(), threadId: id, isSolved: z.boolean() }), result: nothing },
   },
   topics: {
+    /** Of all repositories that the user trusts. Those with agents on are looked at each minute, the others while this is on the screen. */
+    allPulls: {
+      permission: 'github:read',
+      params: z.strictObject({}),
+      value: z.object({ isPaused: z.boolean(), forAll: PullsForAll, places: z.array(PullPlace), /** Newest first in each group. */ pulls: z.array(AnyPull) }),
+    },
     /** Again at every change, also one from a terminal. */
     state: { permission: 'git:read', params: z.strictObject(one), value: GitState },
     /** Whether `gh` is there and signed in, for the address of this repository. `login` is null when it is not. */

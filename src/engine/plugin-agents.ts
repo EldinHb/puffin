@@ -135,7 +135,7 @@ export const toolName = (pluginId: string, name: string) => `plugin_${pluginId.r
 
 /** In what the user agreed to, not in the words of the plugin. */
 function canDo(manifest: Manifest): string {
-  const can = rightsOf(manifest, null).filter(({ id }) => ['network', 'files:write', 'git:write', 'commands'].includes(id)).map(({ text, items }) => `${text.charAt(0).toLowerCase()}${text.slice(1)}${items.length ? ` (${items.map((one) => one.text).join(', ')})` : ''}`);
+  const can = rightsOf(manifest, null).filter(({ id }) => ['key', 'network', 'files:write', 'git:write', 'commands'].includes(id)).map(({ text, items }) => `${text.charAt(0).toLowerCase()}${text.slice(1)}${items.length ? ` (${items.map((one) => one.text).join(', ')})` : ''}`);
   return can.length ? `The plugin ${manifest.name} may ${can.join('; ')}.` : `The plugin ${manifest.name} can keep what it gets, and reaches no site and no other program.`;
 }
 

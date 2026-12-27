@@ -117,6 +117,33 @@ export const ForAgents = z.strictObject({
 });
 export type ForAgents = z.infer<typeof ForAgents>;
 
+/**
+ * A key of a service. The user gives it to Puffin, and the plugin never sees it: it names the key in `fetch`, and Puffin fills
+ * in the site and the key. It goes in a `header`, or in a field of the address when the service takes nothing else.
+ */
+export const ServiceKey = z.strictObject({
+  id: z.string().regex(/^[a-z][a-zA-Z0-9]{0,39}$/, 'a name such as weather'),
+  host: z.string().refine(isHost, 'the exact name of a public site such as api.example.com'),
+  header: z.string().regex(/^[a-zA-Z][a-zA-Z0-9-]{0,59}$/, 'the name of a header such as Authorization').optional(),
+  /** What stands before the key in that header, such as "Bearer ", with the space. */
+  prefix: z.string().regex(/^([\x21-\x7e]{1,30} ?)?$/, 'one word such as "Bearer "').default(''),
+  query: z.string().regex(/^[A-Za-z][\w.-]{0,39}$/, 'the name of a field such as api_key').optional(),
+});
+export type ServiceKey = z.infer<typeof ServiceKey>;
+/** What the user types. A shorter one could stand anywhere in an answer by chance. */
+export const PluginKey = z.string().regex(/^[\x21-\x7e]{8,4000}$/, 'A key has 8 characters at least, and no spaces.');
+/** What is known of a key that the user gave. Never the key. */
+export const GivenKey = z.object({
+  /** "locked": the app has not opened it yet, which takes a moment. "lost": the Keychain did not open it. */
+  state: z.enum(['there', 'locked', 'lost']),
+  savedAt: z.number(),
+  /** To the minute. */
+  usedAt: z.number().nullable(),
+  /** The service did not take it the last time. */
+  isRefused: z.boolean(),
+});
+export type GivenKey = z.infer<typeof GivenKey>;
+
 /** What a plugin says about itself. Only data, so it can be shown and checked before anything of it runs. */
 export const Manifest = z.strictObject({
   id: z.string().regex(/^[a-z][a-z0-9-]*$/),
@@ -129,6 +156,8 @@ export const Manifest = z.strictObject({
   /** What it needs of this interface beyond 1.0, such as "1.2". */
   needs: z.string().regex(/^1\.\d{1,3}$/, 'a version such as 1.2').optional(),
   permissions: z.array(Right).default([]),
+  /** Keys of services, which only Puffin sees. */
+  keys: z.array(ServiceKey).max(5).default([]),
   /** An icon in the rail, with a list in the sidebar. */
   categories: z.array(z.strictObject({ id, name: z.string(), icon: z.string(), /** From the top. Chats are 0. */ order: z.number(), /** From outside: what the sidebar shows. */ panel: Panel.optional() })).default([]),
   tabs: z.array(z.strictObject({ id, name: z.string(), icon: z.string(), /** It is in the `+` of a pane. For what has no category. */ isInPlus: z.boolean().default(false), /** Keys that it needs for itself while it has the focus, such as Control R. The key that starts the pane keys is never among them. */ keys: z.array(z.string()).default([]), /** From outside: what it shows. */ panel: Panel.optional() })).default([]),
@@ -161,7 +190,7 @@ export const Manifest = z.strictObject({
 export type Manifest = z.infer<typeof Manifest>;
 
 /** Of what an outside plugin can use. The first number is `api`. Within it things are only added. */
-export const PLUGIN_API = '1.0';
+export const PLUGIN_API = '1.1';
 
 /**
  * A plugin from outside that asks something of Puffin or of another plugin, with exactly which version, and the project
@@ -213,6 +242,8 @@ export const Outside = z.object({
   stopped: Problem.nullable().default(null),
   /** What the user chose in the fields of `manifest.settings`, by id. The default where there is none. */
   settings: z.record(z.string(), FieldValue).default({}),
+  /** Which of `manifest.keys` the user gave, by id. One that is not in here was not given. */
+  keys: z.record(z.string(), GivenKey).default({}),
   /** What its slots show now, in the projects that `showPlugins` named. */
   shown: z.array(Shown).default([]),
   /** The user removed it. `undoRemovePlugin` brings it back with its data, until no days are left. Days on which Puffin ran. */

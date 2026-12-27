@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { FieldValue, From, Plugin, PluginProposal } from './plugins.ts';
+import { FieldValue, From, Plugin, PluginKey, PluginProposal } from './plugins.ts';
 import { Problem } from './problem.ts';
 import { Access, Agent, AgentMessage, Attachment, Brought, Chat, FileDiff, Item, Kept, Later, LowRoom, MOST_FILES, Pointed, Program, Project, ProjectRepository, Prompt, Repository, Source, Task, Turn, WorkerMode } from './records.ts';
 import { LARGEST_PASTED, fileSize } from './sizes.ts';
@@ -281,6 +281,13 @@ export const requests = {
   setPlugin: { params: z.strictObject({ pluginId: id, isOn: z.boolean() }), result: nothing },
   /** One of `manifest.settings` of a plugin from outside. Null goes back to the default. */
   setPluginField: { params: z.strictObject({ pluginId: id, field: id, value: FieldValue.nullable() }), result: nothing },
+  /** Deletes one that the user gave. To give one, use `setPluginKey` of the bridge. */
+  removePluginKey: { params: z.strictObject({ pluginId: id, keyId: id }), result: nothing },
+  /** These four are for the app, which encrypts and opens them. No request gives a key. What `binding` says goes with the key into what is encrypted. */
+  bindPluginKey: { params: z.strictObject({ pluginId: id, keyId: id, hash: id }), result: z.object({ binding: z.string() }) },
+  putPluginKey: { params: z.strictObject({ pluginId: id, keyId: id, binding: z.string(), key: PluginKey, sealed: z.string().max(20_000) }), result: nothing },
+  closedPluginKeys: { params: z.strictObject({}), result: z.object({ keys: z.array(z.object({ pluginId: id, keyId: id, sealed: z.string() })) }) },
+  openPluginKeys: { params: z.strictObject({ keys: z.array(z.strictObject({ pluginId: id, keyId: id, sealed: z.string(), /** Null when it could not be opened. */ text: z.string().nullable() })) }), result: nothing },
   /** One of `manifest.commands` with `runs`. `chatId` is the chat in view. Takes until the plugin is done with it, half a minute at most. */
   runPluginCommand: { params: z.strictObject({ pluginId: id, commandId: id, projectId: id.nullable(), chatId: id.nullable() }), result: nothing },
   /** Puffin was opened without the plugins that the user added: none of them runs, also not for agents, until a window says otherwise. What is on stays chosen. */

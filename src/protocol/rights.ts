@@ -1,11 +1,12 @@
-import type { ForAgents, Manifest, Permission, Right, Screen } from './plugins.ts';
+import type { ForAgents, Manifest, Permission, Right, Screen, ServiceKey } from './plugins.ts';
 import { PRODUCT } from './product.ts';
 
 // What a plugin wants, in plain words. The window shows it before the user agrees, and the engine uses
 // the same to know whether an update wants more than what was agreed.
 
 export interface RightLine {
-  id: Permission | 'sends';
+  /** "keys" is what can be done with a key, and "key" for which site it is. */
+  id: Permission | 'sends' | 'keys' | 'key';
   text: string;
   /** Not in the version in use. Of a first install nothing is new, because all of it is. */
   isNew: boolean;
@@ -59,7 +60,9 @@ export function askedBy(rights: Right[]): Map<Permission, Set<string>> {
   return all;
 }
 
-type Asks = Pick<Manifest, 'permissions'> & { agent?: ForAgents | undefined };
+type Asks = Pick<Manifest, 'permissions'> & { agent?: ForAgents | undefined; keys?: ServiceKey[] | undefined };
+/** All in the words of Puffin, because a plugin could call a key anything. */
+const sitesOf = ({ keys = [] }: Asks) => new Map(keys.map(({ host, header, prefix, query }) => [`${host}${query === undefined ? '' : ', in the address, which services often write in their logs'}`, `${host} ${header?.toLowerCase()} ${prefix} ${query}`]));
 /** What a tool that only reads gets cannot leave. */
 const canSend = (name: Permission, { permissions, agent }: Asks) => askedBy(permissions).has(name) && (name !== 'agents:tools' || !!agent?.tools.some(({ onlyReads }) => !onlyReads));
 
@@ -78,7 +81,16 @@ export function rightsOf(manifest: Asks, before: Asks | null): RightLine[] {
     SENDS.filter(([name]) => canSend(name, manifest)).map(([name, what]) => ({ text: `${what} to ${host}`, isNew: (before !== null && !canSend(name, before)) || isNew('network', host) })),
   );
   const marked: RightLine[] = sends.length ? [{ id: 'sends', text: 'Together these let it send', isNew: sends.some((one) => one.isNew), isMarked: true, items: sends }] : [];
-  return [...marked, ...lines.filter((one) => one.isMarked), ...lines.filter((one) => !one.isMarked)];
+  const known = before && [...sitesOf(before).values()];
+  const sites = [...sitesOf(manifest)].map(([text, way]) => ({ text, isNew: known !== null && !known.includes(way) }));
+  const isNewKey = sites.some((one) => one.isNew);
+  const [keys, key]: RightLine[][] = sites.length
+    ? [
+        [{ id: 'keys', text: 'With your key it can do what you can do there', isNew: isNewKey, isMarked: true, items: [...new Set(manifest.keys?.map(({ host }) => host))].map((host) => ({ text: `It can ask ${host} anything that your key allows, also when that costs money or changes something. Use a key that can only read, when the service has those.`, isNew: false })) }],
+        [{ id: 'key', text: 'Use your key for this site, and never see it', isNew: isNewKey, isMarked: false, items: sites }],
+      ]
+    : [[], []];
+  return [...marked, ...keys!, ...lines.filter((one) => one.isMarked), ...key!, ...lines.filter((one) => !one.isMarked)];
 }
 
 const inWords = (path: string) => (path === '**' ? 'every file, but none that often hold keys' : HOLDS_KEYS.test(path) && !path.includes('*') ? `${path}, which often holds keys` : path);
