@@ -56,6 +56,8 @@ test('one switch turns it off, and the settings say when the system does not all
   await garden.palette('notifications');
   await expect(garden.view.getByRole('status')).toContainText('Allow notifications for Puffin in System Settings');
   await garden.view.getByRole('switch', { name: 'For chats that you started' }).press('Space');
+  await expect(garden.view.getByRole('status')).toHaveCount(1); // The summaries need it too.
+  await garden.view.getByRole('switch', { name: 'Summaries' }).press('Space');
   await expect(garden.view.getByRole('status')).toHaveCount(0);
   await expect.poll(async () => (await last(garden))!.isClosed).toBe(true);
   await garden.newChat();

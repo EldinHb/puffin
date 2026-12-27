@@ -26,6 +26,7 @@ const shoot = async (garden: Puffin, name: string) => {
 
 /** A push that the user allowed, and a scheduled run that went on without them. */
 async function work(garden: Puffin) {
+  await garden.newChat();
   await garden.send('push');
   await garden.asked();
   await garden.view.getByRole('button', { name: 'Allow once' }).click();
@@ -35,7 +36,10 @@ async function work(garden: Puffin) {
 
 async function run(garden: Puffin) {
   await garden.palette('new schedule');
+  await expect(garden.view.getByRole('textbox', { name: 'Name', exact: true })).toBeFocused();
+  await garden.page.keyboard.type('Packages');
   await garden.view.getByRole('textbox', { name: 'What to do' }).fill('Hello');
+  await garden.view.getByRole('button', { name: 'Save', exact: true }).click();
   await garden.view.getByRole('button', { name: 'Run now', exact: true }).click();
   await garden.finished();
 }
