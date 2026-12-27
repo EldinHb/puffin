@@ -48,17 +48,20 @@ async function made(garden: Puffin) {
   };
 }
 
-/** The names of the files in drafts, as the engine has them: these it does not delete. */
-function held({ home }: Puffin): string[] {
+/** What the engine has of the drafts, by window. */
+function lists({ home }: Puffin) {
   const data = new DatabaseSync(join(home, 'puffin.db'), { readOnly: true });
   try {
-    const saved = data.prepare(`select value from setting where name = 'files-held'`).get() as { value: string } | undefined;
-    const ids = JSON.parse(saved?.value ?? '[]') as string[];
-    return ids.map((id) => onDisk({ home }).find((path) => path.includes(id))?.split('/').at(-1) ?? id).sort();
+    const saved = data.prepare(`select value from setting where name = 'files-in-drafts'`).get() as { value: string } | undefined;
+    return JSON.parse(saved?.value ?? '[]') as { windowId: string; fileIds: string[] }[];
   } finally {
     data.close();
   }
 }
+
+/** The names of the files in drafts: these the engine does not delete. */
+const held = (garden: Puffin) =>
+  lists(garden).flatMap(({ fileIds }) => fileIds).map((id) => onDisk(garden).find((path) => path.includes(id))?.split('/').at(-1) ?? id).sort();
 
 /** All files that Puffin has of the user, of every chat and of none. */
 const onDisk = ({ home }: Pick<Puffin, 'home'>) =>
@@ -345,15 +348,17 @@ test('the engine knows which files are in a draft, also after a restart, and one
   await expect.poll(() => held(garden)).toEqual(['beds in spring.png', 'logo.svg']);
   await expect.poll(() => has(garden, 'page.html')).toBe(false);
 
-  // An engine that starts without the list gets it again.
+  // An engine that starts without the list gets it again, of the same window.
+  const [before] = lists(garden);
   await garden.app.close();
   garden.endEngine();
   const data = new DatabaseSync(join(garden.home, 'puffin.db'));
-  data.exec(`delete from setting where name = 'files-held'`);
+  data.exec(`delete from setting where name = 'files-in-drafts'`);
   data.close();
   await garden.open();
   await expect(draft(garden).getByRole('listitem')).toHaveCount(2);
   await expect.poll(() => held(garden)).toEqual(['beds in spring.png', 'logo.svg']);
+  expect(lists(garden).map(({ windowId }) => windowId)).toEqual([before!.windowId]);
 
   await garden.page.locator('.composer [data-first]').press('Enter');
   await garden.finished();

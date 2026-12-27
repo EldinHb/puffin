@@ -89,10 +89,8 @@ export const plainOutput = (text: string) =>
     .replace(/\r+\n/g, '\n')
     .replace(/^.*\r(?=.)/gm, '');
 
-/** A text for an agent names a file by its whole path. For the user the name says enough. */
-export const withNames = (text: string, files: { id: string; name: string }[] = []) =>
-  files.reduce((now, { id, name }) => {
-    const end = `/${id}/${name}`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    // A folder can have a space in its name, but none at its end: there another path begins.
-    return now.replace(new RegExp(`(?<![^\\s"'“‘\`(])(?:/[^\\n/"“”\`]*[^\\s/"“”\`])+?${end}`, 'g'), () => name);
-  }, text);
+/** Where Puffin keeps a file of the user: in the folder of a chat, in one of its own. A folder can have a space in its name, but none at its end: there another path begins. */
+const OWN_FOLDER = /(?<![^\s"'“‘`(])(?:\/[^\n/"“”`]*[^\s/"“”`])*?\/[^\n/"“”`]*-files\/[^\s/"“”`]+\/[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}(?:~[\w-]+)?\//g;
+
+/** Agents name a file that the user added by its whole path. For the user its name says enough. */
+export const withNames = (text: string) => text.replace(OWN_FOLDER, '');

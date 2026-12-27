@@ -39,13 +39,15 @@ test('a day has its year only when that is another one', () => {
   expect(day(new Date(year + 1, 0, 8).getTime())).toBe(`8 January ${year + 1}`);
 });
 
-test('a file in a task is named by its name, and other paths stay', () => {
-  const beds = { id: '6abc05c2', name: 'beds (1) in spring.png' };
-  const plan = { id: '7df9caaa', name: 'plan.pdf' };
-  const at = ({ id, name }: typeof beds) => `/Users/robin/Library/Application Support/Puffin-files/89864b11/${id}/${name}`;
-  expect(withNames(`Use ${at(beds)}, and "${at(plan)}".`, [beds, plan])).toBe('Use beds (1) in spring.png, and "plan.pdf".');
-  expect(withNames(`Compare /src/beds.ts with ${at(beds)}\n${at(beds)}`, [beds])).toBe('Compare /src/beds.ts with beds (1) in spring.png\nbeds (1) in spring.png');
-  // Of another file, and without files.
-  expect(withNames(`Use ${at(plan)}`, [beds])).toBe(`Use ${at(plan)}`);
-  expect(withNames('Use /src/beds.ts')).toBe('Use /src/beds.ts');
+test('a file of the user is named by its name, and other paths stay', () => {
+  const [chat, beds, plan] = ['89864b11-0c1d-4e5f-8a9b-1c2d3e4f5a6b', '6abc05c2-0c1d-4e5f-8a9b-1c2d3e4f5a6b', '7df9caaa-0c1d-4e5f-8a9b-1c2d3e4f5a6b~89864b11'];
+  const at = (id: string, name: string) => `/Users/robin/Library/Application Support/Puffin-files/${chat}/${id}/${name}`;
+  expect(withNames(`Use ${at(beds, 'beds (1) in spring.png')}, and "${at(plan, 'plan.pdf')}".`)).toBe('Use beds (1) in spring.png, and "plan.pdf".');
+  expect(withNames(`Compare /src/beds.ts with ${at(beds, 'b.png')}\n\`${at(plan, 'p.pdf')}\``)).toBe('Compare /src/beds.ts with b.png\n`p.pdf`');
+  const others = `Use /src/beds.ts, /tmp/my-files/notes/plan.pdf and /tmp/${chat}/${beds}/x.png`;
+  expect(withNames(others)).toBe(others);
+  const long = '/a b'.repeat(20_000);
+  const began = performance.now();
+  expect(withNames(long)).toBe(long);
+  expect(performance.now() - began).toBeLessThan(500);
 });

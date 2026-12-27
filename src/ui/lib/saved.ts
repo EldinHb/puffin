@@ -62,6 +62,15 @@ export function savedStore<T>(name: string, initial: T, read: (saved: unknown) =
   return store;
 }
 
+/** A name for this place where things are saved. It is as old as what is saved here, and another place has another one. */
+export function savedId(): string {
+  const saved = loadSaved('id');
+  if (typeof saved === 'string' && saved) return saved;
+  const id = crypto.randomUUID();
+  write('id', JSON.stringify(id), Infinity); // At once, because others know it from now on.
+  return id;
+}
+
 addEventListener('pagehide', () => {
   for (const save of [...unsaved.values()]) save();
 });

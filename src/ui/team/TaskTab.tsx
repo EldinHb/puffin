@@ -56,20 +56,20 @@ export function TaskTab({ tab: { about } }: { tab: Tab }) {
         </div>
         <section>
           <h3>What has to be done</h3>
-          <Markdown text={withNames(task.text, task.files)} isStreaming={false} />
+          <Markdown text={withNames(task.text)} isStreaming={false} />
           <FileButtons files={task.files} />
         </section>
         {task.question && (
           <section>
             <h3>{worker} asks the lead</h3>
-            <Markdown text={task.question} isStreaming={false} />
+            <Markdown text={withNames(task.question)} isStreaming={false} />
           </section>
         )}
         {task.findings.length > 0 && <Findings task={task} />}
         {task.summary && (
           <section>
             <h3>What {worker} says about it</h3>
-            <Markdown text={task.summary} isStreaming={false} />
+            <Markdown text={withNames(task.summary)} isStreaming={false} />
           </section>
         )}
         <Check task={task} />
@@ -95,7 +95,7 @@ const Findings = ({ task: { findings } }: { task: Task }) => (
         <li key={index}>
           <Icon name={isSolved ? 'check' : 'error'} className={isSolved ? 'good' : 'bad'} />
           <div>
-            <Markdown text={text} isStreaming={false} />
+            <Markdown text={withNames(text)} isStreaming={false} />
             <small className="dim">{isSolved ? 'Solved' : 'Still open'}</small>
           </div>
         </li>
@@ -187,7 +187,7 @@ function Steps({ task, worker }: { task: Task; worker: string }) {
             if (said.kind !== 'text' || said.from === 'user') return null; // The text of the task, or a question that stands in the chat.
             return (
               <div key={said.id} className="msg">
-                <Markdown text={said.text} isStreaming={turn.state === 'working' && said === items.at(-1)} />
+                <Markdown text={withNames(said.text)} isStreaming={turn.state === 'working' && said === items.at(-1)} />
               </div>
             );
           })}

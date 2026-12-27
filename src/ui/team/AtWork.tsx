@@ -7,7 +7,7 @@ import { Notice } from '../chat/Notice.tsx';
 import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { AgentMark } from '../components/Mark.tsx';
-import { plural } from '../lib/text.ts';
+import { plural, withNames } from '../lib/text.ts';
 import { useMade } from './follow.ts';
 import { rowOf, type TaskRow } from './members.ts';
 import { redBefore, proposalWaits } from './notes.ts';
@@ -96,7 +96,7 @@ export function FromTeam({ item }: { item: TextItem }) {
       </button>
       {isOpen && (
         <div className="fold-body heard">
-          <Markdown text={item.text} isStreaming={false} />
+          <Markdown text={withNames(item.text)} isStreaming={false} />
         </div>
       )}
     </Entering>

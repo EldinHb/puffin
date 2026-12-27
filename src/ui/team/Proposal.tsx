@@ -187,7 +187,7 @@ function PlanTask({ title, text, files, sub, children }: { title: string; text: 
         </span>
         <Icon name="chevron_right" />
       </button>
-      {isOpen && <p className="dim">{withNames(text, files)}</p>}
+      {isOpen && <p className="dim">{withNames(text)}</p>}
       {isOpen && <FileButtons files={files} />}
     </li>
   );

@@ -12,7 +12,7 @@ import { Icon } from '../components/Icon.tsx';
 import { AgentMark } from '../components/Mark.tsx';
 import { markSeen } from '../lib/motion.ts';
 import { useProblem } from '../lib/problems.ts';
-import { listed, plural } from '../lib/text.ts';
+import { listed, plural, withNames } from '../lib/text.ts';
 import type { Tab } from '../panes/workspace.ts';
 import { useMade } from './follow.ts';
 import { LEAD, membersOf, ownUse, PUFFIN, workersOf, type Member } from './members.ts';
@@ -88,7 +88,7 @@ function Said({ message: { id, from, to, kind, isAnswer, text, taskId, createdAt
         <p className="from">
           <b>{from === null ? 'Puffin' : nameOf(from)}</b> {what} {isToAll ? 'everyone' : listed(to.map(nameOf))} <time>{new Date(createdAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</time>
         </p>
-        <Markdown text={text} isStreaming={false} />
+        <Markdown text={withNames(text)} isStreaming={false} />
       </div>
     </>
   );
