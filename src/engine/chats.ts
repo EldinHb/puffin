@@ -4,7 +4,6 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import {
   addUsage,
-  answeredBy,
   limitOf,
   Agent,
   ProblemError,
@@ -45,7 +44,7 @@ import {
 } from '../protocol/index.ts';
 import type { AgentTool, RoundFacts, ToolTurn } from '../plugin-api/index.ts';
 import { teamTools } from './agents/puffin-tools.ts';
-import { aboutAsks, aboutReply, answeredSince, askTools, inOneLine, openAsks, redo, reopen, replyTo, settle, undoSince } from './asks.ts';
+import { aboutAsks, aboutReply, answeredSince, askTools, forgetUndone, inOneLine, openAsks, redo, reopen, replyTo, settle, undoSince } from './asks.ts';
 import { IN_BACKGROUND, type AgentAdapter, type Always, type Answer, type Plan, type PlanAnswer, type TeamCalls, type TurnEvents, type TurnInput, type TurnRepository } from './agents/agent.ts';
 import type { Copies } from './copies.ts';
 import { inWords, told, type Files } from './files.ts';
@@ -476,8 +475,8 @@ export class Chats {
     return !waits && (!isAfter || this.goingOn(agentId) < AT_ONCE);
   }
 
-  /** What went on by itself after a limit, and what Puffin runs by itself. */
-  private goingOn = (agentId: string) => [...this.running.keys()].filter((id) => this.wentOn.get(id) === agentId || (this.store.chat(id)?.byItself && this.store.chat(id)!.agentId === agentId)).length;
+  /** What went on by itself after a limit, and what Puffin runs by itself. One that waits for the user leaves its place, or an approval would hold up all others. */
+  private goingOn = (agentId: string) => [...this.running].flatMap(([id, { waiting }]) => (waiting.size ? [] : [id])).filter((id) => this.wentOn.get(id) === agentId || (this.store.chat(id)?.byItself && this.store.chat(id)!.agentId === agentId)).length;
 
   /** What the last turn said about files that it leaves out and that no card names. */
   leftOut = (chatId: string) => this.results?.leftIn(chatId) ?? null;
@@ -804,11 +803,11 @@ export class Chats {
     const chat = this.chat(chatId);
     checkIsOfUser(chat);
     const asked = openAsks(this.store, chatId).find(({ id }) => id === repliesTo);
-    const blocks = this.running.has(chatId) ? answeredBy(this.store.itemsOfTurn(this.store.lastTurn(chatId)!.id)) : null;
+    const blocks = this.running.has(chatId) ? this.store.itemsOfTurn(this.store.lastTurn(chatId)!.id).find((item): item is QuestionItem => item.id === repliesTo && item.kind === 'question' && waitsForUser(item)) : undefined;
     const kept = chat.inView?.find(({ itemId }) => itemId === repliesTo);
-    if (repliesTo !== undefined && !asked && !kept && repliesTo !== blocks?.id) throw new ProblemError('not-found', 'What you reply to is not open any more.', 'Send it without that.');
+    if (repliesTo !== undefined && !asked && !kept && !blocks) throw new ProblemError('not-found', 'What you reply to is not open any more.', 'Send it without that.');
     const message: WaitingMessage = { ...newMessage(text, messageId), files: this.files?.take(chatId, files), pointed: this.withKept(chatId, pointed), ...(asked ? replyTo(asked) : kept && { repliesTo: { itemId: kept.itemId, text: kept.text } }) };
-    if (blocks && (repliesTo === undefined || repliesTo === blocks.id)) return this.answerInWords(blocks, message, messageId);
+    if (blocks) return this.answerInWords(blocks, message, messageId);
     this.send(chatId, message, { messageId, also: () => asked && settle(this.store, asked, 'answered', { answer: { choices: [], text: text || null } }) });
   }
 
@@ -831,7 +830,7 @@ export class Chats {
     });
   }
 
-  /** The agent stands still for this question alone, so what the user writes is the answer. */
+  /** The agent stands still for this question, and the user wrote this as the answer. */
   private answerInWords(item: QuestionItem, message: WaitingMessage, messageId?: string) {
     const { resolve } = this.openItem({ ...item, itemId: item.id }, 'question');
     const chat = this.chat(item.chatId);
@@ -992,11 +991,13 @@ export class Chats {
   }
 
   goOnLater(chats: { chatId: string; turnId: string }[], isOn: boolean) {
-    return this.each(chats, ({ chat, turn }) => {
+    const refused = this.each(chats, ({ chat, turn }) => {
       const at = turn.problem!.until;
       if (isOn && at === undefined) throw new ProblemError('invalid', 'This agent does not say when its limit is over.', 'Choose Continue when it is, or let another agent go on.');
       this.store.putChat({ ...chat, goesOn: isOn ? { turnId: turn.id, at: at! } : undefined });
     });
+    this.goOnDue(Date.now()); // When the limit is over already they begin now.
+    return refused;
   }
 
   /** Of a chat that Puffin runs by itself: what runs it goes on at its own time, and nobody has to choose any more. */
@@ -1531,6 +1532,7 @@ export class Chats {
       const tookOver = chat.tookOver && this.store.session(chat.id) === null ? { ...chat.tookOver, knows: 0 } : chat.tookOver;
       this.store.putChat({ ...chat, rewoundAt: null, goesOn: undefined, ...(tookOver && { tookOver }) });
       this.results?.goOn(chat.id);
+      if (chat.rewoundAt !== null) forgetUndone(this.store, chat.id);
       this.store.putTurn(turn);
       this.store.keepSession(turn.id, chat.id);
       this.store.setPrompt(chat.id, prompt, isFirstOfUser);
@@ -1755,7 +1757,7 @@ export class Chats {
     });
     return {
       repositories: now as [TurnRepository], ...this.around(turn, now, running), notes: this.notesFor(chat), modelId, effortId, modeId: this.modeOfTurn(turn, adapter), signal, isAlone: byItself !== undefined, opened: byItself?.open, nobodyAnswers: byItself !== undefined || lead !== undefined || this.isRun(turn), team, ...(!byItself && this.files && { files: this.files.forTurn(turn.chatId, adapter.seesVideo ?? false) }),
-      tools: [...(lead ? [] : this.toolsFor(turn.chatId, this.toolTurn(turn, AbortSignal.any([signal, over]), now, events))), ...(byItself || lead ? [] : askTools(this.store, chat.id, ask)), ...teamTools(team)],
+      tools: [...(lead ? [] : this.toolsFor(turn.chatId, this.toolTurn(turn, AbortSignal.any([signal, over]), now, events))), ...(byItself || lead ? [] : askTools(this.store, chat.id, ask, signal)), ...teamTools(team)],
     };
   }
 

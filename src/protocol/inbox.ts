@@ -23,8 +23,8 @@ export interface Waiting {
   since: number;
   /** An agent stands still in the middle of its work until there is an answer. */
   agentWaits: boolean;
-  /** For "agent-limit": which agent takes no more, and until when. Absent when the agent does not say when. */
-  limit?: { agentId: string; until?: number };
+  /** For "agent-limit": which agent takes no more, and until when. Absent when the agent does not say when. `isOver`: it takes more again since then, and the chat still stands still. */
+  limit?: { agentId: string; until?: number; isOver?: true };
   /** What asks, for everything in a chat but how a turn ended and a team that got stuck. */
   item?: NeedsYouItem;
   /** What a plugin that comes with Puffin waits for. */
@@ -121,10 +121,21 @@ const waitsOfPlugins = (plugins: ClientState['plugins']): Waiting[] =>
     .filter(({ isOn, outside }) => isOn && !outside)
     .flatMap(({ id: pluginId, waits = [] }) => waits.map((wait) => ({ id: `${pluginId}:${wait.id}`, version: `${wait.since} ${wait.version}`, kind: 'plugin' as const, projectId: wait.projectId, chatId: null, since: wait.since, agentWaits: false, wait: { ...wait, pluginId } })));
 
+/**
+ * When the limit is over nothing goes on by itself, so the chat stays here until the user dealt with it. What Puffin runs
+ * by itself does go on. Null when it is not there any more.
+ */
+function atNow(one: Waiting, { chats }: State, now: number): Waiting | null {
+  if (one.limit?.until === undefined || one.limit.until > now) return one;
+  const { chat, items } = chats.get(one.chatId!)!;
+  const isDealtWith = items.some((item) => item.turnId === one.version && isSettled(item));
+  return chat.byItself || isDealtWith ? null : { ...one, limit: { ...one.limit, isOver: true } };
+}
+
 /** `isSeen` leaves out what the user has in front of them at this moment. `lines`: the ids of the shared lines that were there already. Those stay one line until one thing is left in them. */
 export function inboxOf(state: State, now: number, isSeen: (one: Waiting) => boolean = () => false, lines: ReadonlySet<string> = new Set()): Inbox {
   const later = new Map(state.later.filter(({ until }) => until > now).map((one) => [one.id, one.version]));
-  const all = [...[...state.chats.values()].flatMap(waitsOfChat), ...waitsOfPlugins(state.plugins)].filter((one) => !isSeen(one) && !(one.limit?.until !== undefined && one.limit.until <= now));
+  const all = [...[...state.chats.values()].flatMap(waitsOfChat), ...waitsOfPlugins(state.plugins)].flatMap((one) => atNow(one, state, now) ?? []).filter((one) => !isSeen(one));
   const isLater = ({ id, version }: Waiting) => later.get(id) === version;
   const whenTime = [...state.chats.values()].flatMap(whenTimeOf).filter((one) => !isSeen(one));
   return { whenTime: rowsOf(whenTime.filter((one) => !isLater(one)), lines, 'time:'), now: rowsOf(all.filter((one) => !isLater(one)), lines), later: rowsOf([...all, ...whenTime].filter(isLater), lines, 'later:') };
@@ -134,7 +145,7 @@ export function inboxOf(state: State, now: number, isSeen: (one: Waiting) => boo
 function rowsOf(all: Waiting[], lines: ReadonlySet<string>, where = ''): WaitingRow[] {
   const groups = new Map<string, Waiting[]>();
   for (const one of all.sort((a, b) => a.since - b.since || (a.id < b.id ? -1 : 1))) {
-    const key = one.limit ? `${where}limit:${one.limit.agentId}` : `${where}many:${one.kind}:${one.projectId ?? ''}`;
+    const key = one.limit ? `${where}${one.limit.isOver ? 'limit-over' : 'limit'}:${one.limit.agentId}` : `${where}many:${one.kind}:${one.projectId ?? ''}`;
     groups.set(key, [...(groups.get(key) ?? []), one]);
   }
   const rowOf = (id: string, members: Waiting[]): WaitingRow => ({ id, kind: members[0]!.kind, projectId: members.every(({ projectId }) => projectId === members[0]!.projectId) ? members[0]!.projectId : null, since: members[0]!.since, all: members });

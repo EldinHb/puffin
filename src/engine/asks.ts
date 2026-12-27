@@ -57,6 +57,11 @@ export function redo(store: Store, chatId: string) {
   }
 }
 
+/** Work goes on from there, so the turns after it never come back, and how a question ended in them does not count. */
+export function forgetUndone(store: Store, chatId: string) {
+  for (const item of openAsks(store, chatId)) if (item.settled) reopen(store, item);
+}
+
 /** The answer as the user would write it. */
 export const inOneLine = ({ choices, text }: Answer) => [...choices, ...(text ? [text] : [])].join(', ');
 
@@ -81,8 +86,8 @@ export function aboutAsks(store: Store, chat: Chat): string {
   ].join('\n');
 }
 
-/** `add` puts the question in the chat and returns its id. */
-export const askTools = (store: Store, chatId: string, add: (item: Omit<QuestionItem, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'>) => string): AgentTool[] => [
+/** `add` puts the question in the chat and returns its id. `signal`: after Stop the agent changes nothing here any more. */
+export const askTools = (store: Store, chatId: string, add: (item: Omit<QuestionItem, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'>) => string, signal: AbortSignal): AgentTool[] => [
   tool(
     'ask_without_waiting',
     `Asks the user a question and lets you go on at once. Use it when you can go on without the answer, with a choice that is easy to change later. Say what you do until there is an answer. The answer comes as a message of the user, maybe much later. At most ${MOST_OPEN} can be open.`,
@@ -105,6 +110,7 @@ export const askTools = (store: Store, chatId: string, add: (item: Omit<Question
     'Takes back a question that you asked with ask_without_waiting and that is not needed any more. Use it also when the user answered it in other words.',
     { id: z.string().min(1), reason: z.string().trim().min(1).max(300).describe('Why it is not needed any more, as one sentence for the user.') },
     ({ id, reason }) => {
+      signal.throwIfAborted();
       const item = openAsks(store, chatId).find((one) => one.id === id);
       if (item) {
         settle(store, item, 'taken-back', { why: reason });

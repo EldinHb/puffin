@@ -71,7 +71,7 @@ test('a line that was there stays one line and counts as one, until one thing is
   expect(left(1)).toEqual([[rows(asks.slice(-1))[0]!.id, 1]]);
 });
 
-test('all chats of an agent at its limit are one line, of whatever project, until the limit is over', () => {
+test('all chats of an agent at its limit are one line, of whatever project, and another one once the limit is over, until the user dealt with it', () => {
   const full = (id: string, until: number | undefined, more: object = {}) => {
     const one = chat(id, [], { state: 'failed', ...more });
     return { ...one, turns: [{ ...one.turns[0]!, problem: { code: 'agent-at-limit' as const, message: 'Full.', fix: null, ...(until !== undefined && { until }) } }] };
@@ -79,9 +79,14 @@ test('all chats of an agent at its limit are one line, of whatever project, unti
   const chats = [full('a', 300), full('b', 200, { project: 'q' }), full('c', 300, { agentId: 'codex' })];
   const at = (now: number, all = chats) => inboxOf(state(all), now).now;
   expect(at(100).map(({ id, projectId, all }) => [id, projectId, all.map(({ chatId }) => chatId)])).toEqual([['limit:fake', null, ['a', 'b']], ['limit:codex', 'p', ['c']]]);
-  // It goes by itself, each at its own time. Nobody has to have seen it.
-  expect(at(200).map(({ all }) => all.length)).toEqual([1, 1]);
-  expect(at(300)).toEqual([]);
+  // Each at its own time. Nothing goes on by itself, so they stay, also when the user saw them.
+  const over = (now: number, all = chats) => at(now, all).map(({ id, all }) => [id, all.length, all[0]!.limit!.isOver]);
+  expect(over(200)).toEqual([['limit:fake', 1, undefined], ['limit-over:fake', 1, true], ['limit:codex', 1, undefined]]);
+  expect(over(300)).toEqual([['limit-over:fake', 2, true], ['limit-over:codex', 1, true]]);
+  // Not when the user decided about the work of that turn, or chose already, nor what Puffin runs by itself.
+  const thrown = full('e', 200);
+  const dealt = [{ ...thrown, items: [item('result', 'e', 5, { state: 'thrown-away' })] }, full('f', 200, { goesOn: { turnId: 'f-t', at: 200 } }), full('g', 200, { byItself: { withLeftOut: false } })];
+  expect([over(100, dealt), over(300, dealt)]).toEqual([[['limit:fake', 2, undefined]], []]);
   // Without an end it waits as any failure does, until it was seen.
   expect(at(100, [full('d', undefined, { unread: 'd-t' })]).map(({ kind }) => kind)).toEqual(['agent-limit']);
   expect(at(100, [full('d', undefined)])).toEqual([]);

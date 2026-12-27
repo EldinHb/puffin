@@ -3,12 +3,13 @@ import { ProblemError, type Agent } from '../../protocol/index.ts';
 export type Subscription = NonNullable<Agent['subscription']>;
 
 /** What the user may use of an agent is used up. `said` is what the agent itself says of it. */
+/** An end that is past already is no end: the agent has just said that it takes no more. */
 export const atLimit = (agent: string, said: string, until: number | null | undefined) =>
-  new ProblemError('agent-at-limit', [`Your ${agent} limit is reached.`, said].filter(Boolean).join(' '), 'Choose Continue when it is over, or go on with another agent in a new chat.', until ?? undefined);
+  new ProblemError('agent-at-limit', [`Your ${agent} limit is reached.`, said].filter(Boolean).join(' '), 'Choose Continue when it is over, or go on with another agent in a new chat.', until && until > Date.now() ? until : undefined);
 
-/** When the last window that is full begins again. */
-export const freeAt = (subscription: Subscription | undefined): number | null => {
-  const full = (subscription?.windows ?? []).filter(({ usedPercent }) => usedPercent >= 100).map(({ resetsAt }) => resetsAt);
+/** When the last window that is full begins again. One that began again since it was read says nothing. */
+export const freeAt = (subscription: Subscription | undefined, now = Date.now()): number | null => {
+  const full = (subscription?.windows ?? []).filter(({ usedPercent, resetsAt }) => usedPercent >= 100 && (resetsAt === null || resetsAt > now)).map(({ resetsAt }) => resetsAt);
   return full.length && full.every((one) => one !== null) ? Math.max(...full) : null;
 };
 
