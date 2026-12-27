@@ -273,7 +273,7 @@ export class ClaudeAgent implements AgentAdapter {
         if (message.type === 'user' && 'isReplay' in message) {
           // One of our messages: it is in its memory now.
           for (const text of messages.read(message.uuid)) events.got(text);
-          if (!messages.hasUnread) clearTimeout(deafTimer);
+          clearTimeout(deafTimer); // It works on, and its next report looks again.
           continue;
         }
         if (message.type === 'user') for (const text of inAnswers.splice(0)) events.got(text);

@@ -723,6 +723,8 @@ export class Teams {
       const open = task?.findings.filter(({ isSolved }) => !isSolved).map(({ text }) => `- ${text}`) ?? [];
       const given = !task ? [] : isNew ? [`Your task: ${task.title}\n\n${task.isReview ? this.toReview(task) : task.text}`, ...this.beforeIt(task)] : [`Go on with your task “${task.title}”, and hand it in again.`, ...(open.length ? [`The reviewer found:\n${open.join('\n')}`] : [])];
       if (task) {
+        // The one before was taken away, such as by going back, and it may not have had that yet.
+        if (chat.lead?.taskId && !this.current(chat)) this.host.forget(chat.id);
         this.store.write(() => {
           this.store.putTask({ ...task, startedAt: task.startedAt ?? Date.now() });
           this.store.putChat({ ...this.store.chat(chat.id)!, lead: { ...chat.lead!, taskId: task.id }, repositories: this.repositoriesFor(chat) });

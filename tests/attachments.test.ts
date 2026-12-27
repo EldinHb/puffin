@@ -300,6 +300,16 @@ test('the files in a draft stay as long as it does, and a file that is sent duri
   store.close();
 });
 
+test('a list of drafts from before they had an age counts from now', async () => {
+  const store = new Store(mine);
+  const files = new Files(store, join(mine, 'files'));
+  const { file } = await files.add({ file: { from: make('a.txt') } });
+  store.setSetting('files-in-drafts', JSON.stringify([{ windowId: 'one', fileIds: [file.id], at: Date.now() }]));
+  for (let hour = 0; hour < 2; hour++) await files.purge(Date.now() + 1000, 3600_000);
+  expect(files.pathOf(file.id)).not.toBeNull();
+  store.close();
+});
+
 test('each window has its own drafts, and those that no window sent for 30 days count no more', async () => {
   const store = new Store(mine);
   const files = new Files(store, join(mine, 'files'));

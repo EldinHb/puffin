@@ -364,7 +364,7 @@ export class Files {
   /** Of any window. */
   private isInDraft = (id: string) => this.drafts().some(({ fileIds }) => fileIds.includes(id));
 
-  private drafts = () => JSON.parse(this.store.setting(DRAFTS) ?? '[]') as { windowId: string; fileIds: string[]; age: number }[];
+  private drafts = () => JSON.parse(this.store.setting(DRAFTS) ?? '[]') as { windowId: string; fileIds: string[]; age?: number }[]; // Test versions had no age.
 
   private setDrafts(all: ReturnType<typeof this.drafts>) {
     const text = JSON.stringify(all);
@@ -421,7 +421,7 @@ export class Files {
   /** Takes away what was never sent. `passed` is how long the engine worked since the last time. */
   async purge(before = Date.now() - UNSENT, passed = performance.now() - this.agedAt) {
     this.agedAt = performance.now();
-    this.setDrafts(this.drafts().map((one) => ({ ...one, age: one.age + Math.min(passed, MOST_AT_ONCE) })).filter(({ age }) => age < DRAFTS_LAST));
+    this.setDrafts(this.drafts().map((one) => ({ ...one, age: (one.age ?? 0) + Math.min(passed, MOST_AT_ONCE) })).filter(({ age }) => age < DRAFTS_LAST));
     for (const { id } of this.store.unsentFiles(before)) {
       if (!this.store.isOpen) return;
       // It can be sent, or in a draft again, since the list was made.

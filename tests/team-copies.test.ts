@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { beforeEach, expect, onTestFinished, test } from 'vitest';
 import { withFaults } from './steps.ts';
@@ -11,7 +12,7 @@ import { identify } from '../src/engine/leftovers.ts';
 import { LONGEST } from '../src/engine/run-command.ts';
 import { taskStatus, type Task, type TeamItem } from '../src/protocol/index.ts';
 import { asCommand } from './as-command.ts';
-import { agentThat, eventually, firstOf, naming, online, openTrusted, start, stop, TestClient } from './engine-client.ts';
+import { agentThat, eventually, firstOf, folder, naming, online, openTrusted, start, stop, TestClient } from './engine-client.ts';
 import { accept, copiesOf, filesIn, git, gitIn, home, project, read, result, write, type Begun } from './worktree-client.ts';
 import { grouped, make } from './several-client.ts';
 import { wholeOf } from './whole-of.ts';
@@ -534,6 +535,25 @@ test('a task that is dropped before its worker had it does not go to the worker 
   await isDone(team);
   expect(heard.filter((text) => text.includes('SILENT'))).toHaveLength(1);
   expect(heard.filter((text) => text.includes('Your task: The next'))).toHaveLength(1);
+});
+
+test('nor one that is taken away by going back', async () => {
+  const { client, projectId } = await openProject();
+  const plan = JSON.parse(planOf({ One: 'SILENT', Two: 'echo two > two.txt' })) as Plan;
+  plan.tasks.push({ title: 'The next', text: 'echo right > right.txt', worker: 'One', after: [] });
+  const team = await together(client, projectId, JSON.stringify(plan));
+  await comesIn(team, 'Two');
+  await eventually(() => expect(heard.filter((text) => text.includes('SILENT'))).toHaveLength(1));
+  await client.ask('stopTurn', { chatId: team.chatId });
+  await eventually(() => expect(client.chat(team.chatId).team!.workers.every(({ turns }) => turns.at(-1)?.state !== 'working')).toBe(true));
+  // What going back does with a task of the turns that go away.
+  const db = new DatabaseSync(join(folder, 'puffin.db'));
+  db.prepare(`update task set body = json_set(body, '$.removedAt', 1) where body ->> 'title' = 'Ones task'`).run();
+  db.close();
+  await client.ask('continueChat', { chatId: team.chatId });
+  await eventually(() => expect(heard.filter((text) => text.includes('Your task: The next'))).toHaveLength(1));
+  expect(heard.filter((text) => text.includes('SILENT'))).toHaveLength(1);
+  await isDone(team);
 });
 
 test('nor under an earlier task of the same worker that the review sends back', async () => {

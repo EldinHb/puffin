@@ -109,11 +109,11 @@ const child = spawn(${JSON.stringify(realpathSync(program))}, process.argv.slice
 const lines = (from, each) => require('node:readline').createInterface({ input: from }).on('line', each);
 const send = (line) => child.stdin.write(line + '\\n');
 const tell = (line) => process.stdout.write(line + '\\n');
-let held = null;
+const held = [];
 const { existsSync, writeFileSync } = require('node:fs');
 const isFirst = () => !existsSync(__filename + '-seen') && (writeFileSync(__filename + '-seen', ''), true); // Also after Continue.
 lines(process.stdin, (line) => {
-  if (line.includes(${JSON.stringify(HELD)}) && isFirst()) { ${toProgram} }
+  if (line.includes(${JSON.stringify(HELD)}) && (held.length || isFirst())) { ${toProgram} }
   send(line);
 }).on('close', () => child.stdin.end());
 lines(child.stdout, (line) => { tell(line); ${toPuffin} });
@@ -134,10 +134,26 @@ const timesIn = (request: string) => request.split(HELD).length - 1;
 
 // Later than it gets to end when nothing is left.
 test('claude: a message that goes to it just as it reports its end is still in this turn, once', async ({ real }) => {
-  between(real, 'claude', 'held = line; return;', `if (held !== null && line.includes('"type":"result"')) { const late = held; held = null; setTimeout(() => send(late), 4000); }`);
+  between(real, 'claude', 'held.push(line); return;', `if (line.includes('"type":"result"')) for (const late of held.splice(0)) setTimeout(() => send(late), 4000);`);
   const requests = await endsBefore(real, (script) => real.openScripted(script), bash(WORK));
   await real.until('Done');
   expect(timesIn(requests.at(-1)!)).toBe(1);
+  expect(real.chat.turns).toHaveLength(1);
+  expect(real.chat.items.filter(isNotice)).toHaveLength(0);
+});
+
+test('claude: with two such messages, it may work longer on the first than Puffin waits for a sign', async ({ real }) => {
+  between(real, 'claude', 'held.push(line); return;', `if (line.includes('"type":"result"')) held.splice(0).forEach((late, index) => setTimeout(() => send(late), 500 + 1500 * index));`);
+  const LONG = 'sleep 13; echo rested';
+  const { requests } = await real.openScripted(({ text, results }) => (results === 0 ? [bash(WORK)] : results === 1 && text.includes(HELD) ? [bash(LONG)] : 'Ready.'));
+  await real.start('Go.');
+  void real.answerAll(true).catch(() => {});
+  await expect.poll(() => real.output(WORK), { timeout: 60_000 }).toContain('working');
+  await real.ask('sendMessage', { chatId: real.chatId, text: HELD });
+  await real.ask('sendMessage', { chatId: real.chatId, text: `${HELD} And it is green.` });
+  await real.until('Done');
+  expect(real.output(LONG)).toContain('rested');
+  expect(timesIn(requests.at(-1)!)).toBe(2);
   expect(real.chat.turns).toHaveLength(1);
   expect(real.chat.items.filter(isNotice)).toHaveLength(0);
 });
