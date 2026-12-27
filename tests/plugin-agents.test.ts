@@ -45,7 +45,7 @@ test('a team that begins during the turn takes the tools and instructions away, 
   let did = 0;
   const steps: string[] = [];
   const manifest = Manifest.parse({ ...about, agent: { ...about.agent, skills: [{ ...about.agent.skills[0], text: 'First the tests.' }] } });
-  const all = new PluginTools({ plugins: () => [{ manifest, hash: 'h' }], chat: () => chat, isTeamBroken: (itemId) => itemId === 'broken', do: () => Promise.resolve(++did) });
+  const all = new PluginTools({ plugins: () => [{ manifest, hash: 'h' }], chat: () => chat, isTeamBroken: (itemId) => itemId === 'broken', choice: () => 'mode', dontAsk: () => {}, canSend: () => false, do: () => Promise.resolve(++did) });
   let onAsk = () => {};
   const turn = { id: 't', signal: new AbortController().signal, mode: () => 'ask', isWorker: false, approve: () => (onAsk(), Promise.resolve(true)), step: (_: string, { state }: { state: string }) => steps.push(state), asOthers: (_: string, text: string) => text } as unknown as ToolTurn;
   const tools = all.toolsFor('c', turn);
@@ -229,7 +229,7 @@ describe.skipIf(platform() !== 'darwin')('tools of plugins', () => {
 test('an agent of a team and one that Puffin runs by itself get nothing of plugins, and without the right nobody does', () => {
   const manifest = (permissions: unknown[]) => Manifest.parse({ ...about, permissions });
   const namesOf = (chat: object, isWorker = false, permissions: unknown[] = ['agents:tools', 'agents:words']) =>
-    new PluginTools({ plugins: () => [{ manifest: manifest(permissions), hash: 'h' }], chat: () => ({ id: 'c', projectId: 'p', repositories: [], ...chat }) as unknown as Chat, isTeamBroken: () => false, do: () => Promise.resolve('') }).toolsFor('c', { isWorker } as ToolTurn).length;
+    new PluginTools({ plugins: () => [{ manifest: manifest(permissions), hash: 'h' }], chat: () => ({ id: 'c', projectId: 'p', repositories: [], ...chat }) as unknown as Chat, isTeamBroken: () => false, choice: () => 'mode', dontAsk: () => {}, canSend: () => false, do: () => Promise.resolve('') }).toolsFor('c', { isWorker } as ToolTurn).length;
   expect([namesOf({}), namesOf({}, true), namesOf({ lead: {} }), namesOf({ byItself: {} }), namesOf({}, false, []), namesOf({}, false, ['agents:words'])]).toEqual([6, 0, 0, 0, 0, 1]);
   expect(['working', 'stopped', 'done'].map((state) => namesOf({ team: { state } }))).toEqual([0, 0, 6]);
 });

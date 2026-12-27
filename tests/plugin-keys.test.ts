@@ -8,7 +8,7 @@ import { folder, online, openTrusted, start, stop, TestClient } from './engine-c
 // The keys that a user gives for plugins, from the page of the plugin to the request. What then goes over the line is in
 // plugin-net.test.ts.
 
-vi.mock('../src/engine/plugin-net.ts', () => ({ askSite: vi.fn() }));
+vi.mock('../src/engine/plugin-net.ts', () => ({ askSite: vi.fn(), askToken: vi.fn() }));
 const asked = vi.mocked(askSite);
 
 const KEY = 'sk-very-own-key-1';
@@ -44,9 +44,9 @@ async function openAll(open: (sealed: string) => string | null = unseal) {
   const { keys } = await client.ask('closedPluginKeys', {});
   await client.ask('openPluginKeys', { keys: keys.map((one) => ({ ...one, text: open(one.sealed) })) });
 }
-async function fetchIt(given: object = { url: '/', key: 'main' }) {
+async function fetchIt(given: object = { url: '/', key: 'main' }, byUser?: boolean) {
   const projectId = await openTrusted(client, folder);
-  const reply = await client.request('callPlugin', { pluginId: 'puffin', name: 'fetch', params: given, from: { pluginId: 'sky', hash: sky().outside!.hash, projectId, chatId: null } });
+  const reply = await client.request('callPlugin', { pluginId: 'puffin', name: 'fetch', params: given, from: { pluginId: 'sky', hash: sky().outside!.hash, projectId, chatId: null }, byUser });
   return reply.ok ? (reply.value.value as { body: string }).body : `${reply.problem.code}: ${reply.problem.message}`;
 }
 async function again() {
@@ -64,15 +64,15 @@ test('a key goes along when the plugin names it, and only its state is ever told
   expect(asked).not.toHaveBeenCalled();
   // What needs no key works without it.
   expect(await fetchIt({ url: 'https://b.example.com/' })).toBe('fine');
-  expect(asked.mock.lastCall![4]).toEqual({ sent: null, all: [] });
+  expect(asked.mock.lastCall![4]).toMatchObject({ sent: null, all: [] });
 
   await give();
   expect(states()).toEqual({ main: { state: 'there', savedAt: expect.any(Number) as number, usedAt: null, isRefused: false } });
   expect(await fetchIt()).toBe('fine');
-  expect(asked.mock.lastCall![4]).toEqual({ sent: { host: 'api.example.com', header: 'x-key', prefix: '', value: KEY }, all: [KEY] });
+  expect(asked.mock.lastCall![4]).toMatchObject({ sent: { host: 'api.example.com', header: 'x-key', prefix: '', value: KEY }, all: [KEY] });
   expect(states().main!.usedAt).toBeGreaterThan(Date.now() - 60_000);
   await fetchIt({ url: 'https://b.example.com/' });
-  expect(asked.mock.lastCall![4]).toEqual({ sent: null, all: [KEY] });
+  expect(asked.mock.lastCall![4]).toMatchObject({ sent: null, all: [KEY] });
 
   expect(JSON.stringify(client.messages)).not.toContain(KEY);
   // The database, what is written beside it, and all else in the data folder.
@@ -211,4 +211,17 @@ test('a file that somebody changed gives a key to nobody', async () => {
   expect(states()).toEqual({});
   await give();
   expect(states().main!.state).toBe('there');
+});
+
+test('sending something with a key needs a click of the user, for a plugin of any version', async () => {
+  await give();
+  await fetchIt({ url: '/', key: 'main', method: 'HEAD' });
+  for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) expect(await fetchIt({ url: '/', key: 'main', method })).toBe('no-access: Puffin only sends something with your key after you did something.');
+  expect(asked).toHaveBeenCalledTimes(1);
+  expect(await fetchIt({ url: '/secret?a=b', key: 'main', method: 'POST', body: 'hello' }, true)).toBe('fine');
+  // Without a key it is not in the name of the user.
+  expect(await fetchIt({ url: 'https://b.example.com/', method: 'POST' })).toBe('fine');
+  expect((await client.ask('listDone', {})).all.filter(({ what }) => what === 'send')).toMatchObject([
+    { by: 'user', about: 'Sky: POST to api.example.com', facts: ['You clicked in Sky.', 'It went with your key for api.example.com.', 'api.example.com took it.'] },
+  ]);
 });

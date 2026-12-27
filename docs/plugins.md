@@ -95,7 +95,7 @@ Asked in the fixed window of the prototype, answered over a channel that no plug
 | --- | --- | --- |
 | Plan | Free | Refused |
 | Ask | Free | Asks each time. After a no, not again in that turn |
-| Accept edits, Auto | Free | Asks once per chat |
+| Accept edits, Auto | Free | Asks once per chat. Each time when an account of the plugin can change something (section 13) |
 | Full access | Free | Free |
 | A scheduled run | As its mode | As its mode; a question waits for you |
 | A worker, a lead until its team is done, a watch | None at first | None at first |
@@ -107,7 +107,7 @@ This is looked at in each call: a lead whose team begins during its turn is refu
 
 ### You decide for each tool
 
-**A design, not built yet.** On the page of the plugin each tool has one of these choices. It holds in every chat and every scheduled run, for all plugins.
+On the page of the plugin each tool has one of these choices. It holds in every chat and every scheduled run, for all plugins.
 
 | Choice | Only reads | All others | In Plan |
 | --- | --- | --- | --- |
@@ -249,7 +249,7 @@ A plugin names the keys of services in `keys` of `plugin.json` (API 1.1). You ty
 
 ## 13. Accounts that you sign in to
 
-**A design, not built yet.** The security reviewer agreed on 27 December 2026, with conditions that are in here. A plugin names in `accounts` of `plugin.json` (API 1.2) where you can sign in, and what it may do there. You sign in in your own browser. Puffin keeps the tokens, renews them and adds them to requests. The promise is that of section 12: the plugin, its panels, the agents and the window never see one.
+The security reviewer agreed with this design on 27 December 2026, with conditions that are in here. A plugin names in `accounts` of `plugin.json` (API 1.2) where you can sign in, and what it may do there. You sign in in your own browser. Puffin keeps the tokens, renews them and adds them to requests. The promise is that of section 12: the plugin, its panels, the agents and the window never see one.
 
 This is OAuth 2 for an app without a secret: an authorization code with PKCE (S256). Client secrets and device codes are not in it.
 
@@ -339,8 +339,8 @@ In `plugin-accounts.json` in Puffin's data folder, encrypted. A key of section 1
 
 - Puffin renews when a request needs a token that ends within 5 minutes. After a 401 it renews once and sends that request once more, at most once a minute.
 - **One renewal at a time** for each account. Other requests wait for it.
-- **Before it asks,** it writes down that a renewal began. **Before it uses the new token,** the new pair is on the disk. When the disk fails, the request fails too, and says so.
-- **After a crash halfway** it tries once more with the token that it has. Microsoft still takes that one. A site that withdraws the old one at once refuses, and then you sign in again. Puffin cannot prevent that.
+- **Before it uses the new token,** the new pair is on the disk. When the disk fails, the request fails too, and says so.
+- **After a crash halfway** it tries again with the token that it has. Microsoft still takes that one. A site that withdraws the old one at once refuses, and then you sign in again. Puffin cannot prevent that.
 - **`invalid_grant`, `interaction_required`, or another refusal by the site,** means "Sign in again". Puffin then deletes the tokens and does not try again by itself. When the site cannot be reached or has a fault of its own (5xx, 429), the tokens stay, and it waits longer after each try.
 
 ### The page of the plugin
@@ -355,7 +355,7 @@ In `plugin-accounts.json` in Puffin's data folder, encrypted. A key of section 1
 | An admin has to approve this | The answer says so: `consent_required`, or at Microsoft AADSTS90094 or 90095 | Sign in |
 | Refused | You or the site said no | Sign in |
 
-- **As whom:** only when the plugin itself asks for `openid` and the site sends an ID token. Puffin does not add that scope. The ID token has to come straight from the token site over https, that site has to be the host of the sign-in, and `iss`, `aud`, `exp` and `nonce` have to fit. Otherwise the page only says "Signed in", with the date.
+- **As whom:** only when the plugin itself asks for `openid` and the site sends an ID token. Puffin does not add that scope. The ID token has to come straight from the token site over https, that site has to be the host of the sign-in, and `iss`, `aud`, `exp` and `nonce` have to fit. Otherwise the page only says "Signed in", with the date. Puffin reads the ID token once and does not keep it.
 - **An admin's approval** can look like nothing at all: Microsoft can stop on a page of its own, and the browser never comes back. So while it waits, the page says: "Does the browser say that an admin has to approve it? Then choose Cancel and ask them."
 - **Words of the site** are never shown. Puffin shows a sentence of its own, with the code of the error when it has a known form.
 - **Sign out** deletes the tokens here. The page says that this does not take away the permission at the site, and where to do that is up to the site.
@@ -403,7 +403,7 @@ Its answer goes to the agent, as words of others. When the agent then wants to s
 | Another program or a web page sends an answer of its own | Only a GET with the right `Host`, path and `state` counts. The rest gets a 404 and does not end the sign-in, so that nobody can end it by being first |
 | The code is used twice, or stays in the history of the browser | It counts once, and only with the verifier. The page that you see has no script, asks for nothing, is not stored and gives no referrer |
 | **Mixed-up sites:** a plugin's own sign-in site sends you on to Microsoft, with a client that is not its own, to get that code | Each site has its own path to come back to, and Puffin only takes an answer on the path of the site where this sign-in began. When the answer names its site (`iss`), that has to fit too |
-| **A plugin uses the client ID of a known app,** such as one of Microsoft's own, that needs no new permission | Such an app did not register our path, so a site that compares the path refuses. With the exception for `http://localhost` the user has to type that ID, and the page says: "Only use the ID of an app of your own or of your organisation, and never one that a plugin tells you to use". Puffin refuses the IDs of well-known Microsoft apps there, such as those of Azure CLI, Azure PowerShell, Office, Visual Studio and Graph Explorer. That list is never complete. A site that allows every path for desktop apps does not, and there only the window with rights helps |
+| **A plugin uses the client ID of a known app,** such as one of Microsoft's own, that needs no new permission | Such an app did not register our path, so a site that compares the path refuses. With the exception for `http://localhost` the user has to type that ID, and the page says: "Only use the ID of an app of your own or of your organisation, and never one that a plugin tells you to use". Puffin refuses the IDs of well-known Microsoft apps, with both addresses and also when the plugin names one itself, such as those of Azure CLI, Azure PowerShell, Office, Visual Studio and Graph Explorer. That list is never complete. A site that allows every path for desktop apps does not, and there only the window with rights helps |
 | `authorize` is a real site, and `token` one of the author | Both stand in the window with rights. When they differ it is marked: "*other.example* gets the code of your sign-in, and with it your account" |
 | A plugin names a host of its own for the token | Nothing technical can tell that it is wrong. Each host is in the window with rights, and marked when it is not under the same domain as the sign-in site and not one that Puffin knows to go with it (Microsoft, Google, GitHub). The checker says it too |
 | A tenant such as `../..`, `x@evil.example` or `a?b` | Only letters, digits, dots and dashes, 128 at most, no two dots in a row, and a letter or digit at both ends. After filling in, the site and the number of parts have to be the same as before |
@@ -418,7 +418,7 @@ Its answer goes to the agent, as words of others. When the agent then wants to s
 
 ### In the Studio
 
-Its documents and the checker know `accounts`. The checker refuses a secret in `plugin.json`, `http`, a `fill` outside the path a host that is not in `network`, and a `fetches` that names no account or key of the plugin. An account and a key cannot have the same id. It warns when `offline_access` is missing at Microsoft, since you would have to sign in again about every hour. In a preview nobody signs in and `fetch` with an account says so, as for keys.
+Its documents and the checker know `accounts`. The checker refuses a secret in `plugin.json`, `http`, a `fill` outside the path, a host that is not in `network`, and a `fetches` that names no account or key of the plugin. An account and a key cannot have the same id. It warns when `offline_access` is missing at Microsoft, since you would have to sign in again about every hour. In a preview nobody signs in and `fetch` with an account says so, as for keys.
 
 ### What is left
 

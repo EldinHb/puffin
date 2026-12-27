@@ -269,3 +269,47 @@ test('a key says for which site it is and how it goes along, and nobody can use 
   manifest({ settings: [{ id: 'k', name: 'API key', type: 'text' }] });
   expect(await wrong()).toContain('warning plugin.json: settings.0: When this is for a key or password');
 });
+
+test('an account says where the user signs in, and can fill in nothing that Puffin itself fills in', async () => {
+  const permissions = [{ right: 'network', hosts: ['api.example.com', 'far.example.net'] }];
+  const account = { id: 'notes', name: 'Notes', authorize: 'https://login.example.com/{tenant}/authorize', token: 'https://login.example.com/{tenant}/token', fill: [{ id: 'tenant', name: 'Tenant' }], scopes: ['notes.read'], hosts: ['api.example.com'] };
+  const say = (change: object = {}, more: object = {}) => {
+    manifest({ permissions, needs: '1.2', accounts: [{ ...account, ...change }], ...more });
+    return wrong();
+  };
+  expect(await say()).toContain('warning plugin.json: accounts.0.hosts.0: Puffin does not know that api.example.com belongs to login.example.com');
+  expect(await say({ authorize: 'https://example.com/{tenant}/authorize', token: 'https://example.com/{tenant}/token' })).toBe('');
+  const OURS = ['response_type', 'client_id', 'redirect_uri', 'scope', 'state', 'code_challenge', 'code_challenge_method', 'code_verifier', 'grant_type', 'nonce', 'code', 'refresh_token', 'client_secret', 'response_mode'];
+  for (const name of OURS) {
+    expect([name, await say({ parameters: { [name]: 'x' } })]).toEqual([name, expect.stringContaining(`error plugin.json: accounts.0.parameters.${name}: Puffin fills this in itself.`)]);
+    // As `fill` it would stand for a part of the path. No such name either, without its line too.
+    const id = name.replaceAll(/_(\w)/g, (_, letter: string) => letter.toUpperCase());
+    expect([id, await say({ fill: [{ id, name: 'X' }], authorize: `https://login.example.com/{${id}}/authorize`, token: 'https://login.example.com/token' })]).toEqual([id, expect.stringContaining('error plugin.json: accounts.0.fill.0.id: Puffin fills in')]);
+  }
+  for (const name of ['Client_Id', 'STATE', 'client%5Fid', 'client%255Fid', '%73tate', 'client-id', ' state', 'state[]', 'a b']) expect([name, await say({ parameters: { [name]: 'x' } })]).toEqual([name, expect.stringContaining('error plugin.json: accounts.0.parameters')]);
+  for (const place of ['authorize', 'token']) {
+    for (const address of ['http://login.example.com/x', 'https://login.example.com', 'https://login.example.com:8443/x', 'https://a@login.example.com/x', 'https://login.example.com/x?state=1', 'https://login.example.com/x#y', 'https://{tenant}.example.com/x', 'https://login.example.com/x{tenant}', 'https://login.example.com/../{tenant}', 'https://127.0.0.1/x', 'https://localhost/x', 'https://login.example.com/%2e%2e/x', 'https://login.example.com\\@evil.example/x', 'https://login.example.com//x']) expect([place, address, await say({ [place]: address })]).toEqual([place, address, expect.stringContaining(`error plugin.json: accounts.0.${place}: This has to be an address`)]);
+    expect(await say({ [place]: 'https://login.example.com/{other}/x' })).toContain(`accounts.0.${place}: There is no “other” in “fill”.`);
+  }
+  for (const [change, message] of [
+    [{ hosts: ['www.example.com'] }, 'accounts.0.hosts.0: Ask for this site too'],
+    [{ hosts: ['localhost'] }, 'accounts.0.hosts.0: This has to be the exact name'],
+    [{ client: '04b07795-8ddb-461a-bbee-02f9e1bf7b46' }, 'accounts.0.client: This is an app of Microsoft itself'],
+    [{ client: 'a b' }, 'accounts.0.client'],
+    [{ secret: 'x' }, 'error plugin.json'],
+    [{ scopes: ['a b'] }, 'accounts.0.scopes.0'],
+    [{ scopes: [] }, 'accounts.0.scopes'],
+    [{ name: 'Notes\u202E' }, 'accounts.0.name'],
+    [{ fill: [...account.fill, { id: 'more', name: 'More' }] }, 'accounts.0.fill.1.id: Nothing uses'],
+  ] as [object, string][]) expect([change, await say(change)]).toEqual([change, expect.stringContaining(message)]);
+  expect(await say({}, { accounts: [account, account] })).toContain('two accounts or keys with the name “notes”');
+  expect(await say({}, { needs: undefined })).toContain('warning plugin.json: needs: Say "needs": "1.2"');
+  expect(await say({ authorize: 'https://login.microsoftonline.com/{tenant}/authorize', token: 'https://login.microsoftonline.com/{tenant}/token' })).toContain('Without “offline_access”');
+  const tool = (change: object) => ({ code: 'main.js', permissions: [...permissions, 'agents:tools'], agent: { tools: [{ name: 'look', title: 'Look', description: 'Looks.', ...change }] } });
+  put({ 'main.js': '' });
+  expect(await say({}, tool({ fetches: 'notes' }))).not.toContain('error');
+  expect(await say({}, tool({ fetches: 'other' }))).toContain('agent.tools.0.fetches: There is no account or key “other”');
+  expect(await say({}, tool({ fetches: 'notes', onlyReads: true }))).toContain('Say “fetches” or “onlyReads”');
+  // Nothing in a plugin can say when its tools ask.
+  expect(await say({}, tool({ choice: 'never' }))).toContain('error');
+});
