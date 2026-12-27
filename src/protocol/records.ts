@@ -388,8 +388,11 @@ export const Chat = z.object({
   used: Usage.nullable().default(null),
   /** The turn that ended without the user having seen how, with `seeChat`. It only counts while that is the last one. Not for what nobody waits for, such as a scheduled run that went well. */
   unread: id.optional(),
-  /** The user chose that this turn, which ended at the limit of its agent, goes on by itself at that time. It only counts while that turn is the last one. */
-  goesOn: z.object({ turnId: id, at: time }).optional(),
+  /**
+   * The user chose that this turn, which ended at the limit of its agent, goes on by itself: from that time on, or "with" another
+   * agent as soon as it is its turn. A few of them work at a time. It only counts while that turn is the last one.
+   */
+  goesOn: z.object({ turnId: id, at: time, with: z.object({ agentId: id, modelId: id, effortId: id.nullable() }).optional() }).optional(),
   /** Other agents worked in this chat, up to and with `turn`. */
   tookOver: z
     .object({

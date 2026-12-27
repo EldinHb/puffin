@@ -67,6 +67,10 @@ import { aboutBefore } from './take-over.ts';
 import { fromAgents, Teams } from './teams.ts';
 import { explained } from '../system/problems.ts';
 
+/** What an agent may do by itself in each kind of mode, the least first. */
+const CAREFUL_FIRST: AgentMode['kind'][] = ['plan', 'ask', 'edits', 'auto', 'full'];
+/** How many chats of one agent go on by themselves after a limit at a time. Many at once would use up the new limit in a moment, and the computer. */
+const AT_ONCE = 3;
 /** How soon the end of a turn is stored again when that failed, in milliseconds. */
 const END_AGAIN = 1000;
 /** Streamed text is stored and sent this often, not for every word. */
@@ -165,6 +169,8 @@ export class Chats {
   private isFinding = false;
   /** By chat: an agent does one turn at a time. */
   private readonly running = new Map<string, RunningTurn>();
+  /** Those that went on by themselves after a limit, each with its agent. */
+  private readonly wentOn = new Map<string, string>();
   /** Chats of which the engine itself is changing the copies, such as for Accept. */
   private readonly changing = new Set<string>();
   /** Of those, where a message of the user waits instead of being refused. */
@@ -924,30 +930,6 @@ export class Chats {
     });
   }
 
-  /** Looks which chats go on by themselves now. There is no timer for a moment, so sleep and a restart need no care. */
-  goOnDue(now: number) {
-    for (const chat of this.store.chatsThatGoOn()) {
-      const turn = this.store.lastTurn(chat.id);
-      const { turnId, at } = chat.goesOn!;
-      const forget = () => this.store.putChat({ ...this.store.chat(chat.id)!, goesOn: undefined });
-      if (turn?.id !== turnId) forget();
-      // Until its agent is found, and while the engine is at its copy, it waits for the next look.
-      else if (at <= now && this.agents.has(chat.agentId) && !this.changing.has(chat.id) && !this.commands.has(chat.id)) {
-        try {
-          this.continueChat(chat.id);
-        } catch (error) {
-          if (!(error instanceof ProblemError)) logFault('going on after a limit', error);
-          // From here on it is a failure as any other, with what is wrong now.
-          this.store.write(() => {
-            forget();
-            this.store.putTurn({ ...turn, problem: toProblem(explained(error)) });
-            this.store.putChat({ ...this.store.chat(chat.id)!, unread: turn.id });
-          });
-        }
-      }
-    }
-  }
-
   async goOnWith({ chats, agentId, modelId, effortId }: Params<'goOnWith'>) {
     // Asked now: a chat that went over and then fails is worse than one that waits a moment.
     const signedOut = await this.signedOut(agentId);
@@ -956,21 +938,97 @@ export class Chats {
     const model = modelId ?? agent.defaultModelId;
     if (model === null) throw new ProblemError('agent-unavailable', `${agent.name} has no model now.`, 'Choose another agent.');
     const choice = this.choice(agentId, model, effortId, effortId !== null);
-    return this.each(chats, ({ chat, turn }) => {
+    const now = Date.now();
+    const refused = this.each(chats, ({ chat, turn }) => {
+      if (chat.goesOn?.turnId === turn.id && chat.goesOn.with) throw new ProblemError('already-answered', 'You chose this already.');
       if (chat.agentId === agentId) throw new ProblemError('invalid', `This is a chat of ${agent.name} already.`);
       if (this.isAtLimit(chat)) throw new ProblemError('over-limit', 'This chat used what you allowed for it.', 'Raise its limit first.');
-      const next = this.handedOver(chat, agent, choice, turn, 0);
-      const said = this.askedLast(next);
-      const unsent = this.store.prompt(chat.id);
-      const isOfUser = this.store.isPromptOfUser(chat.id);
-      const also = () => this.store.handOver(chat.id, chat.agentId, null);
-      if (unsent) this.store.setPrompt(chat.id, withoutKeys(unsent), isOfUser);
-      if (!this.startTurn(next, null, { said, also })) return;
-      const from = next.tookOver!.before.at(-1)!.name;
-      const mode = agent.modes.find(({ id }) => id === next.modeId)?.name;
-      this.addItem(this.store.lastTurn(chat.id)!, { kind: 'step', action: 'other', title: `${agent.name} goes on`, detail: null, about: `${from} was at its limit, and you chose this. ${agent.name} gets what was said here, without what looks like a key, and works on in the same copy. It does not know what ${from} read and tried.${mode ? ` It works in ${mode}.` : ''} What you always allowed ${from} does not count for it.`, note: null, helper: null, output: null, state: 'done' });
-      this.teams?.resume(chat.id);
+      this.handedOver(chat, agent, choice, turn, 0); // Says it now when there is no mode for it.
+      this.checkIsFree(chat.id);
+      for (const one of this.repositoriesOf(chat)) if (canRead(one.folder)) trustedSettings(this.store, one);
+      this.store.putChat({ ...chat, goesOn: { turnId: turn.id, at: now, with: { agentId, ...choice } } });
     });
+    this.goOnDue(now);
+    return refused;
+  }
+
+  /**
+   * Looks which chats go on by themselves now: a few at a time for each agent, those that wait longest first. There is no
+   * timer for a moment, so sleep and a restart need no care.
+   */
+  goOnDue(now: number) {
+    for (const id of this.wentOn.keys()) if (!this.running.has(id)) this.wentOn.delete(id);
+    const waiting = this.store.chatsThatGoOn().map((chat) => ({ chat, turn: this.store.lastTurn(chat.id) }));
+    for (const { chat, turn } of waiting.sort((a, b) => (a.turn?.startedAt ?? 0) - (b.turn?.startedAt ?? 0))) {
+      const { turnId, at, with: other } = chat.goesOn!;
+      const agentId = other?.agentId ?? chat.agentId;
+      if (turn?.id !== turnId) this.store.putChat({ ...chat, goesOn: undefined });
+      if (turn?.id !== turnId || at > now) continue;
+      const again = this.limitSince(agentId, other?.modelId ?? chat.modelId, at);
+      if (again) {
+        this.waitAgain(chat, turn, other ? null : again, now);
+        continue;
+      }
+      if ([...this.wentOn.values()].filter((one) => one === agentId).length >= AT_ONCE) continue;
+      // Until its agent is found, and while the engine is at its copy, it waits for the next look.
+      if (!this.agents.has(agentId) || this.changing.has(chat.id) || this.commands.has(chat.id)) continue;
+      try {
+        if (other) this.goOnAs(chat, turn, other);
+        else this.continueChat(chat.id);
+        this.wentOn.set(chat.id, agentId);
+      } catch (error) {
+        if (!(error instanceof ProblemError)) logFault('going on after a limit', error);
+        // From here on it is a failure as any other, with what is wrong now.
+        this.store.write(() => {
+          this.store.putTurn({ ...turn, problem: toProblem(explained(error)) });
+          this.store.putChat({ ...this.store.chat(chat.id)!, goesOn: undefined, unread: turn.id });
+        });
+      }
+    }
+  }
+
+  /** The limit at which a chat with this agent and model ended since then. Another model can have a limit of its own. */
+  private limitSince(agentId: string, modelId: string, since: number): Problem | null {
+    const ends = this.store.chats().filter((chat) => chat.agentId === agentId && chat.modelId === modelId).flatMap(({ id }) => this.store.lastTurn(id) ?? []);
+    return ends.findLast(({ problem, endedAt }) => problem?.code === 'agent-at-limit' && (endedAt ?? 0) >= since)?.problem ?? null;
+  }
+
+  /** The limit came again before it was the turn of this chat. It waits for the new end; without one, or for another agent, it is in the Inbox again. */
+  private waitAgain(chat: Chat, turn: Turn, again: Problem | null, now: number) {
+    this.store.write(() => {
+      const problem = again ?? turn.problem!;
+      const isKnown = problem.until !== undefined && problem.until > now;
+      const { until, ...rest } = problem;
+      this.store.putTurn({ ...turn, problem: isKnown ? { ...rest, until } : rest });
+      this.store.putChat({ ...chat, goesOn: again && isKnown ? { turnId: turn.id, at: until! } : undefined, ...(!isKnown && { unread: turn.id }) });
+    });
+  }
+
+  private goOnAs(chat: Chat, turn: Turn, { agentId, ...choice }: NonNullable<NonNullable<Chat['goesOn']>['with']>) {
+    const { agent } = this.agent(agentId);
+    this.checkIsFree(chat.id);
+    const next = this.handedOver(chat, agent, this.choice(agentId, choice.modelId, choice.effortId), turn, 0);
+    const said = this.askedLast(next);
+    const unsent = this.store.prompt(chat.id);
+    const isOfUser = this.store.isPromptOfUser(chat.id);
+    if (unsent) this.store.setPrompt(chat.id, withoutKeys(unsent), isOfUser);
+    if (!this.startTurn(next, null, { said, also: () => this.store.handOver(chat.id, chat.agentId, null) })) return;
+    const from = next.tookOver!.before.at(-1)!.name;
+    const mode = agent.modes.find(({ id }) => id === next.modeId)?.name;
+    this.addItem(this.store.lastTurn(chat.id)!, { kind: 'step', action: 'other', title: `${agent.name} goes on`, detail: null, about: `${from} was at its limit, and you chose this. ${agent.name} gets what was said here, without what looks like a key, and works on in the same copy. It does not know what ${from} read and tried.${mode ? ` It works in ${mode}.` : ''} What you always allowed ${from} does not count for it.`, note: null, helper: null, output: null, state: 'done' });
+    this.teams?.resume(chat.id);
+  }
+
+  /** The mode of another agent that means the same, or else the next more careful one. Never one that may do more than the user chose. */
+  private sameMode(agent: Agent, modelId: string, kind: AgentMode['kind'] | undefined): string | null {
+    if (!agent.modes.length) return null;
+    const without = agent.models.find(({ id }) => id === modelId)?.withoutModes ?? [];
+    const has = agent.modes.filter(({ id }) => !without.some(({ modeId }) => modeId === id));
+    const most = kind === undefined ? CAREFUL_FIRST.length - 1 : CAREFUL_FIRST.indexOf(kind);
+    const order = CAREFUL_FIRST.slice(0, most + 1);
+    const found = (kind === undefined ? order : order.toReversed()).flatMap((one) => has.find((mode) => mode.kind === one) ?? [])[0];
+    if (!found) throw new ProblemError('invalid', `${agent.name} has no mode that is as careful as the one of this chat.`, 'Choose another mode in the chat first, or another agent.');
+    return found.id;
   }
 
   returnToAgent(chatId: string, agentId: string) {
@@ -1006,9 +1064,7 @@ export class Chats {
   private handedOver(chat: Chat, agent: Agent, choice: Pick<Chat, 'modelId' | 'effortId'>, { number }: Turn, knows: number): Chat {
     const { agentId, modelId, effortId } = chat;
     const before = this.agents.get(agentId)?.agent;
-    // The mode that means the same, or the most careful one.
-    const kind = before?.modes.find(({ id }) => id === chat.modeId)?.kind;
-    const modeId = this.mode(agent.id, choice.modelId, undefined, agent.modes.find((one) => one.kind === kind)?.id ?? null);
+    const modeId = this.sameMode(agent, choice.modelId, before?.modes.find(({ id }) => id === chat.modeId)?.kind);
     const others = (chat.tookOver?.before ?? []).filter((one) => one.agentId !== agentId && one.agentId !== agent.id);
     return { ...chat, agentId: agent.id, ...choice, modeId, updatedAt: Date.now(), tookOver: { turn: number, knows, before: [...others, { agentId, name: before?.name ?? 'Another agent', modelId, effortId, turn: number }] } };
   }
