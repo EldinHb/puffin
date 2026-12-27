@@ -23,6 +23,10 @@ const inBothModes = async (garden: Puffin, name: string) => {
   await garden.palette('dark mode');
   await expect.poll(async () => (await weakText(garden.page)).weak).toEqual([]);
   await shoot(garden, `${name}-dark`);
+  await garden.palette('ledger');
+  await expect.poll(async () => (await weakText(garden.page)).weak).toEqual([]);
+  await shoot(garden, `${name}-ledger`);
+  await garden.palette('puffin theme');
   await garden.palette('light mode');
 };
 /** A hand on the wheel: also for the box that follows the end. */
