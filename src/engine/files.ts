@@ -6,6 +6,7 @@ import { platform } from 'node:os';
 import { basename, dirname, extname, join, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { Attachment, ProblemError, type Chat, type Params, type Stills } from '../protocol/index.ts';
 import { logFault } from './log.ts';
@@ -22,8 +23,14 @@ const MOST_PASTED = 20 * 1024 * 1024;
 const UNSENT = 2 * 24 * 3600_000;
 /** The files in the drafts of each window, by the id of that window. */
 const DRAFTS = 'files-in-drafts';
-/** How long those count after the window last sent them. */
+/**
+ * How long those count after the window last sent them. Only time that the engine worked counts: after a holiday, or when the
+ * clock jumps, a window first gets the chance to send them again. So one clean-up never adds more than a little.
+ */
 const DRAFTS_LAST = 30 * 24 * 3600_000;
+const MOST_AT_ONCE = 2 * 3600_000;
+/** How copies for others in a team are made. One that does not grow for so long hangs, in milliseconds; a slow disk may take its time. */
+export const COPYING = { program: '/bin/cp', still: 30_000 };
 /** Those that the user took out while an undo could still bring their message back. */
 const OUT = 'files-out';
 /** In pixels, along the longest side. All agents take a picture of 2000. */
@@ -66,6 +73,10 @@ export class Files {
   private readonly notPassed = new Set<string>();
   /** Copies for others in a team, by chat and file. False when one did not work, until the next turn. */
   private readonly coming = new Map<string, Promise<void> | false>();
+  /** What is being made in `new`, by its name there. A copy has the date of the original, so its age says nothing. */
+  private readonly making = new Set<string>();
+  /** When the lists of the windows last grew older, on a clock that never jumps. */
+  private agedAt = performance.now();
 
   /** All of a chat, for its agent to read. */
   ofChat = (chatId: string) => join(this.folder, chatId);
@@ -83,8 +94,9 @@ export class Files {
     const place = join(this.folder, 'new', id);
     const name = cleanName('from' in given ? basename(given.from) : given.name);
     const path = join(place, name);
-    await mkdir(join(place, 'made'), { recursive: true, mode: 0o700 });
+    this.making.add(id);
     try {
+      await mkdir(join(place, 'made'), { recursive: true, mode: 0o700 });
       if ('from' in given) await copyIn(given.from, path, name);
       else {
         const data = Buffer.from(given.data, 'base64');
@@ -104,6 +116,8 @@ export class Files {
     } catch (error) {
       await rm(place, { recursive: true, force: true });
       throw error;
+    } finally {
+      this.making.delete(id);
     }
   }
 
@@ -210,18 +224,32 @@ export class Files {
   private async copy({ id, name }: Attachment, to: Chat) {
     const there = this.placeOf(id, to.id);
     if (!there) throw GONE(name);
-    const place = join(this.folder, 'new', randomUUID());
-    try {
+    const making = randomUUID();
+    const place = join(this.folder, 'new', making);
+    const over = new AbortController();
+    this.making.add(making);
+    const made = (async () => {
       await mkdir(join(this.folder, 'new'), { recursive: true, mode: 0o700 });
       // A clone where the disk can do that, which takes no time and no room. With the mark that it came from the internet.
-      await run('/bin/cp', [platform() === 'darwin' ? '-cpR' : '-pR', there, place]);
+      await run(COPYING.program, [platform() === 'darwin' ? '-cpR' : '-pR', there, place], { signal: over.signal, killSignal: 'SIGKILL' });
       // Gone during the copying, `cp` says nothing. And what a link leads to is not what the user gave.
       if (!(await lstat(join(place, name)).catch(() => null))?.isFile()) throw GONE(name);
+    })();
+    let hangs = false;
+    try {
+      await Promise.race([made, standsStill(place, over.signal).then(() => {
+        hangs = true;
+        throw new Error('The copy stood still.');
+      })]);
       if (!this.store.isOpen || !this.store.file(id)) return;
       mkdirSync(this.ofChat(to.id), { recursive: true, mode: 0o700 });
       renameSync(place, join(this.ofChat(to.id), id)); // So it is there as a whole, or not at all.
     } finally {
-      await rm(place, { recursive: true, force: true });
+      over.abort();
+      const cleaned = made.catch(() => {}).then(() => rm(place, { recursive: true, force: true })).finally(() => this.making.delete(making));
+      // A disk that does not answer would keep this waiting too.
+      if (hangs) cleaned.catch((error: unknown) => logFault('deleting a copy that hung', error));
+      else await cleaned;
     }
   }
 
@@ -329,17 +357,18 @@ export class Files {
   }
 
   /** The files in the drafts of a window: they stay until that window says that they are not in there any more. */
-  keep({ windowId, fileIds }: Params<'keepFiles'>, at = Date.now()) {
-    const others = this.drafts(at).filter((one) => one.windowId !== windowId);
-    this.store.setSetting(DRAFTS, JSON.stringify([...others, ...(fileIds.length ? [{ windowId, fileIds, at }] : [])]));
+  keep({ windowId, fileIds }: Params<'keepFiles'>) {
+    this.setDrafts([...this.drafts().filter((one) => one.windowId !== windowId), ...(fileIds.length ? [{ windowId, fileIds, age: 0 }] : [])]);
   }
 
   /** Of any window. */
-  private isInDraft = (id: string, now = Date.now()) => this.drafts(now).some(({ fileIds }) => fileIds.includes(id));
+  private isInDraft = (id: string) => this.drafts().some(({ fileIds }) => fileIds.includes(id));
 
-  private drafts(now: number) {
-    const all = JSON.parse(this.store.setting(DRAFTS) ?? '[]') as { windowId: string; fileIds: string[]; at: number }[];
-    return all.filter(({ at }) => at > now - DRAFTS_LAST);
+  private drafts = () => JSON.parse(this.store.setting(DRAFTS) ?? '[]') as { windowId: string; fileIds: string[]; age: number }[];
+
+  private setDrafts(all: ReturnType<typeof this.drafts>) {
+    const text = JSON.stringify(all);
+    if ((this.store.setting(DRAFTS) ?? '[]') !== text) this.store.setSetting(DRAFTS, text);
   }
 
   /** After a new turn no undo brings back what the user went back over, so what they took out of it can go. */
@@ -389,13 +418,15 @@ export class Files {
     };
   }
 
-  /** Takes away what was never sent. */
-  async purge(before = Date.now() - UNSENT, now = Date.now()) {
+  /** Takes away what was never sent. `passed` is how long the engine worked since the last time. */
+  async purge(before = Date.now() - UNSENT, passed = performance.now() - this.agedAt) {
+    this.agedAt = performance.now();
+    this.setDrafts(this.drafts().map((one) => ({ ...one, age: one.age + Math.min(passed, MOST_AT_ONCE) })).filter(({ age }) => age < DRAFTS_LAST));
     for (const { id } of this.store.unsentFiles(before)) {
       if (!this.store.isOpen) return;
       // It can be sent, or in a draft again, since the list was made.
       const known = this.store.file(id);
-      if (known && (known.chatId === null || !this.store.chat(known.chatId)) && !this.isInDraft(id, now)) await this.delete(id, known.chatId);
+      if (known && (known.chatId === null || !this.store.chat(known.chatId)) && !this.isInDraft(id)) await this.delete(id, known.chatId);
     }
     for (const name of await readdir(this.folder).catch(() => [])) {
       if (!this.store.isOpen) return;
@@ -411,7 +442,7 @@ export class Files {
       const place = join(this.folder, 'new', id);
       const { mtimeMs } = await lstat(place).catch(() => ({ mtimeMs: Infinity }));
       if (!this.store.isOpen) return;
-      if (!this.store.file(id) && mtimeMs < before) await rm(place, { recursive: true, force: true });
+      if (!this.store.file(id) && !this.making.has(id) && mtimeMs < before) await rm(place, { recursive: true, force: true });
     }
   }
 
@@ -524,6 +555,22 @@ async function copyIn(from: string, to: string, name: string) {
     throw cannot(error);
   }
 }
+
+/** Ends when nothing in a folder grew for a while. A disk that hangs does not even tell that. */
+async function standsStill(folder: string, signal: AbortSignal) {
+  const wait = () => sleep(COPYING.still, null, { signal });
+  for (let before: string | null = null; ; ) {
+    const now = await Promise.race([sizesIn(folder), wait()]);
+    if (now === null || now === before) return;
+    before = now;
+    await wait();
+  }
+}
+
+const sizesIn = async (folder: string) => {
+  const names = await readdir(folder, { recursive: true }).catch(() => []);
+  return JSON.stringify(await Promise.all(names.sort().map(async (name) => [name, (await lstat(join(folder, name)).catch(() => null))?.size])));
+};
 
 const notGiven = ({ name }: Attachment) => `“${name}” (Puffin could not copy this file for you, so you cannot read it)`;
 

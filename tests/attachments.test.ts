@@ -3,7 +3,7 @@ import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { cleanName, Files, inWords, told } from '../src/engine/files.ts';
+import { cleanName, COPYING, Files, inWords, told } from '../src/engine/files.ts';
 import { Chats } from '../src/engine/chats.ts';
 import { Store } from '../src/engine/store.ts';
 import type { GivenFile } from '../src/engine/agents/given-files.ts';
@@ -306,17 +306,85 @@ test('each window has its own drafts, and those that no window sent for 30 days 
   const add = async (name: string) => (await files.add({ file: { from: make(name) } })).file.id;
   const [a, b, c] = [await add('a.txt'), await add('b.txt'), await add('c.txt')];
   const left = () => [a, b, c].map((id) => files.pathOf(id) !== null);
-  const [now, day] = [Date.now(), 24 * 3600_000];
-  files.keep({ windowId: 'one', fileIds: [a, c] }, now);
-  files.keep({ windowId: 'two', fileIds: [b] }, now + day);
-  files.keep({ windowId: 'one', fileIds: [a] }, now); // Only its own list.
-  await files.purge(now + 29 * day, now + 29 * day);
+  const later = Date.now() + 365 * 24 * 3600_000;
+  /** Puffin works for so many days, with a clean-up each hour. */
+  const work = async (days: number) => {
+    for (let hour = 0; hour < days * 24; hour++) await files.purge(later, 3600_000);
+  };
+  files.keep({ windowId: 'one', fileIds: [a, c] });
+  files.keep({ windowId: 'two', fileIds: [b] });
+  await work(1);
+  files.keep({ windowId: 'one', fileIds: [a] }); // Only its own list.
+  await work(1);
+  files.keep({ windowId: 'two', fileIds: [b] });
   expect(left()).toEqual([true, true, false]);
-  await files.purge(now + 30.5 * day, now + 30.5 * day);
+  await work(28.5);
+  expect(left()).toEqual([true, true, false]);
+  await work(0.75);
   expect(left()).toEqual([false, true, false]);
-  files.keep({ windowId: 'two', fileIds: [b] }, now + 30 * day); // It sends the same again.
-  await files.purge(now + 59 * day, now + 59 * day);
+  files.keep({ windowId: 'two', fileIds: [b] }); // It sends the same again.
+  await work(29);
   expect(left()).toEqual([false, true, false]);
+
+  // A holiday: the clock is a year further, and the engine cleans up before a window is there.
+  store.close();
+  const next = new Store(mine);
+  const back = new Files(next, join(mine, 'files'));
+  await back.purge(later);
+  await back.purge(later, 365 * 24 * 3600_000); // Asleep all that time, or the clock jumped.
+  expect(back.pathOf(b)).not.toBeNull();
+  next.close();
+});
+
+const REAL = { ...COPYING };
+afterEach(() => void Object.assign(COPYING, REAL));
+/** A program that copies as this script says: `$2` to `$3`. */
+const copiesWith = (script: string, still = 400) => {
+  writeFileSync(join(mine, 'cp.sh'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+  Object.assign(COPYING, { program: join(mine, 'cp.sh'), still });
+};
+async function forWorker(name: string) {
+  const store = new Store(mine);
+  const files = new Files(store, join(mine, 'files'));
+  const one = { id: 'one', lead: { chatId: 'lead' } } as Chat;
+  store.chat = ((id: string) => (id === 'one' ? one : { id }) as Chat);
+  store.workers = () => [one];
+  const said: string[] = [];
+  files.onNotPassed = (_, file) => said.push(file.name);
+  const { file } = await files.add({ file: { from: make(name) } });
+  files.take('lead', [file.id]);
+  return { store, files, one, said, text: files.passOn(files.pathOf(file.id)!, one) };
+}
+const { signal: never } = new AbortController();
+
+test('a copy that hangs is ended and told, and a slow one that goes on is not', async () => {
+  const { store, files, one, said, text } = await forWorker('slow.txt');
+  copiesWith(`mkdir -p "$3"; echo $$ > "${mine}/pid"; while :; do :; done`);
+  const began = Date.now();
+  expect(await files.arrive(text, one, never)).toContain('Puffin could not copy this file for you');
+  expect([said, store.filesOf('one'), files.isHere(files.passOn(text, one), one)]).toEqual([['slow.txt'], [], true]); // The next message does not wait again.
+  expect(Date.now() - began).toBeLessThan(10_000);
+  const pid = Number(readFileSync(join(mine, 'pid'), 'utf8'));
+  await eventually(() => expect(() => process.kill(pid, 0)).toThrow());
+  await eventually(() => expect(readdirSync(join(mine, 'files', 'new'))).toEqual([]));
+
+  await files.tidy('one');
+  copiesWith('mkdir -p "$3"; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do echo $i >> "$3/slow.txt"; sleep 0.1; done', 700);
+  const again = files.passOn(join(files.ofChat('lead'), store.filesOf('lead')[0]!.id, 'slow.txt'), one);
+  expect(await files.arrive(again, one, never)).toBe(again);
+  expect([readFileSync(again, 'utf8').split('\n').length, said]).toEqual([21, ['slow.txt']]);
+  store.close();
+});
+
+test('the clean-up leaves a copy alone that is not in its place yet, however old its date is', async () => {
+  const { store, files, one, text } = await forWorker('old.txt');
+  copiesWith(`/bin/cp -pR "$2" "$3"; touch -t 200001010000 "$3"; touch "${mine}/made"; while [ ! -e "${mine}/go" ]; do sleep 0.05; done`, 20_000);
+  const coming = files.arrive(text, one, never);
+  await eventually(() => expect(existsSync(join(mine, 'made'))).toBe(true));
+  await files.purge();
+  writeFileSync(join(mine, 'go'), '');
+  expect(await coming).toBe(text);
+  expect(readFileSync(text, 'utf8')).toBe('Hello');
   store.close();
 });
 

@@ -189,7 +189,7 @@ export class Chats {
       const lead = this.leadOf(to);
       const turn = store.lastTurn(lead.id);
       const who = to.lead ? `“${to.lead.name}”` : 'the lead';
-      if (turn) this.addItem(turn, { kind: 'step', action: 'other', title: `Could not give ${name} to ${who}`, detail: null, about: `Puffin could not copy this file for ${who}, so that agent works without it. Look whether the disk has room, then add the file again.`, note: null, helper: null, output: null, state: 'failed' });
+      if (turn) this.addItem(turn, { kind: 'step', action: 'other', title: `Could not give ${name} to ${who}`, detail: null, about: `Puffin could not copy this file for ${who}, so that agent works without it. Look whether the disk has room and answers, then add the file again.`, note: null, helper: null, output: null, state: 'failed' });
       if (to.lead) this.teams?.tell(lead.id, `Puffin could not copy the file “${name}” for ${who}, who works without it. The user knows. Tell ${who} in words what is in it, if that helps.`);
     };
     this.results = copies && new Results(store, copies);

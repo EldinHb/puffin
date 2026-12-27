@@ -111,7 +111,7 @@ export const requests = {
   /**
    * The files in all drafts of one window, so that they stay as long as those do. `windowId` is an id that the window makes once and
    * keeps. It replaces what that window sent before, and nothing of another. Send it at every connection, when it changes, and once
-   * a day: what a window did not send again for 30 days counts no more.
+   * a day: what a window did not send again for 30 days counts no more. Only days on which Puffin works count.
    */
   keepFiles: { params: z.strictObject({ windowId: id.max(200), fileIds: z.array(id).max(10_000) }), result: nothing },
   /**
