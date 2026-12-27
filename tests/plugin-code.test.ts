@@ -115,6 +115,19 @@ puffin.on('where', () => [word, value.project.name, value.chatId]);`, {}, { 'lib
     await eventually(() => expect(of()).toMatchObject({ isOn: false, outside: { stopped: { message: expect.stringContaining('There is an error in its code: nowhere is not defined') as string } } }));
   });
 
+  test('is tried again after an error, also when the timer is earlier than the clock', async () => {
+    TIMES.again = 50;
+    const [real, began] = [Date.now.bind(Date), Date.now()];
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => began + Math.floor((real() - began) * 0.9));
+    try {
+      await install('nowhere();');
+      await client.ask('showPlugins', { projectIds: [projectId] });
+      await eventually(() => expect(of()).toMatchObject({ isOn: false }));
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   test('runs exactly the commands that it named, in the copy of a chat, without network and with nothing of the user', async () => {
     stop();
     let store!: Store;

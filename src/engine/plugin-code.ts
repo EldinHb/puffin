@@ -331,8 +331,12 @@ export class PluginCodes {
       this.running.delete(key);
       this.tell(pluginId);
       if (message === null) return;
-      this.notBefore.set(key, Date.now() + TIMES.again);
-      setTimeout(() => this.look(), TIMES.again).unref();
+      const until = Date.now() + TIMES.again;
+      this.notBefore.set(key, until);
+      setTimeout(() => {
+        if (this.notBefore.get(key) === until) this.notBefore.delete(key); // By the clock it can be a moment too early, and nothing looks again.
+        this.look();
+      }, TIMES.again).unref();
       this.around.failed(pluginId, hash, message).catch((error: unknown) => logFault('turning a plugin off', error));
     });
     this.now.set(key, code);
