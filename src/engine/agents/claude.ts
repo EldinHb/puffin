@@ -1030,6 +1030,7 @@ class TurnReader {
     }
     if (this.problem) throw this.problem;
     // It also says so when the check of Auto gave no verdict on a command. That one was refused, and its step says so; the turn itself ended well.
+    // One is enough, whatever else was refused: a no of the user or of Puffin never makes a report an error. A real failure is the `problem` above, or says how it ended.
     const isRefusalOnly = result.subtype === 'success' && result.permission_denials.some((one) => one.auto_mode_unchecked);
     if (result.is_error && !isRefusalOnly) {
       const text = result.subtype === 'success' ? result.result : result.errors.join(' ');

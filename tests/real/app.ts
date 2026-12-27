@@ -8,7 +8,7 @@ import { chatStatus, emptyState, nextState, repositoriesOf, type ChatState, type
 import { callsIn, closedEnv, FAKE_TOKEN } from './closed.ts';
 import { scriptedAntigravity } from './scripted-antigravity.ts';
 import { scriptedCodex } from './scripted-codex.ts';
-import { scriptedModel, type Asked, type Call } from './scripted-model.ts';
+import { scriptedModel, type Asked, type Call, type Next } from './scripted-model.ts';
 
 // The real app with the real agents, in throwaway repositories. The only remote is a bare
 // repository beside them. It talks to the engine through the preload and not through the page, so
@@ -111,11 +111,11 @@ export class RealApp {
    * Starts again with a model that does what a script says, and with Claude settings of its own, so
    * that nothing of the user is touched. Each message starts the script again.
    */
-  async openScripted(script: Call[][] | ((asked: Asked) => Call[] | string | null), settings: object = {}, env: Record<string, string> = {}) {
+  async openScripted(script: Call[][] | ((asked: Asked) => Next), settings: object = {}, env: Record<string, string> = {}) {
     const own = join(this.home, 'own-settings');
     const answer = Array.isArray(script) ? ({ results }: Asked) => (script.flat()[results] ? [script.flat()[results]!] : 'Ready.') : script;
     // A script names files in the project, and means those in the copy of the chat. With @project it means the user's.
-    const model = await scriptedModel((asked) => JSON.parse(JSON.stringify(answer(asked)).replaceAll(this.folder, () => this.place).replaceAll('@project', () => this.project)) as Call[] | string | null);
+    const model = await scriptedModel((asked) => JSON.parse(JSON.stringify(answer(asked)).replaceAll(this.folder, () => this.place).replaceAll('@project', () => this.project)) as Next);
     this.closing.push(model.close);
     mkdirSync(own, { recursive: true });
     writeFileSync(join(own, 'settings.json'), JSON.stringify({ apiKeyHelper: 'echo key-from-the-helper', env: { ANTHROPIC_BASE_URL: model.address }, ...settings }));

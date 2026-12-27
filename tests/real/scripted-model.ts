@@ -3,6 +3,9 @@ import type { AddressInfo } from 'node:net';
 
 export type Call = { name: string; input: Record<string, unknown> };
 
+/** What a script gives: the next tool calls, a text to end with, a failure of the service, or null for no answer at all. */
+export type Next = Call[] | string | { status: number } | null;
+
 /** What the model is asked, as far as a script needs it. */
 export interface Asked {
   /** How many tool results there are already. */
@@ -14,9 +17,9 @@ export interface Asked {
 
 /**
  * Takes the place of the model for the real `claude`: it does what a script says, costs nothing and
- * is always the same. The script gives the next tool calls, or a text to end with. With null it never answers.
+ * is always the same.
  */
-export async function scriptedModel(script: (asked: Asked) => Call[] | string | null) {
+export async function scriptedModel(script: (asked: Asked) => Next) {
   const keys: unknown[] = [];
   const requests: string[] = [];
   let count = 0;
@@ -32,6 +35,7 @@ export async function scriptedModel(script: (asked: Asked) => Call[] | string | 
       // Requests without tools are for small things, such as a title.
       const next = tools.length ? script({ results: text.split('"type":"tool_result"').length - 1, text, tools: tools.map(({ name }) => name) }) : 'Title';
       if (next === null) return;
+      if (typeof next === 'object' && 'status' in next) return response.writeHead(next.status, { 'content-type': 'application/json' }).end(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'the service said no' } }));
       const usage = { input_tokens: 1, output_tokens: 1 };
       const blocks =
         typeof next === 'string'

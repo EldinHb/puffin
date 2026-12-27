@@ -1070,6 +1070,7 @@ export class Chats {
     const { chatId } = item;
     const auto = item.canGoToAuto ? this.autoFor(chatId) : undefined;
     if (!auto) throw new ProblemError('invalid', 'This chat cannot go to Auto now.', 'Answer yes or no.');
+    // When its turn has just ended there is no agent to tell: the next one begins in the mode of the chat.
     await this.running.get(chatId)?.setMode?.(auto.id);
     this.store.putChat({ ...this.chat(chatId), modeId: auto.id });
     const { resolve } = this.openItem(ask, 'approval'); // Meanwhile the user can have stopped it.
