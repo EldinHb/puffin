@@ -1,10 +1,8 @@
-import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, existsSync, fsyncSync, ftruncateSync, lstatSync, openSync, readFileSync, renameSync, statSync, writeSync } from 'node:fs';
 import { access, chmod, constants, copyFile, link, lstat, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { platform } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { promisify } from 'node:util';
+import { copies, disk } from '../../platform/index.ts';
 import type { EngineHalf, Host } from '../../plugin-api/index.ts';
 import { ProblemError, type Place } from '../../protocol/index.ts';
 import { looking } from '../looking.ts';
@@ -220,7 +218,7 @@ async function textOf({ folder, canWrite }: Shown, path: string): Promise<FileTe
 function moveNew(from: string, to: string, name: string) {
   const [old, there] = [from, to].map((one) => lstatSync(one, { throwIfNoEntry: false }));
   // On this disk "Readme" and "README" are one file, and then this only changes its name.
-  const isSame = old && there && old.ino === there.ino && old.dev === there.dev && from.toLowerCase() === to.toLowerCase();
+  const isSame = old && there && disk.idOf(old) === disk.idOf(there) && old.dev === there.dev && from.toLowerCase() === to.toLowerCase();
   if (there && !isSame) throw new ProblemError('invalid', `${name} is there already.`, 'Choose another name.');
   renameSync(from, to);
 }
@@ -235,7 +233,7 @@ async function beside<T>(full: string, bytes: Buffer, from: string | null, work:
   const passing = join(folder, `${PASSING}${randomUUID().slice(0, 8)}`);
   try {
     // A copy has the rights of the old one, and what macOS keeps with it, such as tags. Node's own leaves those out.
-    if (from) await promisify(execFile)('/bin/cp', [platform() === 'darwin' ? '-cp' : '-p', from, passing]).catch(() => copyFile(from, passing)); // That one says why not.
+    if (from) await copies.file(from, passing).catch(() => copyFile(from, passing)); // That one says why not.
     await writeFile(passing, bytes, { flag: from ? 'w' : 'wx', flush: true });
     if (from) await chmod(passing, (await stat(from)).mode & 0o7777).catch(() => {}); // Writing takes the setgid bit away, and not everybody may give it back.
     return await work(passing);

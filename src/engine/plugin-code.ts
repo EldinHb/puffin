@@ -1,8 +1,5 @@
-import { execFile } from 'node:child_process';
-import { platform } from 'node:os';
-import { dirname } from 'node:path';
-import { promisify } from 'node:util';
 import { z } from 'zod';
+import { processes, sandbox } from '../platform/index.ts';
 import { PRODUCT, ProblemError, toProblem, visible, type From, type Manifest, type Shown } from '../protocol/index.ts';
 import { recordOne, spawnRecorded } from './leftovers.ts';
 import { logFault } from './log.ts';
@@ -12,7 +9,7 @@ import type { Watches } from './plugins.ts';
 import type { Store } from './store.ts';
 
 // Code of plugins from outside that has no screen. For each project in which it is needed it has a process of its own,
-// sealed off by the sandbox of macOS and by Node. It can only write lines to the engine, and those are questions like
+// sealed off by the sandbox of the system and by Node. It can only write lines to the engine, and those are questions like
 // those of a panel, with the same rights.
 
 /** In milliseconds, and changed by tests. */
@@ -58,32 +55,6 @@ export interface Around {
   changed(id: string): void;
 }
 
-/** Only what Node itself needs. The files of the plugin come over the pipe, so it does not even know where those are. */
-export function sandbox(program: string): string {
-  const bundle = program.indexOf('.app/');
-  const own = bundle === -1 ? dirname(dirname(program)) : program.slice(0, bundle + 4);
-  // To find itself it looks at each folder on the way there. Of anything else it does not even know whether it exists.
-  const above: string[] = [];
-  for (let at = dirname(own); above.at(-1) !== at; at = dirname(at)) above.push(at);
-  return `(version 1)
-(deny default)
-(import ${JSON.stringify('system.sb')})
-(allow process-exec (literal ${JSON.stringify(program)}))
-(allow file-read* (subpath ${JSON.stringify(own)}) (subpath "/System/Library") (subpath "/usr/lib"))
-(allow file-read-metadata ${above.map((one) => `(literal ${JSON.stringify(one)})`).join(' ')})
-(allow sysctl-read)
-(deny sysctl-read (sysctl-name-prefix "kern.proc") (sysctl-name-prefix "net.") (sysctl-name "kern.uuid"))
-(deny network*)
-(deny process-fork)
-(deny mach-lookup)
-(deny lsopen)
-(deny appleevent-send)
-(deny job-creation)
-(deny signal)
-(allow signal (target self))
-`;
-}
-
 /** One process. */
 class Code {
   readonly ready: Promise<void>;
@@ -116,7 +87,7 @@ class Code {
     const program = realPath(process.execPath);
     this.ready = new Promise((resolve, reject) => (this.isReady = { resolve, reject }));
     this.ready.catch(() => {});
-    this.child = spawnRecorded('/usr/bin/sandbox-exec', ['-p', sandbox(program), program, '--permission', '--allow-worker', '--max-old-space-size=128', '-e', INSIDE], { cwd: '/', env: { ELECTRON_RUN_AS_NODE: '1' } }, (pid) => (this.record = recordOne(store, pid)));
+    this.child = spawnRecorded(...sandbox.sealed(program, ['--permission', '--allow-worker', '--max-old-space-size=128', '-e', INSIDE]), { cwd: '/', env: { ELECTRON_RUN_AS_NODE: '1' } }, (pid) => (this.record = recordOne(store, pid)));
     this.gone = new Promise((resolve) => {
       this.child.once('exit', () => {
         this.end(`Its code stopped by itself.`);
@@ -186,7 +157,7 @@ class Code {
     if (this.hasEnded) return;
     this.hasEnded = true;
     this.child.stdout.removeAllListeners('data').resume();
-    this.child.kill('SIGKILL');
+    processes.endNow(this.child);
     for (const stop of [...this.watches.values()]) stop();
     this.isReady.reject(this.over(message));
     for (const { reject } of this.asked.values()) reject(this.over(message));
@@ -350,7 +321,8 @@ export class PluginCodes {
     const { pluginId, hash } = from;
     const manifest = this.around.plugins().find((one) => one.manifest.id === pluginId && one.hash === hash)?.manifest;
     if (!manifest?.code) throw new ProblemError('invalid', 'This plugin has no code that could do this.', 'Its author has to repair this.');
-    if (platform() !== 'darwin') throw new ProblemError('invalid', `${PRODUCT} can only seal off the code of a plugin on macOS, so it does not run here.`);
+    const can = sandbox.can('plugins');
+    if (can !== true) throw new ProblemError('invalid', can.message);
     const files = await this.around.files(pluginId, hash);
     if (!isWanted()) throw new ProblemError('plugin-off', `${manifest.name} was stopped.`);
     const code = new Code(this.store, from, isSealed, manifest, files, this.around, (message) => {
@@ -359,8 +331,12 @@ export class PluginCodes {
       this.running.delete(key);
       this.tell(pluginId);
       if (message === null) return;
-      this.notBefore.set(key, Date.now() + TIMES.again);
-      setTimeout(() => this.look(), TIMES.again).unref();
+      const until = Date.now() + TIMES.again;
+      this.notBefore.set(key, until);
+      setTimeout(() => {
+        if (this.notBefore.get(key) === until) this.notBefore.delete(key); // By the clock it can be a moment too early, and nothing looks again.
+        this.look();
+      }, TIMES.again).unref();
       this.around.failed(pluginId, hash, message).catch((error: unknown) => logFault('turning a plugin off', error));
     });
     this.now.set(key, code);
@@ -385,21 +361,19 @@ export class PluginCodes {
     }
     const all = [...this.now.values()].filter(({ pid }) => pid !== undefined);
     if (!all.length) return;
-    // An answer without them all has another exit code.
-    const { stdout } = await promisify(execFile)('/bin/ps', ['-o', 'pid=,rss=,time=', '-p', all.map(({ pid }) => pid).join()], { env: { LC_ALL: 'C' } }).catch((error: { stdout?: string }) => ({ stdout: error.stdout ?? '' }));
+    const used = await processes.useOf(all.map(({ pid }) => pid!));
     const at = Date.now();
-    for (const line of stdout.split('\n')) {
-      const [pid, memory, time] = line.trim().split(/\s+/);
-      const code = all.find((one) => one.pid === Number(pid));
-      if (!code || !time) continue;
-      if (Number(memory) > MOST_MEMORY) {
+    for (const { pid, memory, time } of used) {
+      const code = all.find((one) => one.pid === pid);
+      if (!code) continue;
+      if (memory > MOST_MEMORY) {
         code.end('It used too much memory.');
         continue;
       }
-      code.looks.push({ used: millisecondsOf(time), at });
+      code.looks.push({ used: time, at });
       while (code.looks.length > 1 && at - code.looks[1]!.at >= TIMES.busy) code.looks.shift();
       const [first] = code.looks as [{ used: number; at: number }];
-      if (at - first.at >= TIMES.busy && millisecondsOf(time) - first.used >= FULL * (at - first.at)) code.end('It kept a whole processor busy for a minute.');
+      if (at - first.at >= TIMES.busy && time - first.used >= FULL * (at - first.at)) code.end('It kept a whole processor busy for a minute.');
     }
   }
 }
@@ -409,6 +383,3 @@ const IN_VIEW = '!in-view';
 /** No id has this at its end. */
 const SEALED = '|sealed';
 const keyOf = (pluginId: string, projectId: string | null) => `${pluginId}|${projectId ?? ''}`;
-
-/** `1:02:03.45` or `2:03.45`, as `ps` says it. */
-const millisecondsOf = (time: string) => time.split(':').reduce((sum, part) => sum * 60 + Number(part), 0) * 1000;

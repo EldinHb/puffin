@@ -3,6 +3,7 @@ import type { Stats } from 'node:fs';
 import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { disk, type FileId } from '../platform/index.ts';
 import { isInside } from './paths.ts';
 import { entriesOf, git, GitError, inOneCase, nullIfNone, orElse, withEntries, withOwnSettings, type Entry } from './git.ts';
 
@@ -188,7 +189,7 @@ export async function listNow(top: string, known: Listed[], { copies, of, isNew 
     const on = await at(top, one.path);
     if (!on) return one;
     const { path, of, said, saidIn, source } = one;
-    const same = { path, of, number: on.ino, ...(said !== undefined && { said }), ...(saidIn !== undefined && { saidIn }), ...(source !== undefined && { source }) };
+    const same = { path, of, number: disk.idOf(on), ...(said !== undefined && { said }), ...(saidIn !== undefined && { saidIn }), ...(source !== undefined && { source }) };
     if (isFolder(one)) return { ...same, ...(of === 'copied' && { time: Date.now() }) };
     const bytes = read.has(one) ? await bytesAt(join(top, path), on) : null;
     const text = bytes?.includes('\r\n') ? Buffer.from(bytes.toString('latin1').replaceAll('\r\n', '\n'), 'latin1') : null;
@@ -227,7 +228,7 @@ export async function ignoredThen(repository: string, commit: string, exclude: s
 async function hasChanged(top: string, one: Listed): Promise<boolean> {
   if (isFolder(one) || one.of === 'unsure') return false;
   const on = await at(top, one.path);
-  if (!on || (on.ino === one.number && on.size === one.size && on.mtimeMs === one.time)) return false;
+  if (!on || (disk.idOf(on) === one.number && on.size === one.size && on.mtimeMs === one.time)) return false;
   return !one.oid || on.size !== one.size || (await oidAt(top, one.path, on, formatOf(one.oid))) !== one.oid;
 }
 
@@ -327,7 +328,7 @@ async function walk({ at, root, isCopy, copiedAt }: Place, end: number, before: 
   const read = async (path: string): Promise<Pass['files']> => {
     const on = await lstat(join(real, path)).catch(missed);
     // What changed in the copy since is of the agent.
-    return on?.isFile() && !(isCopy && on.ctimeMs > copiedAt) ? [{ path, size: on.size, number: on.ino }] : [];
+    return on?.isFile() && !(isCopy && on.ctimeMs > copiedAt) ? [{ path, size: on.size, number: disk.idOf(on) }] : [];
   };
   const open = [...(before?.rest ?? [''])];
   const rest: string[] = [];
@@ -380,7 +381,7 @@ async function sizesOf(repository: string, oids: string[]): Promise<Map<string, 
 }
 
 /** By the number of a file in a copy: the contents that git knew it with. */
-export type Numbers = Map<number, Set<string>>;
+export type Numbers = Map<FileId, Set<string>>;
 
 /**
  * A file that is changed in place keeps its number, and git only gives that to other content after `git add`. So this
@@ -397,8 +398,6 @@ export async function numbersIn(top: string, before: Numbers = new Map()): Promi
   }
   return numbers;
 }
-/** Git keeps only this much of a number. */
-const inGitNumber = (number: number) => number % 2 ** 32;
 
 export interface WithoutListed {
   tree: string;
@@ -433,7 +432,7 @@ export async function withoutListed(repository: string, top: string | null, { tr
   }
   const folders = new Map<string, Promise<Listed | undefined>>();
   const folderAt = (path: string) => {
-    const found = folders.get(path) ?? at(top!, path).then((on) => (on ? [numbers.get(on.ino)].find((one) => one && isFolder(one)) : undefined));
+    const found = folders.get(path) ?? at(top!, path).then((on) => (on ? [numbers.get(disk.idOf(on))].find((one) => one && isFolder(one)) : undefined));
     folders.set(path, found);
     return found;
   };
@@ -457,9 +456,9 @@ export async function withoutListed(repository: string, top: string | null, { tr
     left.set(name, { path: name, of: one.of, ...('name' in one ? { from: name, number: one.number } : { from: one.path }), ...sourceOf(one) });
   };
   const isMovedTo = (path: string, on: Stats | null) => {
-    const old = on && numbers.get(on.ino);
+    const old = on && numbers.get(disk.idOf(on));
     if (old && !isFolder(old) && old.of !== 'unsure') return changed.set(path, { path, of: old.of, ...sourceOf(old) });
-    const from = on && inLarge.get(on.ino);
+    const from = on && inLarge.get(disk.idOf(on));
     return from && changed.set(path, { path, of: 'copied', isMoved: true, ...from });
   };
   // In a copy that was made again it has another number, and after a restart Puffin does not know those in large folders.
@@ -481,7 +480,7 @@ export async function withoutListed(repository: string, top: string | null, { tr
       if (folder) return leave(path, `${up}/`, folder);
     }
     const on = await at(top, path);
-    const old = on && numbers.get(on.ino);
+    const old = on && numbers.get(disk.idOf(on));
     if (old && !isFolder(old) && old.of === 'unsure') leave(path, path, old);
     else if (!isMovedTo(path, on)) wasMoved(path);
   });
@@ -510,14 +509,14 @@ export async function withoutListed(repository: string, top: string | null, { tr
     return !like && !was?.isMoved && canBeAlike(one) ? [path] : [];
   });
   // A file keeps its time of birth when it is moved, and also when it is changed.
-  const older = asked.filter(({ path, on }) => on && !changed.has(path) && [...late.values()].some((began) => on.birthtimeMs <= began));
+  const older = asked.filter(({ path, on }) => on && !changed.has(path) && [...late.values()].some((began) => disk.madeAt(on) <= began));
   const before = older.length && shown !== undefined ? [...(await entriesOf(repository, shown))] : [];
   const named = new Set(before.flatMap(([path, { oid }]) => (wasKnown.has(path) ? [oid] : [])));
   // What the project had, or a card had without naming it, is not from such a folder.
   const isOwn = new Set([...isInFirst, ...before.flatMap(([, { oid }]) => (named.has(oid) ? [] : [oid]))]);
   const own: Numbers = older.length ? await numbersIn(top!, atStart) : new Map<number, Set<string>>();
-  const wasOwn = (number: number) => [...(own.get(inGitNumber(number)) ?? [])].some((oid) => isOwn.has(oid));
-  const old = older.flatMap(({ path, oid, on }) => (isOwn.has(oid) || (on && wasOwn(on.ino)) ? [] : [path]));
+  const wasOwn = (id: FileId) => [...(own.get(disk.idInGit(id)) ?? [])].some((oid) => isOwn.has(oid));
+  const old = older.flatMap(({ path, oid, on }) => (isOwn.has(oid) || (on && wasOwn(disk.idOf(on))) ? [] : [path]));
   const files = [...new Set([...(partly.length ? unlike.flat() : []), ...old])].sort();
   const unseen = large.filter((one) => partly.includes(one) || (old.length > 0 && late.has(one)));
   if (top) {

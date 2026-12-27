@@ -3,8 +3,9 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { platform, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { marked, Refusals } from '../src/engine/refusals.ts';
+import { Refusals } from '../src/engine/refusals.ts';
 import type { Store } from '../src/engine/store.ts';
+import { marked } from '../src/platform/mac/sandbox.ts';
 import { eventually } from './engine-client.ts';
 
 const store = { addProcess: () => {}, removeProcess: () => {} } as unknown as Store;

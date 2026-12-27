@@ -3,6 +3,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import { processes } from '../../platform/index.ts';
 import { ProblemError, toProblem, type Agent, type AgentMode } from '../../protocol/index.ts';
 import { killAfterLook, spawnRecorded } from '../leftovers.ts';
 import { logFault } from '../log.ts';
@@ -177,7 +178,7 @@ export const antigravitySubject = ({ path, env }: AgentProgram, model: string, p
       await peer.call('session/set_config_option', { sessionId, configId: 'model', value: model });
       await peer.call('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'Go.' }] });
     } finally {
-      child.kill('SIGKILL');
+      processes.endNow(child);
     }
   },
 });

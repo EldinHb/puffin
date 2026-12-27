@@ -1,5 +1,6 @@
 import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { disk } from '../platform/index.ts';
 import { crossing, entriesOf, git, isSameEntry, withEntries, type Entry } from './git.ts';
 
 // Nobody looks at what a chat that Puffin runs by itself makes before it is sent. So only what its agent made
@@ -56,7 +57,7 @@ export async function lookBefore({ top, tree }: { top: string; tree: string }, p
   const same = [...now].flatMap(([path, entry]) => (isSameEntry(entry, then.get(path)) ? [path] : []));
   const known: number[] = [];
   for (let at = 0; at < same.length; at += AT_ONCE) {
-    known.push(...(await Promise.all(same.slice(at, at + AT_ONCE).map((path) => lstat(join(top, path)).then(({ ino }) => ino, () => 0)))).filter(Boolean));
+    known.push(...(await Promise.all(same.slice(at, at + AT_ONCE).map((path) => lstat(join(top, path)).then((on) => disk.idOf(on), () => 0)))).filter(Boolean));
   }
   return { since: Date.now(), prior: prior.tree, known, asks };
 }
@@ -81,7 +82,7 @@ export async function ownWork(repository: string, top: string | null, tree: stri
     const on = before && top !== null ? await lstat(join(top, path)).catch(() => null) : null;
     if (!before || !on) return void asks.add(path);
     // It can come from somewhere else in the copy.
-    const isMoved = on.birthtimeMs < before.since && !known.has(on.ino);
+    const isMoved = disk.madeAt(on) < before.since && !known.has(disk.idOf(on));
     if (was ? !isMoved : !isMoved && !wasThere(path)) return;
     // The disk says when a file or its name last changed, and a program cannot choose that.
     if (!was && on.ctimeMs < before.since) back.set(path, should);
