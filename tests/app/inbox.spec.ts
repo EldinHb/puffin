@@ -252,24 +252,26 @@ test('an answer that is meant always counts: after a press without a click, long
     await expect(heading(garden)).toHaveText(title);
     await readIt(garden);
   };
-  // Presses that make no click, and then another card: the middle button, and a drag.
+  await garden.view.getByRole('button', { name: 'Start with the first' }).press('Enter');
+  await next('approval one');
+  // A drag and the middle button make no click, and then another card comes.
   const { x, y } = (await heading(garden).boundingBox())!;
   await page.mouse.move(x + 4, y + 4);
-  await page.mouse.down({ button: 'middle' });
-  await page.mouse.up({ button: 'middle' });
   await page.mouse.down();
   await page.mouse.move(x + 300, y + 200);
   await page.mouse.up();
-  await garden.view.getByRole('button', { name: 'Start with the first' }).press('Enter');
-  await next('approval one');
-  await yes.press('Enter');
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.up({ button: 'middle' });
+  await page.keyboard.press('j');
   await next('approval two');
+  await yes.press('Enter');
   // A screen reader presses no mouse button down.
-  await yes.evaluate((button: HTMLElement) => button.click());
   await next('approval three');
+  await yes.evaluate((button: HTMLElement) => button.click());
+  await next('approval four');
   const box = (await yes.boundingBox())!;
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-  await next('approval four');
+  await next('approval one');
   await page.waitForTimeout(700);
   // With a very long time for a double click the system still calls this the second.
   await page.mouse.down({ clickCount: 2 });
