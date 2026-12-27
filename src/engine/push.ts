@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { ProblemError } from '../protocol/index.ts';
+import { fileSize, ProblemError } from '../protocol/index.ts';
 import { isAncestor } from './commits.ts';
 import { git, GitError } from './git.ts';
 import { runsOwnHook } from './folder.ts';
-import { checkUpload, inWords, largeFilesIn, uploadLargeFiles, type LargeFile } from './lfs.ts';
+import { checkUpload, largeFilesIn, uploadLargeFiles, type LargeFile } from './lfs.ts';
 import { bring, refsOf } from './own-repository.ts';
 import { isInside } from './paths.ts';
 import { shellEnv } from './shell-env.ts';
@@ -104,7 +104,7 @@ export function describePush({ address, branch, commit, base, adds, removes, lar
     ...list('Commits that are added', adds),
     ...list('Commits that the remote LOSES', removes),
     ...(largeFiles.length
-      ? ['', `Large files (LFS) that go along (${largeFiles.length}, together ${inWords(bytes)}):`, ...largeFiles.slice(0, MOST_SHOWN).map(({ path, size }) => `  ${path} (${inWords(size)})`), ...rest(largeFiles.length - MOST_SHOWN, 'other')]
+      ? ['', `Large files (LFS) that go along (${largeFiles.length}, together ${fileSize(bytes)}):`, ...largeFiles.slice(0, MOST_SHOWN).map(({ path, size }) => `  ${path} (${fileSize(size)})`), ...rest(largeFiles.length - MOST_SHOWN, 'other')]
       : []),
     '',
     'Only this branch is sent: no tags and no other branches.',

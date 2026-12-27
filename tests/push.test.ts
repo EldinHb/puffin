@@ -181,7 +181,7 @@ describe('large files', () => {
     const two = largeFile('other.bin', 'y');
     largeFile('copy.bin', 'y');
     const shown = await plan();
-    expect(describePush(shown).detail).toContain('Large files (LFS) that go along (2, together 1.5 KB):\n  big.bin (1.5 KB)\n');
+    expect(describePush(shown).detail).toContain('Large files (LFS) that go along (2, together 2 kB):\n  big.bin (2 kB)\n');
     expect(describePush(shown).detail).toContain('(1 byte)');
     await go(shown);
     expect(readFileSync(join(base, 'asked'), 'utf8')).toMatch(new RegExp(`^push --object-id puffin-[\\w-]+ ${one} ${two}\n$`));

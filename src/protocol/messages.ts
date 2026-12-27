@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { FieldValue, From, Plugin, PluginProposal } from './plugins.ts';
 import { Problem } from './problem.ts';
 import { Access, Agent, AgentMessage, Attachment, Brought, Chat, FileDiff, Item, Kept, LowRoom, MOST_FILES, Pointed, Program, Project, ProjectRepository, Prompt, Repository, Source, Task, Turn, WorkerMode } from './records.ts';
+import { LARGEST_PASTED, fileSize } from './sizes.ts';
 
 /** Raise this when messages change in a way an older client or engine cannot follow. */
 export const PROTOCOL_VERSION = 8;
@@ -102,7 +103,7 @@ export const requests = {
    * then `addStills` with what comes of it, before the message is sent.
    */
   addFile: {
-    params: z.strictObject({ file: z.union([z.strictObject({ from: z.string().min(1) }), z.strictObject({ name: z.string().max(1000), data: z.string().max(28_000_000, 'This is more than 20 MB. Save it as a file first, then add that.') })]) }),
+    params: z.strictObject({ file: z.union([z.strictObject({ from: z.string().min(1) }), z.strictObject({ name: z.string().max(1000), data: z.string().max(Math.ceil(LARGEST_PASTED / 3) * 4, `This is more than ${fileSize(LARGEST_PASTED)}. Save it as a file first, then add that.`) })]) }),
     result: z.object({ file: Attachment, video: z.string().nullable() }),
   },
   addStills: { params: z.strictObject({ fileId: id, stills: Stills }), result: z.object({ file: Attachment }) },

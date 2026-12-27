@@ -93,10 +93,3 @@ async function storageOf(repository: string) {
   const common = resolve(repository, await git(repository, ['rev-parse', '--git-common-dir']));
   return lfsStorage(repository, common, await settingsOf(repository));
 }
-
-export function inWords(bytes: number): string {
-  const units = ['bytes', 'KB', 'MB', 'GB', 'TB'];
-  const unit = Math.min(Math.floor(Math.log10(Math.max(bytes, 1)) / 3), units.length - 1);
-  if (unit === 0) return bytes === 1 ? '1 byte' : `${bytes} bytes`;
-  return `${Number((bytes / 1000 ** unit).toFixed(1))} ${units[unit]}`;
-}

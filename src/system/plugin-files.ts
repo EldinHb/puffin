@@ -2,13 +2,13 @@ import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { visible, type Finding } from '../protocol/index.ts';
+import { MB, fileSize, visible, type Finding } from '../protocol/index.ts';
 
 // Reads the files of a plugin and knows them by their hash. The engine does when it looks at one, and the app
 // again before it shows a panel of it.
 
 export const MOST_FILES = 2000;
-export const MOST_BYTES = 20 * 1024 * 1024;
+export const MOST_BYTES = 20 * MB;
 const MOST_DEEP = 20;
 /** Of git and of the Finder. They are no part of a plugin. */
 export const LEFT_OUT = new Set(['.git', '.DS_Store']);
@@ -71,7 +71,7 @@ export async function readFolder(top: string, leftOut: ReadonlySet<string> = new
       try {
         const now = await file.stat();
         if (!now.isFile()) return stop(shown(at), 'This is no ordinary file.');
-        if (bytes + now.size > MOST_BYTES) return stop(shown(at), `A plugin can be ${MOST_BYTES / 1024 / 1024} MB at most.`);
+        if (bytes + now.size > MOST_BYTES) return stop(shown(at), `A plugin can be ${fileSize(MOST_BYTES)} at most.`);
         const text = Buffer.alloc(now.size);
         let length = 0;
         while (length < now.size) {

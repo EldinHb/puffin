@@ -5,7 +5,7 @@ import { access, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, 
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { ProblemError, visible, type ChangedFile, type Turn } from '../protocol/index.ts';
+import { MB, ProblemError, visible, type ChangedFile, type Turn } from '../protocol/index.ts';
 import { cloneFiles } from './clone.ts';
 import { isInside, realPath } from './paths.ts';
 import { Places } from './places.ts';
@@ -68,7 +68,7 @@ const REASONS: [RegExp, string][] = [
 
 const UNSURE = /may be full|could not read one/;
 /** With less than this, in bytes, git can fail in any place. */
-const LEAST_ROOM = 32 * 1024 * 1024;
+const LEAST_ROOM = 32 * MB;
 function hasNoRoom(folder: string): boolean {
   try {
     return [folder, tmpdir()].some((one) => {

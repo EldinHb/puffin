@@ -144,7 +144,7 @@ The setup command runs outside the sandbox, before the work of the agent is in t
 - **Pictures from a video** come from a page of its own in the app: no network, no storage, no preload, 20 seconds at most, and gone afterwards.
 - **In a team** a file goes along when a text names its path, in a task or a message. The other gets a copy in the folder of its own chat, and the text names that one. `cp -c` makes it, so it is a clone where the disk can do that, and the engine goes on meanwhile. A turn begins when its files are there, and a message during a turn waits for them. Node has a setting for a clone, but not on a Mac. One that does not grow for half a minute counts as failed. Never use a hard link: a program of a worker would change the file of the lead. When it cannot be copied, the text says so, and the lead and the user hear it.
 - **They go** with the removed chat, after the same time. What was never sent goes after two days, unless a draft of a window has it (`keepFiles`). A file that the user takes out of a message goes at once. When a turn that they went back from had it, it goes as soon as that turn cannot come back. After a start with a fresh database, the files of chats that could not be saved stay on the disk.
-- Limits: 10 files with a message, 500 MB each, 20 MB for what has no path. Schedules cannot have files.
+- Limits: 10 files with a message, 500 MB each, 20 MB for what has no path. All sizes count as in the Finder, 1 MB is 1,000,000 bytes, and `src/protocol/sizes.ts` has the limits and the words for both sides. Schedules cannot have files.
 
 ## Using the engine from the UI
 

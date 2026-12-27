@@ -1,10 +1,10 @@
 import type { z } from 'zod';
-import { fitsField, Manifest, NEED_WHICH, PLUGIN_API, plainOf, PRODUCT, surfacesLeft, surfacesOfOther, unreadable, visible, type Finding } from '../protocol/index.ts';
+import { fitsField, KB, Manifest, MB, NEED_WHICH, PLUGIN_API, plainOf, PRODUCT, fileSize, surfacesLeft, surfacesOfOther, unreadable, visible, type Finding } from '../protocol/index.ts';
 import { toolName } from './plugin-agents.ts';
 import { hashOf, isPlain, readFolder, shown, type PluginFiles } from '../system/plugin-files.ts';
 
-const MOST_MANIFEST = 256 * 1024;
-const MOST_FONT = 2 * 1024 * 1024;
+const MOST_MANIFEST = 256 * KB;
+const MOST_FONT = 2 * MB;
 /** In one place, so that one plugin does not push the others away. */
 const MOST_LINES = 2;
 /** In characters, of all that agents read of one plugin. A person has to read it too. */
@@ -56,7 +56,7 @@ function manifestOf(text: Buffer | undefined, fault: Fault): Manifest | null {
     return null;
   }
   if (text.length > MOST_MANIFEST) {
-    fault('plugin.json', `This can be ${MOST_MANIFEST / 1024} kB at most.`);
+    fault('plugin.json', `This can be ${fileSize(MOST_MANIFEST)} at most.`);
     return null;
   }
   let data: unknown;
@@ -235,7 +235,7 @@ function checkTheme({ theme }: Manifest, files: Map<string, Buffer>, say: (level
     const font = files.get(file);
     if (!font) say('error', where, `There is no file ${file}.`);
     else if (font.subarray(0, 4).toString('latin1') !== 'wOF2') say('error', where, `${file} is no font in the form .woff2.`);
-    else if (font.length > MOST_FONT) say('error', where, `A font can be ${MOST_FONT / 1024 / 1024} MB at most.`);
+    else if (font.length > MOST_FONT) say('error', where, `A font can be ${fileSize(MOST_FONT)} at most.`);
     if (OWN_FONTS.some((own) => own.toLowerCase() === name.toLowerCase())) say('error', where, `“${name}” is a font of ${PRODUCT}. Give this one another name.`);
     if (!(['font', 'font-display', 'font-code'] as const).some((token) => theme.sizes[token]?.includes(name))) say('warning', where, `No size uses “${name}”. Name it in theme.sizes.font, font-display or font-code.`);
   }

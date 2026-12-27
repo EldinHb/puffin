@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
-import type { LowRoom, Problem } from '../../protocol/index.ts';
+import { fileSize, type LowRoom, type Problem } from '../../protocol/index.ts';
 import { useEngine } from '../client.ts';
 import { Palette } from '../commands/Palette.tsx';
 import { paneKeysOf } from '../commands/keys.ts';
@@ -10,7 +10,7 @@ import { openTab } from '../panes/workspace.ts';
 import { focusInside, focusTab } from '../lib/focus.ts';
 import { enter } from '../lib/motion.ts';
 import { useStore } from '../lib/store.ts';
-import { cx, plural, size } from '../lib/text.ts';
+import { cx, plural } from '../lib/text.ts';
 import { useCopy } from './copy.ts';
 import { Removal } from './Removal.tsx';
 import { closeMenu, holdSnack, kept, knowsLowRoom, menu, paletteOpen, paneKeys, removal, showSnack, snack, spoken, undo, type Kept } from './state.ts';
@@ -340,7 +340,7 @@ export function Connection() {
 
 /** The disk is nearly full, and a part of that is what Puffin keeps. Only the user empties it early. */
 function LittleRoom({ look, free, kept }: LowRoom & { look: string }) {
-  const text = `Your disk is nearly full: ${size(free)} free. Puffin keeps ${size(kept)} for you.`;
+  const text = `Your disk is nearly full: ${fileSize(free)} free. Puffin keeps ${fileSize(kept)} for you.`;
   return (
     <p className={look}>
       <Icon name="database" />

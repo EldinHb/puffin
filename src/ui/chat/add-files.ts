@@ -1,4 +1,4 @@
-import { MOST_FILES, ProblemError, toProblem, type Attachment, type Problem } from '../../protocol/index.ts';
+import { LARGEST_PASTED, MOST_FILES, ProblemError, fileSize, toProblem, type Attachment, type Problem } from '../../protocol/index.ts';
 import { engineState, request } from '../client.ts';
 import { focusInside } from '../lib/focus.ts';
 import { tabById } from '../panes/workspace.ts';
@@ -9,9 +9,6 @@ import { coming, files, filesOf, leaving, letGo, namesOf, setFiles, tooMany, typ
 import { askAgain } from './sending.ts';
 
 // From the user's disk or clipboard to a draft.
-
-/** Of what has no path, because it travels as text. The engine says the same. */
-const MOST_PASTED = 20 * 1024 * 1024;
 
 type Given = Pick<Coming, 'name' | 'file'>;
 
@@ -135,7 +132,7 @@ export function stopAdding(entry: Coming) {
 }
 
 function inText(file: File): Promise<string> {
-  if (file.size > MOST_PASTED) throw new ProblemError('invalid', `“${file.name}” is more than 20 MB.`, 'Save it as a file first, then add that.');
+  if (file.size > LARGEST_PASTED) throw new ProblemError('invalid', `“${file.name}” is more than ${fileSize(LARGEST_PASTED)}.`, 'Save it as a file first, then add that.');
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve((reader.result as string).split(',')[1] ?? '');

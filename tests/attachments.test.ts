@@ -7,7 +7,7 @@ import { cleanName, COPYING, Files, inWords, told } from '../src/engine/files.ts
 import { Chats } from '../src/engine/chats.ts';
 import { Store } from '../src/engine/store.ts';
 import type { GivenFile } from '../src/engine/agents/given-files.ts';
-import type { Chat, TextItem } from '../src/protocol/index.ts';
+import { LARGEST_FILE, type Chat, type TextItem } from '../src/protocol/index.ts';
 import { aChat } from './records.ts';
 import { png } from './png.ts';
 import { agentThat, eventually, folder, online, openTrusted, start, stop, type TestClient } from './engine-client.ts';
@@ -93,7 +93,7 @@ test('what cannot be added says why, and leaves nothing', async () => {
   mkdirSync(join(mine, 'folder'));
   execFileSync('mkfifo', [join(mine, 'pipe')]);
   symlinkSync(join(mine, 'nowhere'), join(mine, 'broken'));
-  truncateSync(make('large.bin'), 500 * 1024 * 1024 + 1);
+  truncateSync(make('large.bin'), LARGEST_FILE + 1);
   make('secret');
   execFileSync('chmod', ['000', join(mine, 'secret')]);
   expect(await Promise.all(['folder', 'pipe', 'broken', 'large.bin', 'gone.txt', 'secret'].map((name) => refused(join(mine, name))))).toEqual([

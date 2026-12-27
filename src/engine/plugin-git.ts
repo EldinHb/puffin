@@ -1,7 +1,7 @@
 import { mkdtemp, readdir, rm, stat } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { ProblemError, visible, type Finding } from '../protocol/index.ts';
+import { MB, ProblemError, fileSize, visible, type Finding } from '../protocol/index.ts';
 import { git, GitError } from './git.ts';
 import { LEFT_OUT, MOST_BYTES, MOST_FILES, pathFault, shown, type PluginFiles } from '../system/plugin-files.ts';
 import { signIn, withoutPassword } from './push.ts';
@@ -11,7 +11,7 @@ import { signIn, withoutPassword } from './push.ts';
 
 const LONGEST = 120_000;
 /** On the disk, while it comes in. A commit is packed, and a plugin is small. */
-const MOST_ON_DISK = 100 * 1024 * 1024;
+const MOST_ON_DISK = 100 * MB;
 const MOST_LIST = 4 * 1024 * 1024;
 
 export interface PluginSource {
@@ -90,7 +90,7 @@ async function fetch(folder: string, remote: string, from: string, protocols: st
       signal: tooMuch.signal,
     });
   } catch (error) {
-    if (tooMuch.signal.aborted) throw new ProblemError('invalid', `This is more than ${MOST_ON_DISK / 1024 / 1024} MB, and a plugin is small. Puffin stopped.`);
+    if (tooMuch.signal.aborted) throw new ProblemError('invalid', `This is more than ${fileSize(MOST_ON_DISK)}, and a plugin is small. Puffin stopped.`);
     throw error;
   } finally {
     clearInterval(look);
@@ -145,7 +145,7 @@ async function readCommit(folder: string, commit: string): Promise<PluginFiles> 
     const wrong = pathFault(path, seen);
     if (wrong) return stop(path, wrong);
     if (found.length >= MOST_FILES) return stop(path, `A plugin can have ${MOST_FILES} files at most.`);
-    if ((bytes += Number(size)) > MOST_BYTES) return stop(path, `A plugin can be ${MOST_BYTES / 1024 / 1024} MB at most.`);
+    if ((bytes += Number(size)) > MOST_BYTES) return stop(path, `A plugin can be ${fileSize(MOST_BYTES)} at most.`);
     found.push({ path, object: object!, size: Number(size) });
   }
   if (!found.length) return { files, fault: null };

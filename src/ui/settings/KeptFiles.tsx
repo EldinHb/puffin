@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { toProblem, type Kept, type Result } from '../../protocol/index.ts';
+import { fileSize, toProblem, type Kept, type Result } from '../../protocol/index.ts';
 import { Notice } from '../chat/Notice.tsx';
 import { onBack, request } from '../client.ts';
-import { day, listed, plural, size } from '../lib/text.ts';
+import { day, listed, plural } from '../lib/text.ts';
 import { useProblem } from '../lib/problems.ts';
 import { Confirm } from '../shell/Confirm.tsx';
 import { say } from '../shell/state.ts';
@@ -83,7 +83,7 @@ export function KeptFiles() {
   return (
     <div ref={page} className="kept" tabIndex={-1}>
       <h2>Kept files</h2>
-      <p className="dim">Puffin deletes nothing of yours at once. What it replaces or takes away stays here for 14 days that you use Puffin.{list && ` Your disk has ${size(list.free)} free.`}</p>
+      <p className="dim">Puffin deletes nothing of yours at once. What it replaces or takes away stays here for 14 days that you use Puffin.{list && ` Your disk has ${fileSize(list.free)} free.`}</p>
       {problem && (
         <>
           <Notice problem={problem} />
@@ -110,7 +110,7 @@ function KeptRow({ one, onDelete }: { one: Kept; onDelete: () => void }) {
   const { id, from, keptAt, daysLeft, place, files, commits, leftOut } = one;
   const facts = [
     `Kept on ${day(keptAt)}, ${howLong(daysLeft)}.`,
-    `${size(one.size)}${leftOut.length ? `, without ${listed(leftOut)}` : ''}.`,
+    `${fileSize(one.size)}${leftOut.length ? `, without ${listed(leftOut)}` : ''}.`,
   ];
   return (
     <li aria-labelledby={`kept-${id}`}>
@@ -157,7 +157,7 @@ function Deletion({ one, onClose, onDelete }: { one: Kept; onClose: () => void; 
     >
       <p>
         <b>{whatOf(one)}</b>
-        {one.files.length > 0 && `: ${filesOf(one)}`}. You cannot get it back. At most {size(one.size)} comes free.
+        {one.files.length > 0 && `: ${filesOf(one)}`}. You cannot get it back. At most {fileSize(one.size)} comes free.
       </p>
     </Confirm>
   );

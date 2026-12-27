@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Attachment, MOST_FILES, toProblem } from '../../protocol/index.ts';
+import { Attachment, MOST_FILES, fileSize, toProblem } from '../../protocol/index.ts';
 import { engineState, request } from '../client.ts';
 import type { IconName } from '../icons/icons.ts';
 import { isRecord, isTextList } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
-import { listed, size } from '../lib/text.ts';
+import { listed } from '../lib/text.ts';
 import { showSnack } from '../shell/state.ts';
 
 // Files that the user gives to an agent with a message. The engine has them; here are what belongs to a draft, and how they look.
@@ -78,7 +78,7 @@ export const FILE_ICONS: Record<Attachment['kind'], IconName> = { image: 'image'
 /** "1:05" */
 export const clock = (seconds: number) => `${Math.floor(Math.round(seconds) / 60)}:${String(Math.round(seconds) % 60).padStart(2, '0')}`;
 
-export const sizeOf = ({ bytes, seconds }: Attachment) => [seconds !== undefined && clock(seconds), size(bytes)].filter(Boolean).join(', ');
+export const sizeOf = ({ bytes, seconds }: Attachment) => [seconds !== undefined && clock(seconds), fileSize(bytes)].filter(Boolean).join(', ');
 
 export const namesOf = (all: Pick<Attachment, 'name'>[]) => listed(all.map(({ name }) => name));
 

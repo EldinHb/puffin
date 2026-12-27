@@ -40,16 +40,6 @@ export function shortNumber(count: number): string {
   return short(count / 1_000_000, 'M');
 }
 
-/** "24 kB" or "1.9 GB", counted as the Finder does. */
-export function size(bytes: number): string {
-  if (bytes < 1000) return plural(bytes, 'byte');
-  const units = ['kB', 'MB', 'GB', 'TB'];
-  let value = bytes / 1000;
-  let unit = 0;
-  for (; value >= 999.5 && unit < units.length - 1; unit++) value /= 1000;
-  return `${value.toFixed(value < 10 && unit > 0 ? 1 : 0).replace(/\.0$/, '')} ${units[unit]}`;
-}
-
 /** "24 December", and with the year when it is another one. */
 export const day = (time: number) =>
   new Date(time).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...(new Date(time).getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) });
