@@ -3,6 +3,8 @@ import { engineState } from '../client.ts';
 import { openChanges } from '../changes/open.ts';
 import { chooseFiles } from '../chat/add-files.ts';
 import { modeOf, newChat, openFolder, openNewChat, openPluginStart, removeChat, setLimit, stopTurn } from '../chat/actions.ts';
+import { openAsks } from '../chat/Asks.tsx';
+import { askRows } from '../chat/asks.ts';
 import { limitChoices, limitName, whyNoLimit } from '../chat/limit.ts';
 import { MODE_ICONS } from '../chat/modes.ts';
 import { addRepositoryIn, placeOfTab } from '../chat/repositories.ts';
@@ -96,6 +98,13 @@ function changesCommand({ kind, about }: Tab): Command[] {
   return [{ id: 'changes', name: 'Show the changes', also: 'diff files review', icon: 'difference', leaves: true, run: () => openChanges(result) }];
 }
 
+/** For the chat in view. The key says why there is nothing. */
+function asksCommand({ id, kind, about }: Tab): Command {
+  const chat = kind === 'chat' && about ? engineState().chats.get(about) : undefined;
+  const hasSome = chat?.loaded && !chat.chat.byItself && askRows(chat).length > 0;
+  return { id: 'asks', cannot: !hasSome && 'This chat asks nothing.', name: 'Show what this chat asks', also: 'open questions answer approval kept in view', icon: 'help', key: 'Q', leaves: true, run: () => chat && openAsks(id, chat) };
+}
+
 /** For a chat with a message box. */
 function filesCommand({ id, kind, about }: Tab): Command[] {
   if (kind !== 'chat' || (about && engineState().chats.get(about)?.chat.byItself)) return [];
@@ -187,6 +196,7 @@ export function allCommands(): Command[] {
   return [
     ...(last ? [{ id: 'undo', name: last.name, also: 'undo restore', icon: 'undo', leaves: true, run: () => undo(last) } satisfies Command] : []),
     { id: 'inbox', name: 'Inbox', also: 'needs you waiting questions approvals', icon: 'inbox', key: 'I', leaves: true, run: openInbox },
+    asksCommand(tab),
     { id: 'chat', name: 'New chat', icon: 'add', key: 'C', leaves: true, run: newChat },
     { id: 'folder', name: 'Open a folder', also: 'project add', icon: 'folder_open', leaves: true, run: () => void openFolderInNewChat() },
     { id: 'add-plugin', name: 'Add a plugin', also: 'install extension theme', icon: 'extension', leaves: true, run: addPlugin },

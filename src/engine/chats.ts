@@ -1140,7 +1140,7 @@ export class Chats {
     const { agent } = this.agent(agentId);
     if (agent.problem) throw new ProblemError(agent.problem.code, agent.problem.message, agent.problem.fix);
     const all = this.store.chats().map((chat) => ({ chat, turns: [this.store.lastTurn(chat.id)].flatMap((turn) => turn ?? []) }));
-    if (limitOf({ agents: [agent], chats: all }, agentId, Date.now())) throw new ProblemError('agent-at-limit', `${agent.name} is at its limit too.`, 'Choose another agent, or wait.');
+    if (limitOf({ agents: [agent], chats: all }, agentId, Date.now())) throw new ProblemError('agent-at-limit', `${agent.name} is at its limit now.`, 'Choose another agent, or wait.');
     return agent;
   }
 

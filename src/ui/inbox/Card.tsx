@@ -12,6 +12,7 @@ import { Markdown } from '../chat/markdown/Markdown.tsx';
 import { Notice } from '../chat/Notice.tsx';
 import { DraftFiles } from '../chat/Files.tsx';
 import { coming, files } from '../chat/files.ts';
+import { WaysOn } from '../chat/AtLimit.tsx';
 import { Files, Tests } from '../chat/Result.tsx';
 import { whyUnanswered } from '../chat/turns.ts';
 import { loadChat, request, useEngine } from '../client.ts';
@@ -20,7 +21,8 @@ import { Icon } from '../components/Icon.tsx';
 import { Words } from '../components/Words.tsx';
 import { isFront } from '../lib/front.ts';
 import { useStore } from '../lib/store.ts';
-import { listed, moment } from '../lib/text.ts';
+import { inWords, withoutFix } from '../lib/problems.ts';
+import { listed } from '../lib/text.ts';
 import { PullRequestCard, ReviewCard } from '../plugins/git/Cards.tsx';
 import { WatchCard } from '../plugins/git/WatchCards.tsx';
 import { pluginsOn } from '../plugins/registry.ts';
@@ -40,7 +42,7 @@ export function Card({ one, isInView, tabId }: { one: Waiting; isInView: boolean
   return (
     <>
       {one.kind !== 'answer' && one.kind !== 'review' && <LastWords chat={chat} before={item} />}
-      {item ? <ItemCard item={item} chat={chat} one={one} /> : one.kind === 'answer' ? <Answer one={one} chat={chat} isInView={isInView} tabId={tabId} /> : one.kind === 'failed' || one.kind === 'cut' || one.kind === 'agent-limit' ? <Failed one={one} chat={chat} /> : <Stuck one={one} chat={chat} />}
+      {item ? <ItemCard item={item} chat={chat} one={one} /> : one.kind === 'answer' ? <Answer one={one} chat={chat} isInView={isInView} tabId={tabId} /> : one.limit ? <AtLimit all={[one]} /> : one.kind === 'stuck' ? <Stuck one={one} chat={chat} /> : <Failed one={one} chat={chat} />}
     </>
   );
 }
@@ -233,6 +235,36 @@ function problemOf(chatId: string): Error {
   return problem ? new ProblemError(problem.code, problem.message, problem.fix) : new Error('not sent');
 }
 
+/** Chats that stand still because their agent takes no more now. */
+export function AtLimit({ all }: { all: Waiting[] }) {
+  const { give } = useAnswering();
+  const [first] = all;
+  const { agentId, until } = first!.limit!;
+  const problem = useEngine((state) => state.chats.get(first!.chatId!)?.turns.at(-1)?.problem);
+  const chats = all.map(({ chatId, version }) => ({ chatId: chatId!, turnId: version }));
+  return (
+    <Entering as="section" kind="grow" className="card ask" id={first!.version} label={nameOf(first!)}>
+      <h3>
+        <Icon name={iconOf(first!)} />
+        {nameOf(first!)}
+      </h3>
+      {problem && (
+        <p>
+          <Words text={inWords(withoutFix(problem))} />
+        </p>
+      )}
+      <WaysOn chats={chats} agentId={agentId} until={until} />
+      {until === undefined && all.length === 1 && (
+        <div className="row">
+          <button type="button" className="text" onClick={() => void give(chats[0]!.chatId, () => request('seeChat', chats[0]!), 'Left')}>
+            Leave it
+          </button>
+        </div>
+      )}
+    </Entering>
+  );
+}
+
 /** A turn that did not come to its end: the agent could not, or Puffin itself was gone. */
 function Failed({ one, chat }: { one: Waiting; chat: ChatState }) {
   const { give } = useAnswering();
@@ -247,7 +279,7 @@ function Failed({ one, chat }: { one: Waiting; chat: ChatState }) {
       {one.kind === 'cut' && <p>{ENGINE_STOPPED} What it did until then is still there.</p>}
       {problem && (
         <p>
-          <Words text={[problem.message, problem.until !== undefined && `It is over ${moment(problem.until)}.`, problem.fix].filter(Boolean).join(' ')} />
+          <Words text={inWords(problem)} />
         </p>
       )}
       <div className="row">

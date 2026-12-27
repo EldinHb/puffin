@@ -14,7 +14,7 @@ const isLaterOpen = createStore(false);
 
 /** The list of the Inbox. A row shows the thing in the working area. */
 export function InboxList() {
-  const { now, later } = useStore(inbox);
+  const { now, whenTime, later } = useStore(inbox);
   const isOpen = useStore(isLaterOpen);
   useEffect(() => () => holdInbox(false), []);
   const hold = ({ type, relatedTarget, currentTarget }: FocusEvent<HTMLElement>) => {
@@ -35,6 +35,14 @@ export function InboxList() {
             ))}
             {!now.length && <p className="dim pad">Nothing waits for you.</p>}
           </section>
+          {whenTime.length > 0 && (
+            <section aria-label="When you have time">
+              <h3>When you have time</h3>
+              {whenTime.map((row) => (
+                <Row key={row.id} row={row} rows={whenTime} />
+              ))}
+            </section>
+          )}
           {later.length > 0 && (
             <section aria-label="Later">
               <h3>

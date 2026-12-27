@@ -4,7 +4,7 @@ import { FixedIcon, Icon } from '../components/Icon.tsx';
 import { request, useEngine } from '../client.ts';
 import { cx } from '../lib/text.ts';
 import { openMenu } from '../shell/state.ts';
-import { useAnswering, useTyped } from './answering.ts';
+import { useAnswering, useTicked, useTyped } from './answering.ts';
 import { Entering } from './Entering.tsx';
 import { Exact, ReadAll } from './Exact.tsx';
 import { gistOf, RUN } from './exact.ts';
@@ -12,11 +12,12 @@ import { money, raised } from './limit.ts';
 import { Markdown } from './markdown/Markdown.tsx';
 import { MODE_ICONS, modeItems, modesAfterPlan } from './modes.ts';
 import { WhatItBrings } from './Trust.tsx';
+import { isAtWork } from './turns.ts';
 
 const naming = ({ chatId, turnId, id }: AskItem | LimitItem) => ({ chatId, turnId, itemId: id });
 
-/** The key that does the same in the Inbox. */
-const letter = (isInbox: boolean, key: string) => isInbox && { 'data-letter': key, 'aria-keyshortcuts': key };
+/** The key that does the same in the Inbox and above the reply box. */
+const letter = (hasKeys: boolean, key: string) => hasKeys && { 'data-letter': key, 'aria-keyshortcuts': key };
 
 /** `unanswered` says why there is no answer, for when it is too late to give one. `from` is for what a worker of a team asks: it stands in the chat of the lead. */
 export function Approval({ item, unanswered, from }: { item: ApprovalItem; unanswered: string; from?: { chatId: string; name: string } }) {
@@ -25,7 +26,7 @@ export function Approval({ item, unanswered, from }: { item: ApprovalItem; unans
 }
 
 function OpenApproval({ item, from }: { item: ApprovalItem; from: { chatId: string; name: string } | undefined }) {
-  const { isInbox, give: carryOut } = useAnswering();
+  const { isInbox, hasKeys, give: carryOut } = useAnswering();
   const give = (allowed: boolean, more: { forProject?: boolean; toAuto?: boolean } = {}) =>
     carryOut(from?.chatId ?? item.chatId, () => request('answerApproval', { ...naming(item), allowed, ...more }), !allowed ? 'Not allowed' : more.forProject ? 'Allowed for this project' : 'Allowed');
   return (
@@ -67,12 +68,12 @@ function OpenApproval({ item, from }: { item: ApprovalItem; from: { chatId: stri
         </p>
       )}
       <div className="answers">
-        <button type="button" {...letter(isInbox, 'D')} onClick={() => void give(false)}>
-          Don’t allow {isInbox && <small aria-hidden="true">D</small>}
+        <button type="button" {...letter(hasKeys, 'D')} onClick={() => void give(false)}>
+          Don’t allow {hasKeys && <small aria-hidden="true">D</small>}
         </button>
         {/* Second, so that a quick Tab and Enter is never a yes for good. */}
-        <button type="button" className="yes" {...letter(isInbox, 'A')} onClick={() => void give(true)}>
-          {item.address || item.always ? 'Allow once' : 'Allow'} {isInbox && <small aria-hidden="true">A</small>}
+        <button type="button" className="yes" {...letter(hasKeys, 'A')} onClick={() => void give(true)}>
+          {item.address || item.always ? 'Allow once' : 'Allow'} {hasKeys && <small aria-hidden="true">A</small>}
         </button>
         {(item.address || item.always) && (
           <button type="button" onClick={() => void give(true, { forProject: true })}>
@@ -286,7 +287,7 @@ export function Limit({ item }: { item: LimitItem }) {
 
 /** A plan waits until you say in which mode to go on, or what should differ. Until then nothing changes. */
 export function Plan({ item, unanswered }: { item: PlanItem; unanswered: string }) {
-  const { isInbox, give: carryOut } = useAnswering();
+  const { hasKeys, give: carryOut } = useAnswering();
   const [text, setText] = useTyped(item.id);
   const [isOpen, setOpen] = useState(false);
   const chat = useEngine((state) => state.chats.get(item.chatId)?.chat);
@@ -327,7 +328,7 @@ export function Plan({ item, unanswered }: { item: PlanItem; unanswered: string 
               if (text.trim()) void give(null);
             }}
           >
-            <input className="input" {...letter(isInbox, 'R')} aria-label="What should be different" placeholder="Say what should be different" value={text} onChange={(event) => setText(event.target.value)} />
+            <input className="input" {...letter(hasKeys, 'R')} aria-label="What should be different" placeholder="Say what should be different" value={text} onChange={(event) => setText(event.target.value)} />
             <button className="text" disabled={!text.trim()}>
               Change the plan
             </button>
@@ -354,17 +355,41 @@ export function Plan({ item, unanswered }: { item: PlanItem; unanswered: string 
   );
 }
 
+/** How a question ended that the agent did not wait for. */
+function endOf({ meanwhile, answer, settled }: QuestionItem): { icon: 'check' | 'close'; said: string } | null {
+  switch (settled?.how) {
+    case 'fine':
+      return { icon: 'check', said: `You said it is fine as it is: “${meanwhile}”` };
+    case 'taken-back':
+      return { icon: 'close', said: `Not needed any more. The agent says: “${settled.why}”` };
+    case 'accepted':
+      return { icon: 'check', said: `You accepted the work, made with “${meanwhile}”` };
+    case 'thrown-away':
+      return { icon: 'close', said: 'Not needed any more, because you threw the work away.' };
+    case 'answered':
+      return answer && !answer.choices.length && !answer.text ? { icon: 'check', said: 'You answered with files.' } : null;
+    case undefined:
+      return null;
+  }
+}
+
 export function Question({ item, unanswered }: { item: QuestionItem; unanswered: string }) {
-  const { isInbox, give: carryOut } = useAnswering();
-  const [chosen, setChosen] = useState<string[]>([]);
+  const { hasKeys, give: carryOut } = useAnswering();
+  const [chosen, toggle] = useTicked(item.id);
   const [text, setText] = useTyped(item.id);
+  const isOver = useEngine((state) => {
+    const chat = state.chats.get(item.chatId);
+    return chat !== undefined && !isAtWork(chat);
+  });
+  const { meanwhile } = item;
 
   if (item.state !== 'open') {
-    const said = [...(item.answer?.choices ?? []), item.answer?.text].filter(Boolean).join(', ');
+    const answered = [...(item.answer?.choices ?? []), item.answer?.text].filter(Boolean).join(', ');
+    const { icon, said } = endOf(item) ?? { icon: answered ? ('check' as const) : ('close' as const), said: answered ? `You chose “${answered}”.` : `${unanswered}.` };
     return (
       <Entering as="div" kind="rise" className="msg" id={`${item.id}-answer`}>
         <p className="dim">
-          <Icon name={said ? 'check' : 'close'} /> {item.question} {said ? `You chose “${said}”.` : `${unanswered}.`}
+          <Icon name={icon} /> {item.question} {said}
         </p>
       </Entering>
     );
@@ -374,7 +399,7 @@ export function Question({ item, unanswered }: { item: QuestionItem; unanswered:
     carryOut(item.chatId, () => request('answerQuestion', { ...naming(item), choices, text: text.trim() || null }), 'Answered');
   const choose = (label: string) => {
     if (!item.multiple) void give([label]);
-    else setChosen((now) => (now.includes(label) ? now.filter((one) => one !== label) : [...now, label]));
+    else toggle(label);
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -383,17 +408,22 @@ export function Question({ item, unanswered }: { item: QuestionItem; unanswered:
   const isShort = !item.multiple && item.options.every(({ description }) => !description);
 
   return (
-    <Entering as="section" kind="grow" className="card ask" id={item.id} label="Question">
+    <Entering as="section" kind="grow" className={cx('card ask', meanwhile !== undefined && 'calm')} id={item.id} label="Question">
       <h3>
         <Icon name="help" />
         {item.question}
       </h3>
+      {meanwhile !== undefined && (
+        <p>
+          {isOver ? 'The agent went on without it' : 'The agent goes on'}: “{meanwhile}”
+        </p>
+      )}
       <div className={isShort ? 'row' : 'options'}>
         {item.options.map(({ label, description }, index) =>
           isShort ? (
-            <button key={label} type="button" className="filled" {...letter(isInbox && index < 9, `${index + 1}`)} onClick={() => choose(label)}>
+            <button key={label} type="button" className="filled" {...letter(hasKeys && index < 9, `${index + 1}`)} onClick={() => choose(label)}>
               {label}
-              {isInbox && index < 9 && <kbd aria-hidden="true">{index + 1}</kbd>}
+              {hasKeys && index < 9 && <kbd aria-hidden="true">{index + 1}</kbd>}
             </button>
           ) : (
             <button
@@ -401,7 +431,7 @@ export function Question({ item, unanswered }: { item: QuestionItem; unanswered:
               type="button"
               className="option"
               aria-pressed={item.multiple ? chosen.includes(label) : undefined}
-              {...letter(isInbox && index < 9, `${index + 1}`)}
+              {...letter(hasKeys && index < 9, `${index + 1}`)}
               onClick={() => choose(label)}
             >
               <span>
@@ -409,7 +439,7 @@ export function Question({ item, unanswered }: { item: QuestionItem; unanswered:
                 {description && <small>{description}</small>}
               </span>
               {chosen.includes(label) && <Icon name="check" />}
-              {isInbox && index < 9 && <kbd aria-hidden="true">{index + 1}</kbd>}
+              {hasKeys && index < 9 && <kbd aria-hidden="true">{index + 1}</kbd>}
             </button>
           ),
         )}
@@ -417,7 +447,7 @@ export function Question({ item, unanswered }: { item: QuestionItem; unanswered:
       <form onSubmit={submit}>
         <input
           className="input"
-          {...letter(isInbox, 'R')}
+          {...letter(hasKeys, 'R')}
           aria-label="Your own answer"
           placeholder={item.multiple ? 'Add something' : 'Or write your own answer'}
           value={text}
@@ -427,6 +457,14 @@ export function Question({ item, unanswered }: { item: QuestionItem; unanswered:
           Answer
         </button>
       </form>
+      {meanwhile !== undefined && (
+        <div className="row fine">
+          <button type="button" className="text" onClick={() => void carryOut(item.chatId, () => request('leaveQuestion', naming(item)), 'Left as it is')}>
+            Fine as it is
+          </button>
+          {isOver && <small>An answer starts the agent again.</small>}
+        </div>
+      )}
     </Entering>
   );
 }
