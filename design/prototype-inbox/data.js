@@ -21,6 +21,13 @@ const ITEMS = {
   signin: { kind: 'signin', icon: 'error', title: 'Sign in to GitHub again', chat: 'Pull requests wait until then', project: '', at: '1 h' },
   limit: { kind: 'agentlimit', icon: 'pause_circle', title: 'Claude Code is at its limit', chat: '7 pull requests wait', project: '', at: '6 min' },
 };
+// Questions that the agent does not wait for, and what it does until there is an answer.
+Object.assign(ITEMS, {
+  old: { kind: 'question', icon: 'help', title: 'How long should old readings stay?', chat: 'Store the sensor readings', project: 'garden-planner', at: '14 min', meanwhile: 'I keep them for 30 days.',
+    said: 'I go on with the page that shows them.', options: [['One year', 'You can compare two summers. About 40 MB for a garden.'], ['For ever', 'Nothing is lost. It grows by 40 MB a year.']] },
+  broken: { kind: 'question', icon: 'help', title: 'Should a broken sensor send a mail?', chat: 'Store the sensor readings', project: 'garden-planner', at: '3 min', meanwhile: 'It only shows a line on the page.',
+    said: 'The page now shows when a sensor is silent.', options: [['A mail at once', 'One for each sensor, at most once a day.'], ['In the mail of the morning', 'Together with the frost warning.']] },
+});
 const NORMAL = ['question', 'approval', 'disagree', 'result', 'review', 'bundle'];
 const EVERY = ['question', 'approval', 'disagree', 'schedule', 'result', 'answer', 'prepared', 'merge', 'review', 'bundle'];
 const FLOOD = ['question', 'disagree', 'bundle'];

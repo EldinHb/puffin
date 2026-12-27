@@ -13,6 +13,7 @@ function inboxSide() {
   return `<div class="sidehead"><h2>Inbox</h2></div><div class="scroll">
     ${S.paused ? `<div class="pausedline" role="status">Agents do nothing on pull requests now. You paused them at 13:24.${button('text', 'Go on', 'pause')}</div>` : ''}
     <section aria-label="Needs you"><h3>Needs you</h3>${S.waiting.map((id) => row(id)).join('') || '<p class="dim pad">Nothing waits for you.</p>'}</section>
+    ${S.asks.length && !S.isOver ? `<section aria-label="When you have time"><h3>When you have time</h3>${S.asks.map((id) => row(id)).join('')}</section>` : ''}
     ${S.later.length ? `<section aria-label="Later"><h3><button type="button" aria-expanded="${S.laterOpen}" ${attrs('later-fold')} data-key="later">${icon('chevron_right')}<span>Later</span><small>${S.later.length}</small></button></h3>${S.laterOpen ? S.later.map(({ id, until }) => row(id, until)).join('') : ''}</section>` : ''}
     ${S.state === 'first' ? '' : `<section aria-label="For your information"><h3>For your information</h3>${period('now', isMany() ? 'Since 14:00' : 'Since 09:00', isMany() ? '32 things were done' : '15 things were done')}${period('yesterday', 'Yesterday', '21 things were done')}</section>`}
   </div>`;
@@ -26,7 +27,7 @@ function inboxView() {
   const at = S.waiting.indexOf(S.sel);
   const place = { question: 'Open the chat', approval: 'Open the chat', result: 'Open the chat', answer: 'Open the chat', disagree: 'Open the pull request', review: 'Open the pull request', merge: 'Open the pull request', prepared: 'Open the pull request', bundle: 'Open the list', schedule: 'Open the schedule' }[item.kind];
   return `<div class="inbar">
-      <span>${isLater ? 'Later' : `${at + 1} of ${S.waiting.length}`}</span>
+      <span>${isLater ? 'Later' : at < 0 ? 'When you have time' : `${at + 1} of ${S.waiting.length}`}</span>
       <button type="button" class="icon" aria-label="Previous" data-tip="Previous (K)" ${attrs('step', -1)}>${icon('arrow_upward')}</button>
       <button type="button" class="icon" aria-label="Next" data-tip="Next (J)" ${attrs('step', 1)}>${icon('arrow_downward')}</button>
       <span class="grow"></span>
@@ -35,16 +36,14 @@ function inboxView() {
     </div>${col(cardOf(item))}`;
 }
 
-const from = ({ chat, project, at }, title, kind) => `<div class="where-from"><h2>${esc(title)}</h2><p class="dim">${[kind, project, `waits for ${at.replace('min', 'minutes').replace(/ h$/, ' hours')}`].filter(Boolean).map(esc).join(' · ')}</p></div>`;
+const from = ({ project, at, meanwhile: isFree }, title, kind) => `<div class="where-from"><h2>${esc(title)}</h2><p class="dim">${[kind, project, `${isFree ? 'asked' : 'waits for'} ${at.replace('min', 'minutes').replace(/ h$/, ' hours')}${isFree ? ' ago' : ''}`].filter(Boolean).map(esc).join(' · ')}</p></div>`;
 const lastWords = (text) => `<div class="lastwords"><small class="dim">The agent said last</small>${text.split('\n\n').map((one) => `<p>${esc(one)}</p>`).join('')}</div>`;
 
 function cardOf(item) {
   switch (item.kind) {
     case 'question':
       return `${from(item, item.chat, 'Chat')}${lastWords(item.said)}
-        <section class="card ask" aria-label="Question"><h3>${icon('help')}${esc(item.title)}</h3>
-          <div class="options">${item.options.map(([name, about], i) => `<button type="button" class="option" ${attrs('answer', name)}><span><b>${name}</b><small>${about}</small></span><kbd>${i + 1}</kbd></button>`).join('')}</div>
-          <form data-form="answer"><input class="input" aria-label="Your own answer" placeholder="Or write your own answer" data-words><button class="filled">Answer</button></form></section>`;
+        ${questionCard(item)}`;
     case 'approval':
       return `${from(item, item.chat, 'Chat')}${lastWords(item.said)}${approval({ title: item.what, detail: item.detail, reason: item.reason, note: item.note, yes: 'Allow', inInbox: true })}`;
     case 'result':
