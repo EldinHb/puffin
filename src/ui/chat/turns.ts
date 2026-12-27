@@ -46,7 +46,7 @@ export function saidIn(items: Item[]): (SaidItem | ApprovalItem[])[] {
     if (item.kind === 'step' || isAfter(item)) continue;
     const last = all.at(-1);
     if (item.kind !== 'approval' || !item.allowed) all.push(item);
-    else if (Array.isArray(last)) last.push(item);
+    else if (Array.isArray(last) && !last.at(-1)!.wentToAuto) last.push(item);
     else all.push([item]);
   }
   return all;

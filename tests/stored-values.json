@@ -1,5 +1,5 @@
 {
-  "version": 18,
+  "version": 19,
   "values": {
     "Change(agent).agent.modes[].kind": "ask | auto | edits | full | plan",
     "Change(agent).agent.problem.code": "agent-failed | agent-not-installed | agent-not-signed-in | agent-unavailable | already-answered | already-delivered | busy | cannot-accept | command-failed | conflict | data-damaged | data-newer | disk-full | diverged | engine-hangs | engine-replaced | file-changed | folder-changed | folder-missing | github-unavailable | internal | invalid | no-access | no-commits | no-git | not-found | not-trusted | nothing-to-continue | offline | outdated | over-limit | plugin-off | setup-failed | too-late",
@@ -341,6 +341,7 @@
     "Change(plugin-removed).type": "plugin-removed",
     "Change(programs).type": "programs",
     "Change(project).type": "project",
+    "Change(project-removed).type": "project-removed",
     "Change(prompt).type": "prompt",
     "Change(prompt-removed).type": "prompt-removed",
     "Change(repository).type": "repository",

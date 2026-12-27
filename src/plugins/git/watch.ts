@@ -350,6 +350,20 @@ export class Watching {
     return () => void this.followers.delete(tell);
   }
 
+  inProject(projectId: string): string[] {
+    const numbers = this.in(projectId).map(({ number }) => String(number));
+    if (!numbers.length) return [];
+    const { length } = numbers;
+    return [`Pull request${length === 1 ? '' : 's'} ${new Intl.ListFormat('en-GB').format(numbers)} ${length === 1 ? 'is' : 'are'} watched. That stops. On GitHub ${length === 1 ? 'it stays as it is' : 'they stay as they are'}.`];
+  }
+
+  /** It does not begin again by itself when the project comes back. */
+  onProject(projectId: string, change: 'removed' | 'restored') {
+    if (change === 'removed') for (const one of this.in(projectId)) this.finish(one);
+  }
+
+  private in = (projectId: string) => [...this.all.values()].filter((one) => !one.hasEnded && this.tools.host.chats.get(one.chatId)?.projectId === projectId);
+
   running(): string[] {
     const { length } = [...this.all.values()].filter(({ hasEnded }) => !hasEnded);
     return length ? [length === 1 ? 'watching 1 pull request' : `watching ${length} pull requests`] : [];

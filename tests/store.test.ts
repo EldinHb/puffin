@@ -7,6 +7,7 @@ import { Store } from '../src/engine/store.ts';
 import { Task, type NumberedChange, type TextItem } from '../src/protocol/index.ts';
 import { aChat, aProject } from './records.ts';
 
+const DAY = 24 * 60 * 60 * 1000;
 let folder: string;
 let store: Store;
 const project = (id: string) => aProject(id);
@@ -83,7 +84,7 @@ test('a client gets the changes it missed, or null when they are gone', () => {
 test('chats that were removed long ago are deleted, others stay', () => {
   const chat = (id: string, removedAt: number | null) => aChat(id, 'p', { removedAt });
   for (const one of [chat('old', 5), chat('recent', 50), chat('kept', null)]) store.putChat(one);
-  store.purgeRemoved(10);
+  store.purgeRemoved(10 + DAY);
   expect(['old', 'recent', 'kept'].map((id) => store.chat(id)?.id)).toEqual([undefined, 'recent', 'kept']);
   expect(store.snapshot().chats.map((one) => one.id)).toEqual(['kept']);
 });
@@ -121,7 +122,7 @@ test('nothing of a deleted chat is left in the files, and a window that was away
   store.setPrompt('c', secret);
   store.putPicture('x', 'c', secret);
   store.putPicture('y', 'never', secret);
-  store.purgeRemoved(10);
+  store.purgeRemoved(10 + DAY);
   expect(store.changesSince(store.lastSeq() - 1)).toBeNull();
   expect(store.changesSince(store.lastSeq())).toEqual([]);
   store.close();

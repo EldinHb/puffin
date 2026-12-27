@@ -459,7 +459,7 @@ export async function removeNow(chatId: string, leave: () => void, about = 'Your
       showSnack(toProblem(error).message);
     }
   };
-  showSnack(`“${title}” is removed. ${[stopped, about].filter(Boolean).join(' ')}`, { name: `Bring back “${title}”`, run: () => void bringBack(), chatId });
+  showSnack(`“${title}” is removed. ${[stopped, about].filter(Boolean).join(' ')}`, { name: `Bring back “${title}”`, run: () => void bringBack(), chatIds: [chatId] });
 }
 
 /** Answers something in a chat, and puts the focus back in the message box, because the button that had it is gone. */

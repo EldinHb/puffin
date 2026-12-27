@@ -175,7 +175,9 @@ function withRecords(chat: Chat, all: Pick<Snapshot, 'turns' | 'items' | 'worker
 function applyChange(state: ClientState, change: Change): ClientState {
   switch (change.type) {
     case 'project':
-      return { ...state, projects: replace(state.projects, change.project) };
+      return { ...state, projects: replace(state.projects, change.project).sort((a, b) => a.createdAt - b.createdAt) }; // One that comes back stands where it was.
+    case 'project-removed':
+      return { ...state, projects: state.projects.filter(({ id }) => id !== change.projectId) };
     case 'repository':
       return { ...state, repositories: replace(state.repositories, change.repository) };
     case 'agent':

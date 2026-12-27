@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { sendsSomething } from '../guard.ts';
 import { isInside, realPath } from '../paths.ts';
 import { AgentGuard, ONLY_PLANNING, OWN_DATA, PASS, REFUSED, UNREADABLE, type Decision, type GuardTurn, type Known } from './agent-guard.ts';
 import type { TurnEvents } from './agent.ts';
@@ -176,7 +177,7 @@ export class AntigravityGuard extends AgentGuard {
   private async askFor(call: AgyCall, known: Known, reason: string | null): Promise<boolean> {
     const { tool, input } = isUnreadable(call) ? { ...translated(call), input: call.args } : translated(call);
     known.wasAsked = true;
-    const allowed = await this.approve({ title: describeTool(this.folder, tool, input).title, detail: known.command ?? approvalDetail(this.folder, input, null, this.beside), reason, helper: known.helper }, known.at);
+    const allowed = await this.approve({ title: describeTool(this.folder, tool, input).title, detail: known.command ?? approvalDetail(this.folder, input, null, this.beside), reason, helper: known.helper, inAuto: reason === null && !isUnreadable(call) && !(known.command !== null && sendsSomething(known.command)) }, known.at);
     known.isAgreed = allowed;
     return allowed;
   }

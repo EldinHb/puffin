@@ -194,6 +194,12 @@ export class Plugins {
     return half.read!(source);
   }
 
+  inProject = (projectId: string) => [...this.halves.values()].flatMap((half) => half.inProject?.(projectId) ?? []);
+
+  onProject(projectId: string, change: 'removed' | 'restored') {
+    for (const half of this.halves.values()) half.onProject?.(projectId, change);
+  }
+
   /** What the agent of this chat gets from all of them. */
   tools(chatId: string, turn: ToolTurn): AgentTool[] {
     return [...[...this.halves].flatMap(([id, half]) => (half.tools?.(chatId, turn) ?? []).filter(({ name }) => name.startsWith('propose_') || (id === 'browser' && name.startsWith('browser_')))), ...this.agentTools.toolsFor(chatId, turn)];

@@ -40,6 +40,7 @@ for (const { mode, asked } of [
     const items = await real.answerAll(false);
     await real.until('Done');
     expect(items.map(({ detail }) => detail.split('\n')[0])).toEqual(asked);
+    expect(items.filter(({ canGoToAuto }) => canGoToAuto)).toEqual([]); // Antigravity goes to Auto only between two turns.
     for (const { detail, reason } of items) if (SENDS.includes(detail)) expect(reason).toContain('under your name');
     const isFull = mode === 'full';
     expect(real.calls()).toBe(isFull ? 'gh pr create --title x --body y\n' : '');

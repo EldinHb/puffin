@@ -5,13 +5,14 @@ import { goToAsk, newChat, openChat, removeChat } from '../chat/actions.ts';
 import { howMany, programCount } from '../chat/programs.ts';
 import { withoutOldRuns } from '../chat/runs.ts';
 import { request, useEngine } from '../client.ts';
-import { chatCommands, run } from '../commands/commands.ts';
+import { chatCommands, projectCommands, run } from '../commands/commands.ts';
 import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
-import { drawNow } from '../lib/focus.ts';
+import { drawNow, focusInside } from '../lib/focus.ts';
 import { ownProjects, placed, placeOf } from '../lib/places.ts';
 import { useStore } from '../lib/store.ts';
 import { cx } from '../lib/text.ts';
+import { activeTab } from '../panes/workspace.ts';
 import { pluginsOn } from '../plugins/registry.ts';
 import { wordsFor } from '../studio/studio.ts';
 import { openMenu, renaming, showSnack, side, sideHeld, toggleProject } from './state.ts';
@@ -93,13 +94,30 @@ function ProjectChats({ id, name, place }: { id: string; name: string; place: st
         .map(({ chat }) => chat.id),
     [chats, id],
   );
+  const more = useRef<HTMLButtonElement>(null);
+  const showMenu = () => {
+    const [settings, remove] = projectCommands(id, () => focusInside(activeTab().id)); // The button that had the focus goes with it.
+    openMenu(more.current!, `Project: ${name}`, [
+      { text: 'Settings of this project', icon: settings!.icon, run: settings!.run },
+      { text: 'Remove from Puffin', icon: remove!.icon, run: remove!.run },
+    ]);
+  };
   return (
     <section aria-label={place ? `${name}, ${place}` : name}>
-      <h3>
+      <h3
+        className="projecthead"
+        onContextMenu={(event) => {
+          event.preventDefault();
+          showMenu();
+        }}
+      >
         <button type="button" aria-expanded={isOpen} onClick={() => toggleProject(id)}>
           <Icon name="chevron_right" />
           <span>{name}</span>
           {place && <small>{place}</small>}
+        </button>
+        <button ref={more} type="button" className="icon" aria-label={`More for ${place ? `${name}, ${place}` : name}`} aria-haspopup="menu" onClick={showMenu}>
+          <Icon name="more_horiz" />
         </button>
       </h3>
       {isOpen && ids.map((chatId) => <ChatRow key={chatId} chatId={chatId} />)}

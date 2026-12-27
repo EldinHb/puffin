@@ -127,7 +127,7 @@ export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNe
 }
 
 const keysOf = (views: TurnView[]) =>
-  views.flatMap(({ turn, items }) => [`${turn.id}-work`, `${turn.id}-end`, ...items.flatMap((item) => (isOpen(item) ? [item.id] : [item.id, `${item.id}-answer`, `${item.id}-team`, `${item.id}-done`]))]);
+  views.flatMap(({ turn, items }) => [`${turn.id}-work`, `${turn.id}-end`, ...items.flatMap((item) => (isOpen(item) ? [item.id] : [item.id, `${item.id}-answer`, `${item.id}-auto`, `${item.id}-team`, `${item.id}-done`]))]);
 
 /** What the user decides about it is still to come, and enters then. */
 const isOpen = (item: Item) => waitsForUser(item) || ((item.kind === 'limit' || item.kind === 'pull-request' || item.kind === 'review' || item.kind === 'watch') && item.state === 'open') || (item.kind === 'result' && (item.state === 'open' || item.state === 'partly-accepted'));

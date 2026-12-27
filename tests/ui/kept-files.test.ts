@@ -105,10 +105,26 @@ test('files in the draft of a removed chat are kept as long as it can come back,
   setFiles('other', [file('b')]);
   engine.asked = [];
   const { undos } = await import('../../src/ui/shell/state.ts');
-  undos.set([{ name: 'Bring back “Chat”', run: () => {}, chatId: 'chat' }]);
+  undos.set([{ name: 'Bring back “Chat”', run: () => {}, chatIds: ['chat'] }]);
   engine.chats.delete('chat');
   await vi.advanceTimersByTimeAsync(3 * DAY);
   expect(new Set(lists().map(String))).toEqual(new Set(['a,b']));
   undos.set([]);
   expect(lists().at(-1)).toEqual(['b']);
+});
+
+test('files in drafts of chats that went with their project are kept for as long as that can come back, also after a restart', async () => {
+  const mine = new Map<string, string>();
+  const { setFiles } = await opens(mine);
+  setFiles('chat', [file('a')]);
+  const { awayUntil } = await import('../../src/ui/chat/kept-files.ts');
+  awayUntil.set({ chat: Date.now() + 14 * DAY });
+  engine.chats.delete('chat');
+  await vi.advanceTimersByTimeAsync(1000);
+  engine.asked = [];
+  await opens(mine);
+  await vi.advanceTimersByTimeAsync(13 * DAY);
+  expect(new Set(lists().map(String))).toEqual(new Set(['a']));
+  await vi.advanceTimersByTimeAsync(2 * DAY);
+  expect(lists().at(-1)).toEqual([]);
 });
