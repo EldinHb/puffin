@@ -82,7 +82,7 @@ test('a pull request says how it stands', async ({ garden }) => {
   await list(garden, 'Issues').locator('.item').first().click();
   await openList(garden, 'Pull requests');
   const pulls = list(garden, 'Pull requests');
-  await expect(pulls.locator('.item')).toHaveCount(6);
+  await expect(pulls.locator('.item')).toHaveCount(9);
   await expect(pulls.locator('.item').filter({ hasText: 'Read the forecast in parts' })).toContainText('To review');
   await pulls.locator('.item').filter({ hasText: 'Use the time zone' }).click();
   const drawn = (name: string) => garden.page.locator(name).first().getAttribute('d');
