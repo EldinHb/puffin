@@ -6,7 +6,7 @@ import type { Contract } from '../plugin-api/index.ts';
 import { askedBy, CORE, fieldValues, previewId, ProblemError, StudioJob, type Finding, type From, type Manifest, type StudioDid, type StudioPreview } from '../protocol/index.ts';
 import { hashOf, type PluginFiles } from '../system/plugin-files.ts';
 import { logFault } from './log.ts';
-import { PluginCodes } from './plugin-code.ts';
+import { boundsOf, PluginCodes, type Bounds } from './plugin-code.ts';
 import type { Watches } from './plugins.ts';
 import type { Store } from './store.ts';
 import { offered } from './studio-docs.ts';
@@ -109,7 +109,7 @@ export class Previews {
       // Without slots, so that nothing starts it but the preview itself.
       plugins: () => [...this.open].flatMap(([chatId, { versions }]) => versions.map(({ manifest, hash }) => ({ manifest: { ...manifest, id: previewId(chatId), slots: [] }, hash }))),
       files: (id, hash) => Promise.resolve(this.versionOf({ pluginId: id, hash }).version.files),
-      call: (from, id, name, params, isSealed) => this.call(id, name, params, from, true, isSealed),
+      call: (from, id, name, params, bounds) => this.call(id, name, params, from, true, bounds),
       watch: (from, watches, watchId, { pluginId, topic, params }, send) => {
         this.watch(watches, watchId, { pluginId, topic, params, from }, send);
         return Promise.resolve();
@@ -235,12 +235,13 @@ export class Previews {
     return { preview, version };
   }
 
-  async call(id: string, name: string, params: unknown, from: From, isCode = false, isSealed = false): Promise<unknown> {
+  async call(id: string, name: string, params: unknown, from: From, isCode = false, bounds: Bounds = null): Promise<unknown> {
     const { preview, version } = this.versionOf(from);
     const { manifest } = version;
     if (id === manifest.id && !isCode) return this.codes.do(from, name, params);
     const { one, given } = this.asked(version, `${id}.${name}`, 'call', params);
-    if (isSealed && (id === CORE ? !['about', 'kept', 'messages'].includes(name) : !one.permission?.endsWith(':read'))) throw no('A tool that only reads cannot do this.');
+    if (bounds !== null && bounds !== 'reads' && !(id === CORE && name === 'fetch')) throw no('A tool that only fetches cannot do this.');
+    if (bounds === 'reads' && (id === CORE ? !['about', 'kept', 'messages'].includes(name) : !one.permission?.endsWith(':read'))) throw no('A tool that only reads cannot do this.');
     if (id === CORE) {
       if (name === 'about') return { project: PROJECT, chatId: null, places: PLACES, about: null, text: null };
       const { key, value } = given as { key: string; value: unknown };
@@ -251,10 +252,20 @@ export class Previews {
         return {};
       }
       if (['copy', 'draft', 'notify', 'show'].includes(name)) return {}; // Nothing of it happens in a preview.
-      if (name === 'fetch' && !askedBy(manifest.permissions).get('network')?.has(hostOf((given as { url: string }).url))) throw no('This site is not in plugin.json.', 'Name it in "permissions".');
+      if (name === 'fetch') this.mayFetch(manifest, given as { url: string; key: string | null; account: string | null }, bounds);
       if (name === 'run' && !askedBy(manifest.permissions).get('commands')?.has((given as { command: string }).command)) throw no('This command is not in plugin.json.', 'Name it in "permissions", exactly as it is run.');
     }
     return this.madeUp(version, `${id}.${name}`, given, one.gives);
+  }
+
+  /** What would be refused after installing too. No key or account goes along here. */
+  private mayFetch({ permissions, keys, accounts }: Manifest, { url, key, account }: { url: string; key: string | null; account: string | null }, bounds: Bounds) {
+    if (bounds !== null && bounds !== 'reads' && (account ?? key) !== bounds.fetches) throw no(`This tool says in plugin.json that it only fetches with “${bounds.fetches}”.`);
+    const known = account !== null ? accounts.find(({ id }) => id === account)?.hosts : key !== null ? keys.filter(({ id }) => id === key).map(({ host }) => host) : undefined;
+    if ((account ?? key) !== null && !known?.length) throw no(`There is no ${account !== null ? `account “${account}”` : `key “${key}”`} in plugin.json.`);
+    const host = key !== null ? known![0]! : hostOf(url);
+    if (known && !known.includes(host)) throw no(`The account “${account}” is not for ${host || 'this address'}.`, 'With an account “url” is a whole address on one of its “hosts”.');
+    if (!askedBy(permissions).get('network')?.has(host)) throw no('This site is not in plugin.json.', 'Name it in "permissions".');
   }
 
   watch(watches: Watches, watchId: string, { pluginId, topic, params, from }: { pluginId: string; topic: string; params: unknown; from: From }, send: (value: unknown) => void) {
@@ -334,7 +345,7 @@ export class Previews {
     const { hash, manifest } = await this.now(chatId);
     const tool = manifest.agent?.tools.find((one) => one.name === name);
     if (!tool && !manifest.commands.some(({ id, runs }) => id === name && runs)) throw new ProblemError('invalid', `plugin.json names no tool and no command with "runs" that is called “${name}”.`);
-    return this.codes.do({ pluginId: previewId(chatId), hash, projectId: null, chatId: null }, name, tool ? { input, chatId: 'example', places: PLACES.map(({ place }) => place) } : { chatId: null }, tool?.onlyReads);
+    return this.codes.do({ pluginId: previewId(chatId), hash, projectId: null, chatId: null }, name, tool ? { input, chatId: 'example', places: PLACES.map(({ place }) => place) } : { chatId: null }, tool ? boundsOf(tool) : null);
   }
 
   private async now(chatId: string): Promise<Version> {

@@ -1,13 +1,17 @@
+import { randomUUID } from 'node:crypto';
 import type { CallParams, CallResult, SomeChat } from '../plugin-api/index.ts';
 import type { core } from '../plugin-api/index.ts';
-import { ProblemError, visible, waitsForUser, withoutKeys, type Chat, type FieldValue, type From, type Manifest, type Place } from '../protocol/index.ts';
+import { onlyAsks, PRODUCT, ProblemError, sendsAsUser, visible, waitsForUser, withoutKeys, type Chat, type FieldValue, type From, type Manifest, type Place } from '../protocol/index.ts';
+import type { PluginAccounts } from './plugin-accounts.ts';
+import type { PluginChoices } from './plugin-choices.ts';
+import type { Bounds, Sender } from './plugin-code.ts';
 import type { PluginKeys } from './plugin-keys.ts';
-import { askSite } from './plugin-net.ts';
+import { askSite, type SentKey } from './plugin-net.ts';
 import type { Gate } from './plugin-gate.ts';
 import type { Store } from './store.ts';
 
 type Core = typeof core;
-type Asker = { from: From; manifest: Manifest; gate: Gate; /** Its code without a screen, and not a panel in which the user is. */ isCode: boolean; stopped: AbortSignal };
+type Asker = { from: From; manifest: Manifest; gate: Gate; /** Its code without a screen, and not a panel in which the user is. */ isCode: boolean; bounds: Bounds; sender: Sender | null; stopped: AbortSignal };
 type Given<K extends keyof Core['calls']> = CallParams<Core, K>;
 
 /** What the rest of the engine does for it. */
@@ -16,6 +20,8 @@ export interface CoreAround {
   show(from: From, given: Given<'show'>): void;
   /** Those that the user gave for plugins. */
   keys: PluginKeys;
+  accounts: PluginAccounts;
+  choices: PluginChoices;
   /** For its code. That of a panel, the app says. */
   notice(pluginId: string, text: string): void;
 }
@@ -146,17 +152,14 @@ export class PluginCore {
       if (isCode) this.around.notice(from.pluginId, visible(text));
       return {};
     },
-    fetch: async (given, { from: { pluginId }, manifest, gate, stopped }) => {
+    fetch: async (given, asker) => {
+      const { from: { pluginId }, manifest } = asker;
+      this.mayFetch(given, asker);
       const now = this.fetching.get(pluginId) ?? 0;
       if (now >= MOST_FETCHES) throw new ProblemError('busy', `${manifest.name} can ask ${MOST_FETCHES} things of sites at once.`, 'Its author has to repair this.');
       this.fetching.set(pluginId, now + 1);
       try {
-        const { keys } = this.around;
-        const sites = gate.which('network');
-        const sent = given.key === null ? null : await keys.toSend(pluginId, manifest, given.key, stopped);
-        const answer = await askSite(given, sites, manifest.name, stopped, { sent, all: keys.of(pluginId) });
-        if (given.key !== null) keys.used(pluginId, given.key, sent!.value, answer.status);
-        return answer;
+        return await this.fetch(given, asker);
       } finally {
         this.fetching.set(pluginId, this.fetching.get(pluginId)! - 1);
       }
@@ -188,6 +191,64 @@ export class PluginCore {
       return {};
     },
   };
+
+  /** What a request in the name of the user needs, and what a tool that only fetches is held to. */
+  private mayFetch({ method, key, account, headers, body }: Given<'fetch'>, { manifest, bounds, sender }: Asker) {
+    const wrong = (message: string) => new ProblemError('no-access', message, 'Its author has to repair this.');
+    if (key !== null && account !== null) throw wrong('A request goes with a key or with an account, and not with both.');
+    // Asking once per chat for such a tool rests on four things together: only GET and HEAD, only this one account or key, no other
+    // way out, and nothing handed on. The first two are here. The third is in `callFor`, which refuses all but `fetch`, and the last
+    // is in `PluginCodes.do`: each call has a process of its own that ends with the answer. Without one of them it can send, and has to ask each time.
+    if (bounds !== null && bounds !== 'reads') {
+      if ((account ?? key) !== bounds.fetches) throw wrong(`This tool only fetches with “${visible(bounds.fetches)}”, as plugin.json says.`);
+      if (!onlyAsks(method) || body !== null) throw wrong('A tool that only fetches can only use GET and HEAD, and send nothing along.');
+      const other = Object.keys(headers).find((name) => !/^(accept|accept-language|if-[a-z-]+)$/i.test(name));
+      if (other !== undefined) throw wrong(`A tool that only fetches cannot send the header “${visible(other).slice(0, 60)}”.`);
+    }
+    if (sendsAsUser({ method, key, account }) && !sender) throw new ProblemError('no-access', `${PRODUCT} only sends something with your ${account === null ? 'key' : 'account'} after you did something.`, `Click in ${manifest.name} and try it again.`);
+  }
+
+  private async fetch(given: Given<'fetch'>, { from, manifest, gate, sender, stopped }: Asker): Promise<CallResult<Core, 'fetch'>> {
+    const { pluginId } = from;
+    const { keys, accounts, choices } = this.around;
+    const sites = gate.which('network');
+    const sends = sendsAsUser(given);
+    let isOut = false;
+    const ask = (sent: SentKey | null) => askSite(given, sites, manifest.name, stopped, { sent, all: [...keys.of(pluginId), ...accounts.of(pluginId)], onOut: () => (isOut = true) });
+    const done = (isKnown: boolean) => sends && this.sent(given, from, manifest, sender!, isKnown);
+    const { key, account: id } = given;
+    try {
+      let answer: CallResult<Core, 'fetch'>;
+      if (id !== null) {
+        const account = manifest.accounts.find((one) => one.id === id);
+        const chosen = account ? choices.chosen(pluginId, account) : null;
+        const token = () => accounts.toSend(pluginId, manifest, id, given.url, chosen, stopped);
+        const sent = await token();
+        answer = await ask(sent);
+        // The service did nothing with it, so it can go once more.
+        if (answer.status === 401 && (await accounts.refused({ pluginId, accountId: id }, sent.value, manifest, chosen))) answer = await ask(await token());
+      } else {
+        const sent = key === null ? null : await keys.toSend(pluginId, manifest, key, stopped);
+        answer = await ask(sent);
+        if (key !== null) keys.used(pluginId, key, sent!.value, answer.status);
+      }
+      if (answer.status < 400 || answer.status >= 500) done(answer.status < 400);
+      return answer;
+    } catch (error) {
+      if (isOut) done(false); // It can have arrived.
+      throw error;
+    }
+  }
+
+  /** For the record of what was done. Only the site, because the rest of an address can hold anything. */
+  private sent({ method, url, key, account: id }: Given<'fetch'>, { projectId }: From, { name, keys, accounts }: Manifest, { by, why, chatId }: Sender, isKnown: boolean) {
+    const account = accounts.find((one) => one.id === id);
+    const host = account ? new URL(url).hostname : keys.find((one) => one.id === key)!.host;
+    this.store.did({
+      id: `send:${randomUUID()}`, what: 'send', by, projectId, chatId, about: `${name}: ${method} to ${host}`,
+      facts: [why, account ? `It went with your account ${account.name}.` : `It went with your key for ${host}.`, isKnown ? `${host} took it.` : `${PRODUCT} does not know whether ${host} took it.`],
+    });
+  }
 
   private isWithUser({ manifest, isCode }: Asker) {
     if (isCode) throw new ProblemError('no-access', `Only a panel of ${manifest.name} can do this, while the user is in it.`, 'Its author has to repair this.');

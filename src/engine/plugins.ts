@@ -4,15 +4,17 @@ import { copyFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { core, type AgentTool, type Contract, type EngineHalf, type EnginePlugin, type Host, type ToolTurn, type TopicValue } from '../plugin-api/index.ts';
 import { ports, processes, shell } from '../platform/index.ts';
-import { CORE, fieldValues, fitsField, ProblemError, type Change, type FieldValue, type From, type Item, type Manifest, type Outside, type Place, type Plugin, type Source, type Turn } from '../protocol/index.ts';
+import { CORE, fieldValues, fitsField, onlyReadsWith, ProblemError, type Account, type Change, type FieldValue, type From, type GivenAccount, type Item, type Manifest, type Outside, type Place, type Plugin, type Source, type ToolChoice, type Turn } from '../protocol/index.ts';
 import { git, gitFoldersOf, repositoryOf, withOwnSettings } from './git.ts';
 import { isWithin, keptInGit, keptPlaceOf, moveAside } from './kept.ts';
 import { logFault } from './log.ts';
 import { PluginTools } from './plugin-agents.ts';
 import type { Chats } from './chats.ts';
 import type { Moves } from './moves.ts';
-import { PluginCodes } from './plugin-code.ts';
+import { boundsOf, PluginCodes, type Bounds, type Sender } from './plugin-code.ts';
 import { PluginCore } from './plugin-core.ts';
+import { bindingOf as accountFor, type PluginAccounts } from './plugin-accounts.ts';
+import { PluginChoices } from './plugin-choices.ts';
 import { bindingOf, PluginKeys } from './plugin-keys.ts';
 import { Gate } from './plugin-gate.ts';
 import { isInside, realPath } from './paths.ts';
@@ -36,6 +38,13 @@ const FAILURES_WITHIN = 10 * 60_000;
 /** What a tool that only reads can ask of Puffin itself. Whoever adds a call has to think of it here. */
 const SEALED_CALLS = new Set(['about', 'kept', 'messages']);
 
+/** Who asks something for a plugin. A panel has none of the first two. */
+interface As {
+  isCode?: boolean;
+  bounds?: Bounds;
+  sender?: Sender | null;
+}
+
 /** What comes within this time counts as one, in milliseconds. */
 const TOGETHER = 50;
 
@@ -52,6 +61,7 @@ export class Plugins {
   /** What is known of those from outside, by id. */
   private readonly outside = new Map<string, Outside>();
   private readonly core: PluginCore;
+  private readonly choices: PluginChoices;
   private readonly codes: PluginCodes;
   private readonly agentTools: PluginTools;
   /** Puffin was opened without those from outside. */
@@ -80,19 +90,28 @@ export class Plugins {
     private readonly kept: string,
     /** Those that the user gave for plugins. */
     private readonly keys: PluginKeys,
+    /** Those that the user signed in to for them. */
+    private readonly accounts: PluginAccounts,
   ) {
     this.plugins = [...builtIn];
+    this.choices = new PluginChoices(store);
     keys.onUsed = (id) => this.tell(this.find(id));
+    accounts.onChange = (id) => {
+      const one = this.plugins.find(({ manifest }) => manifest.id === id); // It can be gone by now.
+      if (one) this.tell(one);
+    };
     this.core = new PluginCore(store, ownKey, {
       run: (plugin, chatId, repositoryId, command, stopped) => this.chats.runIn(plugin, chatId, repositoryId, command, stopped),
       show: (from, given) => this.codes.show(from, given),
       keys,
+      accounts,
+      choices: this.choices,
       notice: (pluginId, text) => this.store.announce({ type: 'plugin-notice', pluginId, text }),
     });
     this.codes = new PluginCodes(store, {
       plugins: () => this.outsideOn(),
       files: (id) => this.files.get(id)!(),
-      call: (from, id, name, params, isSealed) => this.callFor(from, id, name, params, true, isSealed),
+      call: (from, id, name, params, bounds, sender) => this.callFor(from, id, name, params, { isCode: true, bounds, sender }),
       watch: (from, watches, watchId, what, send, ended) => this.watchFor(from, watches, watchId, what, send, ended),
       failed: (id, hash, message) => this.failed(id, hash, message),
       changed: (id) => this.halves.has(id) && this.tell(this.find(id)),
@@ -101,10 +120,13 @@ export class Plugins {
       plugins: () => this.outsideOn(),
       chat: (id) => store.chat(id),
       isTeamBroken: (itemId) => store.brokenTeam(itemId) !== null,
-      do: ({ manifest: { id }, hash }, projectId, { name, onlyReads }, given) => {
+      choice: (id, tool) => this.choices.tool(id, tool),
+      dontAsk: (id, { name }) => this.setTool(id, name, 'never'),
+      canSend: ({ id, accounts: all }) => all.some((account) => !onlyReadsWith(account, accounts.stateOf({ pluginId: id, accountId: account.id }).more)),
+      do: ({ manifest: { id }, hash }, projectId, tool, given, sender) => {
         const from: From = { pluginId: id, hash, projectId, chatId: null };
         this.askerOf(from); // The turn can be older than what the user chose since.
-        return this.codes.do(from, name, given, onlyReads);
+        return this.codes.do(from, tool.name, given, boundsOf(tool), sender);
       },
     });
   }
@@ -280,6 +302,60 @@ export class Plugins {
     for (const id of this.keys.open(given)) this.tell(this.find(id));
   }
 
+  /** Whether agents ask before they use it. Only the user chooses this. */
+  setTool(id: string, name: string, choice: ToolChoice, hash?: string) {
+    const one = this.find(id);
+    this.choices.setTool(one.manifest, this.inView(id, hash).origin, name, choice);
+    this.agentTools.forget(id, name);
+    this.tell(one);
+  }
+
+  /** What the user filled in to sign in. With anything else than before, what they signed in to does not count any more. */
+  setAccount(id: string, accountId: string, filled: Record<string, string>, isPlain: boolean, hash: string) {
+    const one = this.find(id);
+    this.choices.setAccount(one.manifest, this.inView(id, hash).origin, this.accountOf(id, accountId), filled, isPlain);
+    this.accounts.settle(id, this.accountsFor(id));
+    this.tell(one);
+  }
+
+  /** `toSeal` is only for the app. */
+  beginSignIn(id: string, accountId: string, port: number, hash: string) {
+    const { origin } = this.inView(id, hash);
+    const chosen = this.choices.chosen(id, this.accountOf(id, accountId));
+    if (!chosen) throw new ProblemError('invalid', 'Fill in the fields above first.');
+    return this.accounts.begin({ pluginId: id, accountId }, chosen, accountFor(id, origin, chosen), port);
+  }
+
+  signOut(id: string, accountId: string) {
+    this.accountOf(id, accountId);
+    this.accounts.remove({ pluginId: id, accountId });
+    this.tell(this.find(id));
+  }
+
+  /** The user decides about the version that they have in view, and about no other one. */
+  private inView(id: string, hash?: string): Outside {
+    const outside = this.outside.get(id);
+    if (!outside || outside.removed) throw new ProblemError('invalid', 'This plugin is not there.');
+    if (hash !== undefined && outside.hash !== hash) throw new ProblemError('too-late', 'Another version of this plugin came in use meanwhile. Nothing was changed.', 'Look at it, and do it again.');
+    return outside;
+  }
+
+  private accountOf(id: string, accountId: string): Account {
+    const account = this.find(id).manifest.accounts.find((one) => one.id === accountId);
+    if (!account) throw new ProblemError('invalid', 'This plugin has no such account.');
+    return account;
+  }
+
+  /** For what a sign-in would be now. */
+  private accountsFor(id: string): string[] {
+    const { origin, removed } = this.outside.get(id)!;
+    if (removed) return [];
+    return this.find(id).manifest.accounts.flatMap((account) => {
+      const chosen = this.choices.chosen(id, account);
+      return chosen ? [accountFor(id, origin, chosen)] : [];
+    });
+  }
+
   private fieldsOf = (id: string) => (json(this.store.setting(ownKey(id, FIELDS))) ?? {}) as Record<string, unknown>;
 
   private stopped = () => (json(this.store.setting(STOPPED)) ?? {}) as Record<string, { hash: string; message: string }>;
@@ -302,6 +378,8 @@ export class Plugins {
     this.plugins.splice(index === -1 ? this.plugins.length : index, 1, one);
     this.outside.set(id, outside);
     this.files.set(id, files);
+    this.choices.settle(manifest, outside.origin);
+    this.accounts.settle(id, this.accountsFor(id));
     if (!outside.problem && !outside.removed && !this.off().includes(id)) this.turnOn(one);
     this.tell(one);
   }
@@ -310,8 +388,10 @@ export class Plugins {
   async dropOutside(id: string, work: () => void) {
     await this.turnOff(id);
     this.keys.settle(id, []);
+    this.accounts.settle(id, []);
     this.store.write(() => {
       work();
+      this.choices.forget(id);
       this.store.announce({ type: 'plugin-removed', pluginId: id });
     });
     const index = this.plugins.findIndex((one) => one.manifest.id === id);
@@ -341,7 +421,7 @@ export class Plugins {
     const { hash } = this.outside.get(pluginId) ?? {};
     if (hash === undefined || !manifest.commands.some(({ id, runs }) => id === commandId && runs)) throw new ProblemError('invalid', `${manifest.name} has no such command.`);
     const isHere = chatId !== null && projectId !== null && this.store.chat(chatId)?.projectId === projectId;
-    await this.codes.do({ pluginId, hash, projectId, chatId: null }, commandId, { chatId: isHere ? chatId : null });
+    await this.codes.do({ pluginId, hash, projectId, chatId: null }, commandId, { chatId: isHere ? chatId : null }, null, { by: 'user', why: 'You chose a command for it.', chatId: isHere ? chatId : null });
   }
 
   showAt(watches: Watches, projectIds: string[]) {
@@ -349,8 +429,8 @@ export class Plugins {
   }
 
   /** `from` is a plugin from outside, and without it the window of Puffin asks. */
-  async call(id: string, name: string, params: unknown, from?: From): Promise<unknown> {
-    if (from) return this.callFor(from, id, name, params);
+  async call(id: string, name: string, params: unknown, from?: From, byUser = false): Promise<unknown> {
+    if (from) return this.callFor(from, id, name, params, { sender: byUser ? { by: 'user', why: 'You clicked or typed in its panel.', chatId: from.chatId } : null });
     const { one, half } = this.on(id);
     if (!Object.hasOwn(one.contract.calls, name)) throw new ProblemError('invalid', `${one.manifest.name} does not know “${name}”.`);
     const { params: takes, result } = one.contract.calls[name]!;
@@ -404,14 +484,18 @@ export class Plugins {
   // ---- For plugins from outside ----
 
   /** Only as long as it is on, and only for the version that the user agreed to. */
-  private askerOf(from: From, isCode = false) {
+  private askerOf(from: From, { isCode = false, bounds = null, sender = null }: As = {}) {
     const { one } = this.on(from.pluginId);
     if (this.outside.get(from.pluginId)?.hash !== from.hash) throw new ProblemError('plugin-off', `Another version of ${one.manifest.name} is in use now.`, 'Open it again.');
-    return { from, manifest: one.manifest, gate: new Gate(this.store, (place) => this.chats.folderOf(place), one.manifest, from), isCode, stopped: this.stops.get(from.pluginId)!.signal };
+    return { from, manifest: one.manifest, gate: new Gate(this.store, (place) => this.chats.folderOf(place), one.manifest, from), isCode, bounds, sender, stopped: this.stops.get(from.pluginId)!.signal };
   }
 
-  private async callFor(from: From, id: string, name: string, params: unknown, isCode = false, isSealed = false): Promise<unknown> {
-    const asker = this.askerOf(from, isCode);
+  private async callFor(from: From, id: string, name: string, params: unknown, as: As = {}): Promise<unknown> {
+    const { isCode = false, bounds = null } = as;
+    const isSealed = bounds === 'reads';
+    const asker = this.askerOf(from, as);
+    // The only thing that it can do at all. What it can ask is in `fetch` itself.
+    if (bounds !== null && !isSealed && !(id === CORE && name === 'fetch')) throw new ProblemError('no-access', 'A tool that only fetches cannot do this.', 'Its author can leave “fetches” out of plugin.json, and then the user is asked each time.');
     const sealed = () => new ProblemError('no-access', 'A tool that only reads cannot do this.', 'Its author can say in plugin.json that it does more, and then the user is asked.');
     if (id === CORE) {
       if (!Object.hasOwn(core.calls, name)) throw unknown(CORE, name);
@@ -635,11 +719,16 @@ export class Plugins {
     if (!known) return null;
     const { settings: fields } = this.find(id).manifest;
     const chosen = this.fieldsOf(id);
-    const outside = { ...known, shown: this.codes.shownBy(id), keys: this.keys.states(id), settings: Object.fromEntries(Object.entries(chosen).filter(([name, value]) => fields.some((field) => field.id === name && fitsField(field, value)))) as Record<string, FieldValue> };
+    const outside = { ...known, shown: this.codes.shownBy(id), keys: this.keys.states(id), accounts: this.accountsShown(id), tools: this.choices.tools(id), settings: Object.fromEntries(Object.entries(chosen).filter(([name, value]) => fields.some((field) => field.id === name && fitsField(field, value)))) as Record<string, FieldValue> };
     const why = this.stopped()[id];
     if (why?.hash !== outside.hash) return outside; // Another version has a new chance.
     return { ...outside, stopped: { code: 'command-failed', message: `Puffin turned this plugin off, because it went wrong three times in ten minutes. The last time: ${why.message}`, fix: 'Turn it on to try it again, or look for an update.' } };
   }
+
+  private accountsShown = (id: string): Record<string, GivenAccount> => Object.fromEntries(this.find(id).manifest.accounts.map((account) => {
+    const state = this.accounts.stateOf({ pluginId: id, accountId: account.id });
+    return [account.id, { ...state, state: this.choices.chosen(id, account) ? state.state : 'fill', ...this.choices.account(id, account) }];
+  }));
 
   private find(id: string): EnginePlugin {
     const one = this.plugins.find(({ manifest }) => manifest.id === id);

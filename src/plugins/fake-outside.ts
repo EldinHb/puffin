@@ -43,3 +43,7 @@ export const fakeFetch = (pace = 15) => async ({ address, commit }: { address: s
   const next = Math.min(commit === null ? 0 : Number(commit[0]), all.length - 1);
   return { commit: String(next + 1).repeat(40), files: new Map([['plugin.json', Buffer.from(JSON.stringify(all[next], null, 2))], ...(all === PLACES['https://example.com/moss'] ? FONT : all === PLACES['https://example.com/app-size'] ? SCREEN : all === PLACES['https://example.com/garden-notes'] ? WORDS : [])]), fault: null };
 };
+
+/** Plays every site that gives tokens. The code "refused" does not get one. */
+export const fakeTokens = (_address: string, form: Record<string, string>) =>
+  Promise.resolve(form.code === 'refused' ? { status: 400, body: '{"error":"invalid_grant","error_description":"AADSTS54005: a played refusal"}' } : { status: 200, body: JSON.stringify({ token_type: 'Bearer', access_token: 'played-access-token', refresh_token: 'played-refresh-token', expires_in: 3600, scope: form.scope }) });

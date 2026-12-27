@@ -1789,7 +1789,7 @@ export class Chats {
         running.aliveAt = Date.now();
         showStep(key, given);
       },
-      approve: async ({ title, detail, reason, note, helper, address, always, repositoryId = store.chat(turn.chatId)!.repositories[0]!.repositoryId, inAuto = false }) => {
+      approve: async ({ title, detail, reason, note, helper, address, always, repositoryId = store.chat(turn.chatId)!.repositories[0]!.repositoryId, inAuto = false, isTool = false }) => {
         if (isAlone) return false; // Also not an address that the user allowed the project.
         const isAllowed = () => running.addresses.has(address!) || store.repository(repositoryId)?.addresses.some((one) => one.address === address);
         if (address !== undefined && isAllowed()) return true;
@@ -1804,6 +1804,7 @@ export class Chats {
           address: address ?? null,
           repositoryId,
           always: always ? visible(always.rule) : null,
+          ...(isTool && { isTool }),
           ...(inAuto && this.autoFor(turn.chatId) && { canGoToAuto: true }),
         }, always);
         if (allowed && address !== undefined) running.addresses.add(address);
