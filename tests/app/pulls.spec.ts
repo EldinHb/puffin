@@ -32,7 +32,7 @@ test('before agents work on them the list says what they would do, and after one
   await expect(view).toContainText('Nothing is approved or merged by itself');
   await expect(view).toContainText('11 of yours are open, 6 wait for your review');
   await expect(view.getByRole('button', { name: 'Pause pull requests' })).toHaveCount(0);
-  await expect(view).toContainText('Turn it on, and agents start on these 4 now, two at a time.');
+  await expect(view).toContainText('Turn it on, and agents start on these 5 now, two at a time.');
   // It is of use without agents too.
   await expect(row(garden, 'Read the forecast in parts')).toContainText('Asks for your review');
 

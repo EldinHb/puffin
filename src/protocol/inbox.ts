@@ -103,7 +103,7 @@ function lookAt(state: ChatState): Waiting[] {
   const isAsked = needs.some(isUnhurried);
   if (needs.length) return needs.filter(({ kind }) => !isAsked || kind !== 'result').map((item) => waitsOfItem(chat, item));
   const turn = turns.at(-1);
-  if (!turn || chat.forPull) return []; // What went wrong there is told with the pull request.
+  if (!turn) return [];
   const status = statusOf({ turn, need: undefined, result: items.findLast((item) => item.kind === 'result'), team: chat.team }).state;
   const one = (kind: WaitingKind, version = turn.id, since = turn.endedAt ?? turn.startedAt): Waiting[] => [{ id: `${kind}:${chat.id}`, version, kind, projectId: chat.projectId, chatId: chat.id, since, agentWaits: false }];
   // It can get stuck again while no turn of the lead came between.
@@ -114,7 +114,7 @@ function lookAt(state: ChatState): Waiting[] {
     // It is so for as long as it lasts, also when the user saw it. Without an end it goes as any other failure does.
     return until === undefined && chat.unread !== turn.id ? [] : one('agent-limit').map((it) => ({ ...it, limit: { agentId: chat.agentId, ...(until !== undefined && { until }) } }));
   }
-  if (chat.unread !== turn.id) return [];
+  if (chat.unread !== turn.id || chat.forPull) return []; // What else went wrong there is told with the pull request.
   if (status === 'stopped') return turn.stoppedBy === 'engine' ? one('cut') : [];
   return status === 'failed' ? one('failed') : status === 'done' ? one('answer') : [];
 }

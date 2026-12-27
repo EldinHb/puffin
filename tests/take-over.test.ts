@@ -342,7 +342,7 @@ test('a chat that waits for the user leaves its place to the next', async () => 
   const { client, began, chats } = await many(() => Date.now() + HOUR, undefined, (events) => events.approve({ title: 'Run a command', detail: 'ls', reason: null }));
   await client.ask('goOnWith', { chats, ...other });
   await eventually(() => expect(began).toHaveLength(5));
-  expect(waits(client)).toEqual(Array(5).fill('approval'));
+  await eventually(() => expect(waits(client)).toEqual(Array(5).fill('approval')));
 });
 
 test('at the limit again no other chat starts: those that waited for the end wait for the new one, those for another agent are in the Inbox again', async () => {
