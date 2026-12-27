@@ -141,7 +141,7 @@ The agent proposes with `propose_review`. Puffin checks each line against the di
 - **A yes counts for what the user saw.** It names the commit and each answer or comment. When that is not all that would go out, nothing does.
 - **Other words are not the same errand.** When a try is there and the user changed the words since, that is said, and the new ones do not count as sent.
 - **It knows Pause.** Nothing begins while pull requests are paused, whoever asks, unless the user did it by hand. Nothing waits between that look and the note, so only what is on its way is finished. Pause stays after a restart.
-- **It tells what went out**, for the record.
+- **It writes what went out in the record**, once for each thing: `about` of the errand, noted before it goes, and written when it is there. What a push, a solved thread or a request leaves behind can be seen, so whoever finds it there without sending it says so with `isThere`, and what was broken off comes in the record then. After ten minutes without an answer the record says that Puffin does not know.
 
 **By hand** (`by-hand.ts`). A reply carries the id that the window gave it, in a hidden mark, so trying again after a lost answer finds the first one. That mark is another one than that of agents: the reply counts as the user's own word, and agents leave the thread alone after it.
 

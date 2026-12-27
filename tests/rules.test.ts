@@ -109,7 +109,7 @@ test.each<[string, string]>([
 ])('%s is of the kind %s', (path, kind) => expect(kindOf(path)).toBe(kind));
 
 test.each<[string, Parameters<typeof runsIn>[1], boolean]>([
-  ['Press the button, and import the file from the menu.', 'docs', false], ['See <https://example.com/a.b> or `a < b`.', 'docs', false], ['<br> and <img src="a.png">', 'docs', false],
+  ['Press the button, and import the file from the menu.', 'docs', false], ['See <https://example.com/a.b> or `a < b`.', 'docs', false], ['<br> and <img src="a.png">', 'docs', false], ['Write to <mailto:noor@example.com>', 'docs', false], ['<https://example.com :a=go()>', 'docs', true],
   ['```ts', 'docs', false], ['.. note:: Look here', 'docs', false], ['The {name} of the bed', 'docs', false], ['| a | b |', 'docs', false], ['export the list as a file', 'docs', false],
   ['<script setup>', 'docs', true], ['import Pump from "./pump"', 'docs', true], ['export const a = 1', 'docs', true], ['<Pump speed="2" />', 'docs', true], ['Total: {process.env.TOKEN}', 'docs', true],
   ['{{ site.time }}', 'docs', true], ['{% include a.html %}', 'docs', true], ['```{python}', 'docs', true], ['.. literalinclude:: ../secrets', 'docs', true], ['.. program-output:: ls', 'docs', true], ['.. |a| replace:: b', 'docs', true],

@@ -8,6 +8,7 @@ import type { Host } from '../src/plugin-api/index.ts';
 import { eventually, naming, stop, type TestClient } from './engine-client.ts';
 import { changesNothing, git, gitIn, home, project, read, write } from './worktree-client.ts';
 import { AT, plugin, github, repo, works, inputs, callTool, run, connected, opened, refusal, agentIds } from './github-client.ts';
+import { doneOf, wentOut } from './went-out.ts';
 
 // GitHub as Puffin uses it, with a stand-in for `gh`: a review.
 
@@ -108,6 +109,8 @@ test.each(['lost', 'away', 'the engine stops'] as const)('a review that was sent
   await post(now, item);
   expect(reviews(now, chatId)[0]).toMatchObject({ state: 'done', problem: null });
   expect(repo.pulls[0]!.reviews).toHaveLength(1);
+  expect(await wentOut(now, 'Glass', 'Nice', 'About')).toEqual(['yes: review']);
+  expect(await doneOf(now)).toMatchObject([{ chatId, url: repo.pulls[0]!.reviews[0]!.url, commit: repo.pulls[0]!.headOid, source: { number: 38 }, facts: ['You chose what went along.', '2 comments on lines.'] }]);
 });
 
 test('a review goes only when all that is in it is named, and what was read', async () => {
@@ -118,6 +121,7 @@ test('a review goes only when all that is in it is named, and what was read', as
   }
   expect(repo.pulls[0]!.reviews).toEqual([]);
   expect(reviews(client, chatId)[0]).toEqual(item);
+  expect(await wentOut(client)).toEqual([]);
 });
 
 test.each(['words', 'a comment', 'the verdict'])('a review of which %s changed after a first try that came does not count as sent', async (what) => {
@@ -130,10 +134,13 @@ test.each(['words', 'a comment', 'the verdict'])('a review of which %s changed a
   expect(await refusal(client.call(plugin, 'postReview', next))).toBe('Your review is on GitHub already, with the words of your first try. What you changed after it was not sent.');
   expect(reviews(client, chatId)[0]).toMatchObject({ state: 'open', problem: { code: 'sent-otherwise' } });
   expect(repo.pulls[0]!.reviews).toHaveLength(1);
+  expect(await wentOut(client)).toEqual(['yes: review']);
+  expect((await doneOf(client))[0]!.url).toBe(repo.pulls[0]!.reviews[0]!.url);
   // As it was, it is done.
   await client.call(plugin, 'postReview', given);
   expect(reviews(client, chatId)[0]).toMatchObject({ state: 'done', problem: null });
   expect(repo.pulls[0]!.reviews).toHaveLength(1);
+  expect(await wentOut(client)).toEqual(['yes: review']);
 });
 
 test('what GitHub refuses is said, and the user can change it', async () => {
