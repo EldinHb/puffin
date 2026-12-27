@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { chatStatus, inboxOf, type ChatState, type Item, type Plugin, type PluginWait, type Waiting } from '../src/protocol/index.ts';
-import { laterTimes } from '../src/ui/inbox/later.ts';
+import { laterTimes, timeBack } from '../src/ui/inbox/later.ts';
 import { after, choiceOf, find, inPlace, step, type Found } from '../src/ui/inbox/places.ts';
 import { aChat, aTurn } from './records.ts';
 
@@ -56,6 +56,14 @@ test('three of a kind in one project are one line and count as one; two are not,
   const [line, other] = rows([ask('c', 3), ask('a', 1), ask('b', 2), ask('x', 4, 'q')]);
   expect(line).toMatchObject({ id: 'many:approval:p', since: 1, all: [{ chatId: 'a' }, { chatId: 'b' }, { chatId: 'c' }] });
   expect(other!.all).toHaveLength(1);
+});
+
+test('a line that was there stays one line and counts as one, until one thing is left', () => {
+  const asks = ['a', 'b', 'c', 'd'].map((id, at) => chat(id, [item('approval', id, at)]));
+  const lines = new Set(rows(asks).map(({ id }) => id));
+  const left = (count: number) => inboxOf(state(asks.slice(-count)), 100, undefined, lines).now.map(({ id, all }) => [id, all.length]);
+  expect([left(3), left(2)]).toEqual([[['many:approval:p', 3]], [['many:approval:p', 2]]]);
+  expect(left(1)).toEqual([[rows(asks.slice(-1))[0]!.id, 1]]);
 });
 
 test('what was put away counts from its time on, or as soon as the thing itself is another one', () => {
@@ -123,4 +131,5 @@ test('Later is the next summary, tomorrow at nine or Monday at nine, on the cloc
   expect(laterTimes(at(25, 9)).summary).toBe(at(25, 14));
   expect(laterTimes(at(25, 14, 1)).summary).toBe(at(26, 9));
   expect(laterTimes(at(28, 8)).week).toBe(at(35, 9)); // On a Monday it is the next one.
+  expect([at(25, 14), at(28, 9), at(35, 9)].map((time) => timeBack(time, at(25, 8)))).toEqual(['Today, 14:00', 'Monday, 09:00', 'Monday 4 January, 09:00']);
 });

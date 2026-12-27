@@ -1,12 +1,12 @@
 import { inboxOf, toProblem, type Inbox, type Problem, type Waiting, type WaitingRow } from '../../protocol/index.ts';
-import { engineState, request, subscribe } from '../client.ts';
+import { engineState, loadChat, request, subscribe } from '../client.ts';
 import { drawNow, focusInside, panelElement } from '../lib/focus.ts';
 import { isFront } from '../lib/front.ts';
 import { createStore } from '../lib/store.ts';
 import { moment } from '../lib/text.ts';
 import { activeTab, findTab, isInView, isTabInView, openTab, workspace } from '../panes/workspace.ts';
 import { openMenu, say, showSide, showSnack, side } from '../shell/state.ts';
-import { laterTimes } from './later.ts';
+import { laterTimes, timeBack } from './later.ts';
 import { after, choiceOf, find, inPlace, step, type Choice, type Found } from './places.ts';
 import { isLine, nameOf, titleOf } from './words.ts';
 
@@ -21,11 +21,19 @@ interface Shown extends Inbox {
 
 export const inbox = createStore<Shown>({ now: [], later: [], count: 0, there: new Set() });
 export const chosen = createStore<Choice | null>(null);
-/** When another thing came in view. A letter that was meant for the one before does nothing to it. */
-let shownAt = 0;
-export const isJustShown = () => Date.now() - shownAt < 400;
 
-const keyOf = ({ id, version }: Waiting) => `${id} ${version}`;
+const keyOf = ({ id, version }: Pick<Waiting, 'id' | 'version'>) => `${id} ${version}`;
+
+/** When another thing came in view, or the same one changed. A letter that was meant for what was there before does nothing to it. */
+let shownAt = 0;
+let shownKey = '';
+export const isJustShown = () => Date.now() - shownAt < 400;
+function lookAtShown() {
+  const found = foundNow();
+  const key = found ? (found.one ? [found.one] : found.row.all).map(keyOf).join() : '';
+  if (key !== shownKey) shownAt = Date.now();
+  shownKey = key;
+}
 
 // ---- What waits ----
 
@@ -49,17 +57,21 @@ const isSameRow = (row: WaitingRow, other: WaitingRow) => row.id === other.id &&
 const isSame = (rows: WaitingRow[], others: WaitingRow[]) => rows.length === others.length && rows.every((row, index) => isSameRow(row, others[index]!));
 
 let timer: ReturnType<typeof setTimeout> | undefined;
+/** The lines in the list. One that was there stays one, or the number would go up while the user works through it. */
+let lines: ReadonlySet<string> = new Set();
 const LONGEST = 24 * 60 * 60_000; // A timer cannot be much longer than some weeks, and one a day costs nothing.
 
 function refresh() {
   const state = engineState();
   const time = Date.now();
-  const next = inboxOf(state, time, isSeen);
+  const next = inboxOf(state, time, isSeen, lines);
+  lines = new Set([...next.now, ...next.later].filter(isLine).map(({ id }) => id));
   const before = inbox.get();
   const now = isHeld ? inPlace(before.now, next.now, (one) => done.has(keyOf(one))) : next.now;
   const there = new Set([...next.now, ...next.later].flatMap(({ all }) => all.map(({ id }) => id)));
   if (!isSame(before.now, now) || !isSame(before.later, next.later) || before.count !== next.now.length || there.size !== before.there.size || [...there].some((id) => !before.there.has(id)))
     inbox.set({ now, later: next.later, count: next.now.length, there });
+  lookAtShown();
   clearTimeout(timer);
   const [soonest] = state.later.map(({ until }) => until).filter((until) => until > time).sort((a, b) => a - b);
   if (soonest) timer = setTimeout(refresh, Math.min(soonest - time + 50, LONGEST));
@@ -72,6 +84,12 @@ export function seeChat(chatId: string, turnId: string) {
   if (told.has(turnId) || engineState().connection !== 'online') return;
   told.add(turnId);
   request('seeChat', { chatId, turnId }).catch(() => told.delete(turnId));
+}
+
+/** The user read an answer here and went on, so it goes from the list too. */
+export function haveRead(chatId: string, one: Pick<Waiting, 'id' | 'version'>) {
+  done.add(keyOf(one));
+  seeChat(chatId, one.version);
 }
 
 /** Who has a chat in front of them has seen how it ended. */
@@ -94,8 +112,9 @@ export function followInbox() {
 // ---- What is shown ----
 
 export function choose(next: Choice | null) {
-  shownAt = Date.now();
   chosen.set(next);
+  lookAtShown();
+  shownAt = Date.now();
 }
 
 /** What is chosen, as it is now. */
@@ -137,10 +156,20 @@ export const focusList = () => {
   focusPlace('list');
 };
 
-/** From the list into the card. In a narrow window the list lies over it. */
+/** In a narrow window the list lies over the card. */
+export const isOverCard = () => matchMedia('(max-width: 580px)').matches;
+
+/** From the list into the card. To its main button when that only opens something, and never to one that answers or sends. */
 export function enterCard() {
-  if (matchMedia('(max-width: 580px)').matches) side.set((now) => ({ ...now, isOpen: false }));
+  if (isOverCard()) side.set((now) => ({ ...now, isOpen: false }));
   focusPlace('card');
+  const entered = document.activeElement;
+  const toMain = () => {
+    if (document.activeElement === entered) card()?.querySelector<HTMLElement>('[data-opens]')?.focus();
+  };
+  toMain();
+  const chatId = foundNow()?.one?.chatId;
+  if (chatId && !engineState().chats.get(chatId)?.loaded) loadChat(chatId).then(() => (drawNow(), toMain()), () => {}); // Without it the focus stays on the card.
 }
 
 /** From anywhere, at the first row. */
@@ -158,6 +187,16 @@ const saysWhere = ({ one, place, row }: Choice, count: number) => {
   const line = one && isLine(row) ? `${row.all.indexOf(one) + 1} of ${row.all.length} in this line` : `${place + 1} of ${count}`;
   return `${one ? nameOf(one) : titleOf(row)}, ${line}`;
 };
+
+/** From a line to one thing in it, or with null back to the line. The button that did this is gone then. */
+export function openInLine(one: Waiting | null) {
+  const found = foundNow();
+  if (!found) return;
+  const next = { rowId: found.row.id, one, row: found.row, place: found.place };
+  choose(next);
+  focusPlace('card');
+  say(saysWhere(next, found.rows.length));
+}
 
 export function go(by: 1 | -1) {
   const found = foundNow();
@@ -219,7 +258,7 @@ export function openLater(anchor: HTMLElement) {
   const { summary, tomorrow, week } = laterTimes(Date.now());
   const choice = (text: string, until: number) => ({
     text,
-    sub: moment(until).replace(/^./, (first) => first.toUpperCase()),
+    sub: timeBack(until),
     run: () =>
       void deal(() => putLater(all, until), `Comes back ${moment(until)}`, place).then((isDone) => {
         if (!isDone) return;

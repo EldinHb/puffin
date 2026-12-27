@@ -8,6 +8,8 @@ const shoot = async (garden: Puffin, name: string) => {
   await garden.settled();
   if (process.env.PUFFIN_SHOTS) await garden.page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/${name}.png` });
 };
+const theCard = (garden: Puffin) => garden.view.getByRole('region', { name: 'What waits for you' });
+const said = (garden: Puffin) => garden.page.locator('.sr[aria-live]');
 /** A letter does nothing to a card that has only just come. */
 const readIt = (garden: Puffin) => garden.page.waitForTimeout(450);
 
@@ -133,16 +135,83 @@ test('three of a kind are one line that counts as one, and there is no yes to al
   await garden.palette('inbox');
   await rows(garden).filter({ hasText: '3 approvals' }).click();
   await expect(heading(garden)).toHaveText('3 approvals');
-  await expect(garden.view.locator('.bundle .rowbtn')).toHaveCount(3);
+  await expect(garden.view.locator('.bundle .rowbtn b')).toHaveText(['approval one', 'approval two', 'approval three']);
+  await expect(garden.view.locator('.bundle .rowbtn small').first()).toHaveText('npm install date-fns');
   await expect(garden.view.getByRole('button', { name: /allow/i })).toHaveCount(0);
   await shoot(garden, 'inbox-line-light-1440');
   await garden.view.getByRole('button', { name: 'Start with the first' }).press('Enter');
   await expect(heading(garden)).toHaveText('approval one');
   await expect(garden.view).toContainText('1 of 3 in this line');
+  await expect(theCard(garden)).toBeFocused();
+  await expect(said(garden)).toContainText('Approve: Run a command, 1 of 3 in this line');
+  await garden.view.getByRole('button', { name: 'Back to the line' }).press('Enter');
+  await expect(theCard(garden)).toBeFocused();
+  await expect(said(garden)).toContainText('3 approvals, 2 of 2');
+  await garden.view.locator('.bundle .rowbtn').first().press('Enter');
+  await expect(theCard(garden)).toBeFocused();
   await readIt(garden);
   await page.keyboard.press('d');
   await expect(heading(garden)).toHaveText('approval two');
-  await count(garden, 3); // Two are no line any more.
+  await expect(garden.view).toContainText('1 of 2 in this line');
+  await count(garden, 2); // It stays one line, so the number does not go up.
+  await readIt(garden);
+  await page.keyboard.press('d');
+  await expect(heading(garden)).toHaveText('approval three');
+  await expect(garden.view).not.toContainText('in this line');
+  await expect(rows(garden)).toHaveText([/Which days/, /Approve/]);
+  await count(garden, 2);
+});
+
+test('Enter goes to the button that only opens something, and never to one that answers', async ({ garden }) => {
+  const { page } = garden;
+  await chats(garden, 'approval one', 'A question', 'A job in the garden');
+  await count(garden, 3);
+  await garden.palette('inbox');
+  for (const name of [/Which days/, /Approve/]) {
+    await rows(garden).filter({ hasText: name }).press('Enter');
+    await expect(theCard(garden)).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(rows(garden)).toHaveCount(3);
+  }
+  await rows(garden).filter({ hasText: 'Ready to accept' }).press('Enter');
+  await expect(garden.view.getByRole('button', { name: 'Look at the changes' })).toBeFocused();
+});
+
+test('when the thing itself changes while it is shown, a letter for what was there before does nothing', async ({ garden }) => {
+  const [chatId] = await chats(garden, 'An error');
+  await count(garden, 1);
+  await garden.palette('inbox');
+  await expect(garden.view).toContainText('The agent could not finish this');
+  await readIt(garden);
+  // As quick as it can be: the key comes in the moment that the new one is drawn.
+  await garden.page.evaluate(() => {
+    const before = document.querySelector('.inbox .card.ask');
+    const watcher = new MutationObserver(() => {
+      const now = document.querySelector('.inbox .card.ask');
+      if (!now || now === before || !document.querySelector('.inbar [data-letter=L]')) return;
+      watcher.disconnect();
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true, cancelable: true }));
+      document.body.dataset.pressed = String(document.querySelector('.menu') !== null);
+    });
+    watcher.observe(document.body, { childList: true, subtree: true });
+  });
+  await garden.ask('continueChat', { chatId: chatId! });
+  await expect(garden.page.locator('body[data-pressed]')).toHaveCount(1, { timeout: 25_000 });
+  await expect(garden.page.locator('.menu')).toHaveCount(0);
+  await readIt(garden);
+  await garden.page.keyboard.press('l');
+  await expect(garden.page.locator('.menu')).toBeVisible();
+});
+
+test('in a narrow window a click on a row closes the list that lies over the card', async ({ garden }) => {
+  await chats(garden, 'approval one');
+  await count(garden, 1);
+  await garden.palette('inbox');
+  await garden.size(560, 700);
+  await rows(garden).first().click();
+  await expect(garden.page.locator('#side')).toHaveAttribute('inert');
+  await expect(theCard(garden)).toBeFocused();
+  await expect(approval(garden).getByRole('button', { name: /^Allow/ }).first()).toBeInViewport();
 });
 
 test('what is settled in its chat meanwhile says so here, with the way on, and nothing in the list jumps', async ({ garden }) => {
@@ -170,6 +239,7 @@ test('an answer waits until it was seen: in its chat, or here once you go on', a
   await count(garden, 2);
   await rows(garden).filter({ hasText: 'Approve' }).click();
   await count(garden, 1);
+  await expect(rows(garden)).toHaveText([/Approve/]); // Also while the focus is in the list.
 
   // In its own chat.
   const [other] = await chats(garden, 'Another long reply');
@@ -188,7 +258,7 @@ test('work to accept shows its files here, and is accepted beside its changes; a
   await readIt(garden);
   await garden.view.getByRole('button', { name: 'Leave it' }).click();
   await count(garden, 2);
-  await garden.view.getByRole('button', { name: 'Try again' }).click();
+  await garden.view.getByRole('button', { name: 'Continue' }).click();
   await rows(garden).filter({ hasText: 'Ready to accept' }).click();
   const result = garden.view.getByRole('region', { name: 'Result' });
   await expect(result).toContainText('src/frost/warning.ts');

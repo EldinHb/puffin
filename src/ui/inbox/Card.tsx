@@ -23,7 +23,7 @@ import { openTerminalFor } from '../plugins/terminal/terminals.ts';
 import { openPreview, studioOf } from '../studio/studio.ts';
 import { iconOf, nameOf } from './words.ts';
 import { openPlace, placeButton } from './open.ts';
-import { chosen, choose, seeChat } from './inbox.ts';
+import { chosen, choose, haveRead } from './inbox.ts';
 
 /** The thing itself: the same card as in the chat where all that is needed to judge it fits here, and else what it is, in short. */
 export function Card({ one, isInView }: { one: Waiting; isInView: boolean }) {
@@ -120,7 +120,7 @@ function Short({ one, id, children }: { one: Waiting; id: string; children: Reac
       </h3>
       {children}
       <div className="row">
-        <button type="button" className="filled" onClick={() => openPlace(one)}>
+        <button type="button" className="filled" data-opens onClick={() => openPlace(one)}>
           {placeButton(one)}
         </button>
       </div>
@@ -158,7 +158,7 @@ function ResultCard({ item, one }: { item: ResultItem; one: Waiting }) {
           </div>
         ))}
         <div className="row end">
-          <button type="button" className="filled" onClick={() => open()}>
+          <button type="button" className="filled" data-opens onClick={() => open()}>
             {isPlugin ? 'Look at the plugin' : 'Look at the changes'}
           </button>
         </div>
@@ -188,7 +188,7 @@ function Answer({ one, chat, isInView }: { one: Waiting; chat: ChatState; isInVi
     return () => {
       if (!since.current || Date.now() - since.current < SEEN_AFTER) return;
       if (chosen.get()?.one?.id === one.id) choose(null);
-      seeChat(chatId, one.version);
+      haveRead(chatId, { id: one.id, version: one.version });
     };
   }, [isInView, chatId, one.id, one.version]);
 
@@ -240,8 +240,8 @@ function Failed({ one, chat }: { one: Waiting; chat: ChatState }) {
         </p>
       )}
       <div className="row">
-        <button type="button" className="filled" onClick={() => void give(chatId, () => request('continueChat', { chatId }), 'It tries again')}>
-          Try again
+        <button type="button" className="filled" onClick={() => void give(chatId, () => request('continueChat', { chatId }), 'It goes on')}>
+          Continue
         </button>
         <button type="button" className="text" onClick={() => void give(chatId, () => request('seeChat', { chatId, turnId: one.version }), 'Left')}>
           Leave it
@@ -286,12 +286,12 @@ function PluginCard({ one }: { one: Waiting }) {
       )}
       <div className="row">
         {hasTerminal ? (
-          <button type="button" className="filled" onClick={() => openTerminalFor(one.projectId)}>
+          <button type="button" className="filled" data-opens onClick={() => openTerminalFor(one.projectId)}>
             Open a terminal
           </button>
         ) : (
           place && (
-            <button type="button" className="filled" onClick={() => openPlace(one)}>
+            <button type="button" className="filled" data-opens onClick={() => openPlace(one)}>
               {place}
             </button>
           )

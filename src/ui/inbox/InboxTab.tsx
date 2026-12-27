@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Waiting, WaitingRow } from '../../protocol/index.ts';
 import { AnsweringContext, type Answering } from '../chat/answering.ts';
+import { Exact } from '../chat/Exact.tsx';
+import { gistOf, RUN } from '../chat/exact.ts';
 import { Notice } from '../chat/Notice.tsx';
 import { useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
@@ -9,7 +11,7 @@ import { useNow } from '../lib/useNow.ts';
 import { cx, plural } from '../lib/text.ts';
 import { isTabInView, workspace, type Tab } from '../panes/workspace.ts';
 import { Card } from './Card.tsx';
-import { backInList, choose, chosen, deal, dealing, go, inbox, openLater } from './inbox.ts';
+import { backInList, choose, chosen, deal, dealing, go, inbox, openInLine, openLater } from './inbox.ts';
 import { openPlace, placeButton } from './open.ts';
 import { choiceOf, find, type Found } from './places.ts';
 import { aboutOf, iconOf, isLine, longWait, nameOf, projectName, shortWait, titleOf } from './words.ts';
@@ -109,7 +111,7 @@ function One({ one, row, isInView }: { one: Waiting; row: WaitingRow; isInView: 
       <Card one={one} isInView={isInView} />
       {isLine(row) && (
         <div className="row">
-          <button type="button" className="text" onClick={() => choose({ rowId: row.id, one: null, row, place: 0 })}>
+          <button type="button" className="text" onClick={() => openInLine(null)}>
             Back to the line
           </button>
         </div>
@@ -118,11 +120,32 @@ function One({ one, row, isInView }: { one: Waiting; row: WaitingRow; isInView: 
   );
 }
 
+/** What tells it from the others in its line. */
+function Asks({ one }: { one: Waiting }) {
+  if (one.item?.kind !== 'approval') return <bdi>{nameOf(one)}</bdi>;
+  const { title, detail } = one.item;
+  const { folder, first, more } = gistOf(detail);
+  return (
+    <>
+      {title !== RUN && (
+        <>
+          <Exact text={title} />
+          {' · '}
+        </>
+      )}
+      <code>
+        {folder && '… '}
+        <Exact text={first} />
+        {more && ' …'}
+      </code>
+    </>
+  );
+}
+
 /** Three or more of a kind. There is no yes to all of them. */
 function Line({ row }: { row: WaitingRow }) {
   const now = useNow();
   const project = useEngine(() => projectName(row.projectId));
-  const open = (one: Waiting) => choose({ rowId: row.id, one, row, place: 0 });
   return (
     <>
       <div className="where-from">
@@ -131,21 +154,21 @@ function Line({ row }: { row: WaitingRow }) {
       </div>
       {row.all[0] && (
         <div className="row">
-          <button type="button" className="filled" onClick={() => open(row.all[0]!)}>
+          <button type="button" className="filled" data-opens onClick={() => openInLine(row.all[0]!)}>
             Start with the first
           </button>
         </div>
       )}
       <div className="bundle">
         {row.all.map((one) => (
-          <button key={one.id} type="button" className="rowbtn" onClick={() => open(one)}>
+          <button key={one.id} type="button" className="rowbtn" onClick={() => openInLine(one)}>
             <Icon name={iconOf(one)} />
             <span className="t">
               <b>
-                <bdi>{nameOf(one)}</bdi>
+                <bdi>{aboutOf(one) || nameOf(one)}</bdi>
               </b>
               <small>
-                <bdi>{aboutOf(one)}</bdi>
+                <Asks one={one} />
               </small>
             </span>
             <time>{shortWait(one.since, now)}</time>
