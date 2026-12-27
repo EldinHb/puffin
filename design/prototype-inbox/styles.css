@@ -122,3 +122,35 @@
 /* Words of others cannot change the direction of what stands around them. */
 .theirs { quotes: '“' '”'; unicode-bidi: isolate; overflow-wrap: anywhere; }
 .quoted { font-size: var(--t-body); overflow-wrap: anywhere; }
+
+/* Questions in view: above the reply box, which stays where it is. It grows upwards. */
+.asks { margin-bottom: 8px; border-radius: var(--r-l); background: var(--card); overflow: hidden; }
+.asks[hidden] { display: none; }
+.asks.needed:not(.open) { background: var(--tertiary-container); color: var(--on-tertiary-container); }
+.askline { width: 100%; min-height: 38px; display: flex; align-items: center; gap: 10px; padding: 6px 12px 6px 16px; text-align: left; font-size: var(--t-small); border-radius: inherit; }
+.askline .ic { width: 18px; height: 18px; flex: none; }
+.askline .ic:last-child { transform: rotate(180deg); }
+.askline .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.askline b { font-weight: 640; }
+.askline small { flex: none; }
+.askbar { display: flex; align-items: center; gap: 2px; padding: 4px 8px 0 16px; font-size: var(--t-small); color: var(--on-surface-variant); }
+.askbar .icon { width: 28px; height: 28px; }
+.asks.open { display: flex; flex-direction: column; max-height: 56cqh; background: var(--surface-container-high); }
+.asks.open .card { overflow: auto; background: none; color: inherit; padding-top: 6px; }
+.asks.open.needed .card.ask { background: none; }
+/* Nobody waits for it, so it does not have the colour of what waits. */
+.calm.ask { background: var(--card); color: var(--on-surface); }
+.calm.ask :is(.input, .option), .asks.open :is(.input, .option) { background: var(--surface-container-highest); color: var(--on-surface); }
+.calm.ask ::placeholder { color: var(--on-surface-variant); opacity: 1; }
+.calm form { display: flex; gap: 8px; }
+.calm .fine { align-items: center; gap: 10px; margin: -4px 0 -4px -10px; }
+.calm .text { color: var(--primary); }
+.turnask { width: 100%; }
+.keepable { position: relative; flex-direction: row !important; gap: 6px !important; }
+.keepable .icon { flex: none; width: 28px; height: 28px; }
+.stillopen { display: flex; gap: 8px; }
+.stillopen .ic { width: 18px; height: 18px; flex: none; color: var(--tertiary); }
+.passed { color: inherit; }
+:is(.turnask, [data-up]) .option kbd { display: none; }
+.asks [data-do=fine] { min-height: 30px; }
+[data-asked] > .card { width: 100%; }
