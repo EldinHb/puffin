@@ -28,7 +28,7 @@ async function add(garden: Puffin) {
   await garden.view.getByRole('textbox', { name: 'Address of the plugin' }).fill(folder);
   await garden.page.keyboard.press('Enter');
   const asks = garden.page.getByRole('dialog', { name: 'Add “Sky”?' });
-  await expect(asks).toBeVisible();
+  await garden.asked(asks);
   return asks;
 }
 const canBeRead = async (garden: Puffin, name: string) => {
