@@ -77,7 +77,7 @@ test('what goes on is in the question, which can be left without a change, and t
   await garden.answerFolderDialog('garden-planner');
   await garden.palette('Open a folder');
   await expect(project(garden)).toContainText('A job on the date');
-  await project(garden).getByRole('button', { name: 'I need an approval' , exact: true }).press('Enter');
+  await project(garden).getByRole('button', { name: 'I need an approval Stopped', exact: true }).press('Enter');
   await expect(garden.view.getByRole('button', { name: 'Continue' })).toBeVisible();
 });
 
@@ -97,7 +97,7 @@ test('it is in the settings as the last line of the project, also for one with t
   await expect(own).toHaveCount(0);
   await expect(view.getByRole('region', { name: 'garden-planner', exact: true })).toHaveCount(0); // Nothing uses this one any more.
   await expect(view.getByRole('region', { name: 'greenhouse-api', exact: true })).toBeVisible();
-  await expect.poll(() => page.evaluate(() => document.activeElement?.closest('.content') !== null)).toBe(true);
+  await expect(puffin.tab('Projects')).toBeFocused(); // The button that had the focus is gone.
   await puffin.palette('Bring back garden-planner');
   await expect(own).toBeVisible();
 
