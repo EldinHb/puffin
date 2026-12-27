@@ -11,6 +11,7 @@ import {
   type Query,
   type SDKAssistantMessage,
   type SDKPartialAssistantMessage,
+  type SDKMessage,
   type SDKResultMessage,
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
@@ -259,6 +260,8 @@ export class ClaudeAgent implements AgentAdapter {
     if (signal.aborted) stop();
 
     let isFinished = false;
+    /** Its last report called itself an error, and was none. Its exit code says the same again. */
+    let isExitExpected = false;
     let isDeaf = false;
     let deafTimer: NodeJS.Timeout | undefined;
     let wasCut = false;
@@ -270,7 +273,7 @@ export class ClaudeAgent implements AgentAdapter {
       const chosen = this.modelNames.get(input.modelId);
       if (chosen !== undefined) events.chosenModel(chosen);
       messages.add(input.prompt ?? CONTINUE, ofUser);
-      for await (const message of turn) {
+      for await (const message of untilExit(turn, () => isFinished && isExitExpected)) {
         events.alive();
         if (message.type === 'user' && 'isReplay' in message) {
           // One of our messages: it is in its memory now.
@@ -292,6 +295,7 @@ export class ClaudeAgent implements AgentAdapter {
         wasCut ||= signal.aborted; // Not when this report itself reaches the limit: then the work is done.
         autoCheck.refusedByItself(message.permission_denials.filter((one) => one.auto_mode_unchecked).length);
         reader.result(message, events);
+        isExitExpected = message.is_error;
         // A message that arrived too late for this answer starts another one by itself.
         if (!signal.aborted && (message.queued_turn_count || messages.isBusy)) continue;
         if (!signal.aborted && added === null && events.takeMessages().map((text) => messages.add(text)).length) continue;
@@ -321,6 +325,15 @@ export class ClaudeAgent implements AgentAdapter {
       messages.end();
       turn.close();
     }
+  }
+}
+
+/** Its messages, and the error it ends with, unless that one is expected. */
+async function* untilExit(messages: AsyncIterable<SDKMessage>, isExpected: () => boolean) {
+  try {
+    yield* messages;
+  } catch (error) {
+    if (!isExpected()) throw error;
   }
 }
 
