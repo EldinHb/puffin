@@ -9,6 +9,7 @@ import { useEngine } from '../../client.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { focusInside } from '../../lib/focus.ts';
 import { openMenu } from '../../shell/state.ts';
+import { AgentChips } from './AgentChips.tsx';
 import { allPulls, isOnIn, reviewPull, setOwn, takeBefore } from './all-pulls.ts';
 import { ReviewCard } from './Cards.tsx';
 import { canRead, openSource } from './github.ts';
@@ -66,13 +67,22 @@ export function PullPart({ pull }: { pull: AnyPull }) {
             label={`On this pull request the agent works: ${OWN[own.does]}`}
             onOpen={(anchor) =>
               openMenu(anchor, 'On this pull request', [
-                ...(Object.keys(OWN) as Own[]).map((one) => ({ text: OWN[one], checked: own.isChosen && one === own.does, run: () => void setOwn(source.url, one) })),
-                { text: 'As in the project', checked: !own.isChosen, run: () => void setOwn(source.url, null) },
+                ...(Object.keys(OWN) as Own[]).map((one) => ({ text: OWN[one], checked: own.isChosen && one === own.does, run: () => void setOwn(source.url, { own: one }) })),
+                { text: 'As in the project', checked: !own.isChosen, run: () => void setOwn(source.url, { own: null }) },
               ])
             }
           >
             {OWN[own.does]}
           </Chip>
+        </div>
+      )}
+      {isMine && own && own.does !== 'nothing' && (
+        <div className="setting">
+          <span>
+            Agent
+            {own.agent && <small className="dim">From its next round on</small>}
+          </span>
+          <AgentChips label="Agent for this pull request" without="As in its chat" now={own.agent ?? null} onChange={(agent) => void setOwn(source.url, { agent })} />
         </div>
       )}
       {!isMine && canLook && (

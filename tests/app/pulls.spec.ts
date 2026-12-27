@@ -141,6 +141,42 @@ test('one pull request has its own choice, and what was there before waits for a
   await expect(now).not.toContainText('Chosen for this one apart');
 });
 
+test('one pull request gets an agent of its own, and one that cannot do it says why', async ({ garden }) => {
+  const { page, view } = garden;
+  await openAll(garden);
+  await turnOn(garden);
+  await garden.openPull('Faster plant names');
+  const now = view.getByRole('region', { name: 'What the agent does here' });
+  const chosen = now.getByRole('button', { name: /^Agent for this pull request/ });
+  await expect(chosen).toHaveText('As in its chat');
+  await chosen.press('Enter');
+  const menu = page.getByRole('menu', { name: 'Agent for this pull request' });
+  const antigravity = menu.getByRole('menuitemradio', { name: /^Antigravity/ });
+  await expect(antigravity).toBeDisabled();
+  await expect(antigravity).toContainText('cannot work in the sandbox');
+  await menu.getByRole('menuitemradio', { name: /^Codex/ }).click();
+  await expect(chosen).toHaveText('Codex');
+  await expect(now).toContainText('From its next round on');
+  const model = now.getByRole('button', { name: /^Model: / });
+  const first = await model.textContent();
+  await model.click();
+  await page.getByRole('menuitemradio', { checked: false }).first().click();
+  await expect(model).not.toHaveText(first!);
+  // The choice of what it does stays, and goes on its own.
+  await expect(now).not.toContainText('Chosen for this one apart');
+  await page.reload();
+  await expect(chosen).toHaveText('Codex');
+  await now.getByRole('button', { name: /^On this pull request/ }).click();
+  await page.getByRole('menuitemradio', { name: 'Nothing' }).click();
+  await expect(chosen).toHaveCount(0);
+  await now.getByRole('button', { name: /^On this pull request/ }).click();
+  await page.getByRole('menuitemradio', { name: 'As in the project' }).click();
+  await chosen.click();
+  await page.getByRole('menuitemradio', { name: 'As in its chat' }).click();
+  await expect(chosen).toHaveText('As in its chat');
+  await expect(model).toHaveCount(0);
+});
+
 test('a round that is ready is changed and sent, or given back to the agent', async ({ garden }) => {
   const { view } = garden;
   await watch(garden, 'Close the windows when it rains');

@@ -74,7 +74,7 @@ export function loginOf(places: PullPlace[]): string {
 export const pause = (isPaused: boolean) => act(FOR_ALL, () => link.call('pausePulls', { isPaused }));
 export const setPlace = (repositoryId: string, change: Omit<CallParams<typeof git, 'setPulls'>, 'repositoryId'>) => act(repositoryId, () => link.call('setPulls', { repositoryId, ...change }));
 export const setForAll = (change: CallParams<typeof git, 'setPullsForAll'>) => act(FOR_ALL, () => link.call('setPullsForAll', change));
-export const setOwn = (url: string, own: CallParams<typeof git, 'setPull'>['own']) => act(url, () => link.call('setPull', { url, own }));
+export const setOwn = (url: string, change: Omit<CallParams<typeof git, 'setPull'>, 'url'>) => act(url, () => link.call('setPull', { url, ...change }));
 export const takeBefore = (url: string, isYes: boolean) => act(url, () => link.call('takeBefore', { url, isYes }));
 export const reviewPull = (url: string) => act(url, () => link.call('reviewPull', { url }));
 

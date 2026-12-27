@@ -1,8 +1,7 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { YES, type Own, type PullPlace, type PullSettings as Settings, type PullsForAll } from '../../../plugins/git/contract.ts';
-import { agentItems, Chip, effortItems, effortName, modelItems, shortName } from '../../chat/Composer.tsx';
+import { Chip } from '../../chat/Composer.tsx';
 import { Notice } from '../../chat/Notice.tsx';
-import { useEngine } from '../../client.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { Switch } from '../../components/Switch.tsx';
 import type { IconName } from '../../icons/icons.ts';
@@ -11,6 +10,7 @@ import { listed } from '../../lib/text.ts';
 import { openMenu } from '../../shell/state.ts';
 import { Slow } from '../Refused.tsx';
 import { whereNow } from '../where.ts';
+import { AgentChips } from './AgentChips.tsx';
 import { allPulls, FOR_ALL, loginOf, nameOfPlace, setForAll, setPlace } from './all-pulls.ts';
 import { useCall } from './proposals.ts';
 import { OWN } from './PullPart.tsx';
@@ -182,7 +182,7 @@ function OfAll({ forAll: { reviewer, leavesPart, signature } }: { forAll: PullsF
           Agent for reviews
           <small className="dim">For your own, it is the agent of the chat.</small>
         </span>
-        <Reviewer now={reviewer} />
+        <AgentChips label="Agent for reviews" without="As in new chats" now={reviewer} onChange={(reviewer) => void setForAll({ reviewer })} />
       </div>
       <div className="setting">
         <span>
@@ -194,35 +194,6 @@ function OfAll({ forAll: { reviewer, leavesPart, signature } }: { forAll: PullsF
       <Signature key={signature} now={signature ?? ''} />
       {problem && <Notice problem={problem} />}
     </section>
-  );
-}
-
-function Reviewer({ now }: { now: PullsForAll['reviewer'] }) {
-  const agents = useEngine((state) => state.agents);
-  const agent = agents.find(({ id }) => id === now?.agentId);
-  const model = agent?.models.find(({ id }) => id === now?.modelId);
-  const pick = (agentId: string) => {
-    const next = agents.find(({ id }) => id === agentId);
-    const first = next?.models.find(({ id }) => id === next.defaultModelId) ?? next?.models[0];
-    if (next && first) void setForAll({ reviewer: { agentId, modelId: first.id, effortId: first.defaultEffortId } });
-  };
-  const name = agent?.name ?? now?.agentId ?? 'As in new chats';
-  return (
-    <div className="chips">
-      <Chip label={`Agent for reviews: ${name}`} onOpen={(anchor) => openMenu(anchor, 'Agent for reviews', [{ text: 'As in new chats', checked: !now, run: () => void setForAll({ reviewer: null }) }, ...agentItems(now?.agentId ?? '', pick)()])}>
-        {name}
-      </Chip>
-      {now && agent && (
-        <Chip label={`Model: ${model?.name ?? now.modelId}`} onOpen={(anchor) => openMenu(anchor, 'Model', modelItems(anchor, agent, now.modelId, (modelId) => void setForAll({ reviewer: { agentId: agent.id, modelId, effortId: agent.models.find(({ id }) => id === modelId)?.defaultEffortId ?? null } })))}>
-          {shortName(model?.name ?? now.modelId)}
-        </Chip>
-      )}
-      {now && agent && model && model.efforts.length > 0 && (
-        <Chip label={`Effort: ${effortName(agent, model.id, now.effortId)}`} onOpen={(anchor) => openMenu(anchor, 'Effort', effortItems(agent, model.id, now.effortId, (effortId) => void setForAll({ reviewer: { ...now, effortId } })))}>
-          {effortName(agent, model.id, now.effortId)}
-        </Chip>
-      )}
-    </div>
   );
 }
 
