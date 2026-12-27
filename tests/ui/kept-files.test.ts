@@ -121,8 +121,8 @@ test('files in drafts of chats that went with their project are kept for as long
   awayUntil.set({ chat: Date.now() + 14 * DAY });
   engine.chats.delete('chat');
   await vi.advanceTimersByTimeAsync(1000);
-  engine.asked = [];
   await opens(mine);
+  engine.chats.delete('chat');
   await vi.advanceTimersByTimeAsync(13 * DAY);
   expect(new Set(lists().map(String))).toEqual(new Set(['a']));
   await vi.advanceTimersByTimeAsync(2 * DAY);
