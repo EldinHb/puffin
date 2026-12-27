@@ -63,6 +63,7 @@ test('the plan: who does what, how much they ask and the limit can be chosen, an
   await propose(garden, 'Another team');
   await expect(plan(garden).getByRole('button', { name: 'Limit: Stop at $10', exact: true })).toBeVisible();
   await plan(garden).getByRole('textbox', { name: 'What should be different' }).fill('Only one agent');
+  await garden.asked();
   await plan(garden).getByRole('button', { name: 'Change the plan' }).click();
   await expect(page.getByText('You wanted another plan: “Only one agent”.')).toBeVisible();
   await garden.wrote('I keep in mind what you said.');
