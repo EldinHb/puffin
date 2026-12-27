@@ -379,8 +379,7 @@ describe('it goes back to the trial', () => {
     await run();
     const again = await follow(await online(), on.repositoryId);
     github.calls.length = 0;
-    await sleep(1000);
-    expect(github.calls.filter((name) => name === 'Open').length).toBeGreaterThan(5);
+    await eventually(() => expect(github.calls.filter((name) => name === 'Open').length).toBeGreaterThan(5));
     expect(github.calls.filter((name) => name === 'Now').length).toBeLessThanOrEqual(1);
     expect(again.trial()).toBeDefined();
     expect(at().settings.approve).toBe('by-itself');

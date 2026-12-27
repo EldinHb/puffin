@@ -385,7 +385,10 @@ test('a limit of the subscription and one of the account are told from a service
       return (error as ProblemError).problem;
     }
   };
-  expect(problem('usageLimitExceeded', 5)).toMatchObject({ code: 'agent-at-limit', until: 5 });
+  const end = Date.now() + 60_000;
+  expect(problem('usageLimitExceeded', end)).toMatchObject({ code: 'agent-at-limit', until: end });
+  expect(problem('usageLimitExceeded', 5)).toMatchObject({ code: 'agent-at-limit' });
+  expect(problem('usageLimitExceeded', 5)).not.toHaveProperty('until'); // That is past, and Codex has just said no.
   expect(problem('usageLimitExceeded', null, 'Or try again at 11:58 PM.')).toMatchObject({ until: expect.any(Number) as number });
   expect(problem('usageLimitExceeded')).not.toHaveProperty('until');
   expect(problem('sessionBudgetExceeded')).toMatchObject({ code: 'agent-at-limit', fix: expect.stringContaining('OpenAI account') as string });

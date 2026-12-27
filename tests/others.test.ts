@@ -52,11 +52,11 @@ test('the text of others comes between marks that they cannot know, once, and wi
   expect(prompt.startsWith('echo hello; exit\n\nThis is about pull request 38 of garden/greenhouse.')).toBe(true);
   expect(client.chat(one.chatId).items[0]).toMatchObject({ kind: 'text', text: 'echo hello; exit', source });
   expect(JSON.stringify(client.chat(one.chatId))).not.toContain(mark);
-  // Another chat has another mark, and only what proposes something comes to an agent.
+  // Another chat has another mark, and of a plugin only what proposes something comes to an agent. The rest is Puffin's own: it asks the user, and does nothing by itself.
   const { chatId } = await client.ask('startChat', { ...params, messageId: undefined });
   await settled(client, chatId, 1);
   expect(inputs.at(-1)!.prompt).not.toContain(mark);
-  expect(inputs.at(-1)!.tools!.map(({ name }) => name)).toEqual(['propose_it', 'propose_team']); // The second is Puffin's own.
+  expect(inputs.at(-1)!.tools!.map(({ name }) => name)).toEqual(['propose_it', 'ask_without_waiting', 'take_back_question', 'propose_team']);
 });
 
 test('a copy with the work of others has their commit, and nothing of the project starts in it', async () => {
