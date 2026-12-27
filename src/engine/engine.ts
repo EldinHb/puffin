@@ -244,6 +244,14 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
         chats.answerQuestion(ask, { choices, text });
         return {};
       },
+      leaveQuestion: (ask) => {
+        chats.leaveQuestion(ask);
+        return {};
+      },
+      keepInView: (params) => {
+        chats.keepInView(params);
+        return {};
+      },
       answerPlan: ({ modeId, text, ...ask }) => {
         chats.answerPlan(ask, { modeId, text });
         return {};

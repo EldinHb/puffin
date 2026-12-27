@@ -1,5 +1,5 @@
 {
-  "version": 20,
+  "version": 21,
   "values": {
     "Change(agent).agent.modes[].kind": "ask | auto | edits | full | plan",
     "Change(agent).agent.problem.code": "agent-failed | agent-not-installed | agent-not-signed-in | agent-unavailable | already-answered | already-delivered | busy | cannot-accept | command-failed | conflict | data-damaged | data-newer | disk-full | diverged | engine-hangs | engine-replaced | file-changed | folder-changed | folder-missing | github-unavailable | internal | invalid | no-access | no-commits | no-git | not-found | not-trusted | nothing-to-continue | offline | outdated | over-limit | plugin-off | setup-failed | too-late",
@@ -25,6 +25,7 @@
     "Change(chat-restored).items[](pull-request).problem.code": "agent-failed | agent-not-installed | agent-not-signed-in | agent-unavailable | already-answered | already-delivered | busy | cannot-accept | command-failed | conflict | data-damaged | data-newer | disk-full | diverged | engine-hangs | engine-replaced | file-changed | folder-changed | folder-missing | github-unavailable | internal | invalid | no-access | no-commits | no-git | not-found | not-trusted | nothing-to-continue | offline | outdated | over-limit | plugin-off | setup-failed | too-late",
     "Change(chat-restored).items[](pull-request).state": "done | dropped | open",
     "Change(chat-restored).items[](question).kind": "question",
+    "Change(chat-restored).items[](question).settled.how": "accepted | answered | fine | taken-back | thrown-away",
     "Change(chat-restored).items[](question).state": "answered | expired | open",
     "Change(chat-restored).items[](repository).access": "change | read",
     "Change(chat-restored).items[](repository).answer.access": "change | read",
@@ -367,6 +368,7 @@
     "Change(turns-removed).items[](pull-request).problem.code": "agent-failed | agent-not-installed | agent-not-signed-in | agent-unavailable | already-answered | already-delivered | busy | cannot-accept | command-failed | conflict | data-damaged | data-newer | disk-full | diverged | engine-hangs | engine-replaced | file-changed | folder-changed | folder-missing | github-unavailable | internal | invalid | no-access | no-commits | no-git | not-found | not-trusted | nothing-to-continue | offline | outdated | over-limit | plugin-off | setup-failed | too-late",
     "Change(turns-removed).items[](pull-request).state": "done | dropped | open",
     "Change(turns-removed).items[](question).kind": "question",
+    "Change(turns-removed).items[](question).settled.how": "accepted | answered | fine | taken-back | thrown-away",
     "Change(turns-removed).items[](question).state": "answered | expired | open",
     "Change(turns-removed).items[](repository).access": "change | read",
     "Change(turns-removed).items[](repository).answer.access": "change | read",
@@ -421,6 +423,7 @@
     "Change(turns-restored).items[](pull-request).problem.code": "agent-failed | agent-not-installed | agent-not-signed-in | agent-unavailable | already-answered | already-delivered | busy | cannot-accept | command-failed | conflict | data-damaged | data-newer | disk-full | diverged | engine-hangs | engine-replaced | file-changed | folder-changed | folder-missing | github-unavailable | internal | invalid | no-access | no-commits | no-git | not-found | not-trusted | nothing-to-continue | offline | outdated | over-limit | plugin-off | setup-failed | too-late",
     "Change(turns-restored).items[](pull-request).state": "done | dropped | open",
     "Change(turns-restored).items[](question).kind": "question",
+    "Change(turns-restored).items[](question).settled.how": "accepted | answered | fine | taken-back | thrown-away",
     "Change(turns-restored).items[](question).state": "answered | expired | open",
     "Change(turns-restored).items[](repository).access": "change | read",
     "Change(turns-restored).items[](repository).answer.access": "change | read",
@@ -481,6 +484,7 @@
     "Item(pull-request).problem.code": "agent-failed | agent-not-installed | agent-not-signed-in | agent-unavailable | already-answered | already-delivered | busy | cannot-accept | command-failed | conflict | data-damaged | data-newer | disk-full | diverged | engine-hangs | engine-replaced | file-changed | folder-changed | folder-missing | github-unavailable | internal | invalid | no-access | no-commits | no-git | not-found | not-trusted | nothing-to-continue | offline | outdated | over-limit | plugin-off | setup-failed | too-late",
     "Item(pull-request).state": "done | dropped | open",
     "Item(question).kind": "question",
+    "Item(question).settled.how": "accepted | answered | fine | taken-back | thrown-away",
     "Item(question).state": "answered | expired | open",
     "Item(repository).access": "change | read",
     "Item(repository).answer.access": "change | read",

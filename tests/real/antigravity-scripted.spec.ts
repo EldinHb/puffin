@@ -248,6 +248,21 @@ test('antigravity: a message during a turn and another mode reach the agent', as
   expect(real.turn.usage).toMatchObject({ inputTokens: 3000, outputTokens: 300 });
 });
 
+test('antigravity: it asks without waiting and goes on, and the answer starts a turn that knows the question', async ({ antigravity: real }) => {
+  let count = 0;
+  const asked = { question: 'Which colour?', options: [{ label: 'Red' }], meanwhile: 'I take blue.' };
+  const model = await real.openAntigravity(() => [[tool('puffin', 'ask_without_waiting', asked)]][count++] ?? 'Ready.');
+  await real.start('Go.');
+  await real.until('Has a question');
+  const item = real.chat.items.find((one) => one.kind === 'question')!;
+  expect(item).toMatchObject({ ...asked, options: [{ label: 'Red', description: null }], state: 'open' });
+  expect([real.turn.state, steps(real)]).toEqual(['done', []]);
+  await real.ask('answerQuestion', { chatId: real.chatId, turnId: item.turnId, itemId: item.id, choices: ['Red'], text: null });
+  await real.until('Done');
+  expect(real.chat.turns).toHaveLength(2);
+  expect(model.requests.at(-1)).toMatch(/The user answers your question:.*Which colour\?.*Until now you did this: I take blue\./s);
+});
+
 test('antigravity: a stop ends everything, and after a hard kill the chat goes on with its memory', async ({ antigravity: real }) => {
   const wait = run(`node -e "require('fs').writeFileSync('pid', String(process.pid)); setInterval(() => {}, 1000)"`);
   const model = await real.openAntigravity(({ text, results }) => (text.includes('broken off') ? 'Going on.' : results ? 'Ready.' : [wait]));

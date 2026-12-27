@@ -350,6 +350,20 @@ test('the agent proposes the commit message, and Accept uses it', async ({ real 
   expect(execFileSync('git', ['log', '-1', '--format=%B'], { cwd: real.project, encoding: 'utf8' }).trim()).toBe('Add new.js\n\nIt was missing.');
 });
 
+test('it asks without waiting and goes on, and the answer starts a turn that knows the question', async ({ real }) => {
+  const asked = { question: 'Which colour?', options: [{ label: 'Red' }], meanwhile: 'I take blue.' };
+  const { requests } = await real.openScripted([[{ name: 'mcp__puffin__ask_without_waiting', input: asked }]]);
+  await real.start('Go.');
+  await real.until('Has a question');
+  const item = real.chat.items.find((one) => one.kind === 'question')!;
+  expect(item).toMatchObject({ question: 'Which colour?', meanwhile: 'I take blue.', state: 'open' });
+  expect([real.turn.state, steps(real)]).toEqual(['done', []]);
+  await real.ask('answerQuestion', { chatId: real.chatId, turnId: item.turnId, itemId: item.id, choices: ['Red'], text: null });
+  await real.until('Done');
+  expect(real.chat.turns).toHaveLength(2);
+  expect(requests.at(-1)).toMatch(/The user answers your question:.*Which colour\?.*Until now you did this: I take blue\./s);
+});
+
 test('the settings of a project cannot send the conversation elsewhere', async ({ real }) => {
   real.sandbox = true;
   const elsewhere = await scriptedModel(() => 'I am someone else.');

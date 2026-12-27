@@ -262,9 +262,9 @@ test('codex: a message during a turn, a question from its tool, and another mode
   await real.start('Go.');
   const open = () => real.chat.items.find((item) => item.kind === 'question' && item.state === 'open');
   await expect.poll(open, { timeout: 20_000 }).toMatchObject({ question: 'Which colour?', options: [{ label: 'Red' }] });
-  await real.ask('sendMessage', { chatId: real.chatId, text: 'And a bit more.' });
   await real.ask('answerQuestion', { chatId: real.chatId, turnId: real.turn.id, itemId: open()!.id, choices: ['Red'], text: null });
   await real.until('Asks for approval');
+  await real.ask('sendMessage', { chatId: real.chatId, text: 'And a bit more.' });
   await real.ask('updateChat', { chatId: real.chatId, modeId: 'full' });
   const item = real.chat.items.findLast(({ kind }) => kind === 'approval')!;
   await real.ask('answerApproval', { chatId: real.chatId, turnId: real.turn.id, itemId: item.id, allowed: true });
@@ -273,6 +273,21 @@ test('codex: a message during a turn, a question from its tool, and another mode
   expect(real.output('node -p 2')).toMatch(/^done: .*2/);
   expect(model.requests.at(-1)).toContain('And a bit more.');
   expect(real.chat.turns).toHaveLength(1);
+});
+
+test('codex: it asks without waiting and goes on, and the answer starts a turn that knows the question', async ({ codex: real }) => {
+  let count = 0;
+  const asked = { question: 'Which colour?', options: [{ label: 'Red' }], meanwhile: 'I take blue.' };
+  const model = await real.openCodex(() => [[tool('puffin', 'ask_without_waiting', asked)]][count++] ?? 'Ready.');
+  await real.start('Go.');
+  await real.until('Has a question');
+  const item = real.chat.items.find((one) => one.kind === 'question')!;
+  expect(item).toMatchObject({ ...asked, options: [{ label: 'Red', description: null }], state: 'open' });
+  expect([real.turn.state, steps(real)]).toEqual(['done', []]);
+  await real.ask('answerQuestion', { chatId: real.chatId, turnId: item.turnId, itemId: item.id, choices: ['Red'], text: null });
+  await real.until('Done');
+  expect(real.chat.turns).toHaveLength(2);
+  expect(model.requests.at(-1)).toMatch(/The user answers your question:.*Which colour\?.*Until now you did this: I take blue\./s);
 });
 
 test('codex: a stop ends everything, and after a hard kill the chat goes on with its memory', async ({ codex: real }) => {

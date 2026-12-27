@@ -137,6 +137,8 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   '',
   // Nothing is different in the tables. The changes that are kept can tell what was put away in the Inbox.
   '',
+  // Nothing is different in the tables. A question can stay open after its turn, and an older app would let it expire, or show it as one that holds up the agent.
+  '',
 ];
 
 /** An app with a lower one does not open the database. See "What an older version can read" in docs/development.md. */

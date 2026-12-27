@@ -4,6 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import {
   addUsage,
+  answeredBy,
   Agent,
   ProblemError,
   toProblem,
@@ -11,6 +12,7 @@ import {
   withoutKeys,
   waitsForUser,
   MOST_FILES,
+  MOST_IN_VIEW,
   type ChangedFile,
   type ChangedRepository,
   type TestRun,
@@ -26,6 +28,7 @@ import {
   type Problem,
   type Program,
   type ProjectRepository,
+  type QuestionItem,
   type Repository,
   type Source,
   type Result,
@@ -40,6 +43,7 @@ import {
 } from '../protocol/index.ts';
 import type { AgentTool, ToolTurn } from '../plugin-api/index.ts';
 import { teamTools } from './agents/puffin-tools.ts';
+import { aboutAsks, aboutReply, answeredSince, askTools, inOneLine, openAsks, redo, reopen, replyTo, settle, undoSince } from './asks.ts';
 import { IN_BACKGROUND, type AgentAdapter, type Always, type Answer, type Plan, type PlanAnswer, type TeamCalls, type TurnEvents, type TurnInput, type TurnRepository } from './agents/agent.ts';
 import type { Copies } from './copies.ts';
 import { inWords, told, type Files } from './files.ts';
@@ -719,21 +723,64 @@ export class Chats {
     this.startTurn({ ...this.chat(chatId), updatedAt: Date.now() }, [newMessage(text)], { startedBy: 'puffin' });
   }
 
-  sendMessage({ chatId, text, files, pointed, messageId }: Params<'sendMessage'>) {
+  sendMessage({ chatId, text, files, pointed, messageId, repliesTo }: Params<'sendMessage'>) {
     if (messageId && this.store.received(messageId)) return;
-    const chat = { ...this.chat(chatId), updatedAt: Date.now() };
+    const chat = this.chat(chatId);
     checkIsOfUser(chat);
-    const waiting = [...chat.waiting, { ...newMessage(text, messageId), files: this.files?.take(chatId, files), pointed: this.withKept(chatId, pointed) }];
+    const asked = openAsks(this.store, chatId).find(({ id }) => id === repliesTo);
+    const blocks = this.running.has(chatId) ? answeredBy(this.store.itemsOfTurn(this.store.lastTurn(chatId)!.id)) : null;
+    const kept = chat.inView?.find(({ itemId }) => itemId === repliesTo);
+    if (repliesTo !== undefined && !asked && !kept && repliesTo !== blocks?.id) throw new ProblemError('not-found', 'What you reply to is not open any more.', 'Send it without that.');
+    const message: WaitingMessage = { ...newMessage(text, messageId), files: this.files?.take(chatId, files), pointed: this.withKept(chatId, pointed), ...(asked ? replyTo(asked) : kept && { repliesTo: { itemId: kept.itemId, text: kept.text } }) };
+    if (blocks && (repliesTo === undefined || repliesTo === blocks.id)) return this.answerInWords(blocks, message, messageId);
+    this.send(chatId, message, { messageId, also: () => asked && settle(this.store, asked, 'answered', { answer: { choices: [], text: text || null } }) });
+  }
+
+  /** `also` is stored together with it, or not at all. */
+  private send(chatId: string, message: WaitingMessage, { messageId, also }: { messageId?: string; also: () => void }) {
+    const chat = { ...this.chat(chatId), updatedAt: Date.now() };
+    const inView = chat.inView?.filter(({ itemId }) => itemId !== message.repliesTo?.itemId);
+    const now = { ...chat, inView: inView?.length ? inView : undefined };
+    const waiting = [...chat.waiting, message];
     if (!this.running.has(chatId) && !this.held.has(chatId)) {
-      this.startTurn(chat, waiting, { messageId });
+      this.startTurn(now, waiting, { messageId, also });
       return;
     }
     const card = this.running.has(chatId) && this.store.itemsOfTurn(this.store.lastTurn(chatId)!.id).find((item) => item.kind === 'team' && item.state === 'open');
     this.store.write(() => {
-      this.store.putChat({ ...chat, waiting });
+      also();
+      this.store.putChat({ ...now, waiting });
       if (messageId) this.store.setReceived(messageId, chatId);
       if (card) this.writeInstead(card as TeamItem, waiting);
     });
+  }
+
+  /** The agent stands still for this question alone, so what the user writes is the answer. */
+  private answerInWords(item: QuestionItem, message: WaitingMessage, messageId?: string) {
+    const { resolve } = this.openItem({ ...item, itemId: item.id }, 'question');
+    const chat = this.chat(item.chatId);
+    const { text } = message;
+    this.store.write(() => {
+      this.store.putItem({ ...item, state: 'answered', answer: { choices: [], text: text || null } });
+      // The question shows the words, and no files.
+      if (message.files?.length || message.pointed) this.deliver(this.store.lastTurn(chat.id)!, [{ ...message, ...replyTo(item) }]);
+      this.store.putChat({ ...this.chat(chat.id), updatedAt: Date.now() });
+      if (messageId) this.store.setReceived(messageId, chat.id);
+    });
+    resolve({ choices: [], text: this.forAgent(chat, message) });
+  }
+
+  keepInView({ chatId, itemId, text }: Params<'keepInView'>) {
+    const chat = this.chat(chatId);
+    const others = (chat.inView ?? []).filter((one) => one.itemId !== itemId);
+    if (text === null) {
+      this.store.putChat({ ...chat, inView: others.length ? others : undefined });
+      return;
+    }
+    const item = this.store.item(itemId);
+    if (item?.kind !== 'text' || item.chatId !== chatId) throw new ProblemError('not-found', 'This message does not exist any more.');
+    if (others.length >= MOST_IN_VIEW) throw new ProblemError('invalid', `You already keep ${MOST_IN_VIEW} messages of this chat in view.`, 'Take one away first.');
+    this.store.putChat({ ...chat, inView: [...others, { itemId, text, keptAt: Date.now() }] });
   }
 
   /** The agent waits for the answer to its plan and hears nothing meanwhile. So what the user writes is the answer: not now. */
@@ -748,7 +795,11 @@ export class Chats {
     const chat = this.chat(chatId);
     const message = chat.waiting.find((one) => one.id === messageId);
     if (!message) throw new ProblemError('already-delivered', 'The agent already has this message.');
-    this.store.putChat({ ...chat, waiting: chat.waiting.filter((one) => one !== message) });
+    this.store.write(() => {
+      this.store.putChat({ ...chat, waiting: chat.waiting.filter((one) => one !== message) });
+      const asked = message.repliesTo && this.store.item(message.repliesTo.itemId);
+      if (asked?.kind === 'question' && asked.settled?.how === 'answered') reopen(this.store, asked);
+    });
     return { text: message.text, pointed: message.pointed, files: message.files };
   }
 
@@ -1002,14 +1053,21 @@ export class Chats {
       this.teams!.checkRewind(chatId, turn);
       const said = this.store.itemsOfTurn(turnId).flatMap((item) => (item.kind === 'text' && item.from === 'user' ? [item] : []));
       await this.teams!.settled(chatId);
-      await results.rewind(chatId, turn, (now) => this.teams!.rewind(chatId, turn, now));
+      const answered = answeredSince(this.store, chatId, turn);
+      await results.rewind(chatId, turn, (now) => {
+        undoSince(this.store, chatId, turn, answered);
+        this.teams!.rewind(chatId, turn, now);
+      });
       const files = said.flatMap((item) => item.files ?? []).map((file) => ({ ...file, about: undefined }));
       return { text: said.flatMap(({ text }) => text || []).join('\n\n'), ...(files.length && { files }) };
     });
   }
 
   undoRewind(chatId: string) {
-    return this.change(chatId, (results) => results.undoRewind(chatId, (rewoundAt) => this.teams!.undoRewind(chatId, rewoundAt)));
+    return this.change(chatId, (results) => results.undoRewind(chatId, (rewoundAt) => {
+      redo(this.store, chatId);
+      this.teams!.undoRewind(chatId, rewoundAt);
+    }));
   }
 
   async keepBranches(chatId: string) {
@@ -1094,13 +1152,35 @@ export class Chats {
   }
 
   answerQuestion(ask: AskId, answer: Answer) {
-    const { item, resolve } = this.openItem(ask, 'question');
+    const later = this.laterItem(ask);
+    const { item, resolve } = later ? { item: later, resolve: null } : this.openItem(ask, 'question');
     const unknown = answer.choices.find((choice) => !item.options.some((option) => option.label === choice));
     if (unknown !== undefined) throw new ProblemError('invalid', `“${unknown}” is not one of the options.`);
     if (answer.choices.length > 1 && !item.multiple) throw new ProblemError('invalid', 'Choose one option.');
     if (!answer.choices.length && !answer.text) throw new ProblemError('invalid', 'Choose an option or write an answer.');
+    if (!resolve) {
+      this.send(item.chatId, { ...newMessage(inOneLine(answer)), ...replyTo(item) }, { also: () => settle(this.store, item, 'answered', { answer }) });
+      return;
+    }
     this.store.putItem({ ...item, state: 'answered', answer });
     resolve(answer);
+  }
+
+  /** The agent goes on as it said, so nobody has to tell it now. */
+  leaveQuestion(ask: AskId) {
+    const item = this.laterItem(ask);
+    if (!item) throw new ProblemError('invalid', 'The agent waits for an answer to this.');
+    settle(this.store, item, 'fine');
+  }
+
+  /** One that no agent waits for. Null for another one. */
+  private laterItem({ chatId, turnId, itemId }: AskId): QuestionItem | null {
+    const item = this.store.item(itemId);
+    if (item?.kind !== 'question' || item.meanwhile === undefined || item.chatId !== chatId || item.turnId !== turnId) return null;
+    this.chat(chatId);
+    const open = openAsks(this.store, chatId).find(({ id }) => id === itemId);
+    if (!open) throw new ProblemError('already-answered', 'This was already answered, or the agent does not need it any more.');
+    return open;
   }
 
   answerPlan(ask: AskId, answer: PlanAnswer) {
@@ -1144,7 +1224,7 @@ export class Chats {
   }
 
   /** Stores the chat with its new turn, and lets the agent begin. Null goes on with the last turn. False when the limit comes first. */
-  private startTurn(chat: Chat, messages: WaitingMessage[] | null, { messageId, startedBy, said, prompt: given, commit }: { messageId?: string; startedBy?: Turn['startedBy']; /** Text of others, for the agent. */ said?: string; /** Instead of the messages. */ prompt?: string; /** To begin on, in a clean copy. */ commit?: string } = {}): boolean {
+  private startTurn(chat: Chat, messages: WaitingMessage[] | null, { messageId, startedBy, said, prompt: given, commit, also }: { /** Stored together with the turn. */ also?: () => void; messageId?: string; startedBy?: Turn['startedBy']; /** Text of others, for the agent. */ said?: string; /** Instead of the messages. */ prompt?: string; /** To begin on, in a clean copy. */ commit?: string } = {}): boolean {
     this.checkIsFree(chat.id);
     const { adapter, agent } = this.agent(chat.agentId);
     // Whether somebody is signed in, only the turn itself can say.
@@ -1164,6 +1244,7 @@ export class Chats {
         return false;
       }
       this.store.write(() => {
+        also?.();
         this.store.putChat({ ...chat, waiting: messages ?? chat.waiting });
         if (messageId) this.store.setReceived(messageId, chat.id);
         this.askForMore(chat);
@@ -1175,6 +1256,7 @@ export class Chats {
     const isCarried = this.store.isPromptOfUser(chat.id);
     const isFirstOfUser = isCarried || (!!messages?.length && (startedBy ?? 'user') === 'user');
     this.store.write(() => {
+      also?.();
       this.store.putChat({ ...chat, rewoundAt: null });
       this.results?.goOn(chat.id);
       this.store.putTurn(turn);
@@ -1245,7 +1327,7 @@ export class Chats {
   private maySee = (chat: Chat | undefined) => !!chat && chat.removedAt === null && !chat.lead && !chat.byItself && !chat.schedule;
 
   /** Keeps the code as it was, lets the agent work, and shows what the work changed, however it ended. */
-  private async work(turn: Turn, settings: Map<string, ProjectSettings>, prompt: string | null, adapter: AgentAdapter, running: RunningTurn, events: TurnEvents, commit?: string) {
+  private async work(turn: Turn, settings: Map<string, ProjectSettings>, prompt: string | null, adapter: AgentAdapter, running: RunningTurn, events: TurnEvents & { flush(): void }, commit?: string) {
     const { signal } = running.stop;
     const chat = this.store.chat(turn.chatId)!;
     const all = this.repositoriesOf(chat);
@@ -1383,11 +1465,16 @@ export class Chats {
   }
 
   /** What the user can change while a turn goes on, as it is now. */
-  private givenNow(turn: Turn, adapter: AgentAdapter, repositories: TurnRepository[], running: RunningTurn, events: TurnEvents, over: AbortSignal): Omit<TurnInput, 'prompt' | 'session' | 'isRewound'> {
+  private givenNow(turn: Turn, adapter: AgentAdapter, repositories: TurnRepository[], running: RunningTurn, events: TurnEvents & { flush(): void }, over: AbortSignal): Omit<TurnInput, 'prompt' | 'session' | 'isRewound'> {
     const chat = this.store.chat(turn.chatId)!;
     const { modelId, effortId, agentId, byItself, lead, repositories: listed } = chat;
     const { signal } = running.stop;
     const team = this.teamCalls(turn, running);
+    const ask = (item: Omit<QuestionItem, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'>) => {
+      signal.throwIfAborted();
+      events.flush();
+      return this.addItem(turn, item).id;
+    };
     const now = repositories.map((one) => {
       const { sandbox, allowed } = repository(this.store, one.id);
       const access = listed.find(({ repositoryId }) => repositoryId === one.id)?.access ?? 'read'; // Taken out of the chat.
@@ -1395,7 +1482,7 @@ export class Chats {
     });
     return {
       repositories: now as [TurnRepository], ...this.around(turn, now, running), notes: this.notesFor(chat), modelId, effortId, modeId: this.modeOfTurn(turn, adapter), signal, isAlone: byItself !== undefined, opened: byItself?.open, nobodyAnswers: byItself !== undefined || lead !== undefined || this.isRun(turn), team, ...(!byItself && this.files && { files: this.files.forTurn(turn.chatId, adapter.seesVideo ?? false) }),
-      tools: [...(lead ? [] : this.toolsFor(turn.chatId, this.toolTurn(turn, AbortSignal.any([signal, over]), now, events))), ...teamTools(team)],
+      tools: [...(lead ? [] : this.toolsFor(turn.chatId, this.toolTurn(turn, AbortSignal.any([signal, over]), now, events))), ...(byItself || lead ? [] : askTools(this.store, chat.id, ask)), ...teamTools(team)],
     };
   }
 
@@ -1406,7 +1493,7 @@ export class Chats {
       return outer ? [{ folder: join(outer.folder, relative(outer.origin, one.folder)), settings: settingsIfTrusted(this.store, one) }] : [];
     });
     const chat = this.store.chat(turn.chatId)!;
-    const about = [aboutCopies(chat, repositories, running.subjects), this.maySee(chat) ? aboutPrograms(this.programs.of(chat.id), this.agent(chat.agentId).adapter.leavesRunning ?? IN_BACKGROUND) : 'What you leave running in the background is ended when your turn ends.'];
+    const about = [aboutCopies(chat, repositories, running.subjects), this.maySee(chat) ? aboutPrograms(this.programs.of(chat.id), this.agent(chat.agentId).adapter.leavesRunning ?? IN_BACKGROUND) : 'What you leave running in the background is ended when your turn ends.', chat.byItself || chat.lead ? null : aboutAsks(this.store, chat)];
     return { about: about.filter((text) => text !== null).join('\n\n'), innerProjects };
   }
 
@@ -1592,7 +1679,7 @@ export class Chats {
 
   private forAgent(chat: Chat, message: WaitingMessage): string {
     const files = message.files?.map((file) => ({ ...file, path: this.files?.pathOf(file.id) ?? null }));
-    return [withPointed(message), files && inWords(files, this.agentOf(chat))].filter(Boolean).join('\n\n');
+    return [message.repliesTo && aboutReply(this.store, message.repliesTo), withPointed(message), files && inWords(files, this.agentOf(chat))].filter(Boolean).join('\n\n');
   }
 
   /** What its files depend on. */
@@ -1606,7 +1693,7 @@ export class Chats {
     this.store.write(() => {
       const chat = this.store.chat(turn.chatId)!;
       this.store.putChat({ ...chat, waiting: chat.waiting.filter((one) => !messages.some(({ id }) => id === one.id)) });
-      for (const { text, files, source, pointed } of messages) this.addItem(turn, { kind: 'text', from: 'user', text, files: files && told(files, this.agentOf(chat)), source, pointed });
+      for (const { text, files, source, pointed, repliesTo } of messages) this.addItem(turn, { kind: 'text', from: 'user', text, files: files && told(files, this.agentOf(chat)), source, pointed, repliesTo });
     });
   }
 

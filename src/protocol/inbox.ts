@@ -1,6 +1,6 @@
 import type { Chat, Item, Later } from './records.ts';
 import type { PluginWait } from './plugins.ts';
-import { needsOf, type ChatState, type ClientState, type NeedsYouItem } from './state.ts';
+import { isUnhurried, needsOf, waitsForUser, type ChatState, type ClientState, type NeedsYouItem } from './state.ts';
 import { resultStatus, statusOf } from './status.ts';
 
 // The one list of what waits for the user. The Inbox, its number, and everything else that counts or lists it reads
@@ -42,6 +42,8 @@ export interface WaitingRow {
 
 export interface Inbox {
   now: WaitingRow[];
+  /** Questions that no agent waits for, while it works on. "When you have time". They do not count and give no notification. */
+  whenTime: WaitingRow[];
   /** What the user put away. It does not count. */
   later: WaitingRow[];
 }
@@ -57,7 +59,7 @@ const waitsOfItem = (chat: Chat, item: NeedsYouItem): Waiting => ({
   projectId: chat.projectId,
   chatId: chat.id,
   since: item.createdAt,
-  agentWaits: ['question', 'approval', 'plan', 'team', 'repository'].includes(item.kind),
+  agentWaits: waitsForUser(item),
   item,
 });
 
@@ -66,6 +68,17 @@ const isSettled = (item: Item) => 'state' in item && AFTER_TURN.includes(item.ki
 
 /** By the state of a chat, which is another one with each change. So streaming in one chat does not look through all of them. */
 const known = new WeakMap<ChatState, Waiting[]>();
+
+/** By the state of a chat, as above. */
+const unhurried = new WeakMap<ChatState, Waiting[]>();
+function whenTimeOf(state: ChatState): Waiting[] {
+  let found = unhurried.get(state);
+  if (!found) {
+    const needs = needsOf(state);
+    unhurried.set(state, (found = state.items.filter(isUnhurried).filter((item) => !needs.includes(item)).map((item) => waitsOfItem(state.chat, item))));
+  }
+  return found;
+}
 
 function waitsOfChat(state: ChatState): Waiting[] {
   let waits = known.get(state);
@@ -77,7 +90,9 @@ function waitsOfChat(state: ChatState): Waiting[] {
 function lookAt(state: ChatState): Waiting[] {
   const { chat, turns, items } = state;
   const needs = needsOf(state);
-  if (needs.length) return needs.map((item) => waitsOfItem(chat, item));
+  // Work with an open question is one thing: the question. Once that is settled the result takes its place.
+  const isAsked = needs.some(isUnhurried);
+  if (needs.length) return needs.filter(({ kind }) => !isAsked || kind !== 'result').map((item) => waitsOfItem(chat, item));
   const turn = turns.at(-1);
   if (!turn) return [];
   const status = statusOf({ turn, need: undefined, result: items.findLast((item) => item.kind === 'result'), team: chat.team }).state;
@@ -98,7 +113,8 @@ export function inboxOf(state: State, now: number, isSeen: (one: Waiting) => boo
   const later = new Map(state.later.filter(({ until }) => until > now).map((one) => [one.id, one.version]));
   const all = [...[...state.chats.values()].flatMap(waitsOfChat), ...waitsOfPlugins(state.plugins)].filter((one) => !isSeen(one));
   const isLater = ({ id, version }: Waiting) => later.get(id) === version;
-  return { now: rowsOf(all.filter((one) => !isLater(one))), later: rowsOf(all.filter(isLater), 'later:') };
+  const whenTime = [...state.chats.values()].flatMap(whenTimeOf).filter((one) => !isSeen(one) && !isLater(one));
+  return { whenTime: rowsOf(whenTime, 'time:'), now: rowsOf(all.filter((one) => !isLater(one))), later: rowsOf(all.filter(isLater), 'later:') };
 }
 
 /** `where` keeps the ids of shared lines apart. */
