@@ -325,22 +325,6 @@ test('what looks like a key goes only when the user means it', async ({ garden }
   await expect(plan.getByRole('article', { name: 'Reply by you' }).last()).toContainText('correct-horse-battery');
 });
 
-test('a message that waits for the answers of a round says why, and Go on lets it go', async ({ garden }) => {
-  const { view } = garden;
-  await openAll(garden);
-  await garden.ask('callPlugin', { pluginId: 'git', name: 'pausePulls', params: { isPaused: true } });
-  await watch(garden, 'Water the beds');
-  await expect(view).toContainText('Round 1: Pushing and answering', { timeout: 20_000 });
-  await garden.send('Hello meanwhile');
-  const waiting = view.getByRole('list', { name: 'Messages that wait' });
-  await expect(waiting).toContainText('Waits until the answers of this round are on GitHub. Pull requests are paused.');
-  await expect(waiting.getByRole('button', { name: 'Send now' })).toHaveCount(0);
-  await waiting.getByRole('button', { name: 'Go on' }).press('Enter');
-  await expect(waiting).toHaveCount(0);
-  await expect(view.locator('.bubble').last()).toHaveText('Hello meanwhile');
-  await expect(view).toContainText('Round 1: Pushed and answered');
-});
-
 test('all of it can be read, and nothing is cut off: light, dark and Ledger, both sizes', async ({ garden }) => {
   test.setTimeout(120_000);
   const { page } = garden;

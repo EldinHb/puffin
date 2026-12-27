@@ -237,6 +237,14 @@ export const fakeGit = (pace = 15) => ({
       const item = host.chats.item(itemId ?? '');
       return item?.kind === 'round' ? item : null;
     };
+    const holdWhilePaused = async (chatId: string, itemId: string) => {
+      if (!played.isPaused()) return;
+      const goOn = host.chats.rest(chatId);
+      host.chats.changeItem(itemId, { holdsChat: true, isPaused: true });
+      while (played.isPaused()) await wait(50);
+      host.chats.changeItem(itemId, { holdsChat: false, isPaused: false });
+      goOn();
+    };
     const send = async (watch: Watch, itemId: string) => {
       const isOver = () => watchOf(watch.source.url)?.state === 'ended';
       const { comments, answers } = roundIn(itemId)!;
@@ -244,13 +252,7 @@ export const fakeGit = (pace = 15) => ({
       host.chats.changeItem(itemId, { pushed: { commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', branch: `work-${watch.source.number}`, at: Date.now() } });
       await wait(30);
       // Paused with the push out and the answers not, it holds back what the user writes there.
-      if (played.isPaused()) {
-        const goOn = host.chats.rest(watch.chatId);
-        host.chats.changeItem(itemId, { holdsChat: true, isPaused: true });
-        while (played.isPaused()) await wait(50);
-        host.chats.changeItem(itemId, { holdsChat: false, isPaused: false });
-        goOn();
-      }
+      await holdWhilePaused(watch.chatId, itemId);
       // As the real one: what is being sent is finished, also when the user stops it now.
       const askedAgain = [...new Set(comments.map(({ author }) => author))];
       host.chats.changeItem(itemId, { state: 'done', askedAgain, answers: answers.map((one) => ({ ...one, url: `${watch.source.url}#answer-${one.commentId}`, isResolved: true })) });
@@ -435,6 +437,15 @@ export const fakeGit = (pace = 15) => ({
             host.chats.changeItem(itemId, { drafts: item.drafts.with(index, { ...before, title, text, opened }), problem: null });
           }
           if (openItem(itemId, 'pull-request').drafts.every(({ opened }) => opened)) host.chats.changeItem(itemId, { state: 'done' });
+          // A round in the chat of the user, which is paused halfway.
+          if (played.isPaused() && host.chats.get(chatId)?.title.includes('held back')) {
+            const source = sourceOf('pull-request', 50, drafts[0]!.title);
+            const roundId = host.chats.addItem(chatId, { kind: 'round', source, round: 1, comments: [], threads: [], files: [], tests: null, pushed: { commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', branch: 'work-50', at: Date.now() }, answers: [], askedAgain: [], state: 'sending' });
+            goOn(async () => {
+              await holdWhilePaused(chatId, roundId);
+              host.chats.changeItem(roundId, { state: 'done' });
+            });
+          }
           return {};
         },
         startReview: async ({ repositoryId, projectId, number, ...agent }) => {

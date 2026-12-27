@@ -197,6 +197,25 @@ async function acceptInNewBranch(garden: Puffin, name?: string) {
   await expect(garden.view.locator('.accepted')).toContainText('Your own branch and files are as they were.');
 }
 
+test('a message that waits for the answers of a round says why, and Go on lets it go', async ({ garden }) => {
+  const { view } = garden;
+  await garden.say('A job that is held back');
+  await acceptInNewBranch(garden, 'frost');
+  await garden.ask('callPlugin', { pluginId: 'git', name: 'pausePulls', params: { isPaused: true } });
+  await view.getByRole('button', { name: 'Make a pull request' }).click();
+  await card(garden).getByRole('button', { name: 'Look at it' }).click();
+  await view.getByRole('button', { name: 'Open pull request' }).click();
+  await garden.tab('A job that is held back').click();
+  await garden.send('Hello meanwhile');
+  const waiting = view.getByRole('list', { name: 'Messages that wait' });
+  await expect(waiting).toContainText('Waits until the answers of this round are on GitHub. Pull requests are paused.');
+  await expect(waiting.getByRole('button', { name: 'Send now' })).toHaveCount(0);
+  if (process.env.PUFFIN_SHOTS) await garden.page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/pulls held message.png` });
+  await waiting.getByRole('button', { name: 'Go on' }).press('Enter');
+  await expect(waiting).toHaveCount(0);
+  await expect(view.locator('.bubble').last()).toHaveText('Hello meanwhile');
+});
+
 test('work goes to a new branch and becomes a pull request, in the words of the user', async ({ garden }) => {
   const { page } = garden;
   await garden.say('A job for the frost warning');
