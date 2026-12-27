@@ -1,5 +1,6 @@
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { disk } from '../../platform/index.ts';
 import type { StepItem } from '../../protocol/index.ts';
 import { isInside, realPath } from '../paths.ts';
 
@@ -114,11 +115,8 @@ export function leavesFolder(folder: string, tool: string, input: ToolInput): st
   return null;
 }
 
-/** Where people keep keys, from their home folder. The sandbox keeps commands away from most of these too. */
-export const KEY_PLACES = [
-  '.ssh', '.aws', '.azure', '.gnupg', '.kube', '.config/gcloud', '.config/gh', '.config/git/credentials', '.docker/config.json', '.netrc',
-  '.git-credentials', '.npmrc', '.pypirc', '.claude/.credentials.json', '.claude.json', 'Library/Keychains', 'Library/Application Support',
-].map((place) => join(homedir(), place));
+/** Where people keep keys. The sandbox keeps commands away from most of these too. */
+export const KEY_PLACES = disk.keyPlaces.map((place) => join(homedir(), place));
 
 /** Reading is free, but not where keys are, and not a search through a folder that has such a place in it. */
 export function readsKeys(folder: string, tool: string, input: ToolInput): string | null {

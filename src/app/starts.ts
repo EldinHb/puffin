@@ -1,4 +1,3 @@
-import { execFile } from 'node:child_process';
 import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PRODUCT, type Bare, type EngineMessage, type Plugin, type Problem } from '../protocol/index.ts';
@@ -7,9 +6,6 @@ import { PRODUCT, type Bare, type EngineMessage, type Plugin, type Problem } fro
 const MOST = 2;
 /** A window that is there this long has started, in milliseconds. */
 const STARTED = 15_000;
-const SHIFT = 1 << 17;
-/** Asking takes about 150 ms. A system that says nothing cannot hold up the window. */
-const LONGEST = 1500;
 
 /**
  * Counts the starts of the window that did not come far, also over several starts of the app: it can go down with
@@ -70,13 +66,6 @@ export class Starts {
     }
   }
 }
-
-/** Electron cannot say which keys are held before a window has the keyboard. */
-export const isShiftHeld = () =>
-  new Promise<boolean>((resolve) => {
-    if (process.platform !== 'darwin') return resolve(false);
-    execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', 'ObjC.import(`Cocoa`); String($.NSEvent.modifierFlags)'], { timeout: LONGEST }, (error, flags) => resolve(!error && (Number(flags) & SHIFT) !== 0));
-  });
 
 const why = (bare: Bare): Problem => ({
   code: 'plugin-off',

@@ -225,7 +225,7 @@ test('a layout counts with the look of the plugin, what the user chose comes fir
   await page.locator('.theme').filter({ hasText: 'Garden tools' }).click();
   await expect(page.locator('body')).toHaveClass(/right/);
   await expect.poll(() => token('--row')).toBe('28px');
-  expect((await railOf(garden))[0]).toBe('Search');
+  expect((await railOf(garden)).slice(0, 2)).toEqual(['Inbox', 'Search']); // The Inbox stays first when a layout does not name it.
   expect(await railOf(garden)).not.toContain('Git');
   const [sidebar, work] = [(await side(garden).boundingBox())!, (await page.locator('#work').boundingBox())!];
   expect(sidebar.x).toBeGreaterThanOrEqual(work.x + work.width - 1);
@@ -252,10 +252,10 @@ test('a layout counts with the look of the plugin, what the user chose comes fir
   await down.focus();
   await down.press('Enter');
   await expect(down).toBeFocused();
-  expect((await railOf(garden))[1]).toBe('Search');
+  expect((await railOf(garden))[2]).toBe('Search');
   await page.reload();
   await expect(page.locator('body')).not.toHaveClass(/right/);
-  await expect.poll(async () => (await railOf(garden))[1]).toBe('Search');
+  await expect.poll(async () => (await railOf(garden))[2]).toBe('Search');
   await view.getByRole('button', { name: 'Use the layout of the theme' }).click();
   await expect(page.locator('body')).toHaveClass(/right/);
   await page.locator('.theme').first().click();

@@ -1,9 +1,9 @@
-import { execFile } from 'node:child_process';
 import { basename } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { isDeepStrictEqual, promisify } from 'node:util';
+import { isDeepStrictEqual } from 'node:util';
+import { processes, type Listed } from '../platform/index.ts';
 import { visible, type Program } from '../protocol/index.ts';
-import { endLeftBehind, listAll, ProcessTree, startOf, type Command, type Listed } from './leftovers.ts';
+import { endLeftBehind, ProcessTree, startOf, type Command } from './leftovers.ts';
 import { logFault } from './log.ts';
 import type { Store } from './store.ts';
 
@@ -62,7 +62,7 @@ export class Programs {
     const records = this.store.processes();
     const chats = Object.entries(before).filter(([chatId]) => isThere(chatId));
     const staying = chats.map(([chatId, { pids }]) => ({ chatId, mine: records.filter((one) => pids.some(([pid, started]) => one.pid === pid && one.started === startOf(started))) }));
-    const all = await listAll();
+    const all = await processes.list();
     for (const { chatId, mine } of staying) {
       const [first, ...others] = mine.filter((one) => all.some(({ pid, started }) => pid === one.pid && started === one.started));
       if (first) this.trees.set(chatId, new Set([ProcessTree.of(this.store, [first, ...others])]));
@@ -140,7 +140,7 @@ export class Programs {
 
   private async find() {
     if (!this.trees.size) return;
-    const all = await listAll();
+    const all = await processes.list();
     if (!this.store.isOpen) return;
     const alive = new Map<string, Listed[]>();
     const over: ProcessTree[] = [];
@@ -157,7 +157,7 @@ export class Programs {
       alive.set(chatId, here);
     }
     const pids = [...alive.values()].flat().map(({ pid }) => pid);
-    const [ports, commands] = await Promise.all([portsOf(pids), commandsOf(pids)]);
+    const [ports, commands] = await Promise.all([processes.portsOf(pids), processes.commandsOf(pids)]);
     if (!this.store.isOpen) return;
     for (const [chatId, here] of alive) {
       if (!this.trees.has(chatId) && here.length) continue; // They were stopped meanwhile.
@@ -239,20 +239,10 @@ export function plain(command: string, program: string, folders: string[]): stri
   return text.length > LONGEST_COMMAND ? `${text.slice(0, LONGEST_COMMAND)}…` : text;
 }
 
-async function commandsOf(pids: number[]): Promise<Map<number, string>> {
-  if (!pids.length) return new Map();
-  // It ends with 1 when one of them is gone.
-  const { stdout } = await promisify(execFile)('/bin/ps', ['-ww', '-o', 'pid=,command=', '-p', pids.join(',')], { env: { LC_ALL: 'en_US.UTF-8' }, maxBuffer: 16 << 20 }).catch((error: { stdout?: string }) => ({ stdout: error.stdout ?? '' }));
-  return new Map(stdout.split('\n').flatMap((line) => {
-    const [, pid, command] = /^\s*(\d+)\s+(.*)$/.exec(line) ?? [];
-    return pid ? [[Number(pid), command!]] : [];
-  }));
-}
-
 /** Whether each program among these is a server itself. */
 export async function onlyServers(listed: Listed[]): Promise<boolean> {
   const pids = listed.map(({ pid }) => pid);
-  const [ports, commands] = await Promise.all([portsOf(pids), commandsOf(pids)]);
+  const [ports, commands] = await Promise.all([processes.portsOf(pids), processes.commandsOf(pids)]);
   return foundIn(listed).every(({ top }) => isServer(top, listed, ports, commands));
 }
 
@@ -272,19 +262,4 @@ export function isServer(one: Listed, listed: Listed[], ports: Map<number, numbe
   const inside = listed.filter(({ parent }) => parent === one.pid);
   const serves = (child: Listed) => isServer(child, listed, ports, commands);
   return RELOADER.test(command) ? inside.some(serves) : inside.length === 1 && (isShell(one) || RUNNER.test(command)) && serves(inside[0]!);
-}
-
-/** On which ports each of these waits for a browser or another program. */
-async function portsOf(pids: number[]): Promise<Map<number, number[]>> {
-  const found = new Map<number, number[]>();
-  if (!pids.length) return found;
-  // It ends with 1 when one of them has none.
-  const output = await new Promise<string>((done) => execFile('/usr/sbin/lsof', ['-nP', '-a', '-p', pids.join(','), '-iTCP', '-sTCP:LISTEN', '-Fpn'], { maxBuffer: 16 << 20, timeout: 10_000 }, (_, out) => done(out)));
-  let pid = 0;
-  for (const line of output.split('\n')) {
-    if (line.startsWith('p')) pid = Number(line.slice(1));
-    const port = /^n.*:(\d+)$/.exec(line)?.[1];
-    if (port) found.set(pid, [...(found.get(pid) ?? []), Number(port)]);
-  }
-  return found;
 }

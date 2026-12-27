@@ -1,13 +1,13 @@
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { constants, createWriteStream, existsSync, mkdirSync, realpathSync, renameSync, rmdirSync } from 'node:fs';
+import { constants, createWriteStream, existsSync, mkdirSync, renameSync, rmdirSync } from 'node:fs';
 import { chmod, lstat, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { platform } from 'node:os';
 import { basename, dirname, extname, join, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
+import { copies, disk, pictures } from '../platform/index.ts';
 import { Attachment, LARGEST_FILE, LARGEST_PASTED, MB, ProblemError, fileSize, sizeAbove, type Chat, type Params, type Stills } from '../protocol/index.ts';
 import { logFault } from './log.ts';
 import { realPath } from './paths.ts';
@@ -27,7 +27,7 @@ const DRAFTS = 'files-in-drafts';
 const DRAFTS_LAST = 30 * 24 * 3600_000;
 const MOST_AT_ONCE = 2 * 3600_000;
 /** How copies for others in a team are made. One that does not grow for so long hangs, in milliseconds; a slow disk may take its time. */
-export const COPYING = { program: '/bin/cp', still: 30_000 };
+export const COPYING = { program: copies.folder[0], still: 30_000 };
 /** Those that the user took out while an undo could still bring their message back. */
 const OUT = 'files-out';
 /** In pixels, along the longest side. All agents take a picture of 2000. */
@@ -46,8 +46,6 @@ const MOST_TEXT = 60_000;
 /** In pixels, along the longest side. */
 const PAGE = 1600;
 const LONGEST_NAME = 120;
-/** An image can be made to be slow to read. */
-const LONGEST = 20_000;
 
 /**
  * The files that the user gives to agents. Each has a folder of its own in the one of its chat, so that an agent can
@@ -103,7 +101,7 @@ export class Files {
       const { size: bytes } = await stat(path);
       const type = await typeOf(path);
       // What cannot be shown is only a file, whatever it says it is.
-      const size = type.startsWith('image/') && type !== 'image/svg+xml' ? await sizeOf(path) : null;
+      const size = type.startsWith('image/') && type !== 'image/svg+xml' ? await pictures.sizeOf(path, join(path, '..', 'made')) : null;
       const shown = size && (await smaller({ type, ...size }, path, SMALL).catch(() => null));
       const pdf = type === 'application/pdf' ? await openPdf(path) : {};
       const isTurned = size && shown && size.width !== size.height && (await isOnItsSide(size, shown));
@@ -228,7 +226,7 @@ export class Files {
     const made = (async () => {
       await mkdir(join(this.folder, 'new'), { recursive: true, mode: 0o700 });
       // A clone where the disk can do that, which takes no time and no room. With the mark that it came from the internet.
-      await run(COPYING.program, [platform() === 'darwin' ? '-cpR' : '-pR', there, place], { signal: over.signal, killSignal: 'SIGKILL' });
+      await run(COPYING.program, [...copies.folder[1], there, place], { signal: over.signal, killSignal: 'SIGKILL' });
       // Gone during the copying, `cp` says nothing. And what a link leads to is not what the user gave.
       if (!(await lstat(join(place, name)).catch(() => null))?.isFile()) throw GONE(name);
     })();
@@ -547,7 +545,7 @@ async function copyIn(from: string, to: string, name: string) {
     } finally {
       await file.close();
     }
-    keepMark(from, to);
+    disk.keepMark(from, to);
     await chmod(to, 0o600); // Not to be run, and not read-only, or it could not be removed.
   } catch (error) {
     throw cannot(error);
@@ -571,18 +569,6 @@ const sizesIn = async (folder: string) => {
 };
 
 const notGiven = ({ name }: Attachment) => `“${name}” (Puffin could not copy this file for you, so you cannot read it)`;
-
-/** That it came from the internet. Without it the system opens the copy with no question, for instance from a preview. */
-function keepMark(from: string, to: string) {
-  const xattr = (args: string[]) => execFileSync('/usr/bin/xattr', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 });
-  let mark: string;
-  try {
-    mark = xattr(['-p', 'com.apple.quarantine', from]).trim();
-  } catch {
-    return; // It has none.
-  }
-  xattr(['-w', 'com.apple.quarantine', mark, to]);
-}
 
 const BY_END: Record<string, string> = {
   '.svg': 'image/svg+xml', '.html': 'text/html', '.htm': 'text/html', '.json': 'application/json', '.csv': 'text/csv', '.md': 'text/markdown', '.xml': 'text/xml',
@@ -625,48 +611,15 @@ async function typeOf(path: string): Promise<string> {
   return byEnd && !byEnd.startsWith('application/vnd') ? byEnd : 'text/plain';
 }
 
-/** The system's own reader of images. What is in them can come from others, so it gets no network and writes in one folder, and to the files with a UUID as name that it always makes among the temporary ones. */
-const sips = (args: string[], room: string) => runClosed(['/usr/bin/sips', ...args], room);
-
-const runClosed = (command: string[], room: string) =>
-  run('/usr/bin/sandbox-exec', ['-p', String.raw`(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (subpath ${JSON.stringify(realpathSync(room))}) (regex #"^/private/var/folders/[^/]+/[^/]+/T/[^/]*[0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F]-[0-9A-F][0-9A-F][0-9A-F][0-9A-F]-[^/]*$") (literal "/dev/null"))`, ...command], { timeout: LONGEST, killSignal: 'SIGKILL', env: { TMPDIR: room } });
-
 const PDF_TEXT = 'text.txt';
-/** For the system's own reader of PDFs. The text, or without any the first pages as pictures. */
-const OPEN_PDF = `ObjC.import('PDFKit');
-ObjC.import('AppKit');
-function run([from, text, page, most, size]) {
-  const pdf = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(from));
-  if (pdf.isNil() || pdf.isLocked) return '{}';
-  const pages = Number(pdf.pageCount);
-  const hasText = !pdf.string.isNil() && /\\S/.test(pdf.string.js) && pdf.string.writeToFileAtomicallyEncodingError(text, false, $.NSUTF8StringEncoding, null);
-  for (let index = 0; !hasText && index < Math.min(pages, most); index++) {
-    const one = pdf.pageAtIndex(index);
-    const { width, height } = one.boundsForBox($.kPDFDisplayBoxCropBox).size;
-    const scale = size / Math.max(width, height);
-    const image = one.thumbnailOfSizeForBox($.NSMakeSize(width * scale, height * scale), $.kPDFDisplayBoxCropBox);
-    const jpeg = $.NSBitmapImageRep.imageRepWithData(image.TIFFRepresentation).representationUsingTypeProperties($.NSBitmapImageFileTypeJPEG, $({}));
-    jpeg.writeToFileAtomically(page + String(index + 1).padStart(2, '0') + '.jpg', false);
-  }
-  return JSON.stringify({ pages, hasText, ...(hasText && { letters: pdf.string.js.length }) });
-}`;
-
 /** Puts the text of a PDF beside it, or pictures of its first pages, for an agent that cannot open it. */
 async function openPdf(path: string): Promise<Pick<Attachment, 'pages' | 'hasText' | 'letters'>> {
   const room = join(path, '..', 'made');
   try {
-    const { stdout } = await runClosed(['/usr/bin/osascript', '-l', 'JavaScript', '-e', OPEN_PDF, path, join(room, PDF_TEXT), join(room, 'page-'), String(MOST_PAGES), String(PAGE)], room);
-    return { hasText: false, ...(JSON.parse(stdout) as Pick<Attachment, 'pages' | 'hasText' | 'letters'>) };
+    return { hasText: false, ...(await pictures.openPdf(path, room, { text: join(room, PDF_TEXT), page: join(room, 'page-'), most: MOST_PAGES, size: PAGE })) };
   } catch {
     return { hasText: false };
   }
-}
-
-/** Null when the system cannot read it as an image. */
-async function sizeOf(path: string, room = join(path, '..', 'made')): Promise<{ width: number; height: number } | null> {
-  const said = await sips(['-g', 'pixelWidth', '-g', 'pixelHeight', path], room).then(({ stdout }) => stdout, () => '');
-  const [width, height] = ['pixelWidth', 'pixelHeight'].map((name) => Number(new RegExp(`${name}: (\\d+)`).exec(said)?.[1] ?? 0));
-  return width && height ? { width, height } : null;
 }
 
 /** An image as a PNG or JPEG of at most this many pixels, upright, which every agent and window can read. Kept beside it. */
@@ -678,11 +631,11 @@ async function smaller({ type, width = 0, height = 0 }: Pick<Attachment, 'type' 
   const half = `${to}.${randomUUID()}.tmp`;
   await mkdir(room, { recursive: true, mode: 0o700 });
   try {
-    await sips(['-s', 'format', isPng ? 'png' : 'jpeg', ...(Math.max(width, height) > most ? ['-Z', String(most)] : []), path, '--out', half], room);
+    await pictures.convert(path, half, room, { format: isPng ? 'png' : 'jpeg', ...(Math.max(width, height) > most && { most }) });
     if (!isPng) {
       const { data, turn } = withoutNotes(await readFile(half));
       await writeFile(half, data);
-      for (const how of TURNS[turn] ?? []) await sips([...how, half], room);
+      if (TURNS[turn]) await pictures.turn(half, room, TURNS[turn]);
     }
     await rename(half, to);
   } finally {
@@ -692,8 +645,8 @@ async function smaller({ type, width = 0, height = 0 }: Pick<Attachment, 'type' 
 }
 
 /** A camera writes the pixels as they come, with a number for how to turn them. The window knows that number, and models may not. */
-const TURNS: Record<number, string[][]> = {
-  2: [['-f', 'horizontal']], 3: [['-r', '180']], 4: [['-f', 'vertical']], 5: [['-r', '90'], ['-f', 'horizontal']], 6: [['-r', '90']], 7: [['-r', '270'], ['-f', 'horizontal']], 8: [['-r', '270']],
+const TURNS: Record<number, Parameters<typeof pictures.turn>[2]> = {
+  2: { mirror: 'horizontal' }, 3: { by: 180 }, 4: { mirror: 'vertical' }, 5: { by: 90, mirror: 'horizontal' }, 6: { by: 90 }, 7: { by: 270, mirror: 'horizontal' }, 8: { by: 270 },
 };
 
 /** A JPEG without what the camera noted, such as where it was, and with how it has to be turned. */
@@ -724,6 +677,6 @@ function turnIn(notes: Buffer): number | null {
 }
 
 async function isOnItsSide({ width, height }: { width: number; height: number }, shown: string): Promise<boolean> {
-  const now = await sizeOf(shown, join(shown, '..'));
+  const now = await pictures.sizeOf(shown, join(shown, '..'));
   return now !== null && now.width > now.height !== width > height;
 }

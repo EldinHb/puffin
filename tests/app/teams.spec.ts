@@ -32,7 +32,7 @@ test('the plan: who does what, how much they ask and the limit can be chosen, an
     await plan(garden).getByRole('button', { name: button }).click();
     await page.getByRole('menuitemradio', { name: choice }).click();
   };
-  await expect(page.locator('#side').getByRole('button', { name: /Proposes a team/ })).toBeVisible();
+  await garden.waits('Proposes a team');
   // The chat has no limit, so none is chosen.
   await expect(plan(garden).getByRole('button', { name: 'Limit: No limit' })).toBeVisible();
   await expect(plan(garden)).toContainText('3 agents work, each in a copy of its own.');
@@ -121,7 +121,7 @@ test('a team at work can get more workers: the card says so, has no review to ch
   await begin(garden, 'Share it with a team: more hands');
   const more = page.getByRole('region', { name: 'Plan for more workers' });
   await expect(more).toBeVisible({ timeout: 30_000 });
-  await expect(page.locator('#side').getByRole('button', { name: /Asks for more workers/ })).toBeVisible();
+  await garden.waits('Asks for more workers');
   await expect(more).toContainText('Writer joins the team, in a copy of its own. The others go on as they are.');
   await expect(more.getByRole('switch')).toHaveCount(0);
   await expect(more).not.toContainText('Reviewer');

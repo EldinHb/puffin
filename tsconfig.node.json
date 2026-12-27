@@ -2,5 +2,5 @@
   "extends": "./tsconfig.base.json",
   "compilerOptions": { "lib": ["ES2024"], "types": ["node"] },
   "exclude": ["tests/real/tools.spec.ts", "tests/real/chain.spec.ts"],
-  "include": ["src/protocol", "src/engine", "src/plugin-api", "src/plugins", "src/app", "tests/*.ts", "tests/real", "*.config.ts"]
+  "include": ["src/protocol", "src/platform", "src/engine", "src/plugin-api", "src/plugins", "src/app", "tests/*.ts", "tests/real", "*.config.ts"]
 }

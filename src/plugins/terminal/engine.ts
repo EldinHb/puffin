@@ -1,11 +1,11 @@
 import serialize from '@xterm/addon-serialize';
 import headless from '@xterm/headless';
-import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { access, constants } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { basename } from 'node:path';
 import type { IPty } from 'node-pty';
+import { shell as system } from '../../platform/index.ts';
 import type { EngineHalf, Host, TopicValue } from '../../plugin-api/index.ts';
 import { ProblemError } from '../../protocol/index.ts';
 import { Followers } from '../followers.ts';
@@ -161,11 +161,7 @@ class Shell {
     if (program === null) this.acted();
   }
 
-  private isInFront() {
-    return new Promise<boolean>((done) => {
-      execFile('/bin/ps', ['-o', 'tpgid=', '-p', String(this.pty.pid)], (error, text) => done(!!error || Number(text) === this.pty.pid));
-    });
-  }
+  private isInFront = () => system.isInFront(this.pty.pid);
 
   /** As when a terminal is closed: the shell passes it on to what it started. */
   async end() {
@@ -209,7 +205,7 @@ export const terminalPlugin = {
         open: async ({ place, columns, rows }) => {
           const [{ folder }, env, { spawn }] = await Promise.all([host.folderOf(place), host.env(), import('node-pty')]);
           if (hasEnded) throw new ProblemError('plugin-off', 'Terminal is turned off.');
-          const shell = env.SHELL || userInfo().shell || '/bin/zsh';
+          const shell = env.SHELL || userInfo().shell || system.fallback;
           let one: Shell;
           try {
             await access(shell, constants.X_OK); // Otherwise it begins, and ends at once without a word.

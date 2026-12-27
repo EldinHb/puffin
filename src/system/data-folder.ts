@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
-import { accessSync, chmodSync, closeSync, constants, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { accessSync, closeSync, constants, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
+import { disk } from '../platform/index.ts';
 import { ProblemError } from '../protocol/index.ts';
 
 // The folder with the database, the socket and the key. The app and the engine both check it before
@@ -12,9 +13,9 @@ export function openDataFolder(folder: string) {
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const stat = lstatSync(folder);
   if (!stat.isDirectory()) throw refuse(`Puffin's data folder is not a folder: ${folder}.`, 'Move what is there to another place.');
-  if (stat.uid !== process.getuid!()) throw refuse(`Puffin's data folder belongs to another user: ${folder}.`, 'Move it to another place.');
-  if (stat.mode & 0o022) throw refuse(`Other users can write in Puffin's data folder: ${folder}.`, `If you trust what is in it, run: chmod 700 '${folder}'`);
-  if (stat.mode & 0o077) chmodSync(folder, 0o700);
+  if (!disk.isMine(stat)) throw refuse(`Puffin's data folder belongs to another user: ${folder}.`, 'Move it to another place.');
+  if (disk.canOthersWrite(stat)) throw refuse(`Other users can write in Puffin's data folder: ${folder}.`, `If you trust what is in it, run: ${disk.commandToClose(folder)}`);
+  if (!disk.isPrivate(stat)) disk.setRights(folder, 0o700);
   accessSync(folder, constants.R_OK | constants.W_OK | constants.X_OK);
 }
 
@@ -33,7 +34,7 @@ export function closeToOthers(folder: string) {
   if (!lstatSync(folder, { throwIfNoEntry: false })?.isDirectory()) return;
   for (const path of [folder, ...readdirSync(folder).map((name) => join(folder, name))]) {
     const stat = lstatSync(path, { throwIfNoEntry: false });
-    if (stat && !stat.isSymbolicLink() && stat.uid === process.getuid!() && stat.mode & 0o077) chmodSync(path, stat.mode & 0o700);
+    if (stat && !stat.isSymbolicLink() && disk.isMine(stat) && !disk.isPrivate(stat)) disk.setRights(path, stat.mode & 0o700);
   }
 }
 
@@ -49,7 +50,7 @@ export function connectionKey(folder: string): string {
   }
   const stat = lstatSync(path);
   const key = readFileSync(path, 'utf8');
-  if (!stat.isFile() || stat.uid !== process.getuid!() || stat.mode & 0o077 || !/^[0-9a-f]{64}$/.test(key)) {
+  if (!stat.isFile() || !disk.isMine(stat) || !disk.isPrivate(stat) || !/^[0-9a-f]{64}$/.test(key)) {
     throw refuse("The engine's key is damaged or open to others.", `Delete this file and start again: ${path}`);
   }
   return key;

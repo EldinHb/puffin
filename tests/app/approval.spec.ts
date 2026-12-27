@@ -207,7 +207,7 @@ test('always allow says exactly what it allows, and the settings take it back', 
 
   await garden.send('Ask for approval');
   await expect(card).toContainText('“Always allow” covers any single npm install … command, in this project');
-  await expect(card.getByRole('button')).toHaveText(['Don’t allow', 'Allow once', 'Always allow']);
+  await expect(card.getByRole('button')).toHaveText(['Don’t allow', 'Allow once', 'Always allow', 'Allow, and switch this chat to Auto']);
   await card.getByRole('button', { name: 'Always allow' }).press('Enter');
   await expect(view).toContainText('You always allow this in the project: Run a command · npm install date-fns');
   await expect(view.getByText('Installed. You can use it now.')).toBeVisible();
