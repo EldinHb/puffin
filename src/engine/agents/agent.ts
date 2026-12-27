@@ -14,6 +14,8 @@ export interface AgentAdapter {
   readonly needsPdfText?: boolean;
   /** Nobody knows whether it takes the words of other agents for those of the user when it judges by itself. */
   mixesVoices?: boolean;
+  /** It says with `got` that it read the prompt too. For the others, the first sign of work says so. */
+  readonly saysWhatItRead?: boolean;
   /** How it has to start something that goes on after its turn, in words for the agent. Without it, as in IN_BACKGROUND. */
   leavesRunning?: string;
   /** What is on this computer: the models, or the problem that makes it unusable. */
@@ -251,10 +253,14 @@ export interface TurnEvents {
   /** The name of the model that was chosen for this turn, as `model` would give it. */
   chosenModel(name: string): void;
   /**
-   * What the user wrote since the turn began. Taking it means the agent has it now. An agent that
-   * cannot take messages during a turn never calls this; they are sent when the turn ends.
+   * What the user wrote since the turn began. The engine keeps each until `got` says that the agent has it, or the
+   * turn is done. An agent that cannot take messages during a turn never calls this; they are sent when the turn ends.
    */
   takeMessages(): string[];
-  /** The agent never got this, because the turn ended first. It goes along with what is sent next, and the chat says so. */
-  unsent(text: string): void;
+  /**
+   * The agent has this in its memory now: one text of `takeMessages`, the words of the user with a plan, or the prompt.
+   * What it does not have when the turn breaks off goes along with what is sent next, also after a crash, and the chat
+   * says so. So say it only when the agent shows it: a message that comes twice does less harm than one that is lost.
+   */
+  got(text: string): void;
 }

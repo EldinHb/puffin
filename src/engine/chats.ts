@@ -101,6 +101,12 @@ interface RunningTurn {
   addresses: Set<string>;
   /** What the agent offered to allow for good, by open item. */
   always: Map<string, Always>;
+  /** What the turn began with, until the agent has it. */
+  first: string | null;
+  /** With something of an earlier turn in it. */
+  isCarried: boolean;
+  /** What came in during the turn, until the agent has it. */
+  handed: { text: string; isOfUser: boolean }[];
   /** What the agent got. A repository that is added during the turn comes into it. */
   input: TurnInput | null;
   /** The commit messages that the agent proposes, by repository. */
@@ -215,7 +221,10 @@ export class Chats {
   async start(adapters: AgentAdapter[]) {
     const ended = await this.programs.takeUp((chatId) => this.store.chat(chatId)?.removedAt === null);
     const brokenOff = this.store.workingTurns();
-    for (const turn of brokenOff) this.endTurn(turn, { state: 'stopped', stoppedBy: 'engine', isUnseen: !this.store.chat(turn.chatId)!.worksInFolder });
+    for (const turn of brokenOff) {
+      this.endTurn(turn, { state: 'stopped', stoppedBy: 'engine', isUnseen: !this.store.chat(turn.chatId)!.worksInFolder });
+      if (this.hasUnsent(turn)) this.sayNotSent(turn);
+    }
     for (const [chatId, programs] of ended) this.sayEnded(chatId, programs, 'This ended while Puffin’s engine was away. Ask the agent to start it again when you need it.');
     if (this.results) {
       await this.results.start().catch((error: unknown) => logFault('bringing results in order', error));
@@ -1072,7 +1081,7 @@ export class Chats {
     const unsent = chat.rewoundAt === null ? this.store.prompt(chat.id) : null;
     const pass = (text: string) => this.files?.passOn(text, chat) ?? text;
     const texts = given !== undefined ? [startedBy === 'team' ? pass(given) : given] : [...(messages ? (this.teams?.about(chat).map(pass) ?? []) : []), ...(messages ?? []).map((one) => this.forAgent(chat, one)), said ?? null];
-    const prompt = [...(given !== undefined && startedBy !== 'team' ? [] : [unsent]), ...texts].filter((text) => text !== null).join('\n\n') || null;
+    const prompt = joined([given !== undefined && startedBy !== 'team' ? null : unsent, ...texts]);
 
     if (this.isAtLimit(this.leadOf(chat))) {
       if (chat.byItself) throw new ProblemError('over-limit', 'This chat used what the user allowed.');
@@ -1100,7 +1109,7 @@ export class Chats {
     });
     void this.files?.tidy(chat.id).catch((error: unknown) => logFault('deleting files that the user took out', error));
 
-    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, addresses: new Set(), always: new Map(), messages: new Map(), subjects: new Map(), input: null, processes: [], isAtLimit: false, unseen: null, hasNews: false, hasShown: false, fault: null, isAwaited: false, aliveAt: Date.now(), doing: new Map(), commands: new Map() };
+    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, first: prompt, isCarried: unsent !== null, handed: [], addresses: new Set(), always: new Map(), messages: new Map(), subjects: new Map(), input: null, processes: [], isAtLimit: false, unseen: null, hasNews: false, hasShown: false, fault: null, isAwaited: false, aliveAt: Date.now(), doing: new Map(), commands: new Map() };
     this.running.set(chat.id, running);
     const { signal } = running.stop;
     signal.addEventListener('abort', () => {
@@ -1182,10 +1191,14 @@ export class Chats {
     }
     const given = prompt && this.files ? await this.files.arrive(prompt, chat, signal) : prompt;
     signal.throwIfAborted();
-    if (given !== prompt && this.store.isOpen) this.store.setPrompt(chat.id, given);
+    if (given !== prompt && this.store.isOpen) {
+      running.first = given; // This is what the agent gets, and says to have.
+      this.keepPrompt(chat.id, running);
+    }
     await this.programs.lookNow();
     const over = new AbortController();
     const givenNow = () => this.givenNow(turn, adapter, repositories, running, events, over.signal);
+    let isDone = false;
     try {
       for (let tries = 1, unsent = given; ; tries++) {
         const input: TurnInput = { ...givenNow(), prompt: unsent, session: this.store.session(turn.chatId), isRewound: this.store.isEarlierSession(turn.chatId) };
@@ -1193,6 +1206,7 @@ export class Chats {
         running.aliveAt = Date.now();
         try {
           await adapter.run(input, events);
+          isDone = !signal.aborted;
           break;
         } catch (error) {
           if (!(error instanceof ProblemError) || !isSignedOut(error.problem) || running.hasShown) throw error;
@@ -1201,13 +1215,14 @@ export class Chats {
             throw error;
           }
           await sleep(SIGN_IN.pause, undefined, { signal });
-          unsent = this.store.prompt(turn.chatId); // As with Continue: null when its session has it.
+          unsent = running.first; // As with Continue: null when its session has it.
         } finally {
           running.setMode = null; // What the user chooses now is for the next try.
         }
       }
     } finally {
       over.abort();
+      if (this.store.isOpen) this.keepUnread(turn, running, isDone);
       // What stays can still change files. Those are in the next result.
       const stays = this.store.isOpen && this.maySee(this.store.chat(turn.chatId));
       await Promise.all(running.processes.map((one) => (stays ? this.programs.add(turn.chatId, one, [...running.commands.values()], running.isAwaited) : one.end())));
@@ -1230,6 +1245,35 @@ export class Chats {
         if (files.length && this.store.isOpen) events.result(files);
       }
     }
+  }
+
+  /** What the agent does not have goes along with what is sent next. When the user wrote it, the chat says so. */
+  private keepUnread(turn: Turn, running: RunningTurn, isDone: boolean) {
+    if (isDone) Object.assign(running, { first: null, handed: [] });
+    try {
+      this.keepPrompt(turn.chatId, running);
+      if ((running.isCarried && running.first !== null) || running.handed.some(({ isOfUser }) => isOfUser)) this.sayNotSent(turn);
+    } catch (error) {
+      running.fault ??= error; // The end of the turn says why.
+    }
+  }
+
+  private keepPrompt = (chatId: string, { first, handed }: RunningTurn) => this.store.setPrompt(chatId, joined([first, ...handed.map(({ text }) => text)]));
+
+  /** After a crash: whether something of the user is in what the agent did not show to have. */
+  private hasUnsent({ id, chatId }: Turn) {
+    const kept = this.store.prompt(chatId);
+    if (kept === null) return false;
+    const last = this.store.turns(chatId).at(-2);
+    return this.store.itemsOfTurn(id).some((item) => (item.kind === 'text' && item.from === 'user' && kept.includes(item.text)) || (item.kind === 'plan' && !!item.answer?.text && kept.includes(item.answer.text)))
+      || (last !== undefined && this.store.itemsOfTurn(last.id).some((item) => item.kind === 'step' && item.title === NOT_SENT));
+  }
+
+  private sayNotSent(turn: Turn) {
+    const chat = this.store.chat(turn.chatId)!;
+    if (chat.lead || chat.byItself) return; // Nothing there is a message of the user, and there is no Continue.
+    const name = this.agents.get(chat.agentId)?.agent.name ?? 'the agent'; // Not known yet when Puffin just started.
+    this.addItem(turn, { kind: 'step', action: 'other', title: NOT_SENT, detail: null, about: `The turn ended before ${name} got it. It goes along when you choose Continue or send another message.`, note: null, helper: null, output: null, state: 'done' });
   }
 
   private toolTurn({ id, chatId }: Turn, signal: AbortSignal, repositories: TurnRepository[], events: TurnEvents): ToolTurn {
@@ -1588,11 +1632,15 @@ export class Chats {
       }
     };
 
+    const { saysWhatItRead } = this.agent(store.chat(turn.chatId)!.agentId).adapter;
     /** Now that the agent does something, it has the prompt. */
     let hasBegun = false;
     const begun = (isShown = true) => {
       running.aliveAt = Date.now();
-      if (!hasBegun) store.setPrompt(turn.chatId, null);
+      if (!hasBegun && !saysWhatItRead) {
+        running.first = null;
+        this.keepPrompt(turn.chatId, running);
+      }
       hasBegun = true;
       running.hasShown ||= isShown;
     };
@@ -1611,6 +1659,11 @@ export class Chats {
         known.until = Date.now();
         void running.processes.at(-1)?.lookNow(); // What it left is seen before the next command begins.
       }
+    };
+
+    const hand = (all: RunningTurn['handed']) => {
+      running.handed.push(...all);
+      this.keepPrompt(turn.chatId, running);
     };
 
     const showStep: TurnEvents['step'] = (key, given) => {
@@ -1677,7 +1730,11 @@ export class Chats {
       plan: ({ text, helper }) => {
         if (isAlone) return Promise.resolve({ modeId: null, text: NOBODY });
         if (this.asWorker(turn)) return Promise.resolve({ modeId: null, text: 'Nobody approves plans here. Do your task.' });
-        return wait<PlanAnswer>({ kind: 'plan', text, helper: helper ? visible(helper) : null, state: 'open', answer: null });
+        return wait<PlanAnswer>({ kind: 'plan', text, helper: helper ? visible(helper) : null, state: 'open', answer: null }).then((answer) => {
+          // Only the user's own words: a yes to a plan is not for another turn.
+          if (answer.text) hand([{ text: answer.text, isOfUser: true }]);
+          return answer;
+        });
       },
       mode: (modeId) => {
         const chat = store.chat(turn.chatId)!;
@@ -1764,21 +1821,25 @@ export class Chats {
       takeMessages: () => {
         const chat = store.chat(turn.chatId);
         if (signal.aborted || !chat) return [];
-        const messages = chat.waiting;
-        const others = this.isInTeam(chat.id) ? (this.teams?.take(chat, (text) => this.files?.isHere(text, chat) ?? true) ?? []) : [];
-        if (!messages.length && !others.length) return [];
         flush();
-        running.hasShown = true;
-        if (messages.length) this.deliver(turn, messages);
-        return [...messages.map((one) => this.forAgent(chat, one)), ...others.map((text) => fromAgents(this.files?.passOn(text, chat) ?? text))];
+        return store.write(() => {
+          const messages = chat.waiting;
+          const others = this.isInTeam(chat.id) ? (this.teams?.take(chat, (text) => this.files?.isHere(text, chat) ?? true) ?? []) : [];
+          if (!messages.length && !others.length) return [];
+          running.hasShown = true;
+          if (messages.length) this.deliver(turn, messages);
+          const all = [...messages.map((one) => ({ text: this.forAgent(chat, one), isOfUser: true })), ...others.map((text) => ({ text: fromAgents(this.files?.passOn(text, chat) ?? text), isOfUser: false }))];
+          hand(all);
+          return all.map(({ text }) => text);
+        });
       },
-      unsent: (text) => {
-        if (!store.isOpen) return;
-        const kept = store.prompt(turn.chatId);
-        if (kept === text) return; // It never began on the prompt, so that is still here.
-        store.setPrompt(turn.chatId, [kept, text].filter((one) => one !== null).join('\n\n'));
-        const { name } = this.agent(store.chat(turn.chatId)!.agentId).agent;
-        showStep('unsent', { action: 'other', title: 'Your last message is not sent yet', detail: null, about: `The turn ended before ${name} got it. It goes along when you choose Continue or send another message.`, output: null, state: 'done' }); // One line, also for several.
+      got: (text) => {
+        if (!store.isOpen || store.lastTurn(turn.chatId)?.id !== turn.id) return;
+        const index = running.handed.findIndex((one) => one.text === text);
+        if (running.first === text) running.first = null;
+        else if (index >= 0) running.handed.splice(index, 1);
+        else return;
+        this.keepPrompt(turn.chatId, running);
       },
     };
   }
@@ -1998,6 +2059,10 @@ function canRead(folder: string) {
 
 /** A question for the user that has no answer yet. */
 const OPEN = { state: 'open' as const, allowed: null, forProject: false, helper: null, address: null, repositoryId: null, always: null };
+
+const NOT_SENT = 'Your last message is not sent yet';
+
+const joined = (texts: (string | null)[]) => texts.filter((text) => text !== null).join('\n\n') || null;
 
 const NO_COPIES: Problem = { code: 'no-git', message: '', fix: null };
 

@@ -340,8 +340,9 @@ test('a chat with a watch at work that is removed and brought back says that it 
   await client.ask('restoreChat', { chatId });
   await client.ask('loadChat', { chatId });
   await eventually(() => expect(client.chat(chatId).loaded).toBe(true));
+  // The turn ends once Puffin has looked at the copy, which takes longer on a busy computer.
+  await eventually(() => expect(client.chat(chatId).turns.at(-1)).toMatchObject({ state: 'stopped', stoppedBy: 'user' }));
   await looks();
-  expect(client.chat(chatId).turns.at(-1)).toMatchObject({ state: 'stopped', stoppedBy: 'user' });
   expect([turns.length, commits(), written(), rounds(client, chatId)[0]!.state]).toEqual([1, 1, [], 'stopped']);
 });
 

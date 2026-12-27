@@ -164,7 +164,10 @@ export class FakeAgent implements AgentAdapter {
       events.step(key, { ...doing, output: null, state: 'working' });
       await sleep(this.pace * 30, undefined, { signal });
       events.step(key, { ...doing, output, state: ok ? 'done' : 'failed' });
-      for (const message of takesMessages ? events.takeMessages() : []) await say(message.startsWith('<teammate-message>') ? `I take along what ${withoutMarks(message)}` : `You also wrote: “${message}”. I take that along.`);
+      for (const message of takesMessages ? events.takeMessages() : []) {
+        events.got(message);
+        await say(message.startsWith('<teammate-message>') ? `I take along what ${withoutMarks(message)}` : `You also wrote: “${message}”. I take that along.`);
+      }
     };
 
     if (prompt === null && team?.role === 'worker') prompt = 'Go on with your task.';
@@ -211,6 +214,7 @@ export class FakeAgent implements AgentAdapter {
       await step({ action: 'read', title: 'Read a file', detail: 'src/frost/warning.ts' }, null);
       for (let wish = ''; ;) {
         const answer = await events.plan({ text: PLAN + (wish && `\n\nChanged as you asked: ${wish}`) });
+        if (answer.text) events.got(answer.text);
         if (answer.modeId !== null) {
           mode = answer.modeId;
           await say(answer.text ? `I start, and keep this in mind: ${answer.text}` : 'I start with the plan.');

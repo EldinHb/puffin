@@ -14,6 +14,7 @@ import {
   type SDKResultMessage,
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -39,7 +40,7 @@ import {
   ADD_TOOL, approvalDetail, asksItself, changedFile, describeTool, GIT_TOOL, helperName, hostOf, isProposal, leavesFolder, MESSAGE_TOOL, outputOf, pathOf, PUSH_TOOL, ruleInWords, ruleText, reaches, readsKeys, type ToolInput,
 } from './claude-tools.ts';
 import { inBase64, isGiven, refusesCommand, refusesFile } from './given-files.ts';
-import { inParts } from './parts.ts';
+import { inParts, type Next } from './parts.ts';
 import { gitPlaces, withoutFollowing, type GitPlaces } from './places.ts';
 import { ONLY_MAIN, answer, copyTools, gitTools, isMember, type PuffinTool } from './puffin-tools.ts';
 import { claudeSubscription, type Subscription } from './subscription.ts';
@@ -133,11 +134,11 @@ export class ClaudeAgent implements AgentAdapter {
   async run(turn: TurnInput, events: TurnEvents) {
     const mode = new Mode(turn.modeId ?? 'edits');
     events.onMode((id) => mode.change(id));
-    await inParts(turn, events, (part, told) => this.runOnce(part, mode, told));
+    await inParts(turn, events, (part, told, ofUser) => this.runOnce(part, mode, told, ofUser));
   }
 
   /** Returns what to go on with, when the user added a repository. */
-  private async runOnce(turn: TurnInput, mode: Mode, events: TurnEvents): Promise<string | null> {
+  private async runOnce(turn: TurnInput, mode: Mode, events: TurnEvents, ofUser: string[]): Promise<Next | null> {
     const input = workOf(turn);
     const { signal, repositories: [main, ...others] } = input;
     const found = await findClaude();
@@ -148,23 +149,26 @@ export class ClaudeAgent implements AgentAdapter {
     try {
       signal.throwIfAborted();
       const places = await placesFor(program.env, input, extras);
-      const work = (alone?: Alone) => this.runWith(program, extras, places, mode, input, events, Boolean(found.env.GH_TOKEN || found.env.GITHUB_TOKEN), alone);
+      const work = (alone?: Alone) => this.runWith(program, extras, places, mode, input, events, ofUser, Boolean(found.env.GH_TOKEN || found.env.GITHUB_TOKEN), alone);
       return await (input.isAlone ? inRoom(program.env, input.opened, work) : work());
     } finally {
       extras.remove();
     }
   }
 
-  private async runWith(program: ClaudeProgram, extras: Extras, places: Places, mode: Mode, input: Work, events: TurnEvents, hasToken: boolean, alone?: Alone): Promise<string | null> {
+  private async runWith(program: ClaudeProgram, extras: Extras, places: Places, mode: Mode, input: Work, events: TurnEvents, ofUser: string[], hasToken: boolean, alone?: Alone): Promise<Next | null> {
     const { signal } = input;
     const beside = besideOf(input);
     let added: string | null = null;
     const messages = new MessageQueue(input.files);
+    /** Words of the user that go to `claude` as the answer of a tool. */
+    const inAnswers: string[] = [];
     const options = optionsFor(program, this.dataFolder, (pid) => events.process(pid), { ...input, modeId: mode.id, extras, places, alone });
     const guard = new Guard({ ...input, modeId: mode.id }, this.dataFolder, places, events, mode, {
       hasToken: hasToken && input.sandbox,
       plans: join(settingsFolder(program.env), 'plans'),
       say: (text) => messages.add(text),
+      told: (text) => inAnswers.push(text),
     }, program.env);
     const afterCommand: HookCallback = async (hook) => {
       const command = 'tool_name' in hook && hook.tool_name === 'Bash' ? (hook.tool_input as ToolInput).command : undefined;
@@ -211,6 +215,7 @@ export class ClaudeAgent implements AgentAdapter {
         resume: session,
         ...(input.isRewound && session && { forkSession: true, resumeSessionAt: lastMessage }),
         includePartialMessages: true,
+        extraArgs: { 'replay-user-messages': null }, // Then it shows each message of ours when it has that.
         mcpServers: {
           ...(!input.isAlone && withoutNames(ownServers(program.env, input.origin), Object.keys(serversOf(input.repositories)))),
           ...(tools.length && { puffin: puffinServer(tools) }),
@@ -258,9 +263,15 @@ export class ClaudeAgent implements AgentAdapter {
       reader = new TurnReader(input.folder, beside, events, before, (id) => this.modelNames.get(id) ?? id);
       const chosen = this.modelNames.get(input.modelId);
       if (chosen !== undefined) events.chosenModel(chosen);
-      messages.add(input.prompt ?? CONTINUE);
+      messages.add(input.prompt ?? CONTINUE, ofUser);
       for await (const message of turn) {
         events.alive();
+        if (message.type === 'user' && 'isReplay' in message) {
+          // One of our messages: it is in its memory now.
+          for (const text of messages.read(message.uuid)) events.got(text);
+          continue;
+        }
+        if (message.type === 'user') for (const text of inAnswers.splice(0)) events.got(text);
         if (message.type === 'system' && message.subtype === 'init') events.session(message.session_id);
         // The mode it really has: it may not have given what we asked, or a finished plan changed it.
         const now = message.type === 'system' && (message.subtype === 'init' || message.subtype === 'status') ? modeNamed(message.permissionMode) : undefined;
@@ -282,14 +293,13 @@ export class ClaudeAgent implements AgentAdapter {
         closeSoon();
       }
       if (wasCut || !isFinished) throw new ProblemError('agent-failed', 'Claude Code stopped in the middle of its work.', 'Choose Continue to go on.');
-      return added;
+      return added === null ? null : { prompt: added, ofUser: [] };
     } finally {
       reader = undefined; // What still comes in is too late to count.
       clearTimeout(killTimer);
       signal.removeEventListener('abort', stop);
       await events.findStarted();
       messages.end();
-      for (const text of messages.left) if (text !== CONTINUE) events.unsent(text);
       turn.close();
     }
   }
@@ -616,6 +626,8 @@ interface Extra {
   plans: string;
   /** Gives the agent a message. */
   say(text: string): void;
+  /** These words of the user go with the answer of the tool. */
+  told(text: string): void;
 }
 
 const NO_CHECKPOINT = 'There is no checkpoint, so you cannot get back what this changes.';
@@ -739,6 +751,7 @@ class Guard {
   private async showPlan(input: ToolInput, helper: string | null) {
     if (typeof input.plan !== 'string' || !input.plan.trim()) return { behavior: 'deny' as const, message: 'There is no plan in the plan file yet. Write it there first, then use ExitPlanMode again.' };
     const { modeId, text } = await this.events.plan({ text: input.plan, helper });
+    if (modeId === null && text) this.extra.told(text);
     if (modeId === null) return { behavior: 'deny' as const, message: `The user does not agree with the plan yet${text ? `, and says: ${text}` : '.'} Change the plan file, then use ExitPlanMode again.` };
     this.mode.id = modeId;
     if (text) this.extra.say(text);
@@ -1012,7 +1025,9 @@ function problemFor(error: NonNullable<SDKAssistantMessage['error']>, text: stri
 
 /** What the user says, as the stream that the SDK reads. */
 class MessageQueue {
-  private readonly waiting: string[] = [];
+  private readonly waiting: { text: string; ofUser: string[] }[] = [];
+  /** What `claude` was given and did not show to have yet. */
+  private readonly given = new Map<string, string[]>();
   private isHeld = false;
   private wake = () => {};
   private ended = false;
@@ -1024,19 +1039,22 @@ class MessageQueue {
     return this.waiting.length > 0;
   }
 
-  add(text: string) {
-    this.waiting.push(text);
+  /** With what the engine gave us of it, each as it came. */
+  add(text: string, ofUser = [text]) {
+    this.waiting.push({ text, ofUser });
     this.wake();
+  }
+
+  /** What was in this message. */
+  read(id: string | undefined): string[] {
+    const texts = this.given.get(id ?? '') ?? [];
+    this.given.delete(id ?? '');
+    return texts;
   }
 
   /** The user stopped the turn: what it does not have now, it does not get. */
   hold() {
     this.isHeld = true;
-  }
-
-  /** What it never got. */
-  get left(): readonly string[] {
-    return this.waiting;
   }
 
   end() {
@@ -1058,10 +1076,12 @@ class MessageQueue {
     while (!this.ended) {
       const next = this.isHeld ? undefined : this.waiting[0];
       if (next !== undefined) {
-        const content = await this.contentOf(next);
+        const content = await this.contentOf(next.text);
         if (this.isHeld || this.ended) continue;
         this.waiting.shift();
-        yield { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, priority: 'next' };
+        const uuid = randomUUID();
+        this.given.set(uuid, next.ofUser);
+        yield { type: 'user', uuid, message: { role: 'user', content }, parent_tool_use_id: null, priority: 'next' };
       } else await new Promise<void>((resolve) => (this.wake = resolve));
     }
   }

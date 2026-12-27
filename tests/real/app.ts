@@ -111,11 +111,11 @@ export class RealApp {
    * Starts again with a model that does what a script says, and with Claude settings of its own, so
    * that nothing of the user is touched. Each message starts the script again.
    */
-  async openScripted(script: Call[][] | ((asked: Asked) => Call[] | string), settings: object = {}, env: Record<string, string> = {}) {
+  async openScripted(script: Call[][] | ((asked: Asked) => Call[] | string | null), settings: object = {}, env: Record<string, string> = {}) {
     const own = join(this.home, 'own-settings');
     const answer = Array.isArray(script) ? ({ results }: Asked) => (script.flat()[results] ? [script.flat()[results]!] : 'Ready.') : script;
     // A script names files in the project, and means those in the copy of the chat. With @project it means the user's.
-    const model = await scriptedModel((asked) => JSON.parse(JSON.stringify(answer(asked)).replaceAll(this.folder, () => this.place).replaceAll('@project', () => this.project)) as Call[] | string);
+    const model = await scriptedModel((asked) => JSON.parse(JSON.stringify(answer(asked)).replaceAll(this.folder, () => this.place).replaceAll('@project', () => this.project)) as Call[] | string | null);
     this.closing.push(model.close);
     mkdirSync(own, { recursive: true });
     writeFileSync(join(own, 'settings.json'), JSON.stringify({ apiKeyHelper: 'echo key-from-the-helper', env: { ANTHROPIC_BASE_URL: model.address }, ...settings }));
@@ -140,7 +140,7 @@ export class RealApp {
   async openAntigravity(script: Call[][] | Parameters<typeof scriptedAntigravity>[0], { settings = {}, appSettings = {}, env = {} }: { settings?: object; /** Of all apps of Antigravity. */ appSettings?: object; env?: Record<string, string> } = {}) {
     const own = join(this.home, 'own-home');
     const answer = Array.isArray(script) ? ({ results }: Asked) => (script.flat()[results] ? [script.flat()[results]!] : 'Ready.') : script;
-    const model = await scriptedAntigravity((asked) => JSON.parse(JSON.stringify(answer(asked)).replaceAll('@copy', () => this.place)) as Call[] | string);
+    const model = await scriptedAntigravity((asked) => JSON.parse(JSON.stringify(answer(asked)).replaceAll('@copy', () => this.place)) as Call[] | string | null);
     this.closing.push(model.close);
     mkdirSync(join(own, '.gemini/antigravity-cli'), { recursive: true });
     writeFileSync(join(own, '.gemini/antigravity-cli/settings.json'), JSON.stringify({ modelProvider: 'gemini', ...settings }));

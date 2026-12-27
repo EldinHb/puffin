@@ -11,6 +11,7 @@ export interface Item {
   type: string;
   id: string;
   text?: string;
+  content?: { text?: string }[];
   status?: string;
   command?: string;
   aggregatedOutput?: string | null;

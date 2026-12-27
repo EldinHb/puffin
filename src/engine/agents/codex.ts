@@ -18,9 +18,9 @@ import { CodexGuard, type HookCall } from './codex-guard.ts';
 import { instructionsFor } from './codex-instructions.ts';
 import { checkCodex, codexHome, findCodex, hasPrice, notSignedIn, TESTED } from './codex-program.ts';
 import { checkHook, type Subject } from './hook-check.ts';
-import { CodexReader, type CodexEnd, type Note } from './codex-reader.ts';
+import { CodexReader, type Item, type CodexEnd, type Note } from './codex-reader.ts';
 import { LinePeer, PeerEnded, RpcError } from './line-peer.ts';
-import { inParts } from './parts.ts';
+import { inParts, type Next } from './parts.ts';
 import { placesOf, withoutFollowing, type TurnPlaces } from './places.ts';
 import { versionOf, type AgentProgram } from './program.ts';
 import { askTool, copyTools, gitTools, isMember, ONLY_MAIN } from './puffin-tools.ts';
@@ -181,7 +181,7 @@ export class CodexAgent implements AgentAdapter {
       if (run) await run.changeMode(id);
       else modeId = id;
     });
-    await inParts(turn, events, async (part, told) => {
+    await inParts(turn, events, async (part, told, ofUser) => {
       const found = await findCodex();
       await checkHook(this.dataFolder, { agentId: 'codex', name: NAME, version: await versionOf(found), tested: TESTED, subject: codexSubject(found, turn.modelId, (pid) => told.process(pid)) }, told);
       const program = part.repositories.some(({ sandbox }) => sandbox) ? { ...found, env: withoutPushKeys(found.env) } : found;
@@ -189,7 +189,7 @@ export class CodexAgent implements AgentAdapter {
       part.signal.throwIfAborted();
       const now = (run = new CodexTurn(program, part, told, places, this.dataFolder, modeId, Boolean(found.env.GH_TOKEN || found.env.GITHUB_TOKEN), (id) => this.modelNames.get(id) ?? id));
       try {
-        return await (part.isAlone ? inRoom(program.env, part.opened, (alone) => now.work(alone)) : now.work());
+        return await (part.isAlone ? inRoom(program.env, part.opened, (alone) => now.work(ofUser, alone)) : now.work(ofUser));
       } finally {
         ({ modeId } = now);
         run = null;
@@ -269,6 +269,8 @@ class CodexTurn {
   private ended: (end: CodexEnd) => void = () => {};
   /** Messages that came too late for a turn of Codex, for the next one. */
   private left: string[] = [];
+  /** What it was told, with what the engine gave us of that, until Codex shows that it has it. */
+  private readonly sent: { text: string; ofUser: string[] }[] = [];
   /** What to go on with after a new start, when the user added a repository. */
   private added: string | null = null;
   private alone: Alone | undefined;
@@ -302,7 +304,7 @@ class CodexTurn {
   }
 
   /** With `alone` when nobody is there: what it sees then. Returns what to go on with, when the user added a repository. */
-  async work(alone?: Alone): Promise<string | null> {
+  async work(ofUser: string[], alone?: Alone): Promise<Next | null> {
     this.alone = alone;
     const { signal, repositories } = this.turn;
     const { folder, sandbox } = this;
@@ -340,17 +342,17 @@ class CodexTurn {
       const { config } = await this.peer.call<{ config: UserConfig }>('config/read', { includeLayers: false });
       await this.open(Object.keys(config.mcp_servers ?? {}));
       const rules = [isAlone ? ALONE_RULES : RULES, ...(isAlone || isMember(this.turn) ? [] : [ASK_RULE]), ...(this.hasCopy && !isMember(this.turn) ? [MESSAGE_RULE] : []), ...(sandbox && !isAlone ? [isMember(this.turn) ? MEMBER_RULES : SANDBOX_RULES] : [])].join(' ');
-      await this.talk(instructionsFor(this.turn, rules, { names: config.project_doc_fallback_filenames ?? [], most: config.project_doc_max_bytes ?? undefined }));
+      await this.talk(ofUser, instructionsFor(this.turn, rules, { names: config.project_doc_fallback_filenames ?? [], most: config.project_doc_max_bytes ?? undefined }));
       await this.events.findStarted();
       if (!signal.aborted && (await this.events.staysFor())) {
         this.isLeft = true; // A command that is still going on is a child of it.
-        return this.added === null ? null : [this.added, ...this.left.splice(0)].join('\n\n');
+        return this.added === null ? null : this.goOn();
       }
       // Then it writes the last of its memory, and exits.
       this.peer.end();
       closeSoon();
       await this.peer.closed;
-      return this.added === null ? null : [this.added, ...this.left.splice(0)].join('\n\n');
+      return this.added === null ? null : this.goOn();
     } catch (error) {
       if (error instanceof ProblemError) throw error;
       if (error instanceof RpcError) throw new ProblemError('agent-failed', `Codex stopped: ${error.message}`, 'Choose Continue to try again.');
@@ -360,7 +362,6 @@ class CodexTurn {
       clearTimeout(killTimer);
       signal.removeEventListener('abort', stop);
       if (!this.isLeft) await kill();
-      for (const text of this.left) this.events.unsent(text);
       this.server.close();
     }
   }
@@ -473,17 +474,24 @@ class CodexTurn {
     ]);
   }
 
-  private async talk(instructions: string) {
+  private goOn(): Next {
+    const ofUser = [...this.sent.flatMap((one) => one.ofUser), ...this.left];
+    return { prompt: [this.added, ...ofUser].join('\n\n'), ofUser };
+  }
+
+  private async talk(ofUser: string[], instructions: string) {
     const { signal } = this.turn;
     let text = this.turn.prompt ?? CONTINUE; // With what other agents said in marks: see `apart`.
     for (;;) {
-      const end = await this.say(text, instructions);
+      const end = await this.say(text, ofUser, instructions);
       if (this.added !== null && !signal.aborted) return;
       this.reader.result(end, signal.aborted);
       const plan = this.reader.takePlan();
       const next: string[] = [];
+      ofUser = [];
       if (plan !== null && !signal.aborted) {
         const answer = await this.events.plan({ text: plan });
+        if (answer.text) ofUser.push(answer.text);
         if (answer.modeId === null) next.push(answer.text ?? 'I do not agree with the plan yet. Change it.');
         else {
           this.guard.modeId = answer.modeId;
@@ -491,19 +499,22 @@ class CodexTurn {
           next.push(['I agree with the plan. Carry it out.', answer.text].filter(Boolean).join('\n\n'));
         }
       }
-      if (!signal.aborted) next.push(...this.left.splice(0), ...this.events.takeMessages());
+      const messages = signal.aborted ? [] : [...this.left.splice(0), ...this.events.takeMessages()];
+      next.push(...messages);
+      ofUser.push(...messages);
       if (!next.length) return;
       text = next.join('\n\n');
     }
   }
 
   /** One turn of Codex. Resolves when it ended. */
-  private async say(given: string, instructions: string): Promise<CodexEnd> {
+  private async say(given: string, ofUser: string[], instructions: string): Promise<CodexEnd> {
     const { own, others } = apart(given);
     const { modelId, effortId } = this.turn;
     const { approvalPolicy, approvalsReviewer } = this.policy();
     const settings = { model: modelId, reasoning_effort: effortId, developer_instructions: null };
     const end = new Promise<CodexEnd>((resolve) => (this.ended = resolve));
+    this.sent.push({ text: own || READ_TEAM, ofUser });
     const { turn } = await this.peer.call<{ turn: { id: string } }>('turn/start', {
       threadId: this.threadId,
       input: await this.partsOf(own || READ_TEAM, given),
@@ -528,6 +539,7 @@ class CodexTurn {
     if (this.isLeft) return;
     if (method === 'turn/completed' && note.threadId === this.threadId) return this.ended(note.turn!);
     this.reader.note(method, note);
+    if (method === 'item/completed' && note.item?.type === 'userMessage' && note.threadId === this.threadId) this.heard(note.item);
     // It only says what is different, so all of it is asked.
     if (method === 'account/rateLimits/updated') void subscriptionOf(this.peer).then((now) => now && !this.turn.signal.aborted && this.events.subscription(now));
     // The answer of our tool is in its memory now.
@@ -555,15 +567,26 @@ class CodexTurn {
     return notes.length ? { hookSpecificOutput: { hookEventName, additionalContext: notes.join(' ') } } : {};
   }
 
+  /** Codex tells each message when it is in its memory. */
+  private heard({ content }: Item) {
+    const index = this.sent.findIndex(({ text }) => content?.[0]?.text === text);
+    if (index >= 0) for (const text of this.sent.splice(index, 1)[0]!.ofUser) this.events.got(text);
+  }
+
   private async giveMessages() {
     const all = this.turnId ? this.events.takeMessages() : [];
     // During a turn Codex takes only words of the user. What other agents say goes with the next one.
     const messages = all.filter((one) => !apart(one).count);
-    this.left.push(...all);
+    this.left.push(...all.filter((one) => !messages.includes(one)));
     if (!messages.length) return;
     const input = (await Promise.all(messages.map((one) => this.partsOf(one)))).flat();
-    if (this.turn.signal.aborted) return; // It stays in `left`, and the chat says so.
-    await this.peer.call('turn/steer', { threadId: this.threadId, expectedTurnId: this.turnId, input }).then(() => (this.left = this.left.filter((one) => !messages.includes(one))), () => {});
+    if (this.turn.signal.aborted) return; // The engine still has them.
+    const said = { text: messages[0]!, ofUser: messages };
+    this.sent.push(said);
+    await this.peer.call('turn/steer', { threadId: this.threadId, expectedTurnId: this.turnId, input }).catch(() => {
+      this.sent.splice(this.sent.indexOf(said), 1);
+      this.left.push(...messages);
+    });
   }
 
   private readonly partsOf = async (text: string, all = text) => {
