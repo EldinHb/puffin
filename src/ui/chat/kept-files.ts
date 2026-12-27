@@ -1,6 +1,7 @@
 import { engineState, onBack, request } from '../client.ts';
 import { savedId } from '../lib/saved.ts';
 import { tabById } from '../panes/workspace.ts';
+import { undos } from '../shell/state.ts';
 import { choices } from './drafts.ts';
 import { files, tellOut } from './files.ts';
 import { sending } from './sending.ts';
@@ -8,8 +9,8 @@ import { sending } from './sending.ts';
 const DAY = 24 * 3600_000;
 const LOOK_EVERY = 3600_000;
 
-/** Not that of a chat that was removed: it can come back for a while, but not after the two days. A new chat can be on its way without a tab. */
-const isThere = (key: string) => engineState().chats.has(key) || tabById(key) !== undefined || key in choices.get();
+/** Also a removed chat, for as long as the user can bring it back, and a new one that is on its way without a tab. */
+const isThere = (key: string) => engineState().chats.has(key) || undos.get().some(({ chatId }) => chatId === key) || tabById(key) !== undefined || key in choices.get();
 
 /**
  * Tells the engine which files are in a message that it does not have yet. It deletes others that were never sent after
@@ -34,6 +35,7 @@ export function followFiles() {
   };
   files.subscribe(tell);
   sending.subscribe(tell);
+  undos.subscribe(tell);
   onBack(again);
   setInterval(tell, LOOK_EVERY); // A timer of a whole day stands still while the computer sleeps.
   again();

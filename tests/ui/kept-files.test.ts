@@ -17,7 +17,7 @@ vi.mock('../../src/ui/client.ts', () => ({
   },
   subscribe: () => () => {},
 }));
-vi.mock('../../src/ui/shell/state.ts', () => ({ showSnack: () => {} }));
+vi.mock('../../src/ui/shell/state.ts', async () => ({ showSnack: () => {}, undos: (await import('../../src/ui/lib/store.ts')).createStore<object[]>([]) }));
 
 const file = (id: string) => Attachment.parse({ id, name: `${id}.txt`, kind: 'file', type: 'text/plain', bytes: 1 });
 const lists = () => engine.asked.flatMap(({ fileIds }) => (fileIds ? [fileIds] : []));
@@ -99,12 +99,16 @@ test('a file that is taken out without a connection is said at the next one, als
   expect(removed()).toEqual([]);
 });
 
-test('files in the draft of a chat that was removed are kept no longer', async () => {
+test('files in the draft of a removed chat are kept as long as it can come back, and no longer', async () => {
   const { setFiles } = await opens(new Map());
   setFiles('chat', [file('a')]);
   setFiles('other', [file('b')]);
   engine.asked = [];
+  const { undos } = await import('../../src/ui/shell/state.ts');
+  undos.set([{ name: 'Bring back “Chat”', run: () => {}, chatId: 'chat' }]);
   engine.chats.delete('chat');
-  await vi.advanceTimersByTimeAsync(3600_000);
-  expect(lists()).toEqual([['b']]);
+  await vi.advanceTimersByTimeAsync(3 * DAY);
+  expect(new Set(lists().map(String))).toEqual(new Set(['a,b']));
+  undos.set([]);
+  expect(lists().at(-1)).toEqual(['b']);
 });

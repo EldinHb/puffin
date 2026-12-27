@@ -59,6 +59,23 @@ function lists({ home }: Puffin) {
   }
 }
 
+/** Quits, and changes something in the database once the engine is really gone. */
+async function changeData(garden: Puffin, change: (data: DatabaseSync) => void) {
+  const { enginePid } = garden;
+  const isRunning = () => {
+    try {
+      return process.kill(enginePid, 0);
+    } catch {
+      return false;
+    }
+  };
+  await garden.close();
+  await expect.poll(isRunning).toBe(false);
+  const data = new DatabaseSync(join(garden.home, 'puffin.db'));
+  change(data);
+  data.close();
+}
+
 /** The names of the files in drafts: these the engine does not delete. */
 const held = (garden: Puffin) =>
   lists(garden).flatMap(({ fileIds }) => fileIds).map((id) => onDisk(garden).find((path) => path.includes(id))?.split('/').at(-1) ?? id).sort();
@@ -350,11 +367,7 @@ test('the engine knows which files are in a draft, also after a restart, and one
 
   // An engine that starts without the list gets it again, of the same window.
   const [before] = lists(garden);
-  await garden.app.close();
-  garden.endEngine();
-  const data = new DatabaseSync(join(garden.home, 'puffin.db'));
-  data.exec(`delete from setting where name = 'files-in-drafts'`);
-  data.close();
+  await changeData(garden, (data) => data.exec(`delete from setting where name = 'files-in-drafts'`));
   await garden.open();
   await expect(draft(garden).getByRole('listitem')).toHaveCount(2);
   await expect.poll(() => held(garden)).toEqual(['beds in spring.png', 'logo.svg']);
@@ -622,4 +635,75 @@ test('a video that was still being looked at when Puffin quit is looked at again
   await expect(draft(garden).getByRole('listitem')).toHaveCount(1);
   await expect(draft(garden)).toContainText(/\d:\d\d/, { timeout: 30_000 });
   await expect(garden.view.locator('.notice')).toHaveCount(0);
+});
+
+test('a file that was added twice because Puffin quit goes after two days, and the one in the draft stays', async ({ garden }) => {
+  const all = await made(garden);
+  await chooses(garden, [all.logo]);
+  await garden.box.fill('With the logo');
+  // The engine adds it, but Puffin quits before the window hears of that.
+  await garden.app.evaluate(({ BrowserWindow, ipcMain }) => {
+    const asked = new Set<unknown>();
+    ipcMain.prependListener('engine:send', (_event, _connection, message: { method?: string; id?: number }) => message.method === 'addFile' && asked.add(message.id));
+    const page = BrowserWindow.getAllWindows()[0]!.webContents;
+    const send = page.send.bind(page);
+    page.send = (channel, ...args: unknown[]) => {
+      const event = args[1] as { type?: string; id?: number } | undefined;
+      if (channel !== 'engine:event' || event?.type !== 'reply' || !asked.has(event.id)) send(channel, ...args);
+    };
+  });
+  await garden.view.getByRole('button', { name: 'Add files' }).click();
+  const copies = () => onDisk(garden).filter((path) => path.endsWith('/logo.svg'));
+  await expect.poll(copies).toHaveLength(1);
+  await expect(draft(garden)).toContainText('Adding');
+  const [first] = copies();
+  await garden.app.close();
+  await garden.open();
+  await expect(draft(garden).getByRole('button', { name: 'Look at logo.svg' })).toBeVisible();
+  await expect.poll(() => held(garden)).toEqual(['logo.svg']);
+  expect(copies()).toHaveLength(2);
+
+  const later = async (days: number) => {
+    await changeData(garden, (data) => data.prepare('update file set addedAt = ?').run(Date.now() - days * 24 * 3600_000));
+    await garden.open();
+    await expect(draft(garden).getByRole('button', { name: 'Look at logo.svg' })).toBeVisible();
+  };
+  await later(1.9);
+  expect(copies()).toHaveLength(2);
+  await later(2.1);
+  await expect.poll(copies).toHaveLength(1);
+  expect(copies()).not.toContain(first);
+  await expect(draft(garden)).not.toContainText('Not there any more');
+});
+
+test('a new chat whose agent is gone while it waits does not go to another one', async ({ garden }) => {
+  const all = await made(garden);
+  await garden.say('Hello');
+  // The engine always has this agent, so the test says what it would say without it.
+  await garden.app.evaluate(({ BrowserWindow }) => {
+    const page = BrowserWindow.getAllWindows()[0]!.webContents;
+    const send = page.send.bind(page);
+    page.send = (channel, ...args: unknown[]) => {
+      const event = args[1] as { type?: string; snapshot?: { agents: { id: string; name: string }[] } } | undefined;
+      if (event?.type === 'welcome' && event.snapshot) {
+        const agents = event.snapshot.agents.map((one) => ({ ...one, id: 'other', name: 'Other agent' }));
+        Object.assign(globalThis, { loseAgent: () => send(channel, args[0], { ...event, snapshot: { ...event.snapshot, agents } }) });
+      }
+      send(channel, ...args);
+    };
+  });
+  await garden.page.reload();
+  await garden.newChat();
+  const goOn = await sendWith(garden, 'With the logo', all.logo);
+  await garden.paneKey('x');
+  await garden.app.evaluate(() => (globalThis as unknown as { loseAgent: () => void }).loseAgent());
+  await goOn();
+  await expect(notice(garden)).toContainText('A message was not sent.');
+  if (!(await draft(garden).isVisible())) await garden.tab('New chat').click();
+  await expect(garden.box).toHaveValue('With the logo');
+  await expect(draft(garden).getByRole('button', { name: 'Look at logo.svg' })).toBeVisible();
+  await expect(garden.view.locator('.notice')).toContainText('This message was not sent, because it was for Fake agent, and Puffin does not find that agent now. Choose another one, or try again in a moment.');
+  await expect(garden.view.getByRole('button', { name: 'Agent: Other agent' })).toBeVisible(); // What it would go to now is in view.
+  expect(said(garden)).toEqual([['Hello']]);
+  await picture(garden, 'agent-gone');
 });

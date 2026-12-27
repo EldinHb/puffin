@@ -16,7 +16,7 @@ import { modesFor, type ModeChoice } from './modes.ts';
 import { addPoint, points, setPoint } from './pointed.ts';
 import { isWorking } from './turns.ts';
 import { carryOut, isStarting, putOnItsWay, sending, type Sending } from './sending.ts';
-import { addToDraft, choices, choose, drafts, forgetDraft, lastChoice, resolve, setDraft, type Choice } from './drafts.ts';
+import { addToDraft, choices, choose, drafts, forgetDraft, lastChoice, resolve, setDraft, type Choice, type Start } from './drafts.ts';
 
 /** What went wrong with the last thing the user asked for, by draft key. Shown at the message box. */
 export const problems = createStore<Record<string, Problem | undefined>>({});
@@ -216,23 +216,38 @@ async function beginPlugin(tabId: string, text: string, from: string | null): Pr
 
 export async function startChat(tabId: string) {
   if (!isAdding(tabId)) return start(tabId);
-  const { project, agent, model, effortId } = resolve(engineState(), choices.get()[tabId] ?? lastChoice.get());
+  const asked = resolve(engineState(), choices.get()[tabId] ?? lastChoice.get());
+  const { project, agent, model, effortId } = asked;
   // What the user sees now, whatever they choose for another chat while this one waits.
   choose(tabId, { ...(project && { projectId: project.id }), ...(agent && { agentId: agent.id }), ...(model && { modelId: model.id, effortId }) });
   const text = drafts.get()[tabId];
-  if (await whenAdded(tabId)) await start(tabId);
+  if (await whenAdded(tabId)) await start(tabId, asked);
   else if (tabById(tabId) && (leaving.get().includes(tabId) || drafts.get()[tabId] !== text)) return; // A second Enter, or the user types on.
   if (isLost(tabId)) bringBack(tabId);
   if (tabById(tabId)?.about === null && !isEmptyDraft(tabId)) tellNotSent(tabId);
 }
 
-async function start(tabId: string) {
+/** What a message was for and is not there any more. The user chose Send for that, so it does not go to something else unseen. */
+function goneSince(asked: Start, choice: Choice, { project, agent, model }: Start): Problem | null {
+  const nameOf = (one: { id: string; name: string } | null, id: string, other: string) => (one?.id === id ? one.name : other);
+  const gone = (what: string, fix: string): Problem => ({ code: 'not-found', message: `This message was not sent, because it was for ${what} now.`, fix });
+  if (choice.projectId && project?.id !== choice.projectId) return gone(`${nameOf(asked.project, choice.projectId, 'a folder')}, and Puffin does not have that folder`, 'Choose another one, and send it again.');
+  if (choice.agentId && agent && agent.id !== choice.agentId) return gone(`${nameOf(asked.agent, choice.agentId, 'an agent')}, and Puffin does not find that agent`, 'Choose another one, or try again in a moment.');
+  if (choice.modelId && model && model.id !== choice.modelId) return gone(`${nameOf(asked.model, choice.modelId, 'a model')}, and ${agent!.name} does not have that model`, 'Choose another one, and send it again.');
+  return null;
+}
+
+/** `asked` is what the message was for when the user chose Send, for one that waited. */
+async function start(tabId: string, asked?: Start) {
   const text = drafts.get()[tabId]?.trim() ?? '';
   const files = filesOf(tabId);
   // A second Enter must not start another chat.
   if ((!text && !files.length) || isStarting(tabId)) return;
   const choice = choices.get()[tabId] ?? lastChoice.get();
-  const { project, agent, model, effortId, modeId, limit, repositories } = resolve(engineState(), choice);
+  const now = resolve(engineState(), choice);
+  const gone = asked && goneSince(asked, choice, now);
+  if (gone) return setProblem(tabId, gone);
+  const { project, agent, model, effortId, modeId, limit, repositories } = now;
   if (project && agent?.problem) {
     // The reason is on screen for as long as it is true. The message waits in the box.
     setProblem(tabId, undefined);
