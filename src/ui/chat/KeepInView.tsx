@@ -7,20 +7,22 @@ import { wordsToKeep } from './keep.ts';
 export function KeepInView({ item: { id, chatId }, isKept }: { item: TextItem; isKept: boolean }) {
   const name = isKept ? 'Don’t keep in view' : 'Keep in view';
   return (
-    <button
-      type="button"
-      className="icon keep"
-      aria-label={name}
-      aria-pressed={isKept}
-      data-tip={name}
-      onMouseDown={(event) => event.preventDefault()} // What the user selected stays selected, and is what they keep.
-      onClick={({ currentTarget }) => {
-        const message = currentTarget.parentElement!.querySelector<HTMLElement>('.md')!;
-        void keepInView(chatId, id, isKept ? null : wordsToKeep(message.innerText, selectedIn(message)));
-      }}
-    >
-      <Icon name="keep" filled={isKept} />
-    </button>
+    <span className="keep">
+      <button
+        type="button"
+        className="icon"
+        aria-label={name}
+        aria-pressed={isKept}
+        data-tip={name}
+        onMouseDown={(event) => event.preventDefault()} // What the user selected stays selected, and is what they keep.
+        onClick={({ currentTarget }) => {
+          const message = currentTarget.closest('.msg')!.querySelector<HTMLElement>('.md')!;
+          void keepInView(chatId, id, isKept ? null : wordsToKeep(message.innerText, selectedIn(message)));
+        }}
+      >
+        <Icon name="keep" filled={isKept} />
+      </button>
+    </span>
   );
 }
 

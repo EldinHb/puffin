@@ -259,8 +259,10 @@
 
 .msg { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; min-width: 0; }
 .msg:has(> .keep) { position: relative; }
-.msg > .keep { position: absolute; top: -4px; right: 0; width: 30px; height: 30px; opacity: 0; background: var(--surface); }
-:is(.msg:hover, .msg:focus-within) > .keep, .msg > .keep[aria-pressed=true] { opacity: 1; }
+/* It goes along with a message that is longer than the view. */
+.msg > .keep { position: absolute; inset: -4px 0 0 auto; width: 30px; pointer-events: none; }
+.keep .icon { position: sticky; top: 8px; width: 30px; height: 30px; pointer-events: auto; opacity: 0; background: var(--surface); }
+:is(.msg:hover, .msg:focus-within) > .keep .icon, .keep .icon[aria-pressed=true] { opacity: 1; }
 @container (min-width: 820px) { .msg > .keep { right: -38px; } }
 .repliesto { max-width: 100%; margin: 0 0 2px; padding: 2px 12px; border-right: 2px solid var(--outline-variant); color: var(--on-surface-variant); font-size: var(--t-small); text-align: right; overflow-wrap: anywhere; }
 .msg.user { flex-direction: row; justify-content: flex-end; align-items: center; gap: 4px; }

@@ -18,10 +18,10 @@ const shoot = async (garden: Puffin, name: string) => {
   await garden.page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/${name}.png` });
 };
 const inBothModes = async (garden: Puffin, name: string) => {
-  await expect.poll(() => weakText(garden.page)).toEqual([]);
+  await expect.poll(async () => (await weakText(garden.page)).weak).toEqual([]);
   await shoot(garden, `${name}-light`);
   await garden.palette('dark mode');
-  await expect.poll(() => weakText(garden.page)).toEqual([]);
+  await expect.poll(async () => (await weakText(garden.page)).weak).toEqual([]);
   await shoot(garden, `${name}-dark`);
   await garden.palette('light mode');
 };
@@ -38,9 +38,9 @@ const places = (garden: Puffin) =>
 
 /** A chat with enough in it to scroll. */
 async function longChat(garden: Puffin) {
+  await garden.inFront();
   await garden.size(1100, 700);
   await garden.say('Give me a long reply');
-  await garden.category('Projects and chats').click();
 }
 
 test('a question that the agent waits for stays in view: nothing moves, the card is the same one, and a number answers it', async ({ garden }) => {
@@ -87,7 +87,6 @@ test('a question that the agent waits for stays in view: nothing moves, the card
 });
 
 test('words in the reply box answer the one question that holds up the agent, and never an approval', async ({ garden }) => {
-  await garden.chooseFolder();
   await garden.send('Ask me a question');
   await garden.asked(inChat(garden));
   await garden.box.fill('Only when it freezes');
@@ -123,7 +122,7 @@ test('a question that the agent does not wait for says what it does meanwhile, a
 
   // In the Inbox it stands apart, with the same card.
   await garden.palette('inbox');
-  const waiting = garden.waiting.getByRole('region', { name: 'When you have time' });
+  const waiting = garden.page.locator('#side').getByRole('region', { name: 'When you have time' });
   await expect(waiting.locator('.inrow')).toHaveCount(1);
   await expect(garden.view).toContainText(/asked (just now|1 minute ago)/);
   await expect(garden.view.locator('.inbar')).toContainText('When you have time');
@@ -190,7 +189,7 @@ test('a message that the user keeps in view stays until they reply to it, and is
   await shoot(garden, 'asks-pin-light');
   await pin.click();
   await expect(first.getByRole('button', { name: 'Don’t keep in view' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(garden.category(/^Inbox$/)).toBeVisible();
+  await garden.waits('Kept', false);
   await toEnd(garden);
   await expect(line(garden)).toContainText('Kept:');
   await line(garden).click();
@@ -212,7 +211,7 @@ test('in a low pane an open card has all the room above the reply box', async ({
   await longChat(garden);
   await garden.send('Ask me a question');
   await garden.asked(inChat(garden));
-  await garden.paneKey('-', 'Escape');
+  await garden.paneKey('-', 'ArrowUp', 'Escape');
   await garden.settled();
   await scrollTo(garden, 0);
   await line(garden).click();
@@ -262,7 +261,6 @@ test('a question of long ago is found, also where the chat is not drawn yet', as
 });
 
 test('Accept says what the agent chose while its question is open, and settles that', async ({ garden }) => {
-  await garden.chooseFolder();
   await garden.repository();
   await garden.newChat();
   await garden.say('ask later');
@@ -275,7 +273,7 @@ test('Accept says what the agent chose while its question is open, and settles t
 });
 
 test('an agent at its limit: wait for its end, take that back, or let another one go on', async ({ garden }) => {
-  await garden.chooseFolder();
+  await garden.inFront();
   const { projectId } = await garden.ask('addProject', { folder: `${garden.home}/garden-planner` });
   for (const text of ['use up the limit', 'use up the limit again']) await garden.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: null, text });
   await expect(garden.category('Inbox, 1 waiting for you')).toBeVisible();

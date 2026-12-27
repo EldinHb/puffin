@@ -63,7 +63,7 @@ function Strip({ tabId, chat, rows, first }: { tabId: string; chat: ChatState; r
     return () => {
       if (!own?.contains(document.activeElement)) return;
       inAsks.set(null);
-      queueMicrotask(() => focusInside(tabId));
+      queueMicrotask(() => document.activeElement === document.body && focusInside(tabId));
     };
   }, [tabId]);
   const onBlur = ({ relatedTarget, currentTarget }: FocusEvent) => {
@@ -76,6 +76,7 @@ function Strip({ tabId, chat, rows, first }: { tabId: string; chat: ChatState; r
     say(`${labelOf(rows[next]!)}: ${textOf(rows[next]!)}, ${next + 1} of ${rows.length}`);
   };
   const show = () => {
+    inAsks.set(null); // The button goes away before the focus does.
     unfold(chatId, false);
     goToAsk(chatId, row.id);
   };
@@ -207,6 +208,7 @@ export function openAsks(tabId: string, chat: ChatState) {
 }
 
 export function foldAsks(tabId: string, chatId: string) {
+  inAsks.set(null);
   unfold(chatId, false);
   focusInside(tabId);
 }
