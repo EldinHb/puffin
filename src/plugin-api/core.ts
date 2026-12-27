@@ -47,7 +47,10 @@ export const core = contract({
     fetch: {
       permission: 'network',
       params: z.strictObject({
+        /** With a `key` only what comes after the site, such as "/v1/forecast?days=3". */
         url: z.string().max(8000),
+        /** One of `keys` in plugin.json, by its id. Puffin fills in its site and the key, which is never in the answer. */
+        key: id.nullable().default(null),
         method: z.enum(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']).default('GET'),
         /** Only `accept`, `accept-language`, `content-type` and those that begin with `if-` or `x-`. */
         headers: z.record(z.string().max(100), z.string().max(4000)).default({}),

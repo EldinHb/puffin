@@ -23,6 +23,7 @@ export const Problem = z.object({
     'over-limit', // the chat used what the user allowed
     'too-late', // work went on, so this cannot be taken back any more
     'plugin-off',
+    'no-key', // the plugin needs a key of a service that the user did not give; offer the page of the plugin
     'file-changed', // it is not on the disk as the user last saw it; ask which one stays
     'command-failed', // a program of the user, such as git or a hook, said no; the message is what it said
     'diverged', // both sides have new commits; ask how to bring them together
