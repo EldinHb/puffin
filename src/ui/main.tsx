@@ -14,6 +14,7 @@ import './styles/settings.css';
 import './styles/palette.css';
 import { engineState, subscribe } from './client.ts';
 import { resumeSending } from './chat/actions.ts';
+import { followFiles } from './chat/kept-files.ts';
 import { listenToKeys } from './commands/keys.ts';
 import { focusInside } from './lib/focus.ts';
 import { activeTab } from './panes/workspace.ts';
@@ -64,6 +65,7 @@ const start = () => {
   followEngine();
   followNotices();
   listenToKeys();
+  followFiles();
   resumeSending();
   draw(
     'shell',

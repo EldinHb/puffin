@@ -264,7 +264,9 @@ export class Files {
   async tidy(chatId: string) {
     const all = this.list(OUT).flatMap((id) => (this.store.file(id)?.chatId === chatId ? [{ id, use: this.store.fileUse(id, chatId) }] : []));
     this.setList(OUT, this.list(OUT).filter((id) => this.store.file(id) && !all.some((one) => one.id === id && one.use !== 'undo')));
-    for (const { id, use } of all) if (use === null) await this.delete(id, chatId);
+    // It can be in a draft again: after an undo they can go back over the same turn once more.
+    const held = this.list(HELD);
+    for (const { id, use } of all) if (use === null && !held.includes(id)) await this.delete(id, chatId);
   }
 
   /** At once for everyone. What the disk still has to do comes after that, and after a crash `purge` does it. */

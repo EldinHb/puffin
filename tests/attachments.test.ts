@@ -260,6 +260,21 @@ test('what the user takes out is gone for the agent, unless something still has 
   await client.ask('sendMessage', { chatId, text: 'Without it' }); // From here on nothing brings that turn back.
   await done(client, chatId, 2);
   await eventually(async () => expect(await isThere(asked)).toBe(false));
+
+  // Taken out, back with the undo, and in the draft again when they go back once more: then it stays.
+  const again = await addTo(client, make('again.txt'));
+  await client.ask('sendMessage', { chatId, text: 'Once more', files: [again.id] });
+  await done(client, chatId, 3);
+  await goBack();
+  await client.ask('removeFile', { fileId: again.id });
+  await client.ask('undoRewind', { chatId });
+  await goBack();
+  await client.ask('keepFiles', { fileIds: [again.id] });
+  await client.ask('sendMessage', { chatId, text: 'It is for later' });
+  await done(client, chatId, 3);
+  expect(await isThere(again)).toBe(true);
+  await client.ask('removeFile', { fileId: again.id });
+  expect(await isThere(again)).toBe(false);
 });
 
 test('the files in a draft stay as long as it does, and a file that is sent during the clean-up stays too', async () => {

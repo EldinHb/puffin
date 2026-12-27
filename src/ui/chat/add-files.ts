@@ -4,7 +4,7 @@ import { focusInside } from '../lib/focus.ts';
 import { tabById } from '../panes/workspace.ts';
 import { say } from '../shell/state.ts';
 import { setProblem } from './actions.ts';
-import { coming, files, filesOf, namesOf, setFiles, tooMany, type Coming } from './files.ts';
+import { coming, files, filesOf, letGo, namesOf, setFiles, tooMany, type Coming } from './files.ts';
 
 // From the user's disk or clipboard to a draft.
 
@@ -67,7 +67,7 @@ function putIn(entry: Coming, file: Attachment): boolean {
   const key = whereNow(entry.key);
   if (!tabById(key) && !engineState().chats.has(key)) {
     done(entry);
-    letGo(file.id);
+    letGo([file.id]);
     return false;
   }
   setFiles(key, [...filesOf(key), file]);
@@ -86,13 +86,10 @@ async function lookThrough(entry: Coming, fileId: string, video: string) {
   done(entry);
 }
 
-/** The engine forgets what is never sent, so nothing is lost when this fails. */
-const letGo = (fileId: string) => void request('removeFile', { fileId }).catch(() => {});
-
 export function leaveOut(key: string, { id, name }: Attachment) {
   setFiles(key, filesOf(key).filter((one) => one.id !== id));
   coming.get().filter(({ fileId }) => fileId === id).forEach(done);
-  letGo(id);
+  letGo([id]);
   say(`${name} is left out`);
 }
 

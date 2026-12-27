@@ -1,6 +1,7 @@
 import type { Locator } from '@playwright/test';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { weakText } from './contrast.ts';
 import { expect, test, type Puffin } from './driver.ts';
 
@@ -46,6 +47,24 @@ async function made(garden: Puffin) {
     page: put('page.html', '<script>document.title="taken"</script><h1>Taken</h1>'),
   };
 }
+
+/** The names of the files in drafts, as the engine has them: these it does not delete. */
+function held({ home }: Puffin): string[] {
+  const data = new DatabaseSync(join(home, 'puffin.db'), { readOnly: true });
+  try {
+    const saved = data.prepare(`select value from setting where name = 'files-held'`).get() as { value: string } | undefined;
+    const ids = JSON.parse(saved?.value ?? '[]') as string[];
+    return ids.map((id) => onDisk({ home }).find((path) => path.includes(id))?.split('/').at(-1) ?? id).sort();
+  } finally {
+    data.close();
+  }
+}
+
+/** All files that Puffin has of the user, of every chat and of none. */
+const onDisk = ({ home }: Pick<Puffin, 'home'>) =>
+  readdirSync(`${home}-files`, { recursive: true, withFileTypes: true }).flatMap((one) => (one.isFile() ? [join(one.parentPath, one.name)] : []));
+
+const has = (garden: Puffin, name: string) => onDisk(garden).some((path) => path.endsWith(`/${name}`));
 
 /** What the system's dialog gives back. */
 const chooses = ({ app }: Puffin, paths: string[]) =>
@@ -313,4 +332,79 @@ test('a task of a team shows the files that go with it: in the plan and in its t
   await expect(page.getByRole('region', { name: 'Task' }).getByRole('button', { name: 'Look at beds in spring.png' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Task' })).toContainText('Use beds in spring.png');
   await picture(garden, 'files-team-task');
+});
+
+test('the engine knows which files are in a draft, also after a restart, and one that is left out goes', async ({ garden }) => {
+  const all = await made(garden);
+  await chooses(garden, [all.beds, all.logo, all.page]);
+  const add = garden.page.getByRole('button', { name: 'Add files' });
+  await add.click();
+  await expect(draft(garden).getByRole('listitem')).toHaveCount(3);
+  await expect.poll(() => held(garden)).toEqual(['beds in spring.png', 'logo.svg', 'page.html']);
+  await draft(garden).getByRole('button', { name: 'Leave out page.html' }).click();
+  await expect.poll(() => held(garden)).toEqual(['beds in spring.png', 'logo.svg']);
+  await expect.poll(() => has(garden, 'page.html')).toBe(false);
+
+  // An engine that starts without the list gets it again.
+  await garden.app.close();
+  garden.endEngine();
+  const data = new DatabaseSync(join(garden.home, 'puffin.db'));
+  data.exec(`delete from setting where name = 'files-held'`);
+  data.close();
+  await garden.open();
+  await expect(draft(garden).getByRole('listitem')).toHaveCount(2);
+  await expect.poll(() => held(garden)).toEqual(['beds in spring.png', 'logo.svg']);
+
+  await garden.page.locator('.composer [data-first]').press('Enter');
+  await garden.finished();
+  await expect.poll(() => held(garden)).toEqual([]);
+  expect(has(garden, 'logo.svg')).toBe(true);
+});
+
+test('a file that is left out after a rewind is still there for the undo, and goes with the next message', async ({ garden }) => {
+  const all = await made(garden);
+  await garden.say('A job');
+  await chooses(garden, [all.logo]);
+  await garden.page.getByRole('button', { name: 'Add files' }).click();
+  await expect(draft(garden).getByRole('listitem')).toHaveCount(1);
+  await garden.say('More of it');
+  const { view } = garden;
+  const rewind = () => view.getByRole('button', { name: 'Rewind to before this message' }).last().press('Enter');
+  const leaveOut = draft(garden).getByRole('button', { name: 'Leave out logo.svg' });
+  await rewind();
+  await leaveOut.click();
+  await expect.poll(() => held(garden)).toEqual([]);
+  await view.getByRole('button', { name: 'Undo the rewind' }).click();
+  await expect(view.locator('.sentfiles')).toContainText('logo.svg');
+  expect(has(garden, 'logo.svg')).toBe(true);
+
+  await rewind();
+  await leaveOut.click();
+  await garden.say('Without it');
+  await expect.poll(() => has(garden, 'logo.svg')).toBe(false);
+});
+
+test('a file that is left out without a connection goes once there is one', async ({ garden }) => {
+  const all = await made(garden);
+  await garden.say('Hello');
+  await chooses(garden, [all.logo, all.page]);
+  await garden.page.getByRole('button', { name: 'Add files' }).click();
+  await expect(draft(garden).getByRole('listitem')).toHaveCount(2);
+  await expect.poll(() => held(garden)).toEqual(['logo.svg', 'page.html']);
+
+  const socket = join(garden.home, 'engine.sock');
+  process.kill(garden.enginePid, 'SIGKILL');
+  rmSync(socket, { force: true });
+  mkdirSync(socket); // Nothing can listen here now, so no new engine can start.
+  const notice = garden.page.locator('.connection');
+  await expect(notice).toBeVisible({ timeout: 10_000 });
+  await draft(garden).getByRole('button', { name: 'Leave out page.html' }).click();
+  await expect(draft(garden).getByRole('listitem')).toHaveCount(1);
+  expect(has(garden, 'page.html')).toBe(true);
+
+  rmSync(socket, { recursive: true, force: true });
+  await expect(notice).toHaveCount(0, { timeout: 20_000 });
+  await expect.poll(() => has(garden, 'page.html')).toBe(false);
+  await expect.poll(() => held(garden)).toEqual(['logo.svg']);
+  garden.errors.length = 0;
 });

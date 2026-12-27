@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Attachment, MOST_FILES } from '../../protocol/index.ts';
+import { Attachment, MOST_FILES, toProblem } from '../../protocol/index.ts';
 import { engineState, request } from '../client.ts';
 import type { IconName } from '../icons/icons.ts';
-import { isRecord } from '../lib/check.ts';
+import { isRecord, isTextList } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
 import { createStore } from '../lib/store.ts';
 import { listed, size } from '../lib/text.ts';
@@ -24,11 +24,31 @@ export const setFiles = (key: string, own: Attachment[]) =>
     return own.length ? { ...others, [key]: own } : others;
   });
 
+/** What went out of a draft, until the engine knows: without that the agent of the chat could still read it. */
+const out = savedStore<string[]>('files-out', [], (saved) => (isTextList(saved) ? saved : null));
+
+/** The engine deletes them, unless a message still has them or an undo can bring one back that has. */
+export function letGo(ids: string[]) {
+  out.set((now) => [...new Set([...now, ...ids])]);
+  tellOut();
+}
+
+/** Again at every connection, for what was taken out while there was none. */
+export function tellOut() {
+  for (const fileId of out.get()) {
+    const done = () => out.set((now) => now.filter((one) => one !== fileId));
+    request('removeFile', { fileId }).then(done, (error: unknown) => toProblem(error).code !== 'offline' && done());
+  }
+}
+
 /** Puts files back at a draft, before what was added since. */
 export function returnFiles(key: string, back: Attachment[] = []) {
   const all = [...back, ...filesOf(key).filter(({ id }) => !back.some((one) => one.id === id))];
   if (back.length) setFiles(key, all.slice(0, MOST_FILES));
-  if (back.length && all.length > MOST_FILES) showSnack(tooMany(all.slice(MOST_FILES).map(({ name }) => name)));
+  if (!back.length || all.length <= MOST_FILES) return;
+  const left = all.slice(MOST_FILES);
+  letGo(left.map(({ id }) => id));
+  showSnack(tooMany(left.map(({ name }) => name)));
 }
 
 export const tooMany = (names: string[]) => `A message can have ${MOST_FILES} files, so ${names.length > 3 ? `${names.length} files were` : `${listed(names)} ${names.length === 1 ? 'was' : 'were'}`} left out.`;
