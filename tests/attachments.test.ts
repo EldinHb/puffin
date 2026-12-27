@@ -348,6 +348,8 @@ test('each window has its own drafts, and those that no window sent for 30 days 
 
 const REAL = { ...COPYING };
 afterEach(() => void Object.assign(COPYING, REAL));
+/** Waits for about a minute at most: when the engine does not end it, a failing test leaves nothing running. */
+const waits = (until = 'false') => `for i in $(seq 600); do ${until} && break; sleep 0.1; done`;
 /** A program that copies as this script says: `$2` to `$3`. */
 const copiesWith = (script: string, still = 400) => {
   writeFileSync(join(mine, 'cp.sh'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
@@ -369,7 +371,7 @@ const { signal: never } = new AbortController();
 
 test('a copy that hangs is ended and told, and a slow one that goes on is not', async () => {
   const { store, files, one, said, text } = await forWorker('slow.txt');
-  copiesWith(`mkdir -p "$3"; echo $$ > "${mine}/pid"; while :; do :; done`);
+  copiesWith(`mkdir -p "$3"; echo $$ > "${mine}/pid"; ${waits()}`);
   const began = Date.now();
   expect(await files.arrive(text, one, never)).toContain('Puffin could not copy this file for you');
   expect([said, store.filesOf('one'), files.isHere(files.passOn(text, one), one)]).toEqual([['slow.txt'], [], true]); // The next message does not wait again.
@@ -388,7 +390,7 @@ test('a copy that hangs is ended and told, and a slow one that goes on is not', 
 
 test('the clean-up leaves a copy alone that is not in its place yet, however old its date is', async () => {
   const { store, files, one, text } = await forWorker('old.txt');
-  copiesWith(`/bin/cp -pR "$2" "$3"; touch -t 200001010000 "$3"; touch "${mine}/made"; while [ ! -e "${mine}/go" ]; do sleep 0.05; done`, 20_000);
+  copiesWith(`/bin/cp -pR "$2" "$3"; touch -t 200001010000 "$3"; touch "${mine}/made"; ${waits(`[ -e "${mine}/go" ]`)}`, 20_000);
   const coming = files.arrive(text, one, never);
   await eventually(() => expect(existsSync(join(mine, 'made'))).toBe(true));
   await files.purge();
