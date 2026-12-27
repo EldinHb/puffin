@@ -183,6 +183,8 @@ export interface TurnEvents {
   text(key: string, piece: string): void;
   /** Shows a step, or replaces it when the key was used before. */
   step(key: string, step: Step): void;
+  /** The same for something that Puffin does itself before the agent begins. Unlike all else, it does not mean that the agent has the prompt. */
+  ownStep(key: string, step: Step): void;
   /**
    * Waits for the user. Rejects when the turn is stopped. With a network address there is no question
    * when the user allowed it before, in this turn or for this repository. `repositoryId` says where it
@@ -253,4 +255,6 @@ export interface TurnEvents {
    * cannot take messages during a turn never calls this; they are sent when the turn ends.
    */
   takeMessages(): string[];
+  /** The agent never got this, because the turn ended first. It goes along with what is sent next, and the chat says so. */
+  unsent(text: string): void;
 }

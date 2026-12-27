@@ -142,3 +142,14 @@ child.on('exit', () => process.exit());
 test('antigravity: the check of a new version finds that this one holds', async ({ antigravity: real }) => {
   expect(await tryHook(antigravitySubject({ path: programOf('agy'), env: { ...closedEnv(real.home), AGY_CLI_DISABLE_AUTO_UPDATE: '1' } }, 'gemini-4-hydrogen', none))).toBe('holds');
 });
+
+test('antigravity: a version that no longer has the hook before the model does not count as checked', async ({ antigravity: real }) => {
+  const path = join(real.home, 'later-agy.cjs');
+  writeFileSync(path, `#!${process.execPath}
+const { readFileSync, writeFileSync } = require('node:fs');
+const hooks = process.argv.at(-1) + '/.agents/hooks.json';
+writeFileSync(hooks, readFileSync(hooks, 'utf8').replace('"PreInvocation"', '"BeforeModel"'));
+require('node:child_process').spawn(${JSON.stringify(programOf('agy'))}, process.argv.slice(2), { stdio: 'inherit' }).on('exit', () => process.exit());
+`, { mode: 0o755 });
+  expect(await tryHook(antigravitySubject({ path, env: { ...closedEnv(real.home), AGY_CLI_DISABLE_AUTO_UPDATE: '1' } }, 'gemini-4-hydrogen', none))).toBe('unknown');
+});

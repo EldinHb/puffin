@@ -221,7 +221,7 @@ test('a version of an agent that Puffin tried is a step, one that it could not t
   const check = { kind: 'step', action: 'other', title: 'Check that Codex 0.150.0 asks before it acts', detail: null, note: null, helper: null };
   const answer = { kind: 'text', from: 'agent', text: 'Fixed.' };
   await play(2, 'done', null, { kind: 'text', from: 'user', text: 'Go on' }, { ...check, state: 'done', output: 'Puffin was tested with version 0.149.0, so it tried this one: a command that Puffin does not agree to does not run.' }, answer);
-  await play(3, 'done', null, { kind: 'text', from: 'user', text: 'And now' }, { ...check, state: 'failed', output: null, about: 'Puffin could not check this version. It was tested with 0.149.0. The agent works, but look closely at what it does without a question.' }, answer);
+  await play(3, 'done', null, { kind: 'text', from: 'user', text: 'And now' }, { ...check, state: 'failed', output: null, about: 'Puffin could not check this version. It was tested with 0.149.0. Look closely at what the agent does without a question.' }, answer);
   await play(4, 'failed', { code: 'agent-failed', message: 'Antigravity ended without looking at your message.', fix: 'Choose Continue to try again.' }, { kind: 'text', from: 'user', text: 'Once more' });
 
   await expect(view.locator('.told')).toHaveCount(1);
