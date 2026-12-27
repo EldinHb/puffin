@@ -241,7 +241,7 @@ test('a message that the user keeps in view stays until they reply to it, and is
   await expect(strip(garden)).toHaveCount(0);
   await expect(garden.box).toBeFocused();
   await garden.page.locator('.snack.on').getByRole('button').click();
-  await expect(strip(garden)).toBeVisible();
+  await line(garden).click(); // It is a line again.
   await inStrip(garden).getByLabel('Reply to this').fill('One day is fine');
   await inStrip(garden).getByLabel('Reply to this').press('Enter');
   await expect(strip(garden)).toHaveCount(0);
