@@ -241,6 +241,42 @@ test('a second click does nothing to the card that came under the pointer, howev
   await expect(rows(garden).filter({ hasText: 'Approve' })).toHaveCount(0);
 });
 
+test('an answer that is meant always counts: after a press without a click, long after a click, and by a screen reader', async ({ garden }) => {
+  const { page } = garden;
+  await chats(garden, 'approval one', 'approval two', 'approval three', 'approval four');
+  await garden.palette('inbox');
+  await rows(garden).filter({ hasText: '4 approvals' }).click();
+  await readIt(garden);
+  const yes = approval(garden).getByRole('button', { name: /^Allow once/ });
+  const next = async (title: string) => {
+    await expect(heading(garden)).toHaveText(title);
+    await readIt(garden);
+  };
+  // Presses that make no click, and then another card: the middle button, and a drag.
+  const { x, y } = (await heading(garden).boundingBox())!;
+  await page.mouse.move(x + 4, y + 4);
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.up({ button: 'middle' });
+  await page.mouse.down();
+  await page.mouse.move(x + 300, y + 200);
+  await page.mouse.up();
+  await garden.view.getByRole('button', { name: 'Start with the first' }).press('Enter');
+  await next('approval one');
+  await yes.press('Enter');
+  await next('approval two');
+  // A screen reader presses no mouse button down.
+  await yes.evaluate((button: HTMLElement) => button.click());
+  await next('approval three');
+  const box = (await yes.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await next('approval four');
+  await page.waitForTimeout(700);
+  // With a very long time for a double click the system still calls this the second.
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await expect(rows(garden).filter({ hasText: 'Approve' })).toHaveCount(0);
+});
+
 test('an answer that is slow holds up no other one, and none is lost', async ({ garden }) => {
   const { page } = garden;
   await chats(garden, 'approval one', 'approval two');
