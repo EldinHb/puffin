@@ -1,6 +1,7 @@
 import { isEditingText } from '../lib/focus.ts';
 import { flash } from '../lib/motion.ts';
-import { card, focusList, go, isJustShown, placeNow } from './inbox.ts';
+import { isEarlyKey } from './early.ts';
+import { card, focusList, go, placeNow } from './inbox.ts';
 
 // Letters that work in the Inbox alone. What cannot be taken back, or is a yes for more than this once, has no letter.
 
@@ -20,16 +21,19 @@ export function onInboxKey(event: KeyboardEvent): boolean {
     return true;
   }
   if (isEditingText()) return false;
-  if (place === 'list' && document.activeElement?.classList.contains('inrow') && ARROWS[key]) {
+  const row = place === 'list' ? document.activeElement?.closest('.inrow') : null;
+  if (row && ARROWS[key]) {
     go(ARROWS[key]);
     return true;
   }
   const letter = key.toLowerCase();
   const button = /^[a-z1-9]$/.test(letter) ? card()?.querySelector<HTMLElement>(`[data-letter="${letter.toUpperCase()}"]`) : null;
   if (!STEPS[letter] && !button) return false;
+  // What is shown is not what has the focus, so nobody can say which of the two is meant.
+  const isOtherRow = place === 'list' && !row?.hasAttribute('aria-current');
   if (event.repeat) return true;
   if (STEPS[letter]) go(STEPS[letter]);
-  else if (!isJustShown()) press(button!, letter);
+  else if (!isOtherRow && !isEarlyKey(button!, event)) press(button!, letter);
   return true;
 }
 

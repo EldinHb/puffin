@@ -32,6 +32,8 @@ export function enter(element: Element, entrance: Entrance) {
   });
 }
 
+export const isEntering = (element: Element) => element.getAnimations().some(({ id }) => id.startsWith('enter-'));
+
 /** Everything that was on screen at some time. What is in here never enters again. */
 const seen = new Set<string>();
 

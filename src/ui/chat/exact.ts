@@ -22,3 +22,13 @@ export function exactPieces(text: string): ExactPiece[] {
   if (at < text.length) pieces.push({ text: text.slice(at), isHidden: false });
   return pieces;
 }
+
+/** The title of an approval of a command. */
+export const RUN = 'Run a command';
+
+const GIST = /^(cd (?:"[^"\n]*"|'[^'\n]*'|[^\s;&|]+) && )?(.*)([^]*)$/;
+/** The first line. Agents often go to a folder first, and its long path would fill the line. */
+export function gistOf(detail: string) {
+  const [, folder, first = '', more] = GIST.exec(detail.trim())!;
+  return { folder, first, more };
+}

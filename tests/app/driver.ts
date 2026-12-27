@@ -56,6 +56,13 @@ export class Puffin {
     await expect.poll(isStill).toBe(true);
   }
 
+  /** Until this asks something and stands there long enough to be read. An answer before that would be meant for what was there before. */
+  async asked(card = this.view.locator('.approval, .card.ask, .teamplan').last()) {
+    await expect(card).toBeVisible({ timeout: 30_000 });
+    await this.settled();
+    await this.page.waitForTimeout(450);
+  }
+
   /** The fake agent stops writing after these words, until they change or `goOn`. */
   holdAfter(words: string) {
     writeFileSync(join(this.home, 'hold'), words);
@@ -83,6 +90,7 @@ export class Puffin {
     await this.page.getByRole('button', { name: 'Choose a folder' }).click();
     await expect(this.page.getByRole('button', { name: `Project: ${name}` })).toBeVisible();
     if (!isTrusted) return;
+    await this.asked();
     await this.view.getByRole('button', { name: 'Trust this folder' }).click();
     await expect(this.view.locator('.trust')).toHaveCount(0);
   }

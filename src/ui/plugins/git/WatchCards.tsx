@@ -145,9 +145,9 @@ export function WatchCard({ item }: { item: WatchItem }) {
   }
   const isStranger = why === 'stranger';
   const limit = why === 'limit' && chat?.chat.limit != null ? raised({ limit: chat.chat.limit, used: totalUse(chat)?.dollars ?? 0 }) : undefined;
-  const give = async (goOn: boolean, also: string[] = []) => {
-    const works = await answerWatch(item, { goOn, text, also, open, ...(goOn && limit !== undefined && { limit }) }); // What went wrong stands in the card.
-    if (works && isInbox) await carryOut(item.chatId, () => Promise.resolve(), goOn ? 'It goes on' : 'Stopped watching');
+  const give = (goOn: boolean, also: string[] = []) => {
+    const work = () => answerWatch(item, { goOn, text, also, open, ...(goOn && limit !== undefined && { limit }) }); // What went wrong stands in the card.
+    return isInbox ? carryOut(item.chatId, work, goOn ? 'It goes on' : 'Stopped watching') : work();
   };
   const goOnText = limit !== undefined ? `Go on, up to ${money(limit)}` : open.length ? `Open ${open.length === 1 ? 'it' : open.length} and go on` : why === 'sensitive' && !text.trim() ? 'Send it as it is' : 'Go on';
   const submit = (event: FormEvent) => {

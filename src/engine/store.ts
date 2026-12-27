@@ -6,7 +6,7 @@ import type { Job } from './jobs.ts';
 import type { DidOne } from '../plugin-api/index.ts';
 import type { AgentProcess } from './leftovers.ts';
 import { PluginVersion, type OutsidePlugin } from './outside-plugins.ts';
-import { AgentMessage, Attachment, Change, Chat, Done, Item, KEEP_DONE, KEEP_WITH_PROJECT, Later, Problem, Project, Prompt, Repository, Task, Turn, type Checkpoint, type NumberedChange, type Snapshot, ProblemError } from '../protocol/index.ts';
+import { AgentMessage, Attachment, Change, Chat, Done, Item, KEEP_DONE, KEEP_WITH_PROJECT, Later, Problem, Project, Prompt, Repository, Task, Turn, type Checkpoint, type NumberedChange, type Snapshot, isSettled, ProblemError } from '../protocol/index.ts';
 import { privateFile } from '../system/data-folder.ts';
 import { damaged, explained } from '../system/problems.ts';
 import { repositoryIn, upgradeChat, upgradeItem, upgradeProject, upgradeTurn } from './upgrade.ts';
@@ -398,7 +398,12 @@ export class Store {
   }
 
   putItem(item: Item) {
-    this.put('item', item, { type: 'item', item });
+    this.write(() => {
+      this.put('item', item, { type: 'item', item });
+      // Here, because plugins, results and chats all write these.
+      const { unread, ...chat } = (isSettled(item) && this.chat(item.chatId)) || {};
+      if (unread === item.turnId) this.putChat(chat as Chat);
+    });
   }
 
   appendText(chatId: string, itemId: string, text: string) {

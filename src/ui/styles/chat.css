@@ -13,8 +13,8 @@
 .chat.new > .dim { min-height: 1.5em; max-width: 620px; margin-top: -8px; text-align: center; text-wrap: balance; }
 .examples { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: -8px; }
 .examples .tonal .ic:last-child:not(:first-child) { width: 18px; height: 18px; }
-.chat > .scroll { flex: 1; min-height: 0; }
-.chat > .scroll:focus-visible { outline-offset: -2px; border-radius: 0 0 var(--r-pane) var(--r-pane); }
+:is(.chat, .inbox) > .scroll { flex: 1; min-height: 0; }
+:is(.chat, .inbox) > .scroll:focus-visible { outline-offset: -2px; border-radius: 0 0 var(--r-pane) var(--r-pane); }
 
 /* A scroll bar that floats over the page never lies on a button, whatever the theme. */
 .col { max-width: 720px; margin: 0 auto; padding: 12px max(var(--pad), 12px) 20px; display: flex; flex-direction: column; gap: 16px; }

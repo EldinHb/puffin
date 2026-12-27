@@ -49,7 +49,7 @@ async function add(garden: Puffin) {
   await garden.view.getByRole('textbox', { name: 'Address of the plugin' }).fill(folder);
   await garden.page.keyboard.press('Enter');
   const asks = garden.page.getByRole('dialog', { name: 'Add “Sky”?' });
-  await expect(asks).toBeVisible();
+  await garden.asked(asks);
   return asks;
 }
 /** With all that agents will read opened, as the window wants. */
@@ -215,6 +215,7 @@ test('the user decides for each tool whether agents ask, on the page and on the 
   const card = garden.view.getByRole('region', { name: 'Approval' });
   await expect(card).toContainText('Send a message');
   await canBeRead(garden, 'card');
+  await garden.asked(card);
   await card.getByRole('button', { name: 'More answers' }).click();
   const again = garden.page.getByText('Allow, and don’t ask again for this tool');
   await expect(garden.page.getByText('Agents can then send as you without asking')).toBeVisible();

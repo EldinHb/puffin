@@ -47,6 +47,8 @@ export type Bare = 'crashed' | 'asked';
 export type SystemEvent =
   /** Whether the user can be looking at the window. */
   | { type: 'front'; isFront: boolean }
+  /** The computer was asleep, so timers are late. */
+  | { type: 'awake' }
   | { type: 'notice-clicked'; opens: Notice['opens'] }
   /** Whether the system showed the last notification. It does not when the user or the system does not allow it. */
   | { type: 'notice-shown'; isShown: boolean };
