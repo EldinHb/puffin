@@ -346,6 +346,18 @@ test('a chat with a watch at work that is removed and brought back says that it 
   expect([turns.length, commits(), written(), rounds(client, chatId)[0]!.state]).toEqual([1, 1, [], 'stopped']);
 });
 
+test('it is named before its project goes, stops with that, and does not begin again when that comes back', async () => {
+  const { client, chatId } = await watched();
+  const { projectId } = client.chat(chatId).chat;
+  expect(await client.ask('lookAtProject', { projectId })).toEqual({ goesOn: ['Pull request 7 is watched. That stops. On GitHub it stays as it is.'], stops: true });
+  await client.ask('removeProject', { projectId });
+  await client.ask('restoreProject', { projectId });
+  thread('Do it.');
+  await looks();
+  expect(turns).toEqual([]);
+  expect((await client.watch(plugin, 'watches', {})).at(-1)!.watches).toMatchObject([{ chatId, state: 'ended' }]);
+});
+
 test('merging it ends the watch, and turning it off stops the agent at once', async () => {
   const { client, chatId } = await watched();
   let isStopped = false;

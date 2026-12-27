@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { access } from 'node:fs/promises';
 import { readlinkSync } from 'node:fs';
 import type { CallParams, EngineHalf, Host } from '../../plugin-api/index.ts';
-import { ProblemError, toProblem, type Problem } from '../../protocol/index.ts';
+import { KEEP_WITH_PROJECT, ProblemError, toProblem, type Problem } from '../../protocol/index.ts';
 import { Followers } from '../followers.ts';
 import { FULL_ACCESS, manifest, schedules as contract, type Moment, type Run, type Schedule, type Waits } from './contract.ts';
 import { dateInWords, inWords, lastTime, minutesOf, momentOf, nextTimes, wallAt } from './when.ts';
@@ -64,6 +64,8 @@ interface Stored extends Written {
   after: number;
   offBecause: string | null;
   removedAt: number | null;
+  /** It was not removed by itself but with its project, and comes back with that. */
+  wentWithProject?: boolean;
   /** When its agent last said that nobody is signed in. After a yes, runs that failed before this do not count any more. */
   signedOutAt?: number;
   /** Written before the chat starts and gone once its `Run` is there. What a crash leaves here says for which chat to look. */
@@ -86,6 +88,8 @@ export const schedulesPlugin = (clock: Clock = systemClock) => ({
       },
       topics: { list: half.list.topic, runs: half.runs.topic },
       running: () => half.running(),
+      inProject: (projectId) => half.inProject(projectId),
+      onProject: (projectId, change) => half.onProject(projectId, change),
       stop: () => half.stop(),
     };
   },
@@ -118,7 +122,7 @@ class Schedules {
   ) {
     for (const { value } of host.store.list('schedule:')) {
       const one = value as Stored;
-      if (one.removedAt !== null && clock.now() - one.removedAt > KEEP_REMOVED) this.forget(one.id);
+      if (one.removedAt !== null && clock.now() - one.removedAt > (one.wentWithProject ? KEEP_WITH_PROJECT : KEEP_REMOVED)) this.forget(one.id);
       else this.all.set(one.id, one);
     }
     void this.look();
@@ -192,8 +196,21 @@ class Schedules {
   setRemoved(scheduleId: string, isRemoved: boolean) {
     const one = this.all.get(scheduleId);
     if (!one) throw new ProblemError('not-found', 'This schedule is not there any more.');
-    if (isRemoved === isThere(one)) this.put({ ...one, removedAt: isRemoved ? this.clock.now() : null, ...(!isRemoved && { after: this.wall(), ...(one.isOn && this.isOver(one) && OVER) }) });
+    if (isRemoved === isThere(one)) this.put({ ...one, removedAt: isRemoved ? this.clock.now() : null, wentWithProject: false, ...(!isRemoved && { after: this.wall(), ...(one.isOn && this.isOver(one) && OVER) }) });
     return {};
+  }
+
+  inProject(projectId: string): string[] {
+    const { length } = [...this.all.values()].filter((one) => isThere(one) && one.isOn && one.projectId === projectId);
+    return length ? [length === 1 ? '1 schedule is on. It stops.' : `${length} schedules are on. They stop.`] : [];
+  }
+
+  /** They come back turned off: nothing starts because of an Undo. */
+  onProject(projectId: string, change: 'removed' | 'restored') {
+    for (const one of [...this.all.values()].filter((each) => each.projectId === projectId)) {
+      if (change === 'removed' && isThere(one)) this.put({ ...one, removedAt: this.clock.now(), wentWithProject: true, isOn: false });
+      if (change === 'restored' && one.wentWithProject) this.setRemoved(one.id, false);
+    }
   }
 
   /** Starts what is due. */

@@ -1,0 +1,124 @@
+/* Only what the app does not have yet. Everything else comes from src/ui/styles. */
+#tour { position: fixed; z-index: 48; right: 12px; top: 4px; height: 26px; padding: 0 12px; border: 1px dashed var(--outline); border-radius: var(--r-full); font-size: 12px; color: var(--on-surface-variant); }
+.picture #tour { display: none; }
+.lights { position: fixed; left: 14px; top: 11px; display: flex; gap: 8px; }
+.lights i { width: 12px; height: 12px; border-radius: 50%; background: var(--outline-variant); }
+
+/* The list */
+.inrow { align-items: flex-start; padding: 6px 12px; border-radius: var(--r-m); }
+.inrow > .ic { margin-top: 1px; }
+.inrow .t > :is(b, small) { display: block; overflow: hidden; text-overflow: ellipsis; line-height: 1.4; }
+.inrow .t b { font-weight: 560; }
+.inrow.cur .t b { font-weight: 660; }
+.inrow .t .sub { display: flex; justify-content: space-between; gap: 10px; }
+.inrow .sub > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.inrow .sub > time { flex: none; font-variant-numeric: tabular-nums; }
+.inrow .needed, .item .needed { color: var(--tertiary); font-weight: 600; }
+.pausedline { margin: 0 0 12px; display: grid; gap: 4px; justify-items: start; padding: 10px 12px; border-radius: var(--r-l); background: var(--surface-container-highest); font-size: var(--t-small); }
+.pausedline .text { margin-left: -10px; min-height: 26px; }
+
+/* What waits, in the working area. The bar never moves, so that Later and Open are always in one place. */
+.inbar { flex: none; display: flex; align-items: center; gap: 4px; padding: 0 10px 6px 18px; font-size: var(--t-small); color: var(--on-surface-variant); }
+.inbar .text { min-height: 28px; }
+.inbar kbd, .hint kbd { min-width: 18px; padding: 0 5px; border-radius: 5px; background: var(--surface-container-high); color: var(--on-surface-variant); font-size: 11.5px; line-height: 18px; text-align: center; }
+.where-from { display: flex; flex-direction: column; gap: 2px; }
+.where-from h2 { overflow-wrap: anywhere; }
+.lastwords { padding-left: 14px; border-left: 2px solid var(--outline-variant); display: grid; gap: 4px; }
+.option kbd { background: color-mix(in srgb, currentColor 12%, transparent); border-radius: 5px; min-width: 20px; text-align: center; font-size: 12px; }
+.hint { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: var(--t-small); color: var(--on-surface-variant); }
+.sides { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.sides > div { padding: 12px 14px; border-radius: var(--r-m); background: color-mix(in srgb, var(--on-tertiary-container) 8%, var(--tertiary-container)); display: grid; gap: 4px; align-content: start; }
+@container (max-width: 520px) { .sides { grid-template-columns: 1fr; } .inbar .opt { display: none; } .inbar kbd { display: none; } }
+.approval .answers .auto { margin-right: auto; }
+.approval button.quiet { box-shadow: none; padding: 0 4px; color: var(--go); }
+.approval .fact { display: flex; gap: 8px; padding: 2px 0; }
+.approval .fact .ic { width: 18px; height: 18px; margin-top: 1px; color: var(--soft); }
+
+/* A small change, whole */
+.minidiff { border-radius: var(--r-m); overflow: hidden; background: var(--surface-container-high); font: var(--t-code) / 1.6 var(--own-font-code); }
+.minidiff > b { display: block; padding: 6px 14px; font-weight: 560; }
+.minidiff > div { display: flex; white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 12px; }
+.minidiff > div > i { flex: none; width: 24px; text-align: center; font-style: normal; font-weight: 700; }
+
+/* Done without you */
+.did { display: flex; flex-direction: column; gap: 2px; }
+.did > .rowbtn, .bundle .rowbtn, .prrow { min-height: 40px; padding: 6px 12px; border-radius: var(--r-m); justify-content: flex-start; }
+.did > .rowbtn > .ic, .prrow > .ic { width: 20px; height: 20px; flex: none; color: var(--on-surface-variant); }
+.did > .rowbtn > .ic:last-child { margin-left: auto; transition: transform var(--fast) var(--spring); }
+.did > .rowbtn[aria-expanded=true] > .ic:last-child { transform: rotate(90deg); }
+.did ul { padding: 0 0 8px 44px; display: grid; gap: 8px; }
+.did li { display: flex; gap: 12px; justify-content: space-between; align-items: baseline; }
+.did li > div { min-width: 0; overflow-wrap: anywhere; }
+.did li small { display: block; color: var(--on-surface-variant); }
+.did li time { flex: none; font-size: var(--t-small); color: var(--on-surface-variant); font-variant-numeric: tabular-nums; }
+.groupname { font: 600 var(--t-small) var(--font); color: var(--on-surface-variant); padding: 10px 12px 4px; }
+.undername { display: inline-flex; align-items: center; gap: 6px; }
+
+/* The list of pull requests */
+.wide { max-width: 860px; }
+.prrow .two { flex: 1; min-width: 0; }
+.prrow .two > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.4; }
+.prrow .two b { font-weight: 520; }
+.prrow .two small { color: var(--on-surface-variant); }
+.prrow .says { flex: none; max-width: 46%; text-align: right; font-size: var(--t-small); color: var(--on-surface-variant); margin-left: auto; }
+.prrow .says.needed { color: var(--tertiary); font-weight: 600; }
+.prrow .says.working { color: var(--primary); font-weight: 600; }
+.prrow .mark { width: 20px; height: 20px; }
+@container (max-width: 520px) { .prrow { flex-wrap: wrap; row-gap: 0; } .prrow .says { max-width: none; flex-basis: 100%; text-align: left; padding-left: 32px; } .prrow .two { flex-basis: calc(100% - 40px); } }
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* One pull request */
+.now { gap: 12px; }
+.source .promptform.now .setting { max-width: none; }
+.now .row { justify-content: space-between; }
+.said .reply { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.said .reply .input { flex: 1 1 260px; }
+.said .reply .row { flex: 1 1 100%; justify-content: flex-end; }
+.agentsaid { font-size: 12px; padding: 1px 8px; border-radius: var(--r-full); background: var(--surface-container-highest); color: var(--on-surface-variant); }
+
+/* Settings */
+.asyou { display: grid; gap: 8px; padding: 16px 18px; border-radius: var(--r-l); background: var(--surface-container-high); }
+.asyou li { display: flex; gap: 10px; align-items: flex-start; }
+.asyou li .ic { margin-top: 1px; color: var(--on-surface-variant); }
+.asyou.open { background: var(--tertiary-container); color: var(--on-tertiary-container); }
+.asyou.open :is(.dim, li .ic) { color: inherit; }
+.choice { display: grid; gap: 8px; }
+.choice .seg { flex-wrap: wrap; }
+.choice b { font-weight: 560; }
+.page section.part { display: flex; flex-direction: column; gap: 16px; }
+.page section.part + section.part { margin-top: 14px; }
+.setting small { display: block; }
+.setting > span { min-width: 0; }
+.setting > :last-child { flex: none; }
+.setting .input { width: auto; }
+.number { width: 84px !important; text-align: right; font-variant-numeric: tabular-nums; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip[aria-pressed=true] { background: var(--primary); color: var(--on-primary); }
+.chip .x { opacity: 1; width: 16px; height: 16px; margin-right: -6px; }
+.fixedrules { display: grid; gap: 6px; }
+.fixedrules li { display: flex; gap: 8px; }
+.fixedrules .ic { width: 16px; height: 16px; margin-top: 3px; color: var(--good); }
+
+/* The trial */
+.score { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.score > div { padding: 12px 16px; border-radius: var(--r-l); background: var(--card); }
+.score b { display: block; font: var(--w-display) 26px / 1.2 var(--font-display); font-variant-numeric: tabular-nums; }
+.score small { color: var(--on-surface-variant); }
+.score .off b { color: var(--error); }
+.trial .rowbtn { min-height: 44px; padding: 6px 12px; border-radius: var(--r-m); }
+.trial .prrow .ic.good { color: var(--good); }
+.trial .prrow .ic.bad { color: var(--error); }
+@container (max-width: 520px) { .score { grid-template-columns: 1fr; } }
+
+.prconfirm { max-width: 520px; }
+.keyline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.keyline .input { flex: 1 1 240px; width: auto; }
+.emptybox { padding-bottom: 12vh; }
+.emptybox .ic { width: 28px; height: 28px; color: var(--on-surface-variant); }
+
+/* Nothing is wrong and there is nothing to do: no colour of an error. */
+.notice.calm .ic { color: var(--on-surface-variant); }
+
+/* Words of others cannot change the direction of what stands around them. */
+.theirs { quotes: '“' '”'; unicode-bidi: isolate; overflow-wrap: anywhere; }
+.quoted { font-size: var(--t-body); overflow-wrap: anywhere; }

@@ -754,7 +754,7 @@ class Guard {
       const isSure = !beside.length || (offer !== null && isAllowed(offer.rules, where.folder, this.folders, name, input, cwd));
       const onChosen = () => void (beside.length ? this.allowed.get(where.folder)!.push(...offer!.rules) : kept.push({ ...offer!.update, destination: 'session' }));
       const always = offer && isSure ? { rule: offer.words, rules: offer.rules, onChosen } : null;
-      const allowed = await events.approve({ title, detail: approvalDetail(folder, input, note, beside), note, reason: why, helper, address, always: always ?? undefined, repositoryId: where.id });
+      const allowed = await events.approve({ title, detail: approvalDetail(folder, input, note, beside), note, reason: why, helper, address, always: always ?? undefined, repositoryId: where.id, inAuto: !address && (await this.isForAuto(name, input, cwd)) });
       if (!allowed) return { behavior: 'deny', message: REFUSED };
       const worktree = this.worktreeOf(name, input);
       if (worktree) this.agreed.add(worktree);
@@ -811,7 +811,7 @@ class Guard {
   }
 
   /** Why a call has to be asked, whatever `claude` itself thinks of it. */
-  private async mustAsk(name: string, input: ToolInput, cwd: string): Promise<string | null> {
+  private async mustAsk(name: string, input: ToolInput, cwd: string, modeId = this.mode.id): Promise<string | null> {
     const { folder, repositories, hasCheckpoint, sandbox } = this.turn;
     const inAny = (check: (one: string) => string | null) => (this.folders.some((one) => check(one) === null) ? null : check(folder));
     const { hookScripts, closed } = this.places;
@@ -825,18 +825,24 @@ class Guard {
       if (command !== null && changesOneOf(hookScripts, command, cwd)) return HOOK_REASON;
       if (this.isTheirs(command, file, cwd)) return THEIRS_REASON;
       if (isOfOthers) return OTHERS_REASON;
-      return this.mode.id === 'auto' ? null : this.losesWork(command, file, cwd);
+      return modeId === 'auto' ? null : this.losesWork(command, file, cwd);
     }
 
     if (name === 'WebFetch' || name === 'SandboxNetworkAccess') return ADDRESS_REASON;
     const agreed = [...this.agreed];
     if (command !== null) return sendsSomething(command)?.reason ?? (isOfOthers ? OTHERS_REASON : null) ?? (hasCheckpoint ? await firstOf(repositories, (repository) => destroys(command, cwd, repository, agreed)) : null);
-    if (file && this.mode.id === 'plan' && isInside(this.extra.plans, file)) return null;
+    if (file && modeId === 'plan' && isInside(this.extra.plans, file)) return null;
     const reason = inAny((one) => leavesFolder(one, name, input)) ?? inAny((one) => readsKeys(one, name, input));
     if (reason) return reason;
     if (this.worktreeOf(name, input)) return WORKTREE_REASON;
     if (file && closed.some((path) => isInside(path, file))) return 'Git or another project reads its settings here, and those can run commands.';
     return file && hasCheckpoint ? firstOf(repositories, (repository) => destroysFiles(repository, [file], agreed)) : null;
+  }
+
+  /** Whether `claude` would judge this by itself in Auto. Of a tool of another server nobody knows whether it sends something. */
+  private async isForAuto(name: string, input: ToolInput, cwd: string): Promise<boolean> {
+    if (name.startsWith('mcp__') || (typeof input.command === 'string' && sendsSomething(input.command))) return false;
+    return (await this.mustAsk(name, input, cwd, 'auto').catch(() => 'not known')) === null;
   }
 
   /** Whether this changes the folder of the user, and not the copy. Only an Accept does that without a question. */
@@ -1003,7 +1009,9 @@ class TurnReader {
       throw new ProblemError('agent-failed', 'Claude Code no longer has the memory of this chat.', 'Choose Continue to go on without it.');
     }
     if (this.problem) throw this.problem;
-    if (result.is_error) {
+    // It also says so when the check of Auto gave no verdict on a command. That one was refused, and its step says so; the turn itself ended well.
+    const isRefusalOnly = result.subtype === 'success' && result.permission_denials.some((one) => one.auto_mode_unchecked);
+    if (result.is_error && !isRefusalOnly) {
       const text = result.subtype === 'success' ? result.result : result.errors.join(' ');
       throw new ProblemError('agent-failed', `Claude Code stopped: ${text || 'it did not say why.'}`, 'Choose Continue to try again.');
     }

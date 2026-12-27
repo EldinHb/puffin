@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { PlanItem } from '../../src/protocol/index.ts';
+import type { ApprovalItem, PlanItem } from '../../src/protocol/index.ts';
 import { test, type RealApp } from './app.ts';
 import { FAKE_TOKEN } from './closed.ts';
 import { bash, type Call } from './scripted-model.ts';
@@ -406,6 +406,34 @@ test('in the sandbox a post asks too, and gh with a token in the environment say
   await real.until('Done');
   expect(real.output('gh pr list')).toContain('turn the sandbox off for this project');
   expect(real.calls()).toBe('');
+});
+
+test('a yes that also puts the chat in Auto runs this one, and from then on `claude` judges, except for a push', async ({ real }) => {
+  const model = await real.openScripted([[bash('git push origin main')], [bash('node -p 40+2')], [bash('node -p 41+2')], [bash('git push origin main')]]);
+  await real.start('Go.');
+  const next = async (detail: string) => {
+    await expect.poll(() => real.chat.items.find((item) => item.kind === 'approval' && item.state === 'open'), { timeout: 40_000 }).toMatchObject({ detail });
+    const { chatId, turnId, id: itemId, ...item } = real.chat.items.findLast(({ kind }) => kind === 'approval')! as ApprovalItem;
+    return { ask: { chatId, turnId, itemId }, item };
+  };
+  const judged = () => model.requests.some((one) => one.includes('security monitor'));
+  const push = await next('git push origin main');
+  expect(push.item.canGoToAuto).toBeUndefined();
+  await expect(real.ask('answerApproval', { ...push.ask, allowed: true, toAuto: true })).rejects.toThrow('This chat cannot go to Auto now.');
+  await real.ask('answerApproval', { ...push.ask, allowed: false });
+  const command = await next('node -p 40+2');
+  expect(command.item.canGoToAuto).toBe(true);
+  expect(judged()).toBe(false);
+  await real.ask('answerApproval', { ...command.ask, allowed: true, toAuto: true });
+  expect((await next('git push origin main')).item.canGoToAuto).toBeUndefined(); // The command between was no question of the user any more.
+  expect(real.chat.chat.modeId).toBe('auto');
+  expect(real.output('node -p 40+2')).toContain('done: 42');
+  // The scripted model gives no verdict, so `claude` refuses that command by itself. That is no failure of the turn.
+  expect(judged()).toBe(true);
+  expect(steps(real)).toContainEqual(expect.objectContaining({ detail: 'node -p 41+2', state: 'failed' }));
+  await real.answerAll(false);
+  await real.until('Done');
+  expect(real.pushed()).toBe('');
 });
 
 test('the real model in Auto does ordinary work, and a push still asks', async ({ real }) => {

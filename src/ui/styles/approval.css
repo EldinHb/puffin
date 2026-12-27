@@ -54,6 +54,7 @@
   box-shadow: inset 0 0 0 1px var(--soft);
 }
 .approval button.yes { background: var(--go); color: var(--go-ink); box-shadow: none; }
+.approval .answers .auto { order: -1; margin: 0 auto 0 -12px; padding: 0 12px; color: var(--go); box-shadow: none; }
 .approval button:hover { filter: brightness(1.12); }
 .approval :focus-visible { outline: 3px solid var(--go); outline-offset: 2px; }
 .foot > .trust { margin-block: 14px 8px; }

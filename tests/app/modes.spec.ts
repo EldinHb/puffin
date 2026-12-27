@@ -263,3 +263,41 @@ test('with the sandbox on, the mode menu and its tip say so in one line; without
   await garden.say('Hello');
   await look(true);
 });
+
+test('a question can be answered with a yes that also puts the chat in Auto, but not for a push', async ({ puffin: garden }) => {
+  const { page, view } = garden;
+  await garden.chooseFolder();
+  await garden.send('I need an approval');
+  const ask = view.getByRole('region', { name: 'Approval' });
+  const toAuto = ask.getByRole('button', { name: 'Allow, and switch this chat to Auto' });
+  await expect(toAuto).toBeVisible();
+  // At the left for the eye, and last for Tab.
+  const places = await ask.locator('.answers button').evaluateAll((all) => all.map((one) => [one.textContent, one.getBoundingClientRect().left] as const));
+  expect(places.at(-1)![0]).toBe('Allow, and switch this chat to Auto');
+  expect(Math.min(...places.map(([, left]) => left))).toBe(places.at(-1)![1]);
+  for (const mode of ['light', 'dark', 'Ledger']) {
+    await garden.palette(mode === 'Ledger' ? 'Use the Ledger theme' : `Use ${mode} mode`);
+    await garden.settled();
+    expect.soft((await weakText(page)).weak, mode).toEqual([]);
+    if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/auto-asks-${mode}.png` });
+  }
+  await ask.getByRole('button', { name: 'Don’t allow' }).focus();
+  for (let count = 0; count < 3; count++) await page.keyboard.press('Tab');
+  await expect(toAuto).toBeFocused();
+  await page.keyboard.press('Enter');
+  const said = view.getByText('You switched this chat to Auto. The agent judges by itself what is safe, and asks about the rest.');
+  await expect(said).toBeVisible();
+  await expect(chip(garden)).toHaveAccessibleName('Mode: Auto');
+  await garden.wrote('Installed.');
+  await garden.settled();
+  if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/auto-said-Ledger.png` });
+
+  // The next one is no question any more, and what leaves the computer still is, without the way to Auto.
+  await garden.say('Another approval');
+  await expect(said).toHaveCount(1);
+  await garden.send('push it');
+  await expect(ask).toContainText('git push');
+  await expect(toAuto).toHaveCount(0);
+  await pick(garden, 'Ask');
+  await expect(toAuto).toHaveCount(0);
+});

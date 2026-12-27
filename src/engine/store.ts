@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { Job } from './jobs.ts';
 import type { AgentProcess } from './leftovers.ts';
 import { PluginVersion, type OutsidePlugin } from './outside-plugins.ts';
-import { AgentMessage, Attachment, Change, Chat, Item, Problem, Project, Prompt, Repository, Task, Turn, type Checkpoint, type NumberedChange, type Snapshot, ProblemError } from '../protocol/index.ts';
+import { AgentMessage, Attachment, Change, Chat, Item, KEEP_WITH_PROJECT, Problem, Project, Prompt, Repository, Task, Turn, type Checkpoint, type NumberedChange, type Snapshot, ProblemError } from '../protocol/index.ts';
 import { privateFile } from '../system/data-folder.ts';
 import { damaged, explained } from '../system/problems.ts';
 import { repositoryIn, upgradeChat, upgradeItem, upgradeProject, upgradeTurn } from './upgrade.ts';
@@ -17,6 +17,10 @@ export const RESCUED = 'puffin-rescued.db';
 /** How long the copy from before a change of version is kept, for someone who wants the older app back. */
 const KEEP_BEFORE = 30 * 24 * 60 * 60 * 1000;
 const BEFORE = /^puffin-before-v\d+-[\d-]+\.db$/;
+
+/** How long a chat that was removed by itself can be brought back, at least. */
+const KEEP_REMOVED = 24 * 60 * 60 * 1000;
+export const isTooOld = ({ removedAt, wentWithProject }: Chat, now: number) => removedAt !== null && removedAt < now - (wentWithProject ? KEEP_WITH_PROJECT : KEEP_REMOVED);
 
 /** How many changes are kept for a window that lost its connection. Past that it gets a snapshot. */
 const KEPT_CHANGES = 10_000;
@@ -129,6 +133,8 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
     where id in (select id from chat where body ->> 'rewoundAt' is not null);
   delete from prompt where chatId in (select id from chat where body ->> 'rewoundAt' is not null);
   `,
+  // Nothing is different in the tables. A project can be removed, and an older app would show it again without its chats.
+  '',
 ];
 
 /** An app with a lower one does not open the database. See "What an older version can read" in docs/development.md. */
@@ -169,6 +175,8 @@ function splitProjects(db: DatabaseSync) {
 
 /** Rewound turns stay stored for undoRewind, but nothing reads them otherwise. */
 const NOT_REMOVED = `body ->> 'removedAt' is null`;
+/** A chat that nobody can bring back any more. */
+const IS_OLD = `body ->> 'removedAt' < case when body ->> 'wentWithProject' then ? else ? end`;
 const NOT_REWOUND = `turnId not in (select id from turn where body ->> 'removedAt' is not null)`;
 /** What waits for the user, and the last result of each chat. */
 const LAST_ITEMS = `${NOT_REWOUND} and (body ->> 'state' in ('open', 'partly-accepted') or (chatId, number) in
@@ -261,7 +269,7 @@ export class Store {
   }
 
   putProject(project: Project) {
-    this.put('project', project, { type: 'project', project });
+    this.put('project', project, project.removedAt ? { type: 'project-removed', projectId: project.id } : { type: 'project', project });
   }
 
   putRepository(repository: Repository) {
@@ -269,13 +277,14 @@ export class Store {
   }
 
   putChat(chat: Chat) {
-    this.put('chat', chat, { type: chat.lead ? 'worker' : 'chat', chat });
+    // The turn of a removed chat can still be ending. Windows would show the chat again.
+    this.put('chat', chat, chat.removedAt !== null ? { type: 'chat-removed', chatId: chat.id } : { type: chat.lead ? 'worker' : 'chat', chat });
   }
 
   /** Stores the chat as removed, with its team. Windows drop it. */
   removeChat(chat: Chat) {
     this.write(() => {
-      this.setRemoved(chat.id, chat.removedAt);
+      this.setRemoved(chat.id, chat.removedAt, chat.wentWithProject);
       this.put('chat', chat, { type: 'chat-removed', chatId: chat.id });
     });
   }
@@ -290,8 +299,8 @@ export class Store {
   }
 
   /** Of the workers in its teams. Windows need not hear it: they go by the lead. */
-  private setRemoved(leadId: string, removedAt: number | null) {
-    this.db.prepare(`update chat set body = json_set(body, '$.removedAt', ?) where ${IS_WORKER} = ?`).run(removedAt, leadId);
+  private setRemoved(leadId: string, removedAt: number | null, wentWithProject = false) {
+    this.db.prepare(`update chat set body = json_set(body, '$.removedAt', ?, '$.wentWithProject', json(?)) where ${IS_WORKER} = ?`).run(removedAt, String(wentWithProject), leadId);
   }
 
   /** The workers in all teams that this chat had, the oldest first. */
@@ -400,11 +409,41 @@ export class Store {
   }
 
   project(id: string): Project | undefined {
-    return this.read(Project, 'from project where id = ?', id)[0];
+    return this.read(Project, `from project where id = ? and ${NOT_REMOVED}`, id)[0];
   }
 
+  /** Without removed ones. */
   projects(): Project[] {
+    return this.read(Project, `from project where ${NOT_REMOVED} order by rowid`);
+  }
+
+  allProjects(): Project[] {
     return this.read(Project, 'from project order by rowid');
+  }
+
+  /** The chats that were removed with this project, without those of workers. */
+  chatsGoneWith(projectId: string): Chat[] {
+    return this.read(Chat, `from chat where body ->> 'projectId' = ? and body ->> 'wentWithProject' and not ${NOT_REMOVED} and ${IS_WORKER} is null order by rowid`, projectId);
+  }
+
+  /**
+   * Forgets a removed project once nothing of it is left. What the user allowed in its repositories goes too, unless something else uses
+   * them. False when that has to wait: checkpoints are only deleted from a repository that the user trusts.
+   */
+  purgeProject({ id, repositories }: Project): boolean {
+    if (this.db.prepare(`select 1 from chat where body ->> 'projectId' = ? limit 1`).get(id)) return false;
+    const isUsed = this.db.prepare(`select 1 from (select id, body from project union all select id, body from chat) as other, json_each(other.body, '$.repositories') as one where other.id <> ? and one.value ->> 'repositoryId' = ? limit 1`);
+    const unused = repositories.filter(({ repositoryId }) => !isUsed.get(id, repositoryId));
+    if (unused.some(({ repositoryId }) => this.db.prepare('select 1 from checkpoint where repositoryId = ? limit 1').get(repositoryId))) return false;
+    this.write(() => {
+      for (const { repositoryId } of unused) {
+        const known = this.repository(repositoryId);
+        if (known) this.putRepository({ ...known, trustedAt: null, addresses: [], allowed: [] });
+        this.db.prepare('delete from trust where repositoryId = ?').run(repositoryId);
+      }
+      this.db.prepare('delete from project where id = ?').run(id);
+    });
+    return true;
   }
 
   repository(id: string): Repository | undefined {
@@ -429,13 +468,13 @@ export class Store {
   }
 
   /**
-   * Deletes chats that were removed before this time, with everything in them. The history of changes
+   * Deletes chats that were removed too long ago to bring them back, with everything in them. The history of changes
    * holds their text too, so it goes as a whole; a window that was away gets a snapshot. Their
    * checkpoints stay listed until they are deleted from the repository.
    */
-  purgeRemoved(before: number) {
+  purgeRemoved(now: number) {
     this.db.exec('delete from picture where chatId not in (select id from chat)'); // Of a chat that never came to be.
-    const old = this.db.prepare(`select id from chat where body ->> 'removedAt' < ?`).all(before);
+    const old = this.db.prepare(`select id from chat where ${IS_OLD}`).all(now - KEEP_WITH_PROJECT, now - KEEP_REMOVED);
     if (!old.length) return;
     this.write(() => {
       for (const { id } of old) {
@@ -704,8 +743,9 @@ export class Store {
   }
 
   /** Chats that were removed before this time. */
-  removedChats(before: number): Chat[] {
-    return this.read(Chat, `from chat where body ->> 'removedAt' < ?`, before);
+  /** Those that `purgeRemoved` would delete. */
+  removedChats(now: number): Chat[] {
+    return this.read(Chat, `from chat where ${IS_OLD}`, now - KEEP_WITH_PROJECT, now - KEEP_REMOVED);
   }
 
   processes(): AgentProcess[] {

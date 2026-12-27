@@ -133,6 +133,18 @@ export const requests = {
   continueChat: { params: z.strictObject({ chatId: id }), result: nothing },
   /** Stops the agent and takes the chat away. The user's files stay as they are. */
   removeChat: { params: z.strictObject({ chatId: id }), result: nothing },
+  /** What is still going on in this project, in sentences, such as "2 agents are at work. They stop." Empty when it can go without a question. */
+  lookAtProject: { params: z.strictObject({ projectId: id }), result: z.object({ goesOn: z.array(z.string()), /** False when all of it only waits, such as work to accept. */ stops: z.boolean() }) },
+  /**
+   * Takes a project away with all its chats, after stopping what works in them. Nothing happens to the folders, branches and files of the user,
+   * and what Puffin knows about the repositories stays for other projects. Refused for a plugin that is being made.
+   */
+  removeProject: { params: z.strictObject({ projectId: id }), result: nothing },
+  /**
+   * Undoes removeProject for 14 days, with the chats that went with it. So does `addProject` with the same folder. What was stopped stays
+   * so: agents have Continue, and schedules and watches are off. Refused with "not-found" when it is too late.
+   */
+  restoreProject: { params: z.strictObject({ projectId: id }), result: nothing },
   /** Makes a branch in the user's own repository of each `worktree.kept`. `as` differs from `name` when the user has another branch with that name. No file changes. */
   keepBranches: { params: z.strictObject({ chatId: id }), result: z.object({ kept: z.array(z.object({ repositoryId: id, name: z.string(), as: z.string() })) }) },
   /** Brings a removed chat back. Possible for at least a day. */
@@ -169,8 +181,11 @@ export const requests = {
   loadTaskDiff: { params: z.strictObject({ taskId: id, repositoryId: id, path: z.string().min(1) }), result: FileDiff },
   /** An answer names the chat, turn and item it is for, as they are in the item. */
   answerApproval: {
-    /** `forProject` keeps a yes for later turns too. Only when the item has an `address` or `always`. */
-    params: z.strictObject({ ...ask, allowed: z.boolean(), forProject: z.boolean().optional() }),
+    /**
+     * `forProject` keeps a yes for later turns too. Only when the item has an `address` or `always`. `toAuto` is a yes that also puts the
+     * chat in Auto, only when the item says `canGoToAuto`. When the agent does not go to Auto, nothing is answered.
+     */
+    params: z.strictObject({ ...ask, allowed: z.boolean(), forProject: z.boolean().optional(), toAuto: z.boolean().optional() }),
     result: nothing,
   },
   /**
@@ -371,6 +386,7 @@ export type Snapshot = z.infer<typeof Snapshot>;
 
 export const Change = z.discriminatedUnion('type', [
   z.object({ type: z.literal('project'), project: Project }),
+  z.object({ type: z.literal('project-removed'), projectId: id }),
   z.object({ type: z.literal('repository'), repository: Repository }),
   z.object({ type: z.literal('agent'), agent: Agent }),
   z.object({ type: z.literal('plugin'), plugin: Plugin }),

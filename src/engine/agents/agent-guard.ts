@@ -237,7 +237,7 @@ export abstract class AgentGuard {
     const reason = await this.whyAskChange(paths);
     if (!reason && this.modeId !== 'ask') return PASS;
     call.wasAsked = true;
-    if (!(await this.approve({ title: describePatch(files).title, detail, reason, helper: call.helper }, call.at))) return { do: 'refuse', reason: REFUSED };
+    if (!(await this.approve({ title: describePatch(files).title, detail, reason, helper: call.helper, inAuto: reason === null }, call.at))) return { do: 'refuse', reason: REFUSED };
     call.isAgreed = true;
     for (const worktree of this.turn.places.worktrees) if (paths.some((path) => isInside(worktree, path))) this.worktrees.add(worktree);
     return PASS;
@@ -278,7 +278,7 @@ export abstract class AgentGuard {
     if (call.isAgreed || this.modeId === 'full') return true;
     const does = isOther ? 'other' : this.does(command, call.cwd);
     if (does === 'reads' || (does === 'edits' && this.modeId === 'edits')) return true;
-    return this.approve({ title: 'Run a command', detail: command, note, reason: this.modeId === 'plan' ? ONLY_PLANNING : null, helper: call.helper, always: this.always(command, call.cwd) }, call.at);
+    return this.approve({ title: 'Run a command', detail: command, note, reason: this.modeId === 'plan' ? ONLY_PLANNING : null, helper: call.helper, always: this.always(command, call.cwd), inAuto: !sendsSomething(command) }, call.at);
   }
 
   /** The agent asks before a tool of the user's MCP servers. */
@@ -307,7 +307,7 @@ export abstract class AgentGuard {
   /** Asks about a command, and notes the yes. Throws at a no. */
   private async ask(call: Known, command: string, reason: string | null): Promise<void> {
     call.wasAsked = true;
-    const allowed = await this.approve({ title: 'Run a command', detail: command, reason, helper: call.helper, ...(reason === null && { always: this.always(command, call.cwd) }) }, call.at);
+    const allowed = await this.approve({ title: 'Run a command', detail: command, reason, helper: call.helper, ...(reason === null && { always: this.always(command, call.cwd), inAuto: !sendsSomething(command) }) }, call.at);
     if (!allowed) throw new NotAllowed(REFUSED);
     call.isAgreed = true;
   }

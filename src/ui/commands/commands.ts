@@ -16,6 +16,8 @@ import { openPreview, studioOf } from '../studio/studio.ts';
 import { even, focusedPane, toggleZoom, turnTab } from '../panes/tree.ts';
 import { activeTab, canSplit, currentLayout, paneCount, setLayout, splitFocused, type Tab } from '../panes/workspace.ts';
 import { remember, renaming, showSide, side, showSnack, toggleSide, undo, undos } from '../shell/state.ts';
+import { openProjectSettings } from '../settings/open.ts';
+import { removeProject } from '../shell/remove-project.ts';
 import { closeTab } from '../tabs/kinds.tsx';
 import { nameIn, pluginsOn } from '../plugins/registry.ts';
 import { canZoom, zoom, zoomBy } from '../shell/zoom.ts';
@@ -72,6 +74,17 @@ export function chatCommands(chatId: string): Command[] {
     },
     ...repositoryCommand({ id: '', kind: 'chat', about: chatId }),
     { id: 'remove', name: 'Remove this chat', also: 'delete', icon: 'delete', run: () => void removeChat(chatId) },
+  ];
+}
+
+/** What can be done with one project: the menu at its name in the sidebar, and the palette for each of them. */
+export function projectCommands(projectId: string, leave?: () => void): Command[] {
+  const { projects } = engineState();
+  const project = projects.find(({ id, studio }) => id === projectId && !studio);
+  if (!project) return [];
+  return [
+    { id: `settings-of-${projectId}`, name: `Settings of ${project.name}`, also: 'project repository', icon: 'settings', leaves: true, run: () => openProjectSettings(project) },
+    { id: `remove-${projectId}`, name: `Remove ${project.name} from Puffin`, also: 'delete close project folder', icon: 'delete', leaves: true, run: () => void removeProject(projectId, leave) },
   ];
 }
 
@@ -200,6 +213,7 @@ export function allCommands(): Command[] {
     ...(tab.about === null ? repositoryCommand(tab) : []),
     ...limitCommands(tab),
     ...pluginCommands(),
+    ...engineState().projects.flatMap(({ id }) => projectCommands(id)),
     { id: 'zoom-in', cannot: !canZoom(1) && 'This is as large as it goes.', name: 'Zoom in', also: 'larger bigger text size', icon: 'search', run: () => zoomBy(1) },
     { id: 'zoom-out', cannot: !canZoom(-1) && 'This is as small as it goes.', name: 'Zoom out', also: 'smaller text size', icon: 'search', run: () => zoomBy(-1) },
     { id: 'actual-size', cannot: zoom.get() === 1 && 'This is the actual size.', name: 'Actual size', also: 'zoom reset 100%', icon: 'search', run: () => zoom.set(1) },
