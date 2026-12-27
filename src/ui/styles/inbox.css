@@ -40,4 +40,18 @@
 .bundle .found { flex: none; font-size: var(--t-small); }
 .bundle time { flex: none; font-size: var(--t-small); font-variant-numeric: tabular-nums; }
 
+/* What was done, by kind */
+.did { display: flex; flex-direction: column; gap: 2px; }
+.did > h3 { padding: 10px 12px 4px; font: 600 var(--t-small) var(--font); color: var(--on-surface-variant); }
+.did > .rowbtn { min-height: 40px; padding: 6px 12px; border-radius: var(--r-m); justify-content: flex-start; }
+.did > .rowbtn > .ic { width: 20px; height: 20px; flex: none; color: var(--on-surface-variant); }
+.did > .rowbtn > .ic:last-child { margin-left: auto; transition: transform var(--fast) var(--spring); }
+.did > .rowbtn[aria-expanded=true] > .ic:last-child { transform: rotate(90deg); }
+.did ul { display: grid; gap: 8px; padding: 0 12px 8px 44px; }
+.did li { display: flex; gap: 12px; justify-content: space-between; align-items: baseline; }
+.did li > div { min-width: 0; overflow-wrap: anywhere; }
+.did li small { display: block; color: var(--on-surface-variant); }
+.did li time { flex: none; font-size: var(--t-small); color: var(--on-surface-variant); font-variant-numeric: tabular-nums; }
+.did > p { padding: 4px 12px; }
+
 @container (max-width: 520px) { .inbar kbd, :is(.inbox, .asks) .options kbd { display: none; } }

@@ -23,6 +23,7 @@ export const Problem = z.object({
     'over-limit', // the chat used what the user allowed
     'too-late', // work went on, so this cannot be taken back any more
     'plugin-off',
+    'no-account', // the plugin needs the user to sign in somewhere; offer the page of the plugin
     'no-key', // the plugin needs a key of a service that the user did not give; offer the page of the plugin
     'has-key', // what would be sent has something that looks like a key; ask, and send it with `isMeant` when the user says so
     'sent-otherwise', // an earlier try is there, with the words from before a change; keep what the user wrote, it can go as a new one

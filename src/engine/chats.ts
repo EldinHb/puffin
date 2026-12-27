@@ -2193,7 +2193,7 @@ export class Chats {
         running.aliveAt = Date.now();
         showStep(key, given);
       },
-      approve: async ({ title, detail, reason, note, helper, address, always, repositoryId = store.chat(turn.chatId)!.repositories[0]!.repositoryId, inAuto = false }) => {
+      approve: async ({ title, detail, reason, note, helper, address, always, repositoryId = store.chat(turn.chatId)!.repositories[0]!.repositoryId, inAuto = false, isTool = false }) => {
         if (isAlone) return false; // Also not an address that the user allowed the project.
         const isAllowed = () => running.addresses.has(address!) || store.repository(repositoryId)?.addresses.some((one) => one.address === address);
         if (address !== undefined && isAllowed()) return true;
@@ -2208,6 +2208,7 @@ export class Chats {
           address: address ?? null,
           repositoryId,
           always: always ? visible(always.rule) : null,
+          ...(isTool && { isTool }),
           ...(inAuto && this.autoFor(turn.chatId) && { canGoToAuto: true }),
         }, always);
         if (allowed && address !== undefined) running.addresses.add(address);
@@ -2369,8 +2370,11 @@ export class Chats {
       const isUnread = isForUser(chat, now, end);
       if (now.usage || isUnread) this.store.putChat({ ...chat, used, ...(isUnread && { unread: turn.id }) });
       if (end.state === 'done' && chat.schedule && now.number === 1) {
-        const hasWork = this.store.itemsOfTurn(turn.id).some(({ kind }) => kind === 'result');
-        this.store.did({ id: `run:${turn.id}`, what: 'run', by: 'itself', projectId: chat.projectId, chatId: chat.id, about: chat.schedule.name, facts: [hasWork ? 'Its work waits for you.' : 'It changed nothing.'] });
+        const result = this.store.itemsOfTurn(turn.id).find((item) => item.kind === 'result');
+        const changed = new Set(result?.repositories.flatMap(({ repositoryId, files }) => files.map(({ path }) => `${repositoryId} ${path}`))).size;
+        // In the folder itself there is nothing to accept.
+        const cameOfIt = !result ? 'It changed nothing.' : result.state === 'shown' ? `It changed ${changed} ${changed === 1 ? 'file' : 'files'} in the folder.` : 'Its work waits for you.';
+        this.store.did({ id: `run:${turn.id}`, what: 'run', by: 'itself', projectId: chat.projectId, chatId: chat.id, about: chat.schedule.name, facts: [cameOfIt] });
       }
       if (end.isUnseen) this.results?.tellUnseen(turn.chatId);
       if (end.isUnseen && end.problem && end.state === 'stopped') this.sayUnseen(turn, end.problem);

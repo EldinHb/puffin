@@ -88,7 +88,7 @@ const ICONS: Record<Exclude<WaitingKind, 'result' | 'plugin'>, IconName> = {
   stuck: 'error', failed: 'error', cut: 'pause_circle', answer: 'forum', 'pull-request': 'arrow_upward', ready: 'merge', review: 'checklist',
   stopped: 'error', 'to-merge': 'merge', before: 'forum', comments: 'forum', 'changes-asked': 'forum', 'check-failed': 'error', 'asks-review': 'merge', 'changed-often': 'merge',
 };
-export function iconOf({ kind, item, wait }: Waiting): IconName {
+export function iconOf({ kind, item, wait }: Pick<Waiting, 'kind' | 'item' | 'wait'>): IconName {
   if (kind === 'result') return item?.kind === 'result' && resultStatus(item).icon === 'problem' ? 'error' : 'check_circle';
   if (kind !== 'plugin') return ICONS[kind];
   const manifest = engineState().plugins.find(({ id }) => id === wait?.pluginId)?.manifest;

@@ -74,6 +74,9 @@ const bridge: Bridge = {
     });
   },
   setPluginKey: (given) => ipcRenderer.invoke('set-plugin-key', given) as ReturnType<Bridge['setPluginKey']>,
+  signIn: (given) => ipcRenderer.invoke('sign-in', 'begin', given) as ReturnType<Bridge['signIn']>,
+  signInWith: (address) => ipcRenderer.invoke('sign-in', 'came-back', address) as ReturnType<Bridge['signInWith']>,
+  cancelSignIn: () => ipcRenderer.invoke('sign-in', 'cancel') as ReturnType<Bridge['cancelSignIn']>,
   chooseFolder: () => ipcRenderer.invoke('choose-folder') as Promise<string | null>,
   chooseFiles: () => ipcRenderer.invoke('choose-files') as Promise<string[]>,
   pathOf: (file) => webUtils.getPathForFile(file),

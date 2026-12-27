@@ -5,7 +5,7 @@ import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { useProblem } from '../lib/problems.ts';
 import { notUpdate, useOther } from './other.ts';
-import { Rights } from './Rights.tsx';
+import { Choices, Rights } from './Rights.tsx';
 
 /** What Puffin found where a plugin comes from, and the way to take it. What wants more than you agreed to asks at once. */
 export function Found({ proposal, isKept = false, askedId, onDone }: { proposal: PluginProposal; /** The user goes to a version that Puffin still has. */ isKept?: boolean; /** Of the plugin of which they looked for an update. */ askedId?: string; onDone: (pluginId: string) => void }) {
@@ -62,6 +62,7 @@ export function Found({ proposal, isKept = false, askedId, onDone }: { proposal:
           ))}
         </ul>
       )}
+      {mayInstall && !needsYes && <Choices proposal={proposal} />}
       {problem && !isAsking && <Notice problem={problem} />}
       {mayInstall && (
         <button type="button" className="filled" aria-disabled={isBusy || undefined} onClick={() => (needsYes ? setAsking(true) : isBusy || void install())}>

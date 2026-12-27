@@ -7,6 +7,7 @@ import { connect, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { EngineMessage, FreshStart, PageWork, PluginKey, ProblemError, readLines, STUDIO, StudioJob, toProblem, type Bare, type FreshStartReply, type ClientMessage, type Did, type Params, type Problem, type Result, type StudioDid } from '../protocol/index.ts';
+import { listenFor, type Loopback } from './loopback.ts';
 import type { Safe } from './safe.ts';
 import { withoutNodeSettings } from '../system/node-settings.ts';
 import { startProblem } from '../system/problems.ts';
@@ -18,9 +19,11 @@ import { withoutOutside } from './starts.ts';
 export type LinkEvent = EngineMessage | { type: 'open' } | { type: 'offline' | 'stuck'; problem: Problem | null };
 
 /** What the app itself asks of the engine. */
-type Asked = 'callPlugin' | 'watchPlugin' | 'unwatchPlugin' | 'pluginFailed' | 'leaveOutPlugins' | 'bindPluginKey' | 'putPluginKey' | 'closedPluginKeys' | 'openPluginKeys';
+type Asked = 'callPlugin' | 'watchPlugin' | 'unwatchPlugin' | 'pluginFailed' | 'leaveOutPlugins' | 'bindPluginKey' | 'putPluginKey' | 'closedPluginKeys' | 'openPluginKeys' | 'beginPluginSignIn' | 'answerPluginSignIn' | 'cancelPluginSignIn' | 'closedPluginAccounts' | 'openPluginAccounts';
 
 const WORK = 'app:work';
+/** For the page that says to go back, in milliseconds. */
+const LAST_ANSWER = 1000;
 const START_TIME = 10_000;
 const RETRY_AFTER = 500;
 /** When the engine said why it cannot start, trying again helps only after the user did something. */
@@ -60,6 +63,8 @@ export class EngineLink {
     private readonly onPlugin: (id: string, hash: string | null) => void,
     private readonly bare: Bare | null,
     private readonly safe: Safe,
+    /** The browser of the user. */
+    private readonly openOutside: (address: string) => Promise<void>,
     /** What an agent wants to try in a preview. */
     private readonly onTry: (job: StudioJob, tell: (id: string, did: StudioDid) => void) => void = () => {},
   ) {
@@ -116,6 +121,7 @@ export class EngineLink {
   }
 
   close() {
+    this.endSignIn();
     this.stopped.abort();
     this.socket?.destroy();
   }
@@ -173,6 +179,7 @@ export class EngineLink {
         this.socket = null;
         this.isWorking = false;
         this.isKnown = false;
+        this.endSignIn(); // The engine ends it too.
         this.browser.onLeft();
         this.forgetAsked();
         resolve();
@@ -195,7 +202,7 @@ export class EngineLink {
     if (message.type === 'welcome') {
       this.isKnown = true;
       this.request('leaveOutPlugins', { isOut: this.bare !== null }); // Agents get nothing of them either.
-      void this.openKeys().catch(() => {}); // The next connection tries again.
+      for (const open of [this.openKeys(), this.openAccounts()]) void open.catch(() => {}); // The next connection tries again.
       void this.watch({ pluginId: STUDIO, topic: 'work', params: {} }, (value) => {
         const job = StudioJob.safeParse(value).data;
         if (job && !this.stopped.signal.aborted) this.onTry(job, (id, did) => void this.ask('callPlugin', { pluginId: STUDIO, name: 'did', params: { id, did } }).catch(() => {}));
@@ -203,6 +210,7 @@ export class EngineLink {
       for (const one of message.snapshot?.plugins ?? []) this.onPlugin(one.id, one.isOn ? (one.outside?.hash ?? null) : null); // It can have changed while nobody was connected.
     }
     if (message.type === 'change' && message.change.type === 'plugin') this.onPlugin(message.change.plugin.id, message.change.plugin.isOn ? (message.change.plugin.outside?.hash ?? null) : null);
+    if (message.type === 'change' && message.change.type === 'plugin' && message.change.plugin.id === this.signingIn?.pluginId && message.change.plugin.outside?.accounts[this.signingIn.accountId]?.state !== 'signing-in') this.endSignIn();
     if (message.type === 'change' && message.change.type === 'plugin-removed') this.onPlugin(message.change.pluginId, null);
     if (message.type === 'change' && message.change.type === 'chat-removed') this.browser.onGone(message.change.chatId);
     if (message.type === 'change' && message.change.type === 'plugin' && message.change.plugin.id === 'browser' && !message.change.plugin.isOn) this.browser.onGone(null);
@@ -255,6 +263,63 @@ export class EngineLink {
     if (!keys.length) return;
     const opened = await Promise.all(keys.map(async (one) => ({ ...one, text: await this.safe.open(one.sealed).catch(() => null) })));
     await this.ask('openPluginKeys', { keys: opened });
+  }
+
+  /** The same for the keys with which the engine encrypts the tokens of accounts. */
+  private async openAccounts() {
+    const { accounts } = await this.ask('closedPluginAccounts', {});
+    if (!accounts.length) return;
+    const opened = await Promise.all(accounts.map(async (one) => ({ ...one, text: await this.safe.open(one.sealed).catch(() => null) })));
+    await this.ask('openPluginAccounts', { accounts: opened });
+  }
+
+  private signingIn: { pluginId: string; accountId: string; signInId: string; sealed: string; port: Loopback } | null = null;
+
+  /** Opens the browser where the user signs in, and waits for it on a port of this computer. Resolves when the browser is open. */
+  async signIn({ pluginId, accountId, hash }: { pluginId: string; accountId: string; hash: string }) {
+    if (this.signingIn) throw new ProblemError('busy', 'You are signing in somewhere else already.', 'Finish or cancel that first.');
+    // It listens before anybody knows of the port.
+    const port = await listenFor((address) => this.cameBack(address)).catch(() => {
+      throw new ProblemError('command-failed', 'Puffin found no free port on this computer for the browser to come back to.', 'Try it again.');
+    });
+    let signInId: string | null = null;
+    try {
+      const begun = await this.ask('beginPluginSignIn', { pluginId, accountId, hash, port: port.port });
+      ({ signInId } = begun);
+      const sealed = await this.safe.seal(begun.toSeal).catch(() => {
+        throw new ProblemError('no-access', 'The keychain of this Mac did not open, so Puffin cannot keep a sign-in.', 'Unlock it, then try again.');
+      });
+      this.signingIn = { pluginId, accountId, signInId, sealed, port };
+      await this.openOutside(begun.address).catch(() => {
+        throw new ProblemError('command-failed', 'Your browser did not open.', 'Choose a browser in the settings of your system, then try again.');
+      });
+    } catch (error) {
+      this.signingIn = null;
+      port.close();
+      if (signInId !== null) await this.ask('cancelPluginSignIn', { signInId }).catch(() => {});
+      throw error;
+    }
+  }
+
+  /** Where the browser ended, from the port or pasted by the user. False when that is not the answer. */
+  async cameBack(address: string): Promise<boolean> {
+    const { signingIn: one } = this;
+    if (!one) return false;
+    const { isIt } = await this.ask('answerPluginSignIn', { signInId: one.signInId, address, sealed: one.sealed });
+    return isIt; // Then the engine says that it is over, and the port closes. The page of the browser gets its answer first.
+  }
+
+  async cancelSignIn() {
+    const { signingIn: one } = this;
+    if (!one) return;
+    this.endSignIn();
+    await this.ask('cancelPluginSignIn', { signInId: one.signInId }).catch(() => {}); // Without a connection it is over too.
+  }
+
+  private endSignIn() {
+    const { signingIn: one } = this;
+    this.signingIn = null;
+    if (one) setTimeout(() => one.port.close(), LAST_ANSWER).unref();
   }
 
   private watching = 0;

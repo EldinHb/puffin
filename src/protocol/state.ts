@@ -104,7 +104,10 @@ export function chatOf({ chats }: Pick<ClientState, 'chats'>, id: string): ChatS
 
 /** The status of a chat, for every place that shows it. */
 export function chatStatus(chat: ChatState): Status {
-  return statusOf({ turn: chat.turns.at(-1), need: needsOf(chat)[0], result: chat.items.findLast((item) => item.kind === 'result'), team: chat.chat.team });
+  const status = statusOf({ turn: chat.turns.at(-1), need: needsOf(chat)[0], result: chat.items.findLast((item) => item.kind === 'result'), team: chat.chat.team });
+  const { goesOn } = chat.chat;
+  // It stands still, and the user chose how it goes on. `goesOn` has when, or with which agent.
+  return goesOn && status.state === 'failed' && goesOn.turnId === chat.turns.at(-1)?.id ? { state: 'stopped', text: goesOn.with ? 'Waits for another agent' : 'Goes on by itself', icon: 'limit' } : status;
 }
 
 /** The repositories of a project or a chat, in order. The first is where the agent starts. */

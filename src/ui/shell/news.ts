@@ -75,6 +75,11 @@ export class Teller {
 
   private isShown = (id: string, key: string) => this.shown.some((one) => one.id === id && one.key === key);
 
+  /** Another notification took its place. */
+  forget() {
+    this.shown = [];
+  }
+
   /**
    * Whether the notification is over: one of its chats was opened, or nothing in it holds any more.
    * With several, the rest is in the Inbox.

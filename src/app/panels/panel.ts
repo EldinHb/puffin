@@ -1,7 +1,7 @@
 import { app, clipboard, WebContentsView, type Input, type Rectangle, type Session, type WebContents, type WebFrameMain } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { CORE, isPreview, MOST_ASKED, MOST_CALLS, PRODUCT, ProblemError, toProblem, type From, type PanelAnswer, type PanelLook, type Problem } from '../../protocol/index.ts';
+import { CORE, isPreview, MOST_ASKED, MOST_CALLS, PRODUCT, ProblemError, sendsAsUser, toProblem, type From, type PanelAnswer, type PanelLook, type Problem } from '../../protocol/index.ts';
 import type { EngineLink } from '../engine-link.ts';
 
 /** How often it is asked whether it is still there, in milliseconds, and how many times without an answer it gets. */
@@ -48,6 +48,8 @@ export class Panel {
   private isOfUser = false;
   /** When it last got a click or key of the user. */
   private usedAt = 0;
+  /** The click or key for which it sent something already. Each is good for one. */
+  private sentFor = 0;
   /** The user copies or cuts, and it has to say what. */
   private copying: 'copy' | 'cut' | null = null;
   private asked = 0;
@@ -173,7 +175,10 @@ export class Panel {
     if (isDraft && !this.isOfUser) throw new ProblemError('no-access', 'A plugin can only put text in your reply box while you use its panel.');
     const isCopy = isReal && pluginId === CORE && name === 'copy';
     if (isCopy && (!this.isOfUser || Date.now() - this.usedAt > USED)) throw new ProblemError('no-access', 'A plugin can only copy something right after you clicked or typed in its panel.');
-    const { value } = await engine.ask('callPlugin', { pluginId, name, params, from: this.from });
+    // The engine refuses what is not of the user, with the reason. Its own code cannot send for a panel, so a click counts for this request alone.
+    const byUser = isReal && pluginId === CORE && name === 'fetch' && sendsAsUser((params ?? {})) && this.isOfUser && this.sentFor !== this.usedAt && Date.now() - this.usedAt <= USED;
+    if (byUser) this.sentFor = this.usedAt;
+    const { value } = await engine.ask('callPlugin', { pluginId, name, params, from: this.from, ...(byUser && { byUser }) });
     if (isCopy) {
       await clipboard.writeText((params as { text: string }).text);
       this.around.tell({ type: 'copied' });
@@ -243,7 +248,7 @@ export class Panel {
     page.on('before-input-event', (event, input) => {
       if (!this.isOfUser || this.around.takes(input)) return event.preventDefault();
       if (input.type !== 'keyDown') return;
-      this.usedAt = Date.now();
+      if (!input.isAutoRepeat) this.usedAt = Date.now(); // One that is held down is one key.
       const key = input.key.toLowerCase();
       if (!['c', 'x'].includes(key) || input.alt || input.shift || !(process.platform === 'darwin' ? input.meta && !input.control : input.control)) return;
       event.preventDefault(); // Otherwise the menu does it a second time.

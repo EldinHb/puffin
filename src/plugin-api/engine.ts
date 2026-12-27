@@ -65,7 +65,7 @@ export interface ToolTurn {
   /** How many messages of the user it has by now. */
   messages(): number;
   /** Waits for the user. Rejects when the turn is stopped. */
-  approve(ask: { title: string; detail: string; reason: string; always?: { rule: string; onChosen(): void } }): Promise<boolean>;
+  approve(ask: { title: string; detail: string; reason: string; always?: { rule: string; onChosen(): void }; /** It is about a tool of a plugin from outside. */ isTool?: boolean }): Promise<boolean>;
   /** Shows a step, or replaces it. */
   step(key: string, step: Pick<StepItem, 'action' | 'title' | 'detail' | 'output' | 'state' | 'picture'>): void;
   /** What others wrote, between marks that they cannot know. */

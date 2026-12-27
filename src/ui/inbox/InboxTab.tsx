@@ -1,8 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReviewItem, Waiting, WaitingRow } from '../../protocol/index.ts';
 import { AnsweringContext, type Answering } from '../chat/answering.ts';
-import { Exact } from '../chat/Exact.tsx';
-import { gistOf, RUN } from '../chat/exact.ts';
+import { Gist } from '../chat/Exact.tsx';
 import { Notice } from '../chat/Notice.tsx';
 import { useEngine } from '../client.ts';
 import { Delta } from '../components/Delta.tsx';
@@ -10,15 +9,18 @@ import { Icon } from '../components/Icon.tsx';
 import { Theirs } from '../components/Theirs.tsx';
 import { useStore } from '../lib/store.ts';
 import { useNow } from '../lib/useNow.ts';
-import { cx, plural } from '../lib/text.ts';
+import { cx, moment, plural } from '../lib/text.ts';
 import { withoutUnseen } from '../lib/theirs.ts';
 import { nameOfAuthor } from '../plugins/git/github.ts';
 import { titled, usePull } from '../plugins/git/PullFacts.tsx';
 import { isTabInView, workspace, type Tab } from '../panes/workspace.ts';
 import { AtLimit, Card } from './Card.tsx';
-import { backInList, choose, chosen, deal, dealing, go, inbox, openInLine, openLater } from './inbox.ts';
+import { allDone, filled, shownStretch, wantDone } from './done.ts';
+import { DonePage } from './DonePage.tsx';
+import { backInList, choose, chosen, deal, dealing, focusCard, go, inbox, openInLine, openLater, openStretch } from './inbox.ts';
 import { openPlace, placeButton } from './open.ts';
 import { find, firstOf, type Found } from './places.ts';
+import { nameOfStretch } from './stretches.ts';
 import { aboutOf, foundIn, iconOf, isLine, longAsked, longWait, nameOf, projectName, shortWait, titleOf } from './words.ts';
 
 const answering: Answering = { isInbox: true, hasKeys: true, give: async (_, work, said) => void (await deal(work, said)) };
@@ -30,13 +32,14 @@ export function InboxTab({ tab }: { tab: Tab }) {
   const isInView = useStore(workspace, () => isTabInView(tab.id));
   const found = choice && find(all, all.there, choice);
   // Something is chosen as soon as there is something, and then stays it: what comes before it in the list does not take its place.
+  const stretch = useStore(shownStretch);
   const isEmpty = !choice || (!isInView && found!.isGone);
   useEffect(() => {
-    if (isEmpty) choose(firstOf(all));
-  }, [isEmpty, all]);
+    if (isEmpty && !stretch) choose(firstOf(all));
+  }, [isEmpty, stretch, all]);
 
   const scroller = useRef<HTMLDivElement>(null);
-  const id = found && (found.one?.id ?? found.row.id);
+  const id = found ? (found.one?.id ?? found.row.id) : stretch && `${stretch.since}`;
   const isBusy = useStore(dealing, (all) => all[id ?? '']?.isBusy ?? false);
   useLayoutEffect(() => {
     if (scroller.current) scroller.current.scrollTop = 0;
@@ -45,7 +48,7 @@ export function InboxTab({ tab }: { tab: Tab }) {
   return (
     <div className="inbox">
       {found && <Bar found={found} />}
-      <div ref={scroller} className={cx('scroll', !found && 'empty')} tabIndex={0} role="region" aria-label="What waits for you" data-first>
+      <div ref={scroller} className={cx('scroll', !found && !stretch && 'empty')} tabIndex={0} role="region" aria-label={stretch ? 'What was done' : 'What waits for you'} data-first>
         {found ? (
           <AnsweringContext value={answering}>
             <div className="col page" key={id} aria-busy={isBusy}>
@@ -53,15 +56,42 @@ export function InboxTab({ tab }: { tab: Tab }) {
               <End id={id!} isGone={found.isGone} />
             </div>
           </AnsweringContext>
+        ) : stretch ? (
+          <DonePage key={id} stretch={stretch} />
         ) : (
-          <>
-            <Icon name="inbox" />
-            <h2>Nothing waits for you</h2>
-            <p>Questions of agents, approvals and finished work come here, from every chat. You can answer most of them here.</p>
-          </>
+          <Empty />
         )}
       </div>
     </div>
+  );
+}
+
+/** Nothing waits. When agents did something without the user, it says that and where it is. */
+function Empty() {
+  const now = useNow();
+  const summary = useEngine((state) => state.summary);
+  const { done } = useStore(allDone);
+  useEffect(wantDone, []);
+  const [newest] = filled(done ?? [], now);
+  const hasDone = summary !== null && newest !== undefined;
+  const since = hasDone && nameOfStretch({ since: summary.since, until: null }, now);
+  return (
+    <>
+      <Icon name="inbox" />
+      <h2>Nothing waits for you</h2>
+      {hasDone ? (
+        <p>
+          {since} agents did {summary.done ? plural(summary.done, 'thing') : 'nothing'} without you.{summary.isOn && ` The next summary comes ${moment(summary.next, 'long')}.`}
+        </p>
+      ) : (
+        <p>Questions of agents, approvals and finished work come here, from every chat. You can answer most of them here.</p>
+      )}
+      {newest && (
+        <button type="button" className="tonal" onClick={() => (openStretch(newest), focusCard())}>
+          See what was done
+        </button>
+      )}
+    </>
   );
 }
 
@@ -140,24 +170,7 @@ function One({ one, row, isInView, tabId }: { one: Waiting; row: WaitingRow; isI
 
 /** What tells it from the others in its line. */
 function Asks({ one }: { one: Waiting }) {
-  if (one.item?.kind !== 'approval') return <bdi>{nameOf(one)}</bdi>;
-  const { title, detail } = one.item;
-  const { folder, first, more } = gistOf(detail);
-  return (
-    <>
-      {title !== RUN && (
-        <>
-          <Exact text={title} />
-          {' · '}
-        </>
-      )}
-      <code>
-        {folder && '… '}
-        <Exact text={first} />
-        {more && ' …'}
-      </code>
-    </>
-  );
+  return one.item?.kind === 'approval' ? <Gist item={one.item} /> : <bdi>{nameOf(one)}</bdi>;
 }
 
 /** With what the agent found, so that the user can choose where to begin. */
@@ -218,7 +231,7 @@ function Line({ row }: { row: WaitingRow }) {
               <b>
                 <bdi>{one.wait?.source ? nameOf(one) : aboutOf(one) || nameOf(one)}</bdi>
               </b>
-              <small>{one.wait?.source ? `${one.wait.source.number} · ${one.wait.title}` : <Asks one={one} />}</small>
+              {!one.limit && <small>{one.wait?.source ? `${one.wait.source.number} · ${one.wait.title}` : <Asks one={one} />}</small>}
             </span>
             <time>{shortWait(one.since, now)}</time>
           </button>

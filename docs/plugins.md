@@ -95,7 +95,7 @@ Asked in the fixed window of the prototype, answered over a channel that no plug
 | --- | --- | --- |
 | Plan | Free | Refused |
 | Ask | Free | Asks each time. After a no, not again in that turn |
-| Accept edits, Auto | Free | Asks once per chat |
+| Accept edits, Auto | Free | Asks once per chat. Each time when an account of the plugin can change something (section 13) |
 | Full access | Free | Free |
 | A scheduled run | As its mode | As its mode; a question waits for you |
 | A worker, a lead until its team is done, a watch | None at first | None at first |
@@ -104,6 +104,27 @@ This is looked at in each call: a lead whose team begins during its turn is refu
 
 - **Puffin without added plugins** (after two crashes, or with Shift) counts in the engine too: `leaveOutPlugins`. No agent gets anything of them until Puffin is opened as usual.
 - **Words of a plugin never widen a mode**, and none can choose a mode.
+
+### You decide for each tool
+
+On the page of the plugin each tool has one of these choices. It holds in every chat and every scheduled run, for all plugins.
+
+| Choice | Only reads | All others | In Plan |
+| --- | --- | --- | --- |
+| As the chat's mode says (at first) | As in the table above | As in the table above, with section 13 for accounts and keys | As above |
+| Ask every time | Asks | Asks, **also in Full access** | Only what only reads, and that asks |
+| Ask once per chat | Asks once | Asks once, in every mode | Only what only reads, and that asks once |
+| Don't ask | Free | Free, also in Ask and in a scheduled run | Only what only reads |
+| Off | Agents do not see it | Agents do not see it | Agents do not see it |
+
+- **From the question itself:** the card of such a tool has, beside Yes and No, a menu with "Don't ask again for this tool". That is a yes and this choice in one. The page of the plugin shows it, and turns it back.
+- **Only you set it,** there or on that card. No plugin, panel, tool, agent or file in a repository can set it, read it or suggest one. `plugin.json` has no field for it, and the checker refuses one. The name of the tool on the card comes from what you agreed to, and not from the call.
+- **"Don't ask" for a tool that can send or change something** has one line with it, on the page and in the menu: "Agents can then send as you without asking, also when something that they read tells them to". There is no second question.
+- **It counts at each call.** A change holds at once, also in a turn that goes on. With "Ask every time" an earlier yes for the chat does not count any more. After a no it does not ask again in that turn, as always.
+- **An update puts "Don't ask" and "Ask once per chat" back** to the first choice when it changes the words, the input, `onlyReads` or `fetches` of the tool, or the rights, hosts, accounts, keys or scopes of the plugin. An earlier yes for a chat goes too. The window for the update says for which tools. "Ask every time" and "Off" stay. Going back to another version counts as an update.
+- **It belongs to the plugin and where it came from.** Removing the plugin for good deletes it, and another plugin with the same id does not get it. A removed plugin that comes back with Undo has it again.
+- **What stays:** a worker, a lead until its team is done and a watch get no tools of plugins. The code of a plugin sends nothing outside an allowed call or a click. Each call is a step in the chat, and one that sent something is in the record of what was done.
+- **What this does not see:** an update that only changes the code of a plugin, within the same rights and words. "Don't ask" stays then, and the window for the update names the tools that have it.
 
 ## 5. Install, update, go back
 
@@ -190,7 +211,7 @@ All as recommended below, in *italics*. For 3: neither at first. For 5: without 
 
 A plugin names the keys of services in `keys` of `plugin.json` (API 1.1). You type one once on the page of the plugin, and Puffin adds it to requests to that one site. Without it, what needs no key still works.
 
-`{ "id": "weather", "host": "api.example.com", "header": "Authorization", "prefix": "Bearer " }`, or `"query": "appid"` in the place of `header`. The host has to be in the right `network` too. The plugin then asks `fetch` with `{ key: 'weather', url: '/v1/forecast' }`: it names the key, and Puffin fills in `https`, the site and the key.
+`{ "id": "weather", "host": "api.example.com", "header": "Authorization", "prefix": "Bearer " }`, or `"query": "appid"` in the place of `header`. The host has to be in the right `network` too. The plugin then asks `fetch` with `{ key: 'weather', url: '/v1/forecast' }`: it names the key, and Puffin fills in `https`, the site and the key. Sending something with a key needs, for every plugin and whatever version it names, a click of yours, or a tool or command that you allowed (section 13, "Sending needs you").
 
 **Where it is.** Encrypted in `plugin-keys.json` in Puffin's data folder, with a key that only Puffin's app can get from the Keychain (`safeStorage`). The app opens it when it connects, and the engine has it in memory. So the engine works on with the window closed, and nothing touches the Keychain while you have no such key. **Measured** in Electron 45.8.2:
 
@@ -219,9 +240,202 @@ A plugin names the keys of services in `keys` of `plugin.json` (API 1.1). You ty
 
 **What is left**
 
-- **A key can do there what the service lets it do,** also change and send things. The window with rights says so. Choose one that can do little.
+- **A key can do there what the service lets it do,** also change and send things, after something that you did. The window with rights says so. Choose one that can do little.
 - **The site gets it.** Whoever has that site has the key. That is why its name stands beside the field.
 - **A service can change it beyond recognition** before it says it back, or show a part of it. Puffin does not know that form.
 - **A query field** can end up in the logs of the service. The checker and the window with rights say so.
 - **What macOS really stops.** Puffin has no signature of a known maker yet, so the Keychain knows it by the exact bytes of its Electron. Another program is refused or macOS asks you. But a program that runs under your name can start that same Electron with a script of its own, or read the memory of the engine, and macOS does not stop that. Only a signed app with a hardened runtime will. After an update of Electron, macOS can ask you once whether Puffin may still open it.
 - **In a preview of the Studio** no key goes anywhere, because it reaches no real site.
+
+## 13. Accounts that you sign in to
+
+The security reviewer agreed with this design on 27 December 2026, with conditions that are in here. A plugin names in `accounts` of `plugin.json` (API 1.2) where you can sign in, and what it may do there. You sign in in your own browser. Puffin keeps the tokens, renews them and adds them to requests. The promise is that of section 12: the plugin, its panels, the agents and the window never see one.
+
+This is OAuth 2 for an app without a secret: an authorization code with PKCE (S256). Client secrets and device codes are not in it.
+
+```json
+"accounts": [{
+  "id": "teams",
+  "name": "Microsoft Teams",
+  "authorize": "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize",
+  "token": "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token",
+  "fill": [{ "id": "tenant", "name": "Tenant", "hint": "The ID or domain of your organisation" }],
+  "scopes": ["offline_access", "https://graph.microsoft.com/Chat.Read"],
+  "hosts": ["graph.microsoft.com"]
+}]
+```
+
+- **`client`** is the client ID. Without it the user fills it in on the page of the plugin, as in this example. It is no secret.
+- **`fill`** has the other parts that are the user's own, three at most. Each stands in `authorize` and `token` as `{its id}`, and only as a whole part of the path.
+- **`parameters`** adds fixed fields to `authorize`, such as `"access_type": "offline"` for Google. Never one that Puffin fills in itself or that changes how the answer comes: `response_type`, `response_mode`, `client_id`, `client_secret`, `redirect_uri`, `scope`, `state`, `nonce`, `code`, `code_challenge`, `code_challenge_method`, `code_verifier`, `grant_type` and `refresh_token`, also in capitals or in percent form. None of these can be the id of a `fill` either, or stand in the query of `authorize` or `token`. The checker refuses it, and Puffin looks again when it makes the request.
+- **`hosts`** are the exact sites that get the token, five at most, each also in the right `network`. The sign-in sites do not have to be there, because the plugin itself never goes there.
+- **`loopback`** is `localhost`, or `127.0.0.1` for a site that wants that.
+
+The plugin asks `fetch` with `{ account: 'teams', url: 'https://graph.microsoft.com/v1.0/me/chats' }`. A request names a key or an account, not both.
+
+### Signing in
+
+1. You click **Sign in** on the page of the plugin. A plugin or an agent cannot do that: there is no call for it. One sign-in at a time, in all of Puffin.
+2. The engine makes the `state` and the PKCE verifier, 32 random bytes each, and a `nonce` when the plugin asks for `openid`. They stay in its memory.
+3. The app listens on a free port, for this one sign-in, and opens your default browser. The app does that and not the engine, because it is always on the same computer as the browser, also when the engine runs in WSL.
+4. The browser comes back with a code. The app gives the engine what came. The engine checks it and gets the tokens for it.
+5. The port closes after the right answer, after Cancel, when Puffin's window closes, or after 10 minutes.
+
+**The address to come back to** is `http://localhost/<sign-in site>`, such as `http://localhost/login.microsoftonline.com`, with the port of that moment. When the token comes from another site than the sign-in, that one is a second part of the path. The reason is in the table, under mixed-up sites.
+
+**One exception: plain `http://localhost`,** for somebody who cannot change the app registration. The page offers "My app only has http://localhost" only when all of this is true:
+
+- `authorize` and `token` are both on `login.microsoftonline.com`;
+- the plugin does not name a client ID, and the user typed it.
+
+It is off until the user chooses it. **For many this is the ordinary case and not a rare one:** the app belongs to their organisation, and they only have its ID. So the page asks it openly, before the first sign-in and beside the address: "Which address does your app have?", with `http://localhost/login.microsoftonline.com` (recommended) and `http://localhost`. Puffin then sends `http://localhost:<port>`, with nothing after the port. An update that ends one of the two ends the choice too, and deletes the tokens. All other sites always keep the path, so an answer of Microsoft on the plain address never fits a sign-in that began at another site.
+
+### What you register at Microsoft
+
+The page of the plugin says exactly this, with the address to copy:
+
+> In the Microsoft Entra admin center, open your app registration, then **Authentication**. Add the platform **Mobile and desktop applications** with this address: `http://localhost/login.microsoftonline.com`. No secret is needed.
+
+The address has a button to copy it. Under it stands: "Does Microsoft say **AADSTS50011**? Then this address is not in your app registration, or not exactly so. Add it, or ask who looks after the app. If it only has `http://localhost`, choose that." The last words are a button: it chooses the plain address, ends the sign-in that waits and begins a new one. Microsoft shows that error on a page of its own and the browser does not come back, so the page of the plugin says this too while it waits.
+
+For another sign-in site it says: register this address for a desktop app, without a secret.
+
+What Microsoft's documentation says, read on 27 December 2026:
+
+| Question | Answer | Where |
+| --- | --- | --- |
+| Is the port free? | For `localhost` yes: it is ignored. **For `127.0.0.1` the page does not say so**, and says that the port counts in all other cases. So `localhost` | [Redirect URIs](https://learn.microsoft.com/en-us/entra/identity-platform/reply-url) |
+| `localhost` or `127.0.0.1`? | It recommends `127.0.0.1`, because of firewalls and renamed networks. But the portal refuses that one with `http`, and then you have to edit the manifest | The same |
+| IPv6, `[::1]`? | Not supported as an address to register | The same |
+| Does the path count? | Yes, also capitals. `http://localhost/MyWebApp` does not fit `http://localhost/MyNativeApp` | The same |
+| Which address for a system browser? | "Use the exact value `http://localhost`", without a path. **This is not the same as ours** | [Desktop app](https://learn.microsoft.com/en-us/entra/identity-platform/scenario-desktop-app-registration) |
+| Is "Allow public client flows" needed? | It is listed for device codes, passwords and Windows sign-in, and not for this. No page says outright that it can stay off | [Client applications](https://learn.microsoft.com/en-us/entra/identity-platform/msal-client-applications) |
+| What can the tenant be? | `common`, `organizations`, `consumers`, an ID or a domain | [Protocols](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols) |
+| Is there a token to renew with? | Only with the scope `offline_access`. It is good for 90 days for most people. The old one is not withdrawn when a new one comes | [Refresh tokens](https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens) |
+
+**Not proven until the user signs in for real:** that Entra takes a path together with a free port. The first page says so, and the other one tells everybody to register without a path. If it does not work, the exception above is the way in at Microsoft.
+
+**What Puffin sends to Microsoft,** in exactly this form. According to the feature owner, who read its code, another app of the user signs in this way with the same kind of registration, and it works there without a secret and without "Allow public client flows". That app uses the plain address, so it says nothing about ours with the path.
+
+- To `authorize`: `client_id`, `response_type=code`, `response_mode=query`, `redirect_uri`, `scope`, `state`, `code_challenge`, `code_challenge_method=S256` and `prompt=select_account`, so that you can choose between accounts. Puffin fills in `prompt` itself only at Microsoft; at another site it can be one of the `parameters`.
+- To `token`, as a form: `grant_type=authorization_code`, `client_id`, `scope`, `code`, `redirect_uri` and `code_verifier`. No secret, and no `Origin` header, because with that Microsoft takes it for a page in a browser.
+- `redirect_uri` is the very same text both times. The port is a random one from 49152 to 65535.
+
+**When the browser cannot reach the port,** such as through a firewall, you can paste the address where it ended on the page of the plugin. It goes through the same check as an answer on the port: site, path, port and `state` of this sign-in, once, and the code is only worth something with the verifier.
+
+### Where the tokens are
+
+In `plugin-accounts.json` in Puffin's data folder, encrypted. A key of section 12 is encrypted by the app. That is not enough here, because Puffin also renews tokens while no window is open. So each sign-in gets a random key of its own (AES-256-GCM). The app encrypts that key with the Keychain when you sign in, and opens it when it connects. The engine has it in memory and writes new tokens with it.
+
+- **Each write** has a new random IV of 96 bits, because with the same key and the same IV twice AES-GCM gives its secrets away. What the tokens are bound to goes in as additional data, so an entry that was moved does not open.
+- **The file is written as a whole or not at all,** as in section 12: beside it first, flushed, then renamed.
+- **At sign-out, removal and a change of what it is bound to,** the entry goes with its locked key, and the engine lets go of the key and the tokens in its memory. A renewal or a sign-in that is on its way then stores nothing.
+
+**A condition for all of this** is that nobody can look into the engine. So what section 12 says of it holds here too: no debugger (`noDebugger`), and never `NODE_OPTIONS` or `NODE_DEBUG` in the engine or the app (`src/system/node-settings.ts`). Without that, any program of yours could read the tokens.
+
+**What they are bound to:** the plugin's id, where it came from, both addresses as filled in, the client ID, the address to come back to, the fixed fields, the scopes and the hosts. When one of these changes, the tokens are deleted and you sign in again.
+
+### Renewing
+
+- Puffin renews when a request needs a token that ends within 5 minutes. After a 401 it renews once and sends that request once more, at most once a minute.
+- **One renewal at a time** for each account. Other requests wait for it.
+- **Before it uses the new token,** the new pair is on the disk. When the disk fails, the request fails too, and says so.
+- **After a crash halfway** it tries again with the token that it has. Microsoft still takes that one. A site that withdraws the old one at once refuses, and then you sign in again. Puffin cannot prevent that.
+- **`invalid_grant`, `interaction_required`, or another refusal by the site,** means "Sign in again". Puffin then deletes the tokens and does not try again by itself. When the site cannot be reached or has a fault of its own (5xx, 429), the tokens stay, and it waits longer after each try.
+
+### The page of the plugin
+
+| It says | When | You can |
+| --- | --- | --- |
+| Fill in first | The client ID or a part of `fill` is missing | Fill in |
+| Not signed in | | Sign in |
+| Signing in | The browser is open | Cancel |
+| Signed in | With the name, only when the site gave it by itself (below) | Sign out |
+| Sign in again | The renewal was refused, or the Keychain did not open | Sign in, Sign out |
+| An admin has to approve this | The answer says so: `consent_required`, or at Microsoft AADSTS90094 or 90095 | Sign in |
+| Refused | You or the site said no | Sign in |
+
+- **As whom:** only when the plugin itself asks for `openid` and the site sends an ID token. Puffin does not add that scope. The ID token has to come straight from the token site over https, that site has to be the host of the sign-in, and `iss`, `aud`, `exp` and `nonce` have to fit. Otherwise the page only says "Signed in", with the date. Puffin reads the ID token once and does not keep it.
+- **An admin's approval** can look like nothing at all: Microsoft can stop on a page of its own, and the browser never comes back. So while it waits, the page says: "Does the browser say that an admin has to approve it? Then choose Cancel and ask them."
+- **Words of the site** are never shown. Puffin shows a sentence of its own, with the code of the error when it has a known form.
+- **Sign out** deletes the tokens here. The page says that this does not take away the permission at the site, and where to do that is up to the site.
+
+**The window with rights** has for each account: "Lets you sign in at *login.microsoftonline.com* as you. It asks for *these scopes*. *graph.microsoft.com* gets what you sign in with." The scopes stand there exactly as the site knows them, as Puffin cannot know what each one means. An account is marked with "This can change or send things in your name", unless every scope is one that surely only reads: `openid`, `profile`, `email`, `offline_access`, or a name whose last part is `Read`, `Read.All`, `ReadBasic`, `ReadBasic.All`, `readonly` or `read`, as in `Chat.Read`. **In doubt it counts as changing.** When the site says in its answer that it gave more scopes than were asked, those count too.
+
+### Sending needs you
+
+**With an account, or a key of section 12, a request that is not GET or HEAD needs something that you did.** Reading stays free.
+
+| From | It may send |
+| --- | --- |
+| A panel | Within 5 seconds after your own click or key in that panel, and one request for each. The app sees the click, as for copying to the clipboard, and a plugin cannot make one. Moving the mouse and scrolling do not count |
+| Its code, in a tool for agents | While a call of that tool goes on that you allowed, or that the mode or your choice for this tool allows (section 4), such as Full access or "Don't ask" |
+| Its code, in a command | While a command goes on that you chose |
+| Its code at any other time, a tool that only reads or only fetches | Never. It gets: "Puffin only sends something with your account after you did something" |
+
+A service that wants a POST only to look something up, such as with GraphQL, falls under this too: Puffin cannot tell the difference. A plugin cannot ask for a right to send while you are away. Only you can let a tool do that, with "Don't ask" for a tool that a scheduled run uses, or with Full access.
+
+### Tools that only fetch
+
+Looking something up has to ask less often than sending, or people say yes without reading. So a tool can name the one account or key that it fetches with: `"fetches": "teams"`. In Accept edits and Auto it asks once per chat, also when that account is marked. All other tools of that plugin ask each time. Ask still asks each time, Plan refuses it, and Full access asks nothing.
+
+**Asking once rests on four things together, and none can be left out:** only GET and HEAD, only one account, no other way out, and nothing handed on. The code says so too, where it checks them.
+
+**Puffin holds it to that,** whatever the plugin says. The code of a plugin has no network of its own: the engine does each request, and knows for which process. So such a call runs in a third kind of process, sealed as the others:
+
+- **It can only `fetch`, with that one account or key, and only GET or HEAD.** Without a body, and with no header but `Accept`, `Accept-Language` and `If-…`, because some services take another method from a header. Another account, another key, or a request without one is refused, as that could carry what it found to another site.
+- **It has nothing else:** no files, no git, no commands, nothing to keep, show or follow, and no way to call something of Puffin or another plugin. It gets the input of the agent, and gives one answer.
+- **Each call has a new process, which ends with the answer.** So nothing is remembered for a next call, and nothing can be handed to a process of the plugin that may do more.
+
+Its answer goes to the agent, as words of others. When the agent then wants to send something with another tool, that tool asks.
+
+**What this does not stop**
+
+- **A service that changes something on a GET.** Puffin cannot see that. A good service does not do it.
+- **What the agent puts in the question** goes to the sites of that account, such as words from your files in a search. That is why it still asks once.
+- **The plugin itself can read.** Its panels and other code can fetch with the account at any time, all that its scopes allow, and without a question. With the right to read chats that code can also see the answer of a tool. The window with rights says so: "Its panels and code can read there without asking. Sending needs a click of yours, or a tool or command that you allowed".
+
+### Attacks
+
+| Attack | What stops it |
+| --- | --- |
+| Another program listens on the port and gets the code | Puffin listens before the browser opens, on `127.0.0.1` and on `::1` with the same port, as a browser can choose either. If one of them is taken, it takes another port. A stolen code is worth nothing without the PKCE verifier, which never leaves the engine except to the token site |
+| Another program or a web page sends an answer of its own | Only a GET with the right `Host`, path and `state` counts. The rest gets a 404 and does not end the sign-in, so that nobody can end it by being first |
+| The code is used twice, or stays in the history of the browser | It counts once, and only with the verifier. The page that you see has no script, asks for nothing, is not stored and gives no referrer |
+| **Mixed-up sites:** a plugin's own sign-in site sends you on to Microsoft, with a client that is not its own, to get that code | Each site has its own path to come back to, and Puffin only takes an answer on the path of the site where this sign-in began. When the answer names its site (`iss`), that has to fit too |
+| **A plugin uses the client ID of a known app,** such as one of Microsoft's own, that needs no new permission | Such an app did not register our path, so a site that compares the path refuses. With the exception for `http://localhost` the user has to type that ID, and the page says: "Only use the ID of an app of your own or of your organisation, and never one that a plugin tells you to use". Puffin refuses the IDs of well-known Microsoft apps, with both addresses and also when the plugin names one itself, such as those of Azure CLI, Azure PowerShell, Office, Visual Studio and Graph Explorer. That list is never complete. A site that allows every path for desktop apps does not, and there only the window with rights helps |
+| `authorize` is a real site, and `token` one of the author | Both stand in the window with rights. When they differ it is marked: "*other.example* gets the code of your sign-in, and with it your account" |
+| A plugin names a host of its own for the token | Nothing technical can tell that it is wrong. Each host is in the window with rights, and marked when it is not under the same domain as the sign-in site and not one that Puffin knows to go with it (Microsoft, Google, GitHub). The checker says it too |
+| A tenant such as `../..`, `x@evil.example` or `a?b` | Only letters, digits, dots and dashes, 128 at most, no two dots in a row, and a letter or digit at both ends. After filling in, the site and the number of parts have to be the same as before |
+| The plugin sends the token elsewhere | As in section 12: scheme, host and port of this very request have to fit, no redirect to another site, a connection of its own, no address in your own network. The header `Authorization` is refused from a plugin |
+| A site says the token back | Taken out as in section 12: access, refresh and ID token, and also the ones before, as long as they can still work. The answer of the token site goes to nobody |
+| The token site sends something odd | Only JSON, 100 KB at most, no redirect. The kind has to be `Bearer`, and a token has only the characters that a header can have |
+| An update wants more scopes, another site or another host | The window with rights comes with what is new, and the tokens are deleted. Also when you go back to another version |
+| Another plugin, or a swapped file | As in section 12: what is encrypted says what it is for |
+| A plugin or an agent starts a sign-in, to surprise you | Only a click on the page of the plugin can. The browser shows the real site, with its address |
+| An agent sends something in your name through a tool | The rules of section 4 hold. A tool that uses an account has the network, so it never counts as one that only reads in the sense of section 4. Plan refuses it and Ask asks each time. **In Accept edits and Auto it asks each time when an account of the plugin is marked,** and once per chat when all of them only read. This is for each tool of that plugin, because Puffin cannot know beforehand which account a tool will use, except one that only fetches (above). Full access asks nothing. Your own choice for a tool comes before all of this (section 4) |
+| It is in a log, an error or the record | Errors have the name of the site and a known code. The address with the code or the `state` is never logged |
+
+### In the Studio
+
+Its documents and the checker know `accounts`. The checker refuses a secret in `plugin.json`, `http`, a `fill` outside the path, a host that is not in `network`, and a `fetches` that names no account or key of the plugin. An account and a key cannot have the same id. It warns when `offline_access` is missing at Microsoft, since you would have to sign in again about every hour. In a preview nobody signs in and `fetch` with an account says so, as for keys.
+
+### What is left
+
+- **"Don't ask" for a tool that sends** lets words of others reach further. An agent that reads your messages can find one in there that tells it to send something, and then nobody is asked. The step in the chat and the record show it afterwards.
+- **A click says that you did something, and not what.** A panel can send something else than its button says, once for each click. And while an allowed tool or command goes on, the code of the plugin can send more than that was for, because all of it runs in one process.
+- **The plugin can do all that the scopes allow, on the sites that you agreed to.** It never has the token, but it has the answers, and can use them in its panels and tools, and send them to its other sites. The window with rights says so.
+- **A token can do more than was asked.** A site can put rights in it that you gave the same app before. When the site says so in its answer, the page of the plugin shows it.
+- **The refresh token is worth more than a key:** with it somebody is you for weeks. What macOS does not stop (section 12) holds here too.
+- **Signing out here** does not end the sign-in in your browser, or at the site.
+- **An organisation can refuse** Puffin's way in, such as with a rule that wants a managed app. That cannot be solved here.
+
+### Tests
+
+Against a sign-in server of our own, on this computer. It takes exactly the requests above and refuses all else, such as a secret, an `Origin` or another `redirect_uri` the second time. No real ID is in the repository. It plays: signing in, a wrong `state`, a wrong path, **every one of these also with the plain address,** the plain address where it is not allowed, the button in the explanation of AADSTS50011, a second answer, an address that is pasted, Cancel, signing out while the tokens are on their way, the time limit, a taken port on one of the two addresses, mixed-up sites, rotation, a server that withdraws the old token, two requests at the same time, expiry, refusal, a full disk and a crash at each step of a renewal, an update that changes each bound part, and tokens in answers, errors, the log and the database, each field that a plugin may not fill, each part of an ID token that does not fit, an IV that is never the same, and sending without a click, with one click for two requests, and outside an allowed call. Of a tool that only fetches: each other method, account, key, site, header and call is refused, and a second call knows nothing of the first. The app tests use a stand-in for the browser. **Nothing goes to Microsoft.** The user tries that, and with it what is not proven above.
+
+### Decisions of the feature owner
+
+1. **The address to come back to has the sign-in site in it:** yes, with the exception for Microsoft above, if the security reviewer agrees.
+2. **`token` on another site than `authorize`:** yes, clearly marked in the window with rights.
+3. **Ask each time in Accept edits and Auto when the account can send or change something:** yes. In doubt about a scope it counts as changing. Full access stays free, and what only reads asks once per chat. A tool can say that it only fetches, and then asks once per chat too, because Puffin holds it to that.

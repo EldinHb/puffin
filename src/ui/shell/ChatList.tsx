@@ -10,7 +10,7 @@ import { Icon } from '../components/Icon.tsx';
 import { drawNow, focusInside } from '../lib/focus.ts';
 import { ownProjects, placed, placeOf } from '../lib/places.ts';
 import { useStore } from '../lib/store.ts';
-import { cx, plural } from '../lib/text.ts';
+import { cx, goesOnAt, plural } from '../lib/text.ts';
 import { activeTab } from '../panes/workspace.ts';
 import { pluginsOn } from '../plugins/registry.ts';
 import { openMenu, renaming, showSnack, side, toggleProject } from './state.ts';
@@ -89,8 +89,10 @@ export const ChatRow = memo(function ChatRow({ chatId }: { chatId: string }) {
   const status = useEngine((state) => {
     const now = state.chats.get(chatId);
     if (!now) return undefined;
-    const { text, state: how } = chatStatus(now);
+    const { text, state: how, icon } = chatStatus(now);
     const open = how === 'working' ? now.items.filter(isUnhurried).length : 0;
+    const { goesOn } = now.chat;
+    if (how === 'stopped' && icon === 'limit' && goesOn) return goesOn.with ? `Waits for ${state.agents.find(({ id }) => id === goesOn.with!.agentId)?.name ?? 'another agent'}` : goesOnAt(goesOn.at, 'Goes');
     return open ? `${text} · ${plural(open, 'question')}` : text;
   });
   const state = useEngine((state) => {

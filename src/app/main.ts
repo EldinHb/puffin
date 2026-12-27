@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { desktop } from '../platform/index.ts';
-import { PRODUCT, toProblem, type BrowserEvent, type BrowserMethod, type BrowserParams, type ClientMessage, type Notice, type PanelMethod, type PanelParams, type SystemEvent } from '../protocol/index.ts';
+import { PRODUCT, ProblemError, toProblem, type BrowserEvent, type BrowserMethod, type BrowserParams, type ClientMessage, type Notice, type PanelMethod, type PanelParams, type SystemEvent } from '../protocol/index.ts';
 import { Browser, type AnyBrowser } from './browser/browser.ts';
 import { FakeBrowser } from './browser/fake.ts';
 import { lookupRule } from './browser/names.ts';
@@ -185,7 +185,7 @@ ipcMain.on('engine:connect', (event, connection: number) => {
     onWork: (work, tell) => browser?.work(work, tell),
     onLeft: () => browser?.engineLeft(),
     onGone: (chatId) => browser?.hide(chatId),
-  }, (id, hash) => panels?.keepOnly(id, hash), starts.bare, safe, (job, tell) => panels?.try(job, tell));
+  }, (id, hash) => panels?.keepOnly(id, hash), starts.bare, safe, (address) => shell.openExternal(address), (job, tell) => panels?.try(job, tell));
 });
 
 ipcMain.on('engine:send', (event, connection: number, message: ClientMessage) => {
@@ -222,6 +222,18 @@ ipcMain.handle('set-plugin-key', async (event, given: Parameters<EngineLink['put
   try {
     if (!isOurPage(event) || !link) throw new Error('Not from here.');
     await link.putKey(given);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, problem: toProblem(error) };
+  }
+});
+
+ipcMain.handle('sign-in', async (event, what: 'begin' | 'came-back' | 'cancel', given: unknown) => {
+  try {
+    if (!isOurPage(event) || !link) throw new Error('Not from here.');
+    if (what === 'begin') await link.signIn(given as Parameters<EngineLink['signIn']>[0]);
+    else if (what === 'cancel') await link.cancelSignIn();
+    else if (!(await link.cameBack(String(given).trim().slice(0, 20_000)))) throw new ProblemError('invalid', 'This is not the address of this sign-in.', 'Copy the whole address where the browser ended. It begins with http://localhost.');
     return { ok: true };
   } catch (error) {
     return { ok: false, problem: toProblem(error) };
