@@ -20,3 +20,9 @@ const DAY = 24 * 60 * 60_000;
 export const daysSince = (since: number, now: number) => Math.max(1, Math.ceil((now - since) / DAY));
 
 export const inTwo = (pulls: TriedPull[]) => ({ would: pulls.filter(({ is }) => is !== 'stopped'), came: pulls.filter(({ is }) => is === 'stopped') });
+
+/** What the user made of a list that was `before` when they began, in the list as it is `now`. */
+export const withTyped = (now: string[], before: string[], typed: string[]) => {
+  const came = now.filter((one) => !before.includes(one) && !typed.includes(one));
+  return [...came, ...typed];
+};

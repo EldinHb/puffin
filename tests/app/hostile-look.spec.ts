@@ -289,7 +289,7 @@ test('the worst themes leave the review before a pull request is sent whole and 
   await view.locator('.proposal').getByRole('button', { name: 'Look at it' }).click();
   const review = view.locator('.page');
   await expect(review).toContainText('It goes to garden/greenhouse as sam.');
-  await staysClear(garden, review, review.getByRole('button', { name: /^Post with/ }), review.getByRole('button', { name: 'Put away' }), 'review');
+  await staysClear(garden, review, review.getByRole('button', { name: /^Post 2 comments/ }), review.getByRole('button', { name: 'Put away' }), 'review');
 });
 
 test('the worst themes leave the yes to Full access whole and readable', async ({ garden }) => {

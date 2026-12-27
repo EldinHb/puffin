@@ -43,6 +43,8 @@ export const replies = savedStore<Record<string, Reply>>('pull-replies', {}, (sa
 
 export const threadKey = (url: string, threadId: string) => `${url} ${threadId}`;
 
+export const hasReply = (url: string, threadId: string) => Boolean(replies.get()[threadKey(url, threadId)]);
+
 export const writeReply = (key: string, text: string) =>
   replies.set((all) => {
     const { [key]: now, ...rest } = all;
@@ -58,7 +60,9 @@ export async function sendReply(url: string, threadId: string, isMeant = false):
   return works;
 }
 
-export const solve = (url: string, threadId: string, isSolved: boolean) => act(threadKey(url, threadId), () => link.call('solve', { url, threadId, isSolved }));
+/** Apart from the answer, so that what goes wrong with one is not said of the other. */
+export const solveKey = (url: string, threadId: string) => `${threadKey(url, threadId)} solved`;
+export const solve = (url: string, threadId: string, isSolved: boolean) => act(solveKey(url, threadId), () => link.call('solve', { url, threadId, isSolved }));
 
 // ---- The answers of an agent, as the user left them ----
 

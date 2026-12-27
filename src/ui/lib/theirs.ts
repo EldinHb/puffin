@@ -5,4 +5,7 @@ const UNSEEN = /(?![\n\t ])[\p{Cc}\p{Cf}\p{Z}\p{Co}\p{Cn}\p{Default_Ignorable_Co
 
 export const withoutUnseen = (text: string) => text.replace(UNSEEN, (found) => (/\p{Z}/u.test(found) ? ' ' : ''));
 
+/** For where only a text can stand, such as the name of a row. */
+export const quoted = (text: string) => `“${withoutUnseen(text).trim()}”`;
+
 export const MOST_QUOTED = 1000;

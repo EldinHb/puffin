@@ -32,8 +32,9 @@ test('an issue is found, read, and given to an agent apart from the words of the
   await issues.getByRole('searchbox', { name: 'Find an issue' }).fill('frost');
   await expect(issues.locator('.item')).toHaveCount(1);
   await issues.locator('.item').press('Enter');
-  await expect(garden.tab('The frost warning shows the wrong day')).toBeVisible();
-  await expect(garden.view).toContainText('Issue 12 in garden/greenhouse');
+  await expect(garden.tab('Issue 12')).toBeVisible();
+  await expect(garden.view).toContainText('Issue 12 of noor');
+  await expect(garden.view).toContainText('In garden/greenhouse');
   await expect(garden.view).toContainText('In Tokyo the warning is a day late.');
 
   await garden.view.getByRole('button', { name: 'Start a chat about this' }).click();
@@ -212,7 +213,7 @@ test('a message that waits for the answers of a round says why, and Go on lets i
   await expect(waiting).toContainText('Waits until the answers of this round are on GitHub. Pull requests are paused.');
   await expect(waiting.getByRole('button', { name: 'Send now' })).toHaveCount(0);
   if (process.env.PUFFIN_SHOTS) await garden.page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/pulls held message.png` });
-  await waiting.getByRole('button', { name: 'Go on' }).press('Enter');
+  await waiting.getByRole('button', { name: 'Go on with all pull requests' }).press('Enter');
   await expect(waiting).toHaveCount(0);
   await expect(view.locator('.bubble').last()).toHaveText('Hello meanwhile');
 });
@@ -269,23 +270,70 @@ test('of two pull requests the one that did not work can be tried again, and the
   await expect(garden.view).toContainText('You put the rest away. The work is still on frost.');
 });
 
-test('a review is proposed by the agent, and only what the user leaves in is posted', async ({ garden }) => {
-  const { page } = garden;
-  await garden.openPull('Read the forecast in parts');
-  await garden.view.getByRole('button', { name: 'Review it with Fake agent' }).click();
-  await expect(card(garden)).toContainText('Review to post');
-  await expect(card(garden)).toContainText('Pull request 38 in garden/greenhouse, 2 comments');
-  await page.locator('#rail').getByRole('button', { name: 'Chats' }).click();
-  await garden.waits('Review to post');
+test('a review says what the agent found, and after posting it the next one is there', async ({ garden }) => {
+  test.setTimeout(60_000);
+  const { page, view } = garden;
+  for (let count = 0; count < 2; count++) {
+    await garden.openPull('Read the forecast in parts');
+    await view.getByRole('button', { name: 'Review it with Fake agent' }).click();
+    await expect(card(garden)).toContainText('The agent has 2 comments');
+  }
+  await expect(card(garden)).toContainText('“Read the forecast in parts”');
+  await expect(card(garden)).toContainText('Two things before this can go in.');
+  await expect(card(garden)).toContainText('src/forecast.ts:14');
+  await expect(card(garden)).toContainText('Together would be faster.');
+  await garden.palette('inbox');
+  await expect(garden.waiting.locator('.inrow')).toHaveText([/^“Read the forecast in parts”2 comments/, /^“Read the forecast in parts”2 comments/]);
+  await garden.waiting.locator('.inrow').first().click();
+  await expect(view.getByRole('heading', { name: 'Pull request 38 of noor' })).toBeVisible();
+  await expect(view.locator('.where-from .quoted')).toHaveText('“Read the forecast in parts”');
+  await garden.asked(card(garden));
   await card(garden).getByRole('button', { name: 'Look at it' }).press('Enter');
-  await expect(garden.view).toContainText('It goes to garden/greenhouse as sam.');
-  await garden.view.getByRole('checkbox', { name: 'Post the comment on src/forecast.ts:14' }).press(' ');
-  await garden.view.getByRole('textbox', { name: 'What to say on src/forecast.ts:31' }).fill('An empty forecast fails without this.');
-  await garden.view.getByRole('button', { name: 'Ask for changes' }).click();
-  await garden.view.getByRole('button', { name: 'Post with 1 comment' }).click();
-  await expect(garden.view).toContainText('The review is posted');
-  await expect(page.locator('.chat')).toContainText('You posted a review of pull request 38, with 1 comment.');
-  await garden.waits('Review to post', false);
+
+  await expect(view.locator('.facts')).toContainText(/work-38 into main.*Your review is asked.*Checks passed.*Commit 38c0ffe/);
+  await expect(view.locator('.facts')).toContainText(/\+38.*in 3 files/);
+  await expect(view.getByRole('button', { name: 'Look at the changes on GitHub' })).toBeVisible();
+  await expect(view).toContainText('It goes to garden/greenhouse as sam.');
+  const send = (name: string) => view.getByRole('button', { name, exact: true });
+  await expect(send('Post 2 comments as sam')).toBeVisible();
+  await view.getByRole('checkbox', { name: 'Post the comment on src/forecast.ts:14' }).press(' ');
+  await view.getByRole('textbox', { name: 'What to say on src/forecast.ts:31' }).fill('An empty forecast fails without this.');
+  await view.getByRole('button', { name: 'Approve', exact: true }).click();
+  await expect(send('Approve as sam, with 1 comment')).toBeVisible();
+  await view.getByRole('button', { name: 'Ask for changes', exact: true }).click();
+  await send('Ask for changes as sam, with 1 comment').press('Enter');
+
+  // The tab is gone, and the focus is on the card of the next one, not on a button.
+  await expect(garden.tab('Review to look at')).toHaveCount(0);
+  await expect(garden.tab('Inbox')).toHaveAttribute('aria-selected', 'true');
+  await expect(garden.waiting.locator('.inrow')).toHaveCount(1);
+  await expect(card(garden)).toContainText('The agent has 2 comments');
+  await expect(view.getByRole('region', { name: 'What waits for you' })).toBeFocused();
+  await garden.asked(card(garden));
+  await card(garden).getByRole('button', { name: 'Look at it' }).press('Enter');
+  await view.getByRole('button', { name: 'Put away' }).press('Enter');
+  await expect(garden.tab('Review to look at')).toHaveCount(0);
+  await expect(view).toContainText('Nothing waits for you');
+  await page.locator('#rail').getByRole('button', { name: 'Chats' }).click();
+  await page.locator('[data-chat]').filter({ hasText: 'Review pull request 38' }).last().click();
+  await expect(page.locator('.chat').last()).toContainText('review');
+});
+
+test('who went on to something else while a review is sent stays there', async ({ garden }) => {
+  const { view } = garden;
+  await garden.openPull('Read the forecast in parts');
+  await view.getByRole('button', { name: 'Review it with Fake agent' }).click();
+  await card(garden).getByRole('button', { name: 'Look at it' }).click();
+  await expect(view.getByRole('button', { name: 'Post 2 comments as sam' })).toBeVisible();
+  // Both in one go, so that the answer can only come after it.
+  await garden.page.evaluate(() => {
+    [...document.querySelectorAll('button')].find(({ textContent }) => textContent === 'Post 2 comments as sam')!.click();
+    [...document.querySelectorAll('[role=tab]')].find(({ textContent }) => textContent.includes('Pull requests'))!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+    document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }));
+  });
+  await expect(garden.tab('Review to look at')).toHaveCount(0);
+  await expect(garden.tab('Pull requests')).toHaveAttribute('aria-selected', 'true');
+  await expect(garden.tab('Inbox')).toHaveCount(0);
 });
 
 test('all of it can be read, and nothing is cut off: light, dark and Ledger, both sizes, and at 200%', async ({ garden }) => {
@@ -336,7 +384,7 @@ test('what is to be sent can be read, and nothing is cut off: light, dark and Le
   await garden.openPull('Read the forecast in parts');
   await garden.view.getByRole('button', { name: 'Review it with Fake agent' }).click();
   await card(garden).getByRole('button', { name: 'Look at it' }).click();
-  await expect(garden.tab('Review to post')).toBeVisible();
+  await expect(garden.tab('Review to look at')).toBeVisible();
   await page.locator('#rail').getByRole('button', { name: 'Git' }).click(); // Closed, for the room.
   const cut = () => page.evaluate(() => [...document.querySelectorAll('.content .scroll, .proposal, .promptform')].filter((one) => one.clientWidth && one.scrollWidth > one.clientWidth + 1).map((one) => one.className));
   const look = (name: string) =>

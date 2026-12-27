@@ -1,20 +1,25 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Waiting, WaitingRow } from '../../protocol/index.ts';
+import type { ReviewItem, Waiting, WaitingRow } from '../../protocol/index.ts';
 import { AnsweringContext, type Answering } from '../chat/answering.ts';
 import { Exact } from '../chat/Exact.tsx';
 import { gistOf, RUN } from '../chat/exact.ts';
 import { Notice } from '../chat/Notice.tsx';
 import { useEngine } from '../client.ts';
+import { Delta } from '../components/Delta.tsx';
 import { Icon } from '../components/Icon.tsx';
+import { Theirs } from '../components/Theirs.tsx';
 import { useStore } from '../lib/store.ts';
 import { useNow } from '../lib/useNow.ts';
 import { cx, plural } from '../lib/text.ts';
+import { withoutUnseen } from '../lib/theirs.ts';
+import { nameOfAuthor } from '../plugins/git/github.ts';
+import { titled, usePull } from '../plugins/git/PullFacts.tsx';
 import { isTabInView, workspace, type Tab } from '../panes/workspace.ts';
 import { Card } from './Card.tsx';
 import { backInList, choose, chosen, deal, dealing, go, inbox, openInLine, openLater } from './inbox.ts';
 import { openPlace, placeButton } from './open.ts';
 import { choiceOf, find, type Found } from './places.ts';
-import { aboutOf, iconOf, isLine, longWait, nameOf, projectName, shortWait, titleOf } from './words.ts';
+import { aboutOf, foundIn, iconOf, isLine, longWait, nameOf, projectName, shortWait, titleOf } from './words.ts';
 
 const answering: Answering = { isInbox: true, give: async (_, work, said) => void (await deal(work, said)) };
 
@@ -101,13 +106,22 @@ function One({ one, row, isInView, tabId }: { one: Waiting; row: WaitingRow; isI
   const project = useEngine(() => projectName(one.projectId));
   const what = one.chatId ? 'Chat' : one.kind === 'plugin' && one.wait?.opens ? 'Schedule' : 'GitHub';
   const at = row.all.findIndex(({ id }) => id === one.id);
+  const review = one.item?.kind === 'review' ? one.item : null;
+  const source = review?.source ?? (one.item?.kind === 'watch' ? one.item.source : null);
+  const repositoryId = useEngine((state) => state.chats.get(one.chatId ?? '')?.chat.repositories[0]?.repositoryId ?? null);
+  const pull = usePull(review?.source.url ?? '', repositoryId, isInView && review !== null);
   return (
     <>
       <div className="where-from">
         <h2>
-          <bdi>{one.wait && !one.wait.opens ? one.wait.title : title}</bdi>
+          <bdi>{review ? titled(review.source, pull) : one.wait && !one.wait.opens ? one.wait.title : title}</bdi>
         </h2>
-        <p className="dim">{[what, project, longWait(one.since, now), isLine(row) && `${at + 1} of ${row.all.length} in this line`].filter(Boolean).join(' · ')}</p>
+        {source && (
+          <p className="quoted">
+            <Theirs text={source.title} />
+          </p>
+        )}
+        <p className="dim">{[review ? 'Reviewed by an agent' : what, project, longWait(one.since, now), isLine(row) && `${at + 1} of ${row.all.length} in this line`].filter(Boolean).join(' · ')}</p>
       </div>
       <Card one={one} isInView={isInView} tabId={tabId} />
       {isLine(row) && (
@@ -143,6 +157,37 @@ function Asks({ one }: { one: Waiting }) {
   );
 }
 
+/** With what the agent found, so that the user can choose where to begin. */
+function ReviewRow({ one, item }: { one: Waiting; item: ReviewItem }) {
+  const pull = usePull(item.source.url, null);
+  const said = item.comments[0]?.text ?? item.text;
+  return (
+    <button type="button" className="rowbtn" onClick={() => openInLine(one)}>
+      <Icon name="merge" />
+      <span className="t">
+        <b>{nameOf(one)}</b>
+        <small>
+          {item.source.number}
+          {pull && ` of ${nameOfAuthor(pull)}`}
+          {pull?.lines && (
+            <>
+              {' · '}
+              <Delta {...pull.lines} />
+            </>
+          )}
+          {said.trim() && (
+            <>
+              {' · '}
+              <bdi>{withoutUnseen(said).trim()}</bdi>
+            </>
+          )}
+        </small>
+      </span>
+      <span className="found">{foundIn(item)}</span>
+    </button>
+  );
+}
+
 /** Three or more of a kind. There is no yes to all of them. */
 function Line({ row }: { row: WaitingRow }) {
   const now = useNow();
@@ -161,7 +206,7 @@ function Line({ row }: { row: WaitingRow }) {
         </div>
       )}
       <div className="bundle">
-        {row.all.map((one) => (
+        {row.all.map((one) => one.item?.kind === 'review' ? <ReviewRow key={one.id} one={one} item={one.item} /> : (
           <button key={one.id} type="button" className="rowbtn" onClick={() => openInLine(one)}>
             <Icon name={iconOf(one)} />
             <span className="t">

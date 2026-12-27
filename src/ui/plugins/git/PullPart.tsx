@@ -1,5 +1,5 @@
-import type { AnyPull, Own, Stop } from '../../../plugins/git/contract.ts';
-import { inWords } from '../../../plugins/git/pull-status.ts';
+import { useRef, useState } from 'react';
+import { YES, type AnyPull, type Own, type Stop } from '../../../plugins/git/contract.ts';
 import type { ChatState, RoundItem } from '../../../protocol/index.ts';
 import { AnsweringContext } from '../../chat/answering.ts';
 import { openChat } from '../../chat/actions.ts';
@@ -9,7 +9,7 @@ import { useEngine } from '../../client.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { Theirs } from '../../components/Theirs.tsx';
 import { Words } from '../../components/Words.tsx';
-import { focusInside } from '../../lib/focus.ts';
+import { drawNow, focusInside } from '../../lib/focus.ts';
 import { openMenu } from '../../shell/state.ts';
 import { AgentChips } from './AgentChips.tsx';
 import { allPulls, FOR_ALL, pause, reviewPull, setOwn, takeBefore } from './all-pulls.ts';
@@ -18,25 +18,41 @@ import { canRead, openSource } from './github.ts';
 import { useItem } from './ProposalTabs.tsx';
 import { useCall } from './proposals.ts';
 import { WatchCard } from './WatchCards.tsx';
-import { isOnIn } from './pull-list.ts';
+import { isOnIn, saysOf } from './pull-list.ts';
 import { openRules } from './rules.ts';
+import { SayYes } from './SayYes.tsx';
 
 export const OWN: Record<Own, string> = { 'by-itself': 'By itself', prepare: 'Prepare, then ask me', nothing: 'Nothing' };
 
 /** What an agent does with this pull request, and what the user can choose about it. For where agents work on them. */
-export function PullPart({ pull }: { pull: AnyPull }) {
+export function PullPart({ pull, isPaused, login }: { pull: AnyPull; isPaused: boolean; login: string | null }) {
   const { source, status, own, chat, workId, isMine } = pull;
   const { isBusy, problem } = useCall(source.url);
   const hasChat = useEngine((state) => chat !== null && state.chats.has(chat.chatId));
   const hasWork = useEngine((state) => workId !== null && workId !== chat?.chatId && state.chats.has(workId));
   const wrong = problem ?? pull.problem;
+  const [asks, setAsks] = useState(false);
+  const part = useRef<HTMLElement>(null);
+  const choose = (does: Own | null) => {
+    if (does === 'by-itself' && own?.does !== 'by-itself') return setAsks(true);
+    setAsks(false);
+    void setOwn(source.url, { own: does });
+  };
+  /** Back to the button that asked it. */
+  const close = () => {
+    setAsks(false);
+    drawNow();
+    part.current?.querySelector<HTMLElement>('.owns button')?.focus();
+  };
   const isLeft = own?.does === 'nothing' && status.is !== 'works' && status.is !== 'sends';
   const canLook = status.is === 'asks-review' || status.is === 'changed-often' || status.is === 'reviewed';
+  // The rules say no to what the agent has comments on. Both at once is never shown.
+  const hasComments = status.is === 'reviewed' && status.comments > 0;
   const open = (id: string) => focusInside(openChat(id).id);
   return (
-    <section className="promptform pullnow" aria-label="What the agent does here">
+    <section ref={part} className="promptform pullnow" aria-label="What the agent does here">
       <div className="row">
-        <p role="status">{isLeft ? 'No agent looks at this one.' : `${inWords(status)}.`}</p>
+        <p role="status">{isLeft ? 'No agent looks at this one.' : `${saysOf(status, isPaused)}.`}</p>
         {workId && hasWork && (
           <button type="button" className="text" onClick={() => open(workId)}>
             What the agent did
@@ -62,7 +78,7 @@ export function PullPart({ pull }: { pull: AnyPull }) {
         </div>
       )}
       {isMine && own && (
-        <div className="setting">
+        <div className="setting owns">
           <span>
             On this pull request the agent works
             {own.isChosen && <small className="dim">Chosen for this one apart</small>}
@@ -71,8 +87,8 @@ export function PullPart({ pull }: { pull: AnyPull }) {
             label={`On this pull request the agent works: ${OWN[own.does]}`}
             onOpen={(anchor) =>
               openMenu(anchor, 'On this pull request', [
-                ...(Object.keys(OWN) as Own[]).map((one) => ({ text: OWN[one], checked: own.isChosen && one === own.does, run: () => void setOwn(source.url, { own: one }) })),
-                { text: 'As in the project', checked: !own.isChosen, run: () => void setOwn(source.url, { own: null }) },
+                ...(Object.keys(OWN) as Own[]).map((one) => ({ text: OWN[one], checked: own.isChosen && one === own.does, run: () => choose(one) })),
+                { text: 'As in the project', checked: !own.isChosen, run: () => choose(null) },
               ])
             }
           >
@@ -80,6 +96,7 @@ export function PullPart({ pull }: { pull: AnyPull }) {
           </Chip>
         </div>
       )}
+      {asks && <SayYes title={YES.one.title} text={YES.one.text.replace('{number}', () => String(source.number)).replace('{login}', () => login ?? 'you')} onNo={close} onYes={() => void setOwn(source.url, { own: 'by-itself' }).then(close)} />}
       {isMine && own && own.does !== 'nothing' && (
         <div className="setting">
           <span>
@@ -97,7 +114,7 @@ export function PullPart({ pull }: { pull: AnyPull }) {
           </button>
         </div>
       )}
-      {pull.stops && <ByTheRules stops={pull.stops} repositoryId={pull.repositoryId} />}
+      {pull.stops && (pull.stops.length > 0 || !hasComments) && <ByTheRules stops={pull.stops} repositoryId={pull.repositoryId} />}
       {wrong && <Notice problem={wrong} />}
     </section>
   );
@@ -138,7 +155,7 @@ export function PullCard({ chatId, itemId }: { chatId: string; itemId: string })
   const { item, problem } = useItem(`${chatId}/${itemId}`);
   if (problem) return <Notice problem={problem} />;
   if (!item || !('state' in item) || item.state !== 'open') return null;
-  return <AnsweringContext value={HERE}>{item.kind === 'watch' ? <WatchCard item={item} /> : item.kind === 'review' ? <ReviewCard item={item} /> : null}</AnsweringContext>;
+  return <AnsweringContext value={HERE}>{item.kind === 'watch' ? <WatchCard item={item} /> : item.kind === 'review' ? <ReviewCard item={item} saysWhich={false} /> : null}</AnsweringContext>;
 }
 
 /** Below a message that waits because Puffin is sending what an agent did on a pull request. */
@@ -158,7 +175,7 @@ export function WhyItWaits({ round: { isPaused, problem } }: { round: RoundItem 
       </span>
       {isPaused && canRead() && (
         <button type="button" className="text" aria-disabled={isBusy || undefined} onClick={() => void pause(false)}>
-          Go on
+          Go on with all pull requests
         </button>
       )}
     </li>

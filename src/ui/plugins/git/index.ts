@@ -3,6 +3,7 @@ import type { GitState } from '../../../plugins/git/contract.ts';
 import { engineState } from '../../client.ts';
 import { drawNow, focusInside } from '../../lib/focus.ts';
 import { say, showSide, showSnack } from '../../shell/state.ts';
+import { quoted } from '../../lib/theirs.ts';
 import { whereNow } from '../where.ts';
 import { allPulls, openAllPulls, pause } from './all-pulls.ts';
 import { AllPulls } from './AllPulls.tsx';
@@ -32,9 +33,9 @@ async function pauseAll(isPaused: boolean) {
   else focusInside(openAllPulls().id);
 }
 
-/** By address. Its name is known once it was read. Each kind of tab needs an object of its own. */
+/** By address, and named by its number once it was read: the title is of someone else. Each kind of tab needs an object of its own. */
 const sourceTab = (): TabType => ({
-  title: (url) => known.get()[url]?.title ?? 'From GitHub',
+  title: (url) => (known.get()[url] ? nameOf(known.get()[url]!) : 'From GitHub'),
   exists: (url) => linkIn(url) !== null,
   subscribe: known.subscribe,
   View: SourceTab,
@@ -56,10 +57,9 @@ export const gitWindow: WindowPlugin = {
     pulls: { title: () => 'Pull requests', exists: (about) => about === 'all', View: AllPulls },
     trial: { title: () => 'What Puffin may approve', exists: (about) => engineState().repositories.some(({ id }) => id === about), View: RulesTab },
     issue: sourceTab(),
-    // By its number. The title is of someone else.
-    'pull-request': { ...sourceTab(), title: (url) => (known.get()[url] ? nameOf(known.get()[url]!) : 'From GitHub') },
+    'pull-request': sourceTab(),
     draft: { title: () => 'Pull request to open', exists: isProposalThere, View: DraftTab },
-    review: { title: () => 'Review to post', exists: isProposalThere, View: ReviewTab },
+    review: { title: () => 'Review to look at', exists: isProposalThere, View: ReviewTab },
   },
   commands: () => {
     const cannot = repositoriesNow().length ? null : 'Open a folder first.';
@@ -88,7 +88,7 @@ export const gitWindow: WindowPlugin = {
     const address = linkIn(text);
     if (address) {
       const { source } = await read(address);
-      return [{ id: `source ${source.url}`, title: source.title, sub: source.repository, icon: source.kind === 'issue' ? 'adjust' : 'merge', kind: nameOf(source), isExact: true, run: () => focusInside(openSource(source).id) }];
+      return [{ id: `source ${source.url}`, title: quoted(source.title), sub: source.repository, icon: source.kind === 'issue' ? 'adjust' : 'merge', kind: nameOf(source), isExact: true, run: () => focusInside(openSource(source).id) }];
     }
     const words = text.toLowerCase();
     const all = await Promise.all(repositoriesNow().map(async (id) => ({ id, branches: await branchesOf(id).catch(() => []) })));

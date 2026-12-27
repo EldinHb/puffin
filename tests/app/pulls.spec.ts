@@ -30,8 +30,9 @@ test('before agents work on them the list says what they would do, and after one
   const { view } = garden;
   await openAll(garden);
   await expect(view).toContainText('Nothing is approved or merged by itself');
-  await expect(view).toContainText('10 of yours are open, 5 wait for your review');
+  await expect(view).toContainText('11 of yours are open, 5 wait for your review');
   await expect(view.getByRole('button', { name: 'Pause pull requests' })).toHaveCount(0);
+  await expect(view).toContainText('Turn it on, and agents start on these 4 now, two at a time.');
   // It is of use without agents too.
   await expect(row(garden, 'Read the forecast in parts')).toContainText('Asks for your review');
 
@@ -40,6 +41,7 @@ test('before agents work on them the list says what they would do, and after one
   await expect(view.getByRole('region', { name: 'Pull requests' })).toBeFocused();
   await expect(row(garden, 'Read the forecast in parts')).toContainText('garden-planner 38 · of noor');
   await expect(group(garden, 'Waits for you').locator('.prrow').filter({ hasText: 'Read the forecast in parts' })).toContainText('Reviewed. 2 comments');
+  await expect(group(garden, 'Waits for you').locator('.prrow b')).toHaveText([/Sort the plants/, /Faster plant names/, /Say thank you/, /Read the forecast/, /Another way/]);
   await expect(group(garden, 'An agent is at it').locator('.prrow').filter({ hasText: 'Water the beds at night' })).toContainText('Waits for its turn');
   await expect(group(garden, 'Waits for others').locator('.prrow').filter({ hasText: 'A colour for each bed' })).toContainText('Checks run now');
   const done = view.getByRole('button', { name: 'Done today, 1' });
@@ -63,7 +65,8 @@ test('Pause holds at once and after a restart, from the list and from the palett
   await pause.press('Enter');
   const goOn = view.getByRole('button', { name: 'Go on with pull requests' });
   await expect(goOn).toBeFocused();
-  await expect(view.getByRole('status').filter({ hasText: 'Paused.' })).toContainText('nothing new goes out by itself');
+  await expect(view.getByRole('status').filter({ hasText: 'Paused.' })).toContainText('Nothing goes out by itself, and no agent begins. One that is at work finishes first.');
+  await expect(row(garden, 'Warn two days before')).toContainText('Works on 2 comments of noor, round 1 of 3, then waits');
   await expect(row(garden, 'Water the beds at night')).toContainText('Paused');
   await page.reload();
   await expect(goOn).toBeVisible();
@@ -83,13 +86,20 @@ test('without a connection, at the limit of GitHub and without a login it says s
   await expect(row(garden, 'Read the forecast in parts')).toBeVisible();
   rmSync(file('github-offline'));
   writeFileSync(file('github-limit'), '');
-  await expect(view).toContainText(/GitHub takes no more questions until \d\d:\d\d. Nothing is lost/);
+  await expect(view).toContainText(/GitHub takes no more questions until \d\d:\d\d. This is how it was at \d\d:\d\d. Nothing is lost/);
   rmSync(file('github-limit'));
   writeFileSync(file('github-signed-out'), '');
   await expect(view).toContainText('Nobody is signed in to GitHub. Run gh auth login in a terminal.');
+  await expect(view).not.toContainText('This is how it was');
   await expect(view.getByRole('button', { name: 'Open a terminal' })).toBeVisible();
   rmSync(file('github-signed-out'));
   await expect(row(garden, 'Read the forecast in parts')).toBeVisible();
+
+  // More than Puffin reads each time: what is older says so, and the list stays quick.
+  await expect(row(garden, 'Read the forecast in parts')).not.toContainText('As of');
+  writeFileSync(file('github-many'), '');
+  await expect(row(garden, 'Plant tree 400')).toContainText(/As of \d\d:\d\d/);
+  await expect(row(garden, 'Plant tree 9').first()).not.toContainText('As of');
 });
 
 test('a thread is answered and solved here, and what was not sent stays', async ({ garden }) => {
@@ -102,13 +112,13 @@ test('a thread is answered and solved here, and what was not sent stays', async 
   await expect(box).toHaveValue('An hour before, then.');
   writeFileSync(join(garden.home, 'github-offline'), '');
   await box.press('Meta+Enter');
-  await expect(plan).toContainText('This was not sent. Try again.');
+  await expect(plan).toContainText('Puffin does not know yet whether this was sent. It looks again.');
   await expect(box).toHaveValue('An hour before, then.');
   rmSync(join(garden.home, 'github-offline'));
   await plan.getByRole('button', { name: 'Reply', exact: true }).click();
   await expect(plan.getByRole('article', { name: 'Reply by you' }).last()).toContainText('An hour before, then.');
   await expect(box).toHaveValue('');
-  await expect(plan).not.toContainText('This was not sent');
+  await expect(plan).not.toContainText('Puffin does not know yet');
 
   await plan.getByRole('button', { name: 'Mark as solved' }).press('Enter');
   const again = plan.getByRole('button', { name: 'Open it again' });
@@ -229,6 +239,7 @@ test('a check that fails without the change says so, and can be left', async ({ 
 test('what goes out without asking is said first, and each needs one yes', async ({ garden }) => {
   const { page, view } = garden;
   await openSettings(garden);
+  await expect(garden.tab('What is allowed')).toHaveAttribute('aria-selected', 'true');
   const settings = view.getByRole('region', { name: 'Settings' });
   await expect(settings).toContainText('Nothing goes out as sam without asking');
   await settings.getByRole('switch', { name: 'Let agents work on pull requests' }).click();
@@ -273,8 +284,8 @@ test('the trial says what the rules would have approved, and a changed rule coun
   await expect(tab).toContainText('garden-planner · a trial: Puffin approves nothing yet');
   const count = (name: string) => tab.locator('.score > div').filter({ hasText: name }).locator('dd');
   await expect(count('you did not agree with')).toHaveText('1');
-  const missed = tab.getByRole('region', { name: 'Pull request 32' });
-  await expect(missed).toContainText('You asked for changes in pull request 32 of tom, and these rules would have approved it. It changes docs/setup/');
+  const missed = tab.getByRole('region', { name: 'Pull request 26' });
+  await expect(missed).toContainText('You asked for changes in pull request 26 of tom, and these rules would have approved it. It changes docs/setup/');
   await missed.getByRole('button', { name: 'Never approve this folder' }).press('Enter');
   await expect(missed).toHaveCount(0);
   await expect(tab).toBeFocused();
@@ -311,6 +322,119 @@ test('the trial says what the rules would have approved, and a changed rule coun
 
   await page.reload();
   await expect(lines).toHaveValue('50');
+});
+
+test('after a start no button sends before what it sends is in view', async ({ garden }) => {
+  const { page, view } = garden;
+  // Whenever such a card has its button without the change and the answer that it sends, this is kept, also over a start.
+  await page.addInitScript(() => {
+    new MutationObserver(() => {
+      for (const card of document.querySelectorAll('.watchcard')) {
+        const button = card.querySelector('button.filled');
+        const shown = card.textContent + [...card.querySelectorAll('textarea')].map(({ value }) => value).join();
+        if (button && !(shown.includes('Done, with a test for it.') && shown.includes('warning.ts'))) sessionStorage.setItem('blind', `${sessionStorage.getItem('blind') ?? ''}${button.textContent}. `);
+      }
+    }).observe(document, { childList: true, subtree: true });
+  });
+  for (const [title, name, button] of [
+    ['Close the windows when it rains', 'Ready to push and answer', 'Push and answer 1 comment'],
+    ['Water with the new sensor', 'Look at this before it is sent', 'Send it as it is'],
+  ] as const) {
+    await watch(garden, title);
+    const card = view.getByRole('region', { name });
+    await expect(card).toBeVisible();
+    // Its chat is in no tab, so after the start only the card of it is here.
+    await page.getByRole('tab', { selected: true }).press('Delete');
+    await garden.openPull(title);
+    await page.reload();
+    await expect(card.getByRole('button', { name: button })).toBeVisible();
+    await expect(card).toContainText('warning.ts');
+    await expect(card).toContainText('Tests passed');
+    if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/pulls sends ${button}.png` });
+    await garden.openPull('Sort the plants by thirst'); // Away from the card, for the next one.
+  }
+  await page.reload();
+  await garden.waits('Look at this before it is sent');
+  expect(await page.evaluate(() => sessionStorage.getItem('blind'))).toBeNull();
+});
+
+test('"By itself" for one pull request needs a yes too, and the settings name it', async ({ garden }) => {
+  const { page, view } = garden;
+  await openAll(garden);
+  await turnOn(garden);
+  await garden.openPull('Faster plant names');
+  const now = view.getByRole('region', { name: 'What the agent does here' });
+  const chip = now.getByRole('button', { name: /^On this pull request/ });
+  const byItself = async () => {
+    await chip.press('Enter');
+    await page.getByRole('menuitemradio', { name: 'By itself' }).press('Enter');
+  };
+  await byItself();
+  const ask = now.getByRole('region', { name: 'Let agents push and answer on this one without asking?' });
+  await expect(ask).toBeFocused();
+  await expect(ask).toContainText('On pull request 43, an agent then pushes to its branch and answers comments as sam');
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+  await expect(chip).toBeFocused();
+  await expect(chip).toHaveText('Prepare, then ask me');
+  await byItself();
+  await expect(ask).toBeFocused();
+  if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/pulls one by itself.png` });
+  await ask.getByRole('button', { name: 'Let them' }).click();
+  await expect(chip).toHaveText('By itself');
+  await openSettings(garden);
+  const without = view.getByRole('region', { name: 'Without asking' });
+  await expect(without).toContainText('What goes out as sam without asking');
+  await expect(without).toContainText('Push and answer on pull request 43 in garden-planner, as you chose there');
+  if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/pulls without asking.png` });
+});
+
+test('what others write comes in while it is read, and what is typed stays when the thread is solved', async ({ garden }) => {
+  const { page, view } = garden;
+  await garden.openPull('Water the beds');
+  const plan = view.getByRole('group', { name: 'Comments on src/water/plan.ts:2' });
+  const box = plan.getByRole('textbox', { name: 'Reply as sam' });
+  await box.fill('Half a thought');
+  writeFileSync(join(garden.home, 'github-replied'), '');
+  await expect(view.getByText('Can it wait until seven?')).toBeVisible();
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue('Half a thought');
+  await plan.getByRole('button', { name: 'Mark as solved' }).click();
+  await expect(plan.getByRole('button', { name: 'Open it again' })).toBeVisible();
+  await expect(box).toHaveValue('Half a thought');
+  await page.reload();
+  await expect(box).toHaveValue('Half a thought');
+});
+
+test('settings say that a project is not on GitHub, and do not show another one for it', async ({ garden }) => {
+  const { page, view } = garden;
+  await garden.answerFolderDialog('recipe-box');
+  await garden.palette('open a folder');
+  await openSettings(garden);
+  const here = view.getByRole('region', { name: 'In recipe-box' });
+  await expect(here).toContainText('This project is not on GitHub');
+  await here.getByRole('button', { name: 'Project: recipe-box' }).press('Enter');
+  await page.getByRole('menuitemradio', { name: 'garden-planner' }).press('Enter');
+  await expect(view.getByRole('switch', { name: 'Let agents work on pull requests' })).toBeVisible();
+});
+
+test('of the rules a quick second click counts, and what is typed stays', async ({ garden }) => {
+  const { page, view } = garden;
+  await openSettings(garden);
+  await view.getByRole('switch', { name: 'Let agents work on pull requests' }).click();
+  await view.getByRole('button', { name: 'Rules and trial' }).click();
+  const tab = view.getByRole('region', { name: 'What Puffin may approve' });
+  const kind = (name: string) => tab.getByRole('button', { name, exact: true });
+  const paths = tab.getByRole('textbox', { name: 'Never when it changes' });
+  await paths.fill('billing/**, mig');
+  await page.evaluate(() => {
+    for (const name of ['Tests', 'Styles', 'Code', 'Code']) [...document.querySelectorAll<HTMLElement>('.rules .chip')].find(({ textContent }) => textContent === name)!.click();
+    [...document.querySelectorAll<HTMLElement>('.rules button')].find(({ textContent }) => textContent.startsWith('Never approve this'))!.click();
+  });
+  await expect(tab.getByRole('region', { name: 'Pull request 26' })).toHaveCount(0);
+  await expect(kind('Tests')).toHaveAttribute('aria-pressed', 'true');
+  await expect(kind('Styles')).toHaveAttribute('aria-pressed', 'true');
+  await expect(kind('Code')).toHaveAttribute('aria-pressed', 'false');
+  await expect(paths).toHaveValue('docs/setup/**, billing/**, mig'); // Both the folder and what was typed.
 });
 
 test('what looks like a key goes only when the user means it', async ({ garden }) => {
@@ -351,4 +475,17 @@ test('all of it can be read, and nothing is cut off: light, dark and Ledger, bot
       });
     }
   }
+});
+
+test('what the agent has comments on is never said to be approved by the rules, and what is clean is', async ({ garden }) => {
+  const { view } = garden;
+  await openAll(garden);
+  await turnOn(garden);
+  const now = view.getByRole('region', { name: 'What the agent does here' });
+  await garden.openPull('Say thank you in the footer');
+  await expect(now).toContainText('Reviewed. Nothing found.');
+  await expect(now).toContainText('By your rules Puffin would have approved this');
+  await garden.openPull('Read the forecast in parts');
+  await expect(now).toContainText('Reviewed. 2 comments.');
+  await expect(now).not.toContainText('would have approved');
 });

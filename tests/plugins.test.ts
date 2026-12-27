@@ -204,7 +204,7 @@ test('a pull request: only after Accept into a new branch, one for each reposito
 test('a review is posted once, with what the user kept', async () => {
   const { client, projectId, repositoryId } = await atWork();
   const { chatId } = await client.call(git, 'startReview', { repositoryId, projectId, number: 38, ...agent });
-  await until(client, chatId, 'Review to post');
+  await until(client, chatId, 'Review to look at');
   const post = () => refusal(client.call(git, 'postReview', { ...naming(client.chat(chatId).items.at(-1)!), says: 'comment', text: '', comments: [{ id: 'r2', text: 'Mine' }] }));
   expect((await Promise.all([post(), post()])).sort()).toEqual(['It worked.', 'This was already answered.']);
   expect(client.chat(chatId).items.at(-1)).toMatchObject({ state: 'done', posted: { comments: ['r2'] } });

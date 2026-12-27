@@ -7,7 +7,7 @@ import { resultStatus, statusOf } from './status.ts';
 // this. It is worked out from the state each time, so nothing in it can be old.
 
 /** In the order of the Inbox: agents that cannot go on without you, then finished work, then pull requests, first your own. */
-const KINDS = ['question', 'approval', 'plan', 'team', 'repository', 'limit', 'watch', 'stuck', 'failed', 'cut', 'plugin', 'result', 'answer', 'pull-request', 'review'] as const;
+const KINDS = ['question', 'approval', 'plan', 'team', 'repository', 'limit', 'watch', 'stuck', 'failed', 'cut', 'plugin', 'result', 'answer', 'pull-request', 'ready', 'review'] as const;
 export type WaitingKind = (typeof KINDS)[number];
 
 export interface Waiting {
@@ -53,7 +53,7 @@ const ENOUGH = 3;
 const waitsOfItem = (chat: Chat, item: NeedsYouItem): Waiting => ({
   id: item.id,
   version: item.kind === 'result' ? [resultStatus(item).text, item.problem?.message].join(' ') : 'open',
-  kind: item.kind,
+  kind: item.kind === 'watch' && item.why === 'ready' ? 'ready' : item.kind,
   projectId: chat.projectId,
   chatId: chat.id,
   since: item.createdAt,

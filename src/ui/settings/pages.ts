@@ -14,13 +14,15 @@ export const SETTINGS = [
 ] as const satisfies { id: string; name: string; icon: IconName; also: string }[];
 
 /** What agents do with pull requests. It is of the plugin Git, so it goes with it. */
-const PULLS = { id: 'pulls', name: 'Pull requests', icon: 'merge', also: 'github agents review comments push answer allowed safe' } as const;
+const PULLS = { id: 'pulls', name: 'Pull requests', tab: 'What is allowed', icon: 'merge', also: 'github agents review comments push answer allowed safe' } as const;
 
 export type SettingsPage = (typeof SETTINGS)[number]['id'] | typeof PULLS.id;
 
 export interface Page {
   id: string;
   name: string;
+  /** For the name of its tab, where another tab has that name. */
+  tab?: string;
   icon: IconName;
   also: string;
 }

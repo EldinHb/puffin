@@ -101,7 +101,8 @@ const KINDS: Record<string, TabKind> = {
   settings: {
     icon: 'settings',
     title: (about, { plugins }) => {
-      const name = settingsPages(plugins).find((page) => page.id === about)?.name ?? 'Settings';
+      const page = settingsPages(plugins).find(({ id }) => id === about);
+      const name = page?.tab ?? page?.name ?? 'Settings';
       return pluginOf(about ?? '') === null ? name : `Settings: ${name}`;
     },
     exists: (about, { plugins }) => settingsPages(plugins).some((page) => page.id === about),

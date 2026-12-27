@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState, type ChangeEvent } from 'react';
 import type { TabProps, TopicValue } from '../../../plugin-api/index.ts';
 import { KINDS, type git, type SafeRules, type TriedPull } from '../../../plugins/git/contract.ts';
 import { Notice } from '../../chat/Notice.tsx';
@@ -13,7 +13,7 @@ import { nameOfPlace } from './all-pulls.ts';
 import { openSource } from './github.ts';
 import { useCall } from './proposals.ts';
 import { Reason } from './PullPart.tsx';
-import { daysSince, folderOf, inTwo, KIND_NAMES, numberIn, pathsIn } from './rule-text.ts';
+import { daysSince, folderOf, inTwo, KIND_NAMES, numberIn, pathsIn, withTyped } from './rule-text.ts';
 import { rulesKey, setRules, trials } from './rules.ts';
 
 type Trial = TopicValue<typeof git, 'trial'>;
@@ -85,8 +85,7 @@ function Missed({ pull: { source, author, neverPath }, repositoryId }: { pull: T
   const { isBusy } = useCall(rulesKey(repositoryId));
   const never = async (path: string, button: HTMLElement) => {
     const page = button.closest<HTMLElement>('.scroll');
-    const { rules } = trials.seen({ repositoryId }).value!;
-    if (!(await setRules(repositoryId, { paths: [...new Set([...rules.paths, path])] }))) return;
+    if (!(await setRules(repositoryId, ({ paths }) => ({ paths: [...new Set([...paths, path])] })))) return;
     drawNow();
     page?.focus({ preventScroll: true }); // The card is gone.
   };
@@ -117,19 +116,21 @@ function Missed({ pull: { source, author, neverPath }, repositoryId }: { pull: T
 
 function Rules({ rules, trial: { people, others }, repositoryId }: { rules: SafeRules; trial: Trial; repositoryId: string }) {
   const { lines, kinds, paths, perDay } = rules;
-  const set = (change: Parameters<typeof setRules>[1]) => void setRules(repositoryId, change);
+  const set = (change: Parameters<typeof setRules>[1]) => setRules(repositoryId, change);
+  /** Those of the user, or else the ones that count now. */
+  const listOf = (now: SafeRules) => now.people ?? people;
   const toAdd = others.filter((one) => !people.includes(one));
   return (
     <section className="part" aria-label="All of these have to hold">
       <h3>All of these have to hold</h3>
-      <NumberRule key={`lines ${lines}`} name="Not more changed lines than" now={lines} most={1000} onChange={(lines) => set({ lines })} />
+      <NumberRule name="Not more changed lines than" now={lines} most={1000} onChange={(lines) => set(() => ({ lines }))} />
       <div className="choice">
         <span>Only these kinds of files</span>
         <div className="chips" role="group" aria-label="Only these kinds of files">
           {KINDS.map((kind) => {
             const isOn = kinds.includes(kind);
             return (
-              <button key={kind} type="button" className="chip" aria-pressed={isOn} onClick={() => set({ kinds: isOn ? kinds.filter((one) => one !== kind) : [...kinds, kind] })}>
+              <button key={kind} type="button" className="chip" aria-pressed={isOn} onClick={() => void set((now) => ({ kinds: now.kinds.includes(kind) ? now.kinds.filter((one) => one !== kind) : [...now.kinds, kind] }))}>
                 {isOn && <Icon name="check" />}
                 {KIND_NAMES[kind]}
               </button>
@@ -146,7 +147,7 @@ function Rules({ rules, trial: { people, others }, repositoryId }: { rules: Safe
         </span>
         <div className="chips" role="group" aria-label="Only from these people">
           {people.map((one) => (
-            <button key={one} type="button" className="chip" aria-label={`Take ${one} out`} onClick={() => set({ people: people.filter((other) => other !== one) })}>
+            <button key={one} type="button" className="chip" aria-label={`Take ${one} out`} onClick={() => void set((now) => ({ people: listOf(now).filter((other) => other !== one) }))}>
               <bdi>{one}</bdi>
               <Icon name="close" />
             </button>
@@ -159,8 +160,8 @@ function Rules({ rules, trial: { people, others }, repositoryId }: { rules: Safe
               aria-haspopup="menu"
               onClick={({ currentTarget }) =>
                 openMenu(currentTarget, 'Add somebody', [
-                  ...toAdd.map((one) => ({ text: one, run: () => set({ people: [...people, one] }) })),
-                  ...(rules.people ? [{ text: 'Again those whom you approved', run: () => set({ people: null }) }] : []),
+                  ...toAdd.map((one) => ({ text: one, run: () => void set((now) => ({ people: [...new Set([...listOf(now), one])] })) })),
+                  ...(rules.people ? [{ text: 'Again those whom you approved', run: () => void set(() => ({ people: null })) }] : []),
                 ])
               }
             >
@@ -170,41 +171,62 @@ function Rules({ rules, trial: { people, others }, repositoryId }: { rules: Safe
           )}
         </div>
       </div>
-      <Paths key={paths.join()} now={paths} onChange={(paths) => set({ paths })} />
-      <NumberRule key={`day ${perDay}`} name="Not more in a day than" about="After that they come to you." now={perDay} most={100} onChange={(perDay) => set({ perDay })} />
+      <Paths now={paths} onChange={(change) => set(({ paths }) => ({ paths: change(paths) }))} />
+      <NumberRule name="Not more in a day than" about="After that they come to you." now={perDay} most={100} onChange={(perDay) => set(() => ({ perDay }))} />
     </section>
   );
 }
 
-/** Counts when you leave the box or press Enter. Something that is no such number goes back to what it was. */
-function NumberRule({ name, about, now, most, onChange }: { name: string; about?: string; now: number; most: number; onChange: (number: number) => void }) {
-  const [text, setText] = useState(`${now}`);
-  const take = () => {
-    const number = numberIn(text, 1, most);
-    setText(`${number ?? now}`);
-    if (number !== null && number !== now) onChange(number);
+/** What is typed stays until it counts, also when the value changes elsewhere. `take` also gets what was there when the typing began, and gives false for what counts already. */
+function useOwnText(now: string, take: (text: string, before: string) => Promise<boolean> | false) {
+  const [own, setOwn] = useState<string | null>(null);
+  const isTaking = useRef(false);
+  const before = useRef(now);
+  return {
+    value: own ?? now,
+    onChange: (event: ChangeEvent<HTMLInputElement>) => {
+      if (own === null) before.current = now;
+      setOwn(event.target.value);
+    },
+    onTake: async () => {
+      if (own === null || isTaking.current) return;
+      const taken = take(own, before.current);
+      if (taken === false) return setOwn(null);
+      isTaking.current = true;
+      const works = await taken;
+      isTaking.current = false;
+      if (works) setOwn((typed) => (typed === own ? null : typed));
+    },
   };
+}
+
+/** Counts when you leave the box or press Enter. Something that is no such number goes back to what it was. */
+function NumberRule({ name, about, now, most, onChange }: { name: string; about?: string; now: number; most: number; onChange: (number: number) => Promise<boolean> }) {
+  const { value, onChange: write, onTake } = useOwnText(`${now}`, (text) => {
+    const number = numberIn(text, 1, most);
+    return number !== null && number !== now && onChange(number);
+  });
   return (
     <label className="setting">
       <span>
         {name}
         {about && <small className="dim">{about}</small>}
       </span>
-      <input className="input number" type="number" min={1} max={most} value={text} onChange={(event) => setText(event.target.value)} onBlur={take} onKeyDown={(event) => event.key === 'Enter' && take()} />
+      <input className="input number" type="number" min={1} max={most} value={value} onChange={write} onBlur={() => void onTake()} onKeyDown={(event) => event.key === 'Enter' && void onTake()} />
     </label>
   );
 }
 
-function Paths({ now, onChange }: { now: string[]; onChange: (paths: string[]) => void }) {
-  const [text, setText] = useState(now.join(', '));
-  const take = () => {
+function Paths({ now, onChange }: { now: string[]; onChange: (change: (now: string[]) => string[]) => Promise<boolean> }) {
+  const { value, onChange: write, onTake } = useOwnText(now.join(', '), (text, before) => {
     const paths = pathsIn(text);
-    if (paths.join() !== now.join()) onChange(paths);
-  };
+    // What came in meanwhile, such as with “Never approve this folder”, stays beside what was typed.
+    return paths.join() !== now.join() && onChange((all) => withTyped(all, pathsIn(before), paths));
+  });
   return (
     <label className="textsetting">
       <span>Never when it changes</span>
-      <input className="input codebox" spellCheck={false} placeholder="billing/**, migrations/**" value={text} onChange={(event) => setText(event.target.value)} onBlur={take} onKeyDown={(event) => event.key === 'Enter' && !event.nativeEvent.isComposing && take()} />
+      <input className="input codebox" spellCheck={false} placeholder="billing/**, migrations/**" value={value} onChange={write} onBlur={() => void onTake()} onKeyDown={(event) => event.key === 'Enter' && !event.nativeEvent.isComposing && void onTake()} />
       <small className="dim">Paths with a comma between them.</small>
     </label>
   );

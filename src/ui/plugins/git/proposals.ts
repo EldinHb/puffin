@@ -5,11 +5,12 @@ import { openChat } from '../../chat/actions.ts';
 import { lastChoice, resolve } from '../../chat/drafts.ts';
 import { engineState, onBack } from '../../client.ts';
 import { isRecord } from '../../lib/check.ts';
+import { inbox, openNext } from '../../inbox/inbox.ts';
 import { focusInside } from '../../lib/focus.ts';
 import { isOver } from '../../lib/problems.ts';
 import { savedStore } from '../../lib/saved.ts';
 import { createStore, useStore } from '../../lib/store.ts';
-import { activeTab, openTab } from '../../panes/workspace.ts';
+import { activeTab, close, findTab, openTab, workspace } from '../../panes/workspace.ts';
 import { say, showSnack } from '../../shell/state.ts';
 import { projectWith } from './github.ts';
 import { link } from './repository.ts';
@@ -84,7 +85,8 @@ function forget(itemId: string) {
 
 // ---- Pull requests ----
 
-export const openProposal = (kind: typeof DRAFT | typeof REVIEW, { chatId, id }: Pick<ResultItem, 'chatId' | 'id'>) => openTab(kind, `${chatId}/${id}`, { isBeside: true });
+const aboutOf = ({ chatId, id }: Pick<ResultItem, 'chatId' | 'id'>) => `${chatId}/${id}`;
+export const openProposal = (kind: typeof DRAFT | typeof REVIEW, { chatId, id }: Pick<ResultItem, 'chatId' | 'id'>) => openTab(kind, aboutOf({ chatId, id }), { isBeside: true });
 
 /** The agent writes them. The card comes in the chat. */
 export const draftPulls = (result: ResultItem) => act(result.id, () => link.call('draftPulls', naming(result)));
@@ -107,15 +109,46 @@ export async function openPulls(item: PullRequestItem, isMeant = false) {
   say(drafts.length === 1 ? 'The pull request is open' : 'The pull requests are open');
 }
 
+/** False when it did not work. Its card or its tab says why. */
+export async function putAway(item: PullRequestItem | ReviewItem): Promise<boolean> {
+  const works = await act(item.id, () => link.call('drop', naming(item)));
+  if (works) forget(item.id);
+  return works;
+}
+
 export async function drop(item: PullRequestItem | ReviewItem) {
   const wasThere = activeTab().about;
-  if (!(await act(item.id, () => link.call('drop', naming(item))))) return;
-  forget(item.id);
+  const works = putAway(item);
+  if (item.kind === 'review' && (await thenNext(item, works, 'Put away'))) return;
+  if (!(await works)) return;
   // The card and its tab go away with the button that had the focus.
-  if (wasThere === item.chatId || wasThere === `${item.chatId}/${item.id}`) focusInside(openChat(item.chatId).id);
+  if (wasThere === item.chatId || wasThere === aboutOf(item)) focusInside(openChat(item.chatId).id);
 }
 
 // ---- Reviews ----
+
+/**
+ * For when the user is in the tab of a review and deals with it there: once `works`, that tab closes and the next review
+ * is there in the Inbox. Who went to something else meanwhile stays there. False when they were somewhere else already.
+ */
+async function thenNext(item: ReviewItem, works: Promise<boolean>, said: string): Promise<boolean> {
+  const tabNow = () => findTab(REVIEW, aboutOf(item));
+  if (tabNow()?.id !== activeTab().id) return false;
+  const before = inbox.get().now;
+  let isThere = true;
+  // What was put away closes by itself, before the answer is here.
+  const stop = workspace.subscribe(() => {
+    const tab = tabNow();
+    if (tab) isThere = activeTab().id === tab.id;
+  });
+  const isDone = await works;
+  stop();
+  if (!isDone) return true;
+  const tab = tabNow();
+  if (tab) close(tab.id);
+  if (isThere) openNext(before, item.id, said);
+  return true;
+}
 
 /** The agent that a review or a watch starts with: the one of the last chat. */
 export const agentNow = () => {
@@ -141,12 +174,13 @@ export const reviewOf = ({ text, comments }: ReviewItem, edit: ReviewEdit = {}) 
 
 export async function postReview(item: ReviewItem, isMeant = false) {
   const { says, text, comments } = reviewOf(item, reviewEdits.get()[item.id]);
-  const works = await act(item.id, async () => {
+  const works = act(item.id, async () => {
     const own = comments.filter(({ isTicked, text }) => isTicked && text.trim()).map(({ id, text }) => ({ id, text: text.trim() }));
     if (!own.length && !text.trim() && says !== 'approve') throw new ProblemError('invalid', 'There is nothing to post yet.', 'Tick a comment, or write something about the whole.');
     await link.call('postReview', { ...naming(item), says, text: text.trim(), comments: own, isMeant });
   });
-  if (!works) return;
+  void thenNext(item, works, 'Posted');
+  if (!(await works)) return;
   forget(item.id);
   showSnack('The review is posted.');
 }

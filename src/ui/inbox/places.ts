@@ -82,3 +82,15 @@ export function after(was: Found, now: WaitingRow[]): Choice | null {
   }
   return now.length ? choiceOf(now, isLater ? 0 : Math.min(place, now.length - 1)) : null;
 }
+
+/** After something was dealt with outside the Inbox: the next one of its kind, or else what is first. `before` is how the list was. */
+export function nextOfKind(before: WaitingRow[], now: WaitingRow[], id: string): Choice | null {
+  const kind = before.find((row) => has(row, id))?.kind;
+  const all = before.filter((row) => row.kind === kind).flatMap((row) => row.all.map((one) => one.id));
+  const at = all.indexOf(id);
+  for (const next of [...all.slice(at + 1), ...all.slice(0, Math.max(at, 0))]) {
+    const where = now.findIndex((row) => has(row, next));
+    if (where >= 0) return chosen(now, where, now[where]!.all.find((one) => one.id === next)!);
+  }
+  return choiceOf(now, 0);
+}

@@ -57,7 +57,7 @@ export function statusOf({ turn, need, result, team }: Work): Status {
   if (result && testsOf(result) === 'running') return { state: 'working', ...resultStatus(result) };
   if (need?.kind === 'result') return { state: 'needs-you', ...resultStatus(need) };
   if (need?.kind === 'pull-request') return { state: 'needs-you', text: 'Pull request to open', icon: 'result' };
-  if (need?.kind === 'review') return { state: 'needs-you', text: 'Review to post', icon: 'result' };
+  if (need?.kind === 'review') return { state: 'needs-you', text: 'Review to look at', icon: 'result' };
   const wasSeen = isSeenLater(turn);
   const isOfTurn = result && (wasSeen || result.turnId === turn?.id);
   switch (wasSeen ? 'done' : turn?.state) {

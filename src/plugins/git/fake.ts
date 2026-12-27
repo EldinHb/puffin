@@ -3,13 +3,15 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { EngineHalf, Host } from '../../plugin-api/index.ts';
 import { ProblemError, type Problem, type PullRequestItem, type ReviewItem, type RoundItem, type Source, type WatchItem } from '../../protocol/index.ts';
 import { Followers } from '../followers.ts';
-import { fakePulls } from './fake-pulls.ts';
+import { fakePulls, REPLIED } from './fake-pulls.ts';
 import { git as contract, manifest, type Commit, type GitFile, type GitState, type PullRequest, type Thread, MEANS, NOT_WITH, type Watch, SIGNATURE } from './contract.ts';
 import type { PullStatus } from './pull-status.ts';
 
 /** While a file with this name is in the data folder, where the engine runs, nobody is signed in to GitHub. */
 const SIGNED_OUT = 'github-signed-out';
 /** The same for `gh` that is not there, and for a repository that is not on GitHub. */
+/** While this one is there, a great many of others are open too, more than Puffin reads each time. */
+const MANY = 'github-many';
 const NO_GH = 'github-no-gh';
 const ELSEWHERE = 'not-on-github';
 const HOUR = 60 * 60 * 1000;
@@ -35,8 +37,6 @@ interface Remark {
   replies?: Omit<Remark, 'path' | 'replies'>[];
   more?: number;
 }
-/** While a file with this name is in the data folder, the first thread has one reply more. */
-const REPLIED = 'github-replied';
 
 /** What each pull request plays when it is watched. */
 const PULLS: { number: number; title: string; isMine: boolean; says: Remark[]; stops: Pick<WatchItem, 'why' | 'text' | 'note' | 'asksFor' | 'checks'> | null }[] = [
@@ -65,6 +65,10 @@ const PULLS: { number: number; title: string; isMine: boolean; says: Remark[]; s
   {
     number: 48, title: 'Shorter names in the log', isMine: true, says: [],
     stops: { why: 'check', text: 'This check fails without your change too, so the agent does not work on it. Nothing was pushed or answered.', note: null, checks: [{ id: 'k1', name: 'integration', url: 'https://example.com/garden/greenhouse/runs/1', said: 'Error: the test garden did not answer', isOlder: true }] },
+  },
+  {
+    number: 49, title: 'Water with the new sensor', isMine: true, says: [{ id: 'c17', author: 'noor', text: 'Which sensor is this for?', path: 'src/sensor.ts' }],
+    stops: { why: 'sensitive', text: 'There is something in it that Puffin does not send by itself: it changes `.github/workflows/water.yml`. When you go on, it is sent as it is now.', note: null },
   },
   {
     number: 45, title: 'Water the beds at night', isMine: true, stops: null, says: [
@@ -162,7 +166,8 @@ export const fakeGit = (pace = 15) => ({
     };
     const ended = new Set<number>();
     const pullOf = (number: number) => {
-      const pull = PULLS.find((one) => one.number === number);
+      const other = ALL.find((one) => one.number === number);
+      const pull = PULLS.find((one) => one.number === number) ?? (other && { number, title: other.title, isMine: other.by === ME.login, says: [], stops: null });
       if (!pull) throw new ProblemError('not-found', `Pull request ${number} does not exist.`);
       return pull;
     };
@@ -178,6 +183,8 @@ export const fakeGit = (pace = 15) => ({
 
     /** What each watch waits for, by address. */
     const cards = new Map<string, string>();
+    /** The round of a card, by its id. */
+    const roundOf = new Map<string, string>();
     const watchOf = (url: string) => host.store.get(`watch:${url}`) as Watch | undefined;
     const watches = new Followers(() => ({ watches: host.store.list('watch:').map(({ value }) => value as Watch), means: MEANS, notWith: NOT_WITH }));
     const setWatch = (watch: Watch, next: Partial<Watch>): Watch => {
@@ -194,7 +201,7 @@ export const fakeGit = (pace = 15) => ({
         const card = host.chats.item(cards.get(url) ?? '');
         return card?.kind === 'watch' && card.state === 'open' ? card : undefined;
       },
-      list: () => ALL.map(({ number, title, by, ...rest }) => ({ source: sourceOf('pull-request', number, title), author: { login: by, isBot: false }, isMine: by === ME.login, isDraft: rest.status.is === 'draft', ...rest })),
+      list: () => [...ALL, ...(existsSync(MANY) ? Array.from({ length: 400 }, (_, at) => ({ number: 1000 + at, title: `Plant tree ${at + 1}`, by: 'kim', status: { is: 'others' } as const, ...(at >= 100 && { asOf: Date.now() - HOUR }) })) : [])].map(({ number, title, by, ...rest }) => ({ source: sourceOf('pull-request', number, title), author: { login: by, isBot: false }, isMine: by === ME.login, isDraft: rest.status.is === 'draft', ...rest })),
     });
     /** With what the user answered and solved since. */
     const talkIn = (says: Remark[]) => threadsOf(says).map((one): Thread => ({
@@ -270,8 +277,9 @@ export const fakeGit = (pace = 15) => ({
       const { says, stops } = pullOf(watch.source.number);
       if (!stops) return round(watch, null);
       const news = newIn(says, watch.source.url);
-      const roundId = stops.why === 'ready' ? host.chats.addItem(watch.chatId, { kind: 'round', source: watch.source, round: 1, ...news, ...workFor(news.comments, watch), pushed: null, askedAgain: [], state: 'ready' }) : null;
-      const card = host.chats.addItem(watch.chatId, { kind: 'watch', source: watch.source, ...stops, ...news, ...(roundId && { roundId }), state: 'open' });
+      const roundId = stops.why === 'ready' || stops.why === 'sensitive' ? host.chats.addItem(watch.chatId, { kind: 'round', source: watch.source, round: 1, ...news, ...workFor(news.comments, watch), pushed: null, askedAgain: [], state: stops.why === 'ready' ? 'ready' : 'stopped' }) : null;
+      const card = host.chats.addItem(watch.chatId, { kind: 'watch', source: watch.source, ...stops, ...news, ...(roundId && stops.why === 'ready' && { roundId }), state: 'open' }); // As the real one, which names only what is ready.
+      if (roundId) roundOf.set(card, roundId);
       cards.set(watch.source.url, card);
       setWatch(watch, { state: 'needs-you', lookedAt: Date.now() });
     };
@@ -506,7 +514,7 @@ export const fakeGit = (pace = 15) => ({
           host.chats.changeItem(itemId, { state: 'done' });
           const watch = watchOf(source.url);
           if (!watch) return {};
-          const ready = roundIn(roundId);
+          const ready = roundIn(roundId ?? roundOf.get(itemId));
           if (ready && isOn && !text) {
             host.chats.changeItem(ready.id, { state: 'sending', answers: ready.answers.map((one) => ({ ...one, text: answers.find(({ commentId }) => commentId === one.commentId)?.text ?? one.text })) });
             goOn(() => send(setWatch(watch, { state: 'sending' }), ready.id));

@@ -1,11 +1,14 @@
-import { resultStatus, type NeedsYouItem, type Waiting, type WaitingKind, type WaitingRow } from '../../protocol/index.ts';
+import { resultStatus, type NeedsYouItem, type ReviewItem, type Waiting, type WaitingKind, type WaitingRow } from '../../protocol/index.ts';
 import { engineState } from '../client.ts';
 import type { IconName } from '../icons/icons.ts';
 import { iconNamed } from '../icons/named.ts';
+import { plural } from '../lib/text.ts';
+import { quoted } from '../lib/theirs.ts';
 import { titleOf as watchTitle } from '../plugins/git/WatchCards.tsx';
 import { wordsFor } from '../studio/studio.ts';
 
-// How the Inbox names things. All of it is in the words of Puffin, except the question of an agent.
+// How the Inbox names things. All of it is in the words of Puffin, except the question of an agent, and the title of a
+// pull request of someone else, which is a quotation.
 
 function nameOfItem(item: NeedsYouItem): string {
   switch (item.kind) {
@@ -22,13 +25,13 @@ function nameOfItem(item: NeedsYouItem): string {
     case 'limit':
       return 'Stopped at its limit';
     case 'watch':
-      return item.why === 'stranger' ? 'A comment to look at' : ['ready', 'left', 'check'].includes(item.why) ? watchTitle(item) : 'Stopped watching';
+      return item.why === 'stranger' ? 'A comment to look at' : ['ready', 'left', 'check', 'sensitive', 'unknown-send'].includes(item.why) ? watchTitle(item) : 'Stopped watching';
     case 'result':
       return wordsFor(item.chatId, resultStatus(item).text);
     case 'pull-request':
       return 'Pull request to open';
     case 'review':
-      return 'Review to post';
+      return quoted(item.source.title);
   }
 }
 
@@ -51,7 +54,8 @@ const MANY: Record<WaitingKind, string> = {
   result: 'results to look at',
   answer: 'answers',
   'pull-request': 'pull requests to open',
-  review: 'reviews to post',
+  ready: 'answers to push',
+  review: 'reviews to look at',
 };
 
 export const isLine = ({ all }: WaitingRow) => all.length > 1;
@@ -60,11 +64,17 @@ export const titleOf = (row: WaitingRow) => (isLine(row) ? `${row.all.length} ${
 export const projectName = (id: string | null) => engineState().projects.find((project) => project.id === id)?.name ?? '';
 /** The chat, the schedule, or what else it is about. */
 export const aboutOf = ({ chatId, wait }: Waiting) => (wait ? wait.about : (engineState().chats.get(chatId ?? '')?.chat.title ?? ''));
-export const placeOf = (row: WaitingRow) => (isLine(row) ? projectName(row.projectId) : aboutOf(row.all[0]!));
+/** What the agent found in a pull request of someone else. */
+export const foundIn = ({ comments }: Pick<ReviewItem, 'comments'>) => (comments.length ? plural(comments.length, 'comment') : 'Nothing found');
+export function placeOf(row: WaitingRow): string {
+  if (isLine(row)) return projectName(row.projectId);
+  const { item } = row.all[0]!;
+  return item?.kind === 'review' ? foundIn(item) : aboutOf(row.all[0]!);
+}
 
 const ICONS: Record<Exclude<WaitingKind, 'result' | 'plugin'>, IconName> = {
   question: 'help', approval: 'shield', plan: 'checklist', team: 'checklist', repository: 'folder', limit: 'pause_circle', watch: 'error',
-  stuck: 'error', failed: 'error', cut: 'pause_circle', answer: 'forum', 'pull-request': 'arrow_upward', review: 'checklist',
+  stuck: 'error', failed: 'error', cut: 'pause_circle', answer: 'forum', 'pull-request': 'arrow_upward', ready: 'merge', review: 'checklist',
 };
 export function iconOf({ kind, item, wait }: Waiting): IconName {
   if (kind === 'result') return item?.kind === 'result' && resultStatus(item).icon === 'problem' ? 'error' : 'check_circle';

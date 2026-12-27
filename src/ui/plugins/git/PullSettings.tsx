@@ -1,5 +1,5 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { YES, type Own, type PullPlace, type PullSettings as Settings, type PullsForAll } from '../../../plugins/git/contract.ts';
+import { useRef, useState, type ReactNode } from 'react';
+import { YES, type AnyPull, type Own, type PullPlace, type PullSettings as Settings, type PullsForAll } from '../../../plugins/git/contract.ts';
 import { Chip } from '../../chat/Composer.tsx';
 import { Notice } from '../../chat/Notice.tsx';
 import { Icon } from '../../components/Icon.tsx';
@@ -14,8 +14,9 @@ import { AgentChips } from './AgentChips.tsx';
 import { allPulls, FOR_ALL, nameOfPlace, setForAll, setPlace } from './all-pulls.ts';
 import { useCall } from './proposals.ts';
 import { OWN } from './PullPart.tsx';
-import { loginOf } from './pull-list.ts';
+import { loginOf, ownWay } from './pull-list.ts';
 import { openRules, trials } from './rules.ts';
+import { SayYes } from './SayYes.tsx';
 
 /** What agents may do with pull requests: first what goes out without asking, then the choices of one project, then those of all. */
 export function PullSettings() {
@@ -29,14 +30,24 @@ export function PullSettings() {
       </>
     );
   }
-  const { places, forAll } = value;
-  const now = whereNow().project?.repositories.map(({ repositoryId }) => repositoryId) ?? [];
-  const place = places.find(({ repositoryId }) => repositoryId === chosen) ?? places.find(({ repositoryId }) => now.includes(repositoryId)) ?? places[0];
+  const { places, forAll, pulls } = value;
+  const { project } = whereNow();
+  const now = project?.repositories.map(({ repositoryId }) => repositoryId) ?? [];
+  const place = places.find(({ repositoryId }) => repositoryId === chosen) ?? places.find(({ repositoryId }) => now.includes(repositoryId)) ?? (project ? undefined : places[0]);
   return (
     <>
       <h2>Pull requests</h2>
-      <WithoutAsking places={places} />
-      {place ? <OfPlace key={place.repositoryId} place={place} places={places} onChoose={choose} /> : <p className="dim">None of your projects is on GitHub.</p>}
+      <WithoutAsking places={places} pulls={pulls} />
+      {place ? (
+        <OfPlace key={place.repositoryId} place={place} places={places} onChoose={choose} />
+      ) : places.length ? (
+        <section className="part" aria-label={`In ${project!.name}`}>
+          <WhichProject name={project!.name} places={places} onChoose={choose} />
+          <p className="dim">This project is not on GitHub, so there is nothing to choose for it. Your other projects are in the list above.</p>
+        </section>
+      ) : (
+        <p className="dim">None of your projects is on GitHub.</p>
+      )}
       <OfAll forAll={forAll} />
       <p className="dim">Agents work while Puffin runs on this computer, also with its window closed. What came in while it was off or asleep is picked up afterwards.</p>
     </>
@@ -48,11 +59,15 @@ const GOES_OUT: { icon: IconName; does: string; what: string; isSo: (settings: S
   { icon: 'forum', does: 'Post comments', what: 'on pull requests of others', isSo: ({ comments, reviews }) => comments === 'post' && reviews !== 'nothing' },
 ];
 
-function WithoutAsking({ places }: { places: PullPlace[] }) {
+function WithoutAsking({ places, pulls }: { places: PullPlace[]; pulls: AnyPull[] }) {
   const all = GOES_OUT.flatMap(({ isSo, ...one }) => {
     const where = places.filter(({ settings }) => settings.isOn && isSo(settings)).map(({ repositoryId }) => nameOfPlace(repositoryId)).sort();
-    return where.length ? [{ ...one, where }] : [];
+    return where.length ? [{ ...one, what: `${one.what}, in ${listed(where)}` }] : [];
   });
+  // Chosen for one pull request apart.
+  for (const { repositoryId, numbers } of ownWay(places, pulls)) {
+    all.push({ icon: 'arrow_upward', does: 'Push and answer', what: `on pull request ${listed(numbers.map(String))} in ${nameOfPlace(repositoryId)}, as you chose there` });
+  }
   const login = loginOf(places);
   const title = all.length ? `What goes out as ${login} without asking` : `Nothing goes out as ${login} without asking`;
   return (
@@ -61,11 +76,11 @@ function WithoutAsking({ places }: { places: PullPlace[] }) {
       {all.length > 0 && (
         <>
           <ul>
-            {all.map(({ icon, does, what, where }) => (
-              <li key={does}>
+            {all.map(({ icon, does, what }) => (
+              <li key={`${does} ${what}`}>
                 <Icon name={icon} />
                 <span>
-                  <b>{does}</b> {what}, in {listed(where)}
+                  <b>{does}</b> {what}
                 </span>
               </li>
             ))}
@@ -81,33 +96,40 @@ const REVIEWS: Record<Settings['reviews'], string> = { asked: 'When my review is
 const APPROVE: Record<Settings['approve'], string> = { never: 'Never', try: 'Try it out first' };
 const COMMENTS: Record<Settings['comments'], string> = { ask: 'Ask me first', post: 'Post them by itself' };
 
+/** `now` is absent for a project that is in none of the places. */
+function WhichProject({ name, now, places, onChoose }: { name: string; now?: string; places: PullPlace[]; onChoose: (id: string) => void }) {
+  return (
+    <div className="setting">
+      <h3>In this project</h3>
+      {places.length > 1 || !now ? (
+        <Chip label={`Project: ${name}`} onOpen={(anchor) => openMenu(anchor, 'Project', places.map((one) => ({ text: nameOfPlace(one.repositoryId), checked: one.repositoryId === now, run: () => onChoose(one.repositoryId) })))}>
+          {name}
+        </Chip>
+      ) : (
+        <span className="dim">{name}</span>
+      )}
+    </div>
+  );
+}
+
 function OfPlace({ place: { repositoryId, login, settings }, places, onChoose }: { place: PullPlace; places: PullPlace[]; onChoose: (id: string) => void }) {
   const { problem } = useCall(repositoryId);
-  const [asks, setAsks] = useState<keyof typeof YES | null>(null);
+  const [asks, setAsks] = useState<'own' | 'comments' | null>(null);
   const part = useRef<HTMLElement>(null);
   const name = nameOfPlace(repositoryId);
   const { isOn, own, reviews, comments } = settings;
   /** Back to the button that asked it. */
-  const close = (id: keyof typeof YES) => {
+  const close = (id: 'own' | 'comments') => {
     setAsks(null);
     drawNow();
     part.current?.querySelector<HTMLElement>(`[data-of=${id}] [aria-pressed=true]`)?.focus();
   };
-  const ask = (id: keyof typeof YES) => (
-    <Ask id={id} project={name} login={login ?? 'you'} onNo={() => close(id)} onYes={() => void setPlace(repositoryId, id === 'own' ? { own: 'by-itself' } : { comments: 'post' }).then(() => close(id))} />
+  const ask = (id: 'own' | 'comments') => (
+    <SayYes title={YES[id].title} text={YES[id].text.replace('{project}', () => name).replace('{login}', () => login ?? 'you')} onNo={() => close(id)} onYes={() => void setPlace(repositoryId, id === 'own' ? { own: 'by-itself' } : { comments: 'post' }).then(() => close(id))} />
   );
   return (
     <section ref={part} className="part" aria-label={`In ${name}`}>
-      <div className="setting">
-        <h3>In this project</h3>
-        {places.length > 1 ? (
-          <Chip label={`Project: ${name}`} onOpen={(anchor) => openMenu(anchor, 'Project', places.map((one) => ({ text: nameOfPlace(one.repositoryId), checked: one.repositoryId === repositoryId, run: () => onChoose(one.repositoryId) })))}>
-            {name}
-          </Chip>
-        ) : (
-          <span className="dim">{name}</span>
-        )}
-      </div>
+      <WhichProject name={name} now={repositoryId} places={places} onChoose={onChoose} />
       <div className="setting">
         <span>Let agents work on pull requests</span>
         <Switch isOn={isOn} label="Let agents work on pull requests" onChange={(isOn) => void setPlace(repositoryId, { isOn })} />
@@ -174,32 +196,6 @@ function Choice<T extends string>({ id, name, about, all, now, onChoose, beside,
       </div>
       {children}
     </div>
-  );
-}
-
-/** One yes, in what others will notice of it. */
-function Ask({ id, project, login, onYes, onNo }: { id: keyof typeof YES; project: string; login: string; onYes: () => void; onNo: () => void }) {
-  const box = useRef<HTMLElement>(null);
-  useLayoutEffect(() => box.current?.focus(), []);
-  const { title, text } = YES[id];
-  const onKey = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape') return;
-    event.stopPropagation();
-    onNo();
-  };
-  return (
-    <section ref={box} className="fullask" tabIndex={-1} aria-label={title} onKeyDown={onKey}>
-      <b>{title}</b>
-      <p>{text.replace('{project}', () => project).replace('{login}', () => login)}</p>
-      <div className="row">
-        <button type="button" className="tonal" onClick={onYes}>
-          Let them
-        </button>
-        <button type="button" className="text" onClick={onNo}>
-          Cancel
-        </button>
-      </div>
-    </section>
   );
 }
 

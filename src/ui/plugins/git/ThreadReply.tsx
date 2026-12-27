@@ -2,7 +2,8 @@ import type { FormEvent, KeyboardEvent } from 'react';
 import type { Thread } from '../../../plugins/git/contract.ts';
 import { useStore } from '../../lib/store.ts';
 import { say } from '../../shell/state.ts';
-import { replies, sendReply, solve, threadKey, writeReply } from './all-pulls.ts';
+import { replies, sendReply, solve, solveKey, threadKey, writeReply } from './all-pulls.ts';
+import { Notice } from '../../chat/Notice.tsx';
 import { KeyNotice } from './KeyNotice.tsx';
 import { useCall } from './proposals.ts';
 
@@ -10,10 +11,13 @@ import { useCall } from './proposals.ts';
 export function ThreadReply({ url, thread: { id, can, isSolved }, login, onChanged }: { url: string; thread: Thread; login: string | null; onChanged: () => Promise<void> }) {
   const key = threadKey(url, id);
   const text = useStore(replies, (all) => all[key]?.text ?? '');
-  const { isBusy, problem } = useCall(key);
-  if (!can) return null;
-  const canReply = can.reply && !isSolved;
-  const canTurn = isSolved ? can.reopen : can.solve;
+  const { isBusy: isSending, problem } = useCall(key);
+  const { isBusy: isTurning, problem: notTurned } = useCall(solveKey(url, id));
+  const isBusy = isSending || isTurning;
+  // What is typed never goes away by itself, also when somebody solved the thread meanwhile.
+  const isWritten = text !== '';
+  const canReply = can?.reply === true && (!isSolved || isWritten);
+  const canTurn = isSolved ? can?.reopen : can?.solve;
   const name = login ? `Reply as ${login}` : 'Reply';
 
   const send = async (isMeant = false) => {
@@ -36,16 +40,17 @@ export function ThreadReply({ url, thread: { id, can, isSolved }, login, onChang
     say(isSolved ? 'Opened again' : 'Marked as solved');
     await onChanged();
   };
-  if (!canReply && !canTurn) return null;
+  if (!canReply && !canTurn && !isWritten) return null;
   return (
     <form className="threadreply" onSubmit={submit}>
-      {canReply && <textarea className="input" rows={1} maxLength={60_000} aria-label={name} placeholder={name} readOnly={isBusy} value={text} onChange={(event) => writeReply(key, event.target.value)} onKeyDown={onKey} />}
+      {(canReply || isWritten) && <textarea className="input" rows={1} maxLength={60_000} aria-label={name} placeholder={name} readOnly={isBusy} value={text} onChange={(event) => writeReply(key, event.target.value)} onKeyDown={onKey} />}
       {problem && (
         <div>
-          {text && problem.code !== 'has-key' && <p>This was not sent. Try again.</p>}
+          {text && problem.code !== 'has-key' && <p>{problem.code === 'github-unavailable' ? 'Puffin does not know yet whether this was sent. It looks again.' : 'This was not sent. Try again.'}</p>}
           <KeyNotice problem={problem} onMeant={() => void send(true)} />
         </div>
       )}
+      {notTurned && <Notice problem={notTurned} />}
       <div className="row end">
         {canTurn && (
           <button type="button" className="text" aria-disabled={isBusy || undefined} onClick={() => void turn()}>

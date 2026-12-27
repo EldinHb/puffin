@@ -7,7 +7,7 @@ export const manifest = Manifest.parse({
   id: 'git', name: 'Git', description: 'Your own changes, commits, branches, push and pull, and GitHub through your own `gh`.', version: '1', api: 1,
   permissions: ['git:read', 'git:write', 'github:read', 'chats:draft'],
   categories: [{ id: 'git', name: 'Git', icon: 'commit', order: 30 }],
-  tabs: [{ id: 'diff', name: 'Changes', icon: 'difference' }, { id: 'pulls', name: 'Pull requests', icon: 'merge' }, { id: 'pull-request', name: 'Pull request', icon: 'merge' }, { id: 'draft', name: 'Pull request to open', icon: 'merge' }, { id: 'review', name: 'Review to post', icon: 'checklist' }, { id: 'issue', name: 'Issue', icon: 'adjust' }, { id: 'trial', name: 'What Puffin may approve', icon: 'rule' }],
+  tabs: [{ id: 'diff', name: 'Changes', icon: 'difference' }, { id: 'pulls', name: 'Pull requests', icon: 'merge' }, { id: 'pull-request', name: 'Pull request', icon: 'merge' }, { id: 'draft', name: 'Pull request to open', icon: 'merge' }, { id: 'review', name: 'Review to look at', icon: 'checklist' }, { id: 'issue', name: 'Issue', icon: 'adjust' }, { id: 'trial', name: 'What Puffin may approve', icon: 'rule' }],
   commands: [{ id: 'commit', name: 'Commit', icon: 'check' }, { id: 'push', name: 'Push', icon: 'arrow_upward' }, { id: 'pull', name: 'Pull', icon: 'arrow_downward' }, { id: 'fetch', name: 'Fetch', icon: 'sync' }, { id: 'pulls', name: 'Pull requests', icon: 'merge' }, { id: 'pause-pulls', name: 'Pause pull requests', icon: 'pause_circle' }, { id: 'resume-pulls', name: 'Go on with pull requests', icon: 'play_arrow' }],
 });
 
@@ -287,6 +287,7 @@ export const TrialValue = z.object({
 /** What the user says yes to when they choose "by-itself" or "post", in the place of `{project}` and `{login}`. */
 export const YES = {
   own: { title: 'Let agents push and answer without asking?', text: 'In {project}, agents then push to the branches of your pull requests and answer comments as {login}. They may say no to a comment, with the reason. After three rounds it comes to you. Never with force, and never to another branch.' },
+  one: { title: 'Let agents push and answer on this one without asking?', text: 'On pull request {number}, an agent then pushes to its branch and answers comments as {login}, whatever you chose for the project. It may say no to a comment, with the reason. After three rounds it comes to you. Never with force, and never to another branch.' },
   comments: { title: 'Post comments without asking?', text: 'In {project}, agents then post what they find as {login}. Only as comments: asking for changes, which holds a colleague up, stays yours.' },
 };
 /** What an agent that cannot work closed off says in the chat. */

@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { inWords } from '../../../plugins/git/pull-status.ts';
-import { toProblem, type FailedCheck, type Item, type Problem, type ResultItem, type RoundItem, type WatchItem } from '../../../protocol/index.ts';
+import { toProblem, type ClientState, type FailedCheck, type Item, type Problem, type ResultItem, type RoundItem, type WatchItem } from '../../../protocol/index.ts';
 import { openChanges } from '../../changes/open.ts';
 import { useAnswering, useTyped } from '../../chat/answering.ts';
 import { Entering } from '../../chat/Entering.tsx';
@@ -9,17 +9,19 @@ import { Markdown } from '../../chat/markdown/Markdown.tsx';
 import { Notice } from '../../chat/Notice.tsx';
 import { Files, Tests } from '../../chat/Result.tsx';
 import { totalUse } from '../../chat/turns.ts';
-import { useEngine } from '../../client.ts';
+import { loadChat, useEngine } from '../../client.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { WorkingMark } from '../../components/Mark.tsx';
 import { LongTheirs, Theirs } from '../../components/Theirs.tsx';
 import { Words } from '../../components/Words.tsx';
 import { focusInside } from '../../lib/focus.ts';
+import { useProblem } from '../../lib/problems.ts';
 import { useStore } from '../../lib/store.ts';
 import { listed, plainOutput, plural } from '../../lib/text.ts';
 import { withoutUnseen } from '../../lib/theirs.ts';
 import { answerEdits, answerKey, answersOf, forgetAnswers } from './all-pulls.ts';
 import { canRead, openSource } from './github.ts';
+import { goesOut, type GoesOut } from './goes-out.ts';
 import { KeyNotice } from './KeyNotice.tsx';
 import { useCall } from './proposals.ts';
 import { Link, Thread, type Remark } from './Thread.tsx';
@@ -73,10 +75,32 @@ function outcome({ state, comments, answers, pushed, files }: RoundItem): string
   return `${done || 'Finished'}${files.length ? '' : ', without a change'}`;
 }
 
+/** As they are on GitHub, or go there. */
+const Answers = ({ round: { answers, comments } }: { round: RoundItem }) =>
+  answers.map(({ commentId, text, url, isResolved }) => (
+    <article key={commentId} className="said" aria-label="Answer under your name">
+      <p className="dim">
+        Answer to <b>{comments.find(({ id }) => id === commentId)?.author ?? 'a comment'}</b>
+        {!url && ', not sent yet'}
+        {isResolved && ', marked as solved'}. {url && <Link url={url}>Open</Link>}
+      </p>
+      <Markdown text={text} isStreaming={false} />
+    </article>
+  ));
+
+function Change({ files, tests, result }: Pick<RoundItem, 'files' | 'tests'> & { result: ResultItem | undefined }) {
+  return (
+    <>
+      {files.length > 0 && <Files files={files} {...(result && { onOpen: (path: string) => openChanges(result, result.repositories[0]?.repositoryId, path) })} />}
+      {tests && <Tests tests={tests} />}
+    </>
+  );
+}
+
 /** One line for each time that an agent worked on comments. Opens to everything that went to GitHub. */
 export function Round({ item, result }: { item: RoundItem; result: ResultItem | undefined }) {
   const [isOpen, setOpen] = useState(false);
-  const { round, state, comments, answers, files, tests, pushed, askedAgain, checks } = item;
+  const { round, state, files, tests, pushed, askedAgain, checks } = item;
   if (state === 'working') return null; // The turn itself says so.
   return (
     <Entering as="div" kind="rise" className="msg round" id={`${item.id}-end`}>
@@ -93,23 +117,13 @@ export function Round({ item, result }: { item: RoundItem; result: ResultItem | 
       </div>
       {isOpen && (
         <div className="round-body">
-          {files.length > 0 && <Files files={files} {...(result && { onOpen: (path: string) => openChanges(result, result.repositories[0]?.repositoryId, path) })} />}
-          {tests && <Tests tests={tests} />}
+          <Change files={files} tests={tests} result={result} />
           {pushed && (
             <p className="dim">
               Pushed <code>{pushed.commit.slice(0, 7)}</code> to <code>{pushed.branch}</code>.
             </p>
           )}
-          {answers.map(({ commentId, text, url, isResolved }) => (
-            <article key={commentId} className="said" aria-label="Answer under your name">
-              <p className="dim">
-                Answer to <b>{comments.find(({ id }) => id === commentId)?.author ?? 'a comment'}</b>
-                {!url && ', not sent yet'}
-                {isResolved && ', marked as solved'}. {url && <Link url={url}>Open</Link>}
-              </p>
-              <Markdown text={text} isStreaming={false} />
-            </article>
-          ))}
+          <Answers round={item} />
           {checks && <Checks checks={checks} />}
           {askedAgain.length > 0 && <p className="dim">Asked {listed(askedAgain)} to look again.</p>}
         </div>
@@ -168,6 +182,35 @@ function useAnswer(item: WatchItem) {
   };
 }
 
+const roundOf = (goes: GoesOut) => (goes.is === 'round' ? goes : undefined);
+
+/** What goes out after a yes, with the whole chat behind it. Until it is here, no button of the card sends. */
+function useGoesOut(item: WatchItem) {
+  // Each part apart, or the card would draw again for every word that an agent writes somewhere.
+  const of = (state: ClientState) => goesOut(item, (chatId) => state.chats.get(chatId));
+  const is = useEngine((state) => of(state).is);
+  const round = useEngine((state) => roundOf(of(state))?.round);
+  const result = useEngine((state) => roundOf(of(state))?.result);
+  const goes = round ? { is: 'round' as const, round, result } : { is: is as Exclude<typeof is, 'round'> };
+  const mustLoad = useEngine((state) => state.connection === 'online') && goes.is === 'loading';
+  const [wrong, setWrong] = useProblem();
+  useEffect(() => {
+    if (!mustLoad) return;
+    loadChat(item.chatId).then(
+      () => setWrong(null),
+      (error: unknown) => setWrong(toProblem(error)),
+    );
+  }, [item.chatId, mustLoad, setWrong]);
+  return { goes, wrong };
+}
+
+/** In the place of the buttons that send. */
+function NotInView({ goes, wrong }: { goes: Pick<GoesOut, 'is'>; wrong: Problem | null }) {
+  if (wrong) return <Notice problem={wrong} />;
+  if (goes.is === 'loading') return <p className="dim" role="status">Loading…</p>;
+  return goes.is === 'gone' && <p role="status">Puffin cannot show any more what would be sent, so it does not send it.</p>;
+}
+
 function Say({ item, label, placeholder }: { item: WatchItem; label: string; placeholder: string }) {
   const { isInbox } = useAnswering();
   const [text, setText] = useTyped(item.id);
@@ -180,11 +223,11 @@ function Ready({ item, title }: { item: WatchItem; title: string }) {
   const [text] = useTyped(item.id);
   const [emptied, setEmptied] = useState<Problem | null>(null);
   const answer = useAnswer(item);
-  const round = useEngine((state) => state.chats.get(item.chatId)?.items.find((one): one is RoundItem => one.kind === 'round' && one.id === item.roundId));
-  const result = useEngine((state) => state.chats.get(round?.workId ?? item.chatId)?.items.findLast((one): one is ResultItem => one.kind === 'result' && one.turnId === round?.turnId));
+  const { goes, wrong: notHere } = useGoesOut(item);
   const edits = useStore(answerEdits, (all) => all);
-  const { files = [], tests = null, answers = [], comments = [] } = round ?? {};
-  const sends = [files.length > 0 && 'Push', answers.length > 0 && `${files.length ? 'answer' : 'Answer'} ${plural(answers.length, 'comment')}`].filter(Boolean).join(' and ') || 'Send it';
+  const { files, tests, answers, comments } = goes.is === 'round' ? goes.round : { files: [], tests: null, answers: [], comments: [] };
+  const isThere = goes.is === 'round';
+  const sends = [files.length > 0 && 'Push', answers.length > 0 && `${files.length ? 'answer' : 'Answer'} ${plural(answers.length, 'comment')}`].filter(Boolean).join(' and ') || 'Go on';
   const wantsMore = text.trim() !== '';
   const send = async (isMeant = false) => {
     setEmptied(null);
@@ -197,7 +240,7 @@ function Ready({ item, title }: { item: WatchItem; title: string }) {
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!isBusy) void send();
+    if (!isBusy && isThere) void send();
   };
   const wrong = emptied ?? problem;
   return (
@@ -209,8 +252,7 @@ function Ready({ item, title }: { item: WatchItem; title: string }) {
       <p>
         <Words text={item.text} />
       </p>
-      {files.length > 0 && <Files files={files} {...(result && { onOpen: (path: string) => openChanges(result, result.repositories[0]?.repositoryId, path) })} />}
-      {tests && <Tests tests={tests} />}
+      {isThere && <Change files={files} tests={tests} result={goes.result} />}
       {!canRead() ? (
         OFF
       ) : (
@@ -227,15 +269,19 @@ function Ready({ item, title }: { item: WatchItem; title: string }) {
               </div>
             );
           })}
-          <Say item={item} label="What should be different" placeholder="Say what should be different, if you like" />
+          {isThere ? <Say item={item} label="What should be different" placeholder="Say what should be different, if you like" /> : <NotInView goes={goes} wrong={notHere} />}
           {wrong && <KeyNotice problem={wrong} onMeant={() => void send(true)} />}
           <div className="row">
-            <button className="filled" aria-disabled={isBusy || undefined}>
-              {wantsMore ? 'Work on it again' : sends}
-            </button>
-            <button type="button" className="text" aria-disabled={isBusy || undefined} onClick={() => void answer({ goOn: false }, 'Nothing was sent').then((works) => works && forgetAnswers(item.id))}>
-              Send nothing
-            </button>
+            {isThere && (
+              <button className="filled" aria-disabled={isBusy || undefined}>
+                {wantsMore ? 'Work on it again' : sends}
+              </button>
+            )}
+            {goes.is !== 'loading' && (
+              <button type="button" className="text" aria-disabled={isBusy || undefined} onClick={() => void answer({ goOn: false }, 'Nothing was sent').then((works) => works && forgetAnswers(item.id))}>
+                Send nothing
+              </button>
+            )}
           </div>
           <p className="dim">Nothing is sent before your yes.</p>
         </form>
@@ -333,6 +379,8 @@ function Stopped({ item, title }: { item: WatchItem; title: string }) {
   const [text] = useTyped(item.id);
   const [open, setOpen] = useState<string[]>([]);
   const chat = useEngine((all) => all.chats.get(item.chatId));
+  const { goes, wrong: notHere } = useGoesOut(item);
+  const isThere = goes.is !== 'loading' && goes.is !== 'gone';
   // A no is about this point only. The chat of a watch is about nothing else, so there it ends the watch.
   const leaves = why === 'check' || !chat?.chat.byItself;
   const authors = authorsOf(item.comments);
@@ -342,7 +390,7 @@ function Stopped({ item, title }: { item: WatchItem; title: string }) {
   const goOnText = limit !== undefined ? `Go on, up to ${money(limit)}` : open.length ? `Open ${open.length === 1 ? 'it' : open.length} and go on` : why === 'sensitive' && !text.trim() ? 'Send it as it is' : why === 'check' ? 'Work on it anyway' : 'Go on';
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!isBusy) void give(true, isStranger ? authors : []);
+    if (!isBusy && isThere) void give(true, isStranger ? authors : []);
   };
 
   return (
@@ -356,6 +404,12 @@ function Stopped({ item, title }: { item: WatchItem; title: string }) {
       </p>
       <Checks checks={checks} />
       <Comments item={item} />
+      {goes.is === 'round' && (
+        <>
+          <Change files={goes.round.files} tests={goes.round.tests} result={goes.result} />
+          <Answers round={goes.round} />
+        </>
+      )}
       {item.note &&
         (why === 'tests-fail' ? (
           <pre tabIndex={0} role="group" aria-label="What the tests said">
@@ -363,7 +417,7 @@ function Stopped({ item, title }: { item: WatchItem; title: string }) {
           </pre>
         ) : (
           <div>
-            <small className="dim">The agent says</small>
+            <small className="dim">{goes.is === 'note' ? 'The answer of which it is not sure' : 'The agent says'}</small>
             <Markdown text={item.note} isStreaming={false} />
           </div>
         ))}
@@ -382,16 +436,21 @@ function Stopped({ item, title }: { item: WatchItem; title: string }) {
               ))}
             </fieldset>
           )}
-          {!WITHOUT_WORDS.includes(why) && <Say item={item} label="What the agent should know" placeholder="Say how to go on, if you like" />}
+          {!isThere && <NotInView goes={goes} wrong={notHere} />}
+          {isThere && !WITHOUT_WORDS.includes(why) && <Say item={item} label="What the agent should know" placeholder="Say how to go on, if you like" />}
           {isStranger && <p className="dim">When you let it, later comments of {listed(authors)} on this pull request count too.</p>}
           {problem && <Notice problem={problem} />}
           <div className="row">
-            <button className="filled" aria-disabled={isBusy || undefined}>
-              {isStranger ? `Work on comments of ${listed(authors)}` : goOnText}
-            </button>
-            <button type="button" className="text" aria-disabled={isBusy || undefined} onClick={() => void give(isStranger)}>
-              {isStranger ? 'Do nothing with it' : leaves ? 'Leave it' : 'Stop watching'}
-            </button>
+            {isThere && (
+              <button className="filled" aria-disabled={isBusy || undefined}>
+                {isStranger ? `Work on comments of ${listed(authors)}` : goOnText}
+              </button>
+            )}
+            {goes.is !== 'loading' && (
+              <button type="button" className="text" aria-disabled={isBusy || undefined} onClick={() => void give(isStranger)}>
+                {isStranger ? 'Do nothing with it' : leaves ? 'Leave it' : 'Stop watching'}
+              </button>
+            )}
           </div>
         </form>
       )}

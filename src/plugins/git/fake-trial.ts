@@ -6,18 +6,18 @@ import { summed } from './trial.ts';
 
 const DAY = 24 * 60 * 60_000;
 
-/** What came in, in the last days, and what the user did with it. */
+/** What came in, in the last days, and what the user did with it. The newest is in the list of all too, so it is the same one there. */
 const CAME: { number: number; title: string; by: string; lines: number; path: string; comments?: number; you: 'approved' | 'changes-asked' | null }[] = [
-  { number: 38, title: 'Correct the names of three plants', by: 'mila', lines: 6, path: 'locales/en.json', you: null },
-  { number: 37, title: 'Explain the frost warning', by: 'noor', lines: 48, path: 'docs/frost.md', you: 'approved' },
-  { number: 35, title: 'Test gardens without a sensor', by: 'ravi', lines: 86, path: 'tests/sensor.test.ts', you: 'approved' },
-  { number: 34, title: 'Faster start of the page', by: 'ravi', lines: 64, path: 'src/start.ts', you: 'approved' },
-  { number: 33, title: 'Dutch words for the settings', by: 'mila', lines: 71, path: 'locales/nl.json', you: 'approved' },
-  { number: 32, title: 'Say how to set up the database', by: 'tom', lines: 22, path: 'docs/setup/database.md', you: 'changes-asked' },
-  { number: 30, title: 'Move the watering plan', by: 'ravi', lines: 612, path: 'src/watering/plan.ts', comments: 4, you: 'changes-asked' },
-  { number: 28, title: 'Run the checks at night', by: 'tom', lines: 9, path: '.github/workflows/night.yml', you: 'approved' },
-  { number: 27, title: 'Explain the colours', by: 'mila', lines: 15, path: 'docs/colours.md', you: 'approved' },
-  { number: 26, title: 'Words for the start page', by: 'jonas', lines: 6, path: 'locales/en.json', you: 'approved' },
+  { number: 39, title: 'Say thank you in the footer', by: 'mila', lines: 6, path: 'locales/en.json', you: null },
+  { number: 30, title: 'Explain the frost warning', by: 'noor', lines: 48, path: 'docs/frost.md', you: 'approved' },
+  { number: 29, title: 'Test gardens without a sensor', by: 'ravi', lines: 86, path: 'tests/sensor.test.ts', you: 'approved' },
+  { number: 28, title: 'Faster start of the page', by: 'ravi', lines: 64, path: 'src/start.ts', you: 'approved' },
+  { number: 27, title: 'Dutch words for the settings', by: 'mila', lines: 71, path: 'locales/nl.json', you: 'approved' },
+  { number: 26, title: 'Say how to set up the database', by: 'tom', lines: 22, path: 'docs/setup/database.md', you: 'changes-asked' },
+  { number: 25, title: 'Move the watering plan', by: 'ravi', lines: 612, path: 'src/watering/plan.ts', comments: 4, you: 'changes-asked' },
+  { number: 24, title: 'Run the checks at night', by: 'tom', lines: 9, path: '.github/workflows/night.yml', you: 'approved' },
+  { number: 23, title: 'Explain the colours', by: 'mila', lines: 15, path: 'docs/colours.md', you: 'approved' },
+  { number: 22, title: 'Words for the start page', by: 'jonas', lines: 6, path: 'locales/en.json', you: 'approved' },
 ];
 
 /** Plays the trial: the pull requests are made up, and the rules work on them as on real ones. */

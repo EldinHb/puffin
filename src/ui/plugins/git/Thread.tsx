@@ -32,6 +32,8 @@ interface About {
   path: string | null;
   line: number | null;
   isSolved?: boolean;
+  /** Although it is solved: the user has something in it that is not sent. */
+  startsOpen?: boolean;
   /** Oldest first. The first one began it. */
   said: Remark[];
   /** How many are not here. */
@@ -43,9 +45,9 @@ interface About {
 }
 
 /** A comment with its replies, as one block. What others wrote looks like nothing that the user wrote in a chat. */
-export function Thread({ path, line, isSolved = false, said: [first, ...replies], more, url, children }: About) {
+export function Thread({ path, line, isSolved = false, startsOpen = false, said: [first, ...replies], more, url, children }: About) {
   // One that is solved while the user reads it stays open, so that nothing moves.
-  const [isOpen, setOpen] = useState(!isSolved);
+  const [isOpen, setOpen] = useState(!isSolved || startsOpen);
   const where = path && (line ? `${path}:${line}` : path);
   if (!first) return null;
   return (
