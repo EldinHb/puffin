@@ -6,6 +6,7 @@ import { manifest, schedules as contract } from '../src/plugins/schedules/contra
 import { schedulesPlugin } from '../src/plugins/schedules/engine.ts';
 import { FakeAgent } from '../src/engine/agents/fake.ts';
 import { aChat, aProject, aRepository } from './records.ts';
+import { gitIn } from './git-in.ts';
 import { eventually, folder, online, openTrusted, start, stop, until, type TestClient } from './engine-client.ts';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -13,6 +14,12 @@ const plugin = { manifest, contract };
 const place = (name: string) => {
   const path = join(folder, name);
   mkdirSync(path, { recursive: true });
+  return path;
+};
+const repository = (name: string) => {
+  const path = place(name);
+  gitIn(path, 'init', '-q');
+  gitIn(path, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'start');
   return path;
 };
 const chatIn = async (client: TestClient, projectId: string, text = 'Hello') => (await client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: null, text })).chatId;
@@ -46,8 +53,8 @@ test('it goes with its chats and comes back with them, and nothing in the folder
 
 test('a chat does not come back without its project, and a repository of another project keeps its settings', async () => {
   const client = await online();
-  const projectId = await openTrusted(client, place('garden'));
-  const other = await openTrusted(client, place('other'));
+  const projectId = await openTrusted(client, repository('garden'));
+  const other = await openTrusted(client, repository('other'));
   const shared = client.state.repositories.find(({ name }) => name === 'garden')!.id;
   const [own] = client.state.projects.find(({ id }) => id === other)!.repositories;
   await client.ask('updateProject', { projectId: other, repositories: [own!, { repositoryId: shared, access: 'read' }] });
