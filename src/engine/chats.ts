@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   addUsage,
   answeredBy,
+  limitOf,
   Agent,
   ProblemError,
   toProblem,
@@ -37,6 +38,7 @@ import {
   type TeamItem,
   usedBy,
   type StepItem,
+  type TextItem,
   type Turn,
   type WaitingMessage,
   type Worktree,
@@ -61,6 +63,7 @@ import { allowAddress, allowAlways, findRepository, openRepository, settingsIfTr
 import { Queue } from './queue.ts';
 import { Results, titleFrom } from './results.ts';
 import { isTooOld, newId, type Store } from './store.ts';
+import { aboutBefore } from './take-over.ts';
 import { fromAgents, Teams } from './teams.ts';
 import { explained } from '../system/problems.ts';
 
@@ -813,7 +816,7 @@ export class Chats {
     this.chat(chatId);
     this.endAll(chatId, 'chat');
     // Its team stopped just now.
-    this.store.removeChat({ ...this.store.chat(chatId)!, removedAt: Date.now(), wentWithProject: false });
+    this.store.removeChat({ ...this.store.chat(chatId)!, removedAt: Date.now(), wentWithProject: false, goesOn: undefined });
   }
 
   /** Those of a project, before it goes with them. */
@@ -822,7 +825,7 @@ export class Chats {
   }
 
   removeWith(projectId: string, removedAt: number) {
-    for (const { id } of this.chatsIn(projectId)) this.store.removeChat({ ...this.store.chat(id)!, removedAt, wentWithProject: true });
+    for (const { id } of this.chatsIn(projectId)) this.store.removeChat({ ...this.store.chat(id)!, removedAt, wentWithProject: true, goesOn: undefined });
   }
 
   /** Those that are too old are going already. */
@@ -889,6 +892,133 @@ export class Chats {
     if (last === undefined && !chat.waiting.length) throw new ProblemError('nothing-to-continue', 'There is nothing to go on with.', 'Send a message instead.'); // All of it was rewound.
     this.startTurn(chat, null, { startedBy: chat.lead && 'team' });
     if (!chat.lead) this.teams?.resume(chatId);
+  }
+
+  /** One that stands still because its agent is at its limit. */
+  private atLimit(chatId: string, turnId: string): { chat: Chat; turn: Turn } {
+    const chat = this.chat(chatId);
+    checkIsOfUser(chat);
+    const turn = this.store.lastTurn(chatId);
+    if (turn?.id !== turnId || turn.state !== 'failed' || turn.problem?.code !== 'agent-at-limit') throw new ProblemError('already-answered', 'This chat already went on.');
+    return { chat, turn };
+  }
+
+  /** Does it for each, and gives those that could not. */
+  private each(chats: { chatId: string; turnId: string }[], act: (one: { chat: Chat; turn: Turn }) => void) {
+    return chats.flatMap(({ chatId, turnId }) => {
+      try {
+        act(this.atLimit(chatId, turnId));
+        return [];
+      } catch (error) {
+        if (!(error instanceof ProblemError)) logFault('going on with a chat', error);
+        return [{ chatId, problem: toProblem(explained(error)) }];
+      }
+    });
+  }
+
+  goOnLater(chats: { chatId: string; turnId: string }[], isOn: boolean) {
+    return this.each(chats, ({ chat, turn }) => {
+      const at = turn.problem!.until;
+      if (isOn && at === undefined) throw new ProblemError('invalid', 'This agent does not say when its limit is over.', 'Choose Continue when it is, or let another agent go on.');
+      this.store.putChat({ ...chat, goesOn: isOn ? { turnId: turn.id, at: at! } : undefined });
+    });
+  }
+
+  /** Looks which chats go on by themselves now. There is no timer for a moment, so sleep and a restart need no care. */
+  goOnDue(now: number) {
+    for (const chat of this.store.chatsThatGoOn()) {
+      const turn = this.store.lastTurn(chat.id);
+      const { turnId, at } = chat.goesOn!;
+      const forget = () => this.store.putChat({ ...this.store.chat(chat.id)!, goesOn: undefined });
+      if (turn?.id !== turnId) forget();
+      // Until its agent is found, and while the engine is at its copy, it waits for the next look.
+      else if (at <= now && this.agents.has(chat.agentId) && !this.changing.has(chat.id) && !this.commands.has(chat.id)) {
+        try {
+          this.continueChat(chat.id);
+        } catch (error) {
+          if (!(error instanceof ProblemError)) logFault('going on after a limit', error);
+          // From here on it is a failure as any other, with what is wrong now.
+          this.store.write(() => {
+            forget();
+            this.store.putTurn({ ...turn, problem: toProblem(explained(error)) });
+            this.store.putChat({ ...this.store.chat(chat.id)!, unread: turn.id });
+          });
+        }
+      }
+    }
+  }
+
+  async goOnWith({ chats, agentId, modelId, effortId }: Params<'goOnWith'>) {
+    // Asked now: a chat that went over and then fails is worse than one that waits a moment.
+    const signedOut = await this.signedOut(agentId);
+    if (signedOut) throw new ProblemError(signedOut.code, signedOut.message, signedOut.fix);
+    const agent = this.freeAgent(agentId);
+    const model = modelId ?? agent.defaultModelId;
+    if (model === null) throw new ProblemError('agent-unavailable', `${agent.name} has no model now.`, 'Choose another agent.');
+    const choice = this.choice(agentId, model, effortId, effortId !== null);
+    return this.each(chats, ({ chat, turn }) => {
+      if (chat.agentId === agentId) throw new ProblemError('invalid', `This is a chat of ${agent.name} already.`);
+      if (this.isAtLimit(chat)) throw new ProblemError('over-limit', 'This chat used what you allowed for it.', 'Raise its limit first.');
+      const next = this.handedOver(chat, agent, choice, turn, 0);
+      const said = this.askedLast(next);
+      const unsent = this.store.prompt(chat.id);
+      const isOfUser = this.store.isPromptOfUser(chat.id);
+      const also = () => this.store.handOver(chat.id, chat.agentId, null);
+      if (unsent) this.store.setPrompt(chat.id, withoutKeys(unsent), isOfUser);
+      if (!this.startTurn(next, null, { said, also })) return;
+      const from = next.tookOver!.before.at(-1)!.name;
+      const mode = agent.modes.find(({ id }) => id === next.modeId)?.name;
+      this.addItem(this.store.lastTurn(chat.id)!, { kind: 'step', action: 'other', title: `${agent.name} goes on`, detail: null, about: `${from} was at its limit, and you chose this. ${agent.name} gets what was said here, without what looks like a key, and works on in the same copy. It does not know what ${from} read and tried.${mode ? ` It works in ${mode}.` : ''} What you always allowed ${from} does not count for it.`, note: null, helper: null, output: null, state: 'done' });
+      this.teams?.resume(chat.id);
+    });
+  }
+
+  returnToAgent(chatId: string, agentId: string) {
+    const chat = this.chat(chatId);
+    checkIsOfUser(chat);
+    this.checkIsFree(chatId);
+    if (chat.team?.state === 'working') throw new ProblemError('busy', 'The team is still working.', 'Wait until it is done, or stop it first.');
+    const one = chat.tookOver?.before.findLast((before) => before.agentId === agentId);
+    if (!one || chat.agentId === agentId) throw new ProblemError('invalid', 'This agent did not work in this chat before.');
+    const agent = this.freeAgent(agentId);
+    const last = this.store.lastTurn(chatId);
+    const isThere = one.turn <= (last?.number ?? 0) && this.store.turns(chatId).some(({ number }) => number === one.turn);
+    if (!last || !isThere || !this.store.hasMemoryOf(chatId, agentId)) throw new ProblemError('outdated', `This chat went back to before ${agent.name} left it, so its memory does not fit any more.`, 'Go on with the agent of now, or start a new chat.');
+    const model = agent.models.some(({ id }) => id === one.modelId) ? one.modelId : agent.defaultModelId;
+    if (model === null) throw new ProblemError('agent-unavailable', `${agent.name} has no model now.`, 'Try again in a moment.');
+    // What it was asked last can have come after its memory.
+    const next = this.handedOver(chat, agent, this.choice(agentId, model, one.effortId), last, Math.max(one.turn - 1, 0));
+    this.store.write(() => {
+      this.store.handOver(chatId, chat.agentId, agentId);
+      this.store.putChat({ ...next, goesOn: undefined });
+    });
+  }
+
+  /** One that can begin now, for work of another agent. */
+  private freeAgent(agentId: string): Agent {
+    const { agent } = this.agent(agentId);
+    if (agent.problem) throw new ProblemError(agent.problem.code, agent.problem.message, agent.problem.fix);
+    const all = this.store.chats().map((chat) => ({ chat, turns: [this.store.lastTurn(chat.id)].flatMap((turn) => turn ?? []) }));
+    if (limitOf({ agents: [agent], chats: all }, agentId, Date.now())) throw new ProblemError('agent-at-limit', `${agent.name} is at its limit too.`, 'Choose another agent, or wait.');
+    return agent;
+  }
+
+  private handedOver(chat: Chat, agent: Agent, choice: Pick<Chat, 'modelId' | 'effortId'>, { number }: Turn, knows: number): Chat {
+    const { agentId, modelId, effortId } = chat;
+    const before = this.agents.get(agentId)?.agent;
+    // The mode that means the same, or the most careful one.
+    const kind = before?.modes.find(({ id }) => id === chat.modeId)?.kind;
+    const modeId = this.mode(agent.id, choice.modelId, undefined, agent.modes.find((one) => one.kind === kind)?.id ?? null);
+    const others = (chat.tookOver?.before ?? []).filter((one) => one.agentId !== agentId && one.agentId !== agent.id);
+    return { ...chat, agentId: agent.id, ...choice, modeId, updatedAt: Date.now(), tookOver: { turn: number, knows, before: [...others, { agentId, name: before?.name ?? 'Another agent', modelId, effortId, turn: number }] } };
+  }
+
+  /** What the user asked last, for an agent that was not there. Without what never reached the one before: that goes along by itself. */
+  private askedLast(chat: Chat): string | undefined {
+    const texts = this.store.items(chat.id).filter((item): item is TextItem => item.kind === 'text' && item.from === 'user');
+    const unsent = this.store.prompt(chat.id) ?? '';
+    const last = texts.filter(({ turnId }) => turnId === texts.at(-1)?.turnId).filter(({ text }) => !text || !unsent.includes(text));
+    return joined(last.map((item) => [item.source && `(This began with ${item.source.kind === 'issue' ? 'issue' : 'pull request'} ${item.source.number} of ${item.source.repository}, ${item.source.url}. You do not have its text.)`, withoutKeys(this.forAgent(chat, item))].filter(Boolean).join('\n'))) ?? undefined;
   }
 
   /** The user stops this agent, and with it the team that it leads. */
@@ -1257,7 +1387,9 @@ export class Chats {
     const isFirstOfUser = isCarried || (!!messages?.length && (startedBy ?? 'user') === 'user');
     this.store.write(() => {
       also?.();
-      this.store.putChat({ ...chat, rewoundAt: null });
+      // Without a memory, such as after going back, it needs all of what was before.
+      const tookOver = chat.tookOver && this.store.session(chat.id) === null ? { ...chat.tookOver, knows: 0 } : chat.tookOver;
+      this.store.putChat({ ...chat, rewoundAt: null, goesOn: undefined, ...(tookOver && { tookOver }) });
       this.results?.goOn(chat.id);
       this.store.putTurn(turn);
       this.store.keepSession(turn.id, chat.id);
@@ -1493,7 +1625,7 @@ export class Chats {
       return outer ? [{ folder: join(outer.folder, relative(outer.origin, one.folder)), settings: settingsIfTrusted(this.store, one) }] : [];
     });
     const chat = this.store.chat(turn.chatId)!;
-    const about = [aboutCopies(chat, repositories, running.subjects), this.maySee(chat) ? aboutPrograms(this.programs.of(chat.id), this.agent(chat.agentId).adapter.leavesRunning ?? IN_BACKGROUND) : 'What you leave running in the background is ended when your turn ends.', chat.byItself || chat.lead ? null : aboutAsks(this.store, chat)];
+    const about = [aboutCopies(chat, repositories, running.subjects), this.maySee(chat) ? aboutPrograms(this.programs.of(chat.id), this.agent(chat.agentId).adapter.leavesRunning ?? IN_BACKGROUND) : 'What you leave running in the background is ended when your turn ends.', chat.byItself || chat.lead ? null : aboutAsks(this.store, chat), chat.tookOver ? aboutBefore(chat.tookOver, this.store.turns(chat.id), this.store.items(chat.id)) : null];
     return { about: about.filter((text) => text !== null).join('\n\n'), innerProjects };
   }
 

@@ -28,6 +28,8 @@ const messageId = z.string().min(1).max(100).optional();
 /** In order: the agent starts in the first. Every one is there once. */
 const repositories = z.array(ProjectRepository.strict()).min(1, 'Choose a repository.').max(20);
 const ask = { chatId: id, turnId: id, itemId: id };
+const atLimitChats = z.array(z.strictObject({ chatId: id, turnId: id })).min(1).max(500);
+const refused = z.array(z.object({ chatId: id, problem: Problem }));
 /** What someone changed by hand in a copy that went back to an earlier state: each file, and where that version is for 14 days. Name them when there are any. */
 const savedFiles = z.object({ saved: z.array(z.object({ path: z.string(), place: z.string() })).default([]) });
 
@@ -137,6 +139,21 @@ export const requests = {
   sendWaiting: { params: z.strictObject({ chatId: id }), result: nothing },
   /** Goes on after a turn that was stopped or failed. */
   continueChat: { params: z.strictObject({ chatId: id }), result: nothing },
+  /**
+   * For chats that stand still because their agent is at its limit: they go on by themselves when that is over, or with
+   * `isOn: false` no longer. Each names the turn that ended there, so that it counts once. What cannot is in `refused`, and stays as it was.
+   */
+  goOnLater: { params: z.strictObject({ chats: atLimitChats, isOn: z.boolean() }), result: z.object({ refused }) },
+  /**
+   * Lets another agent go on with such chats now, each from where it stands. Without a model it is the default of that agent.
+   * Refused as a whole when that agent cannot work now or is at its own limit: `limitOf` says so before.
+   */
+  goOnWith: { params: z.strictObject({ chats: atLimitChats, agentId: id, modelId: id.nullable(), effortId: id.nullable() }), result: z.object({ refused }) },
+  /**
+   * Gives a chat back to an agent of `chat.tookOver.before`, with the memory that it had, and with what was said since. It starts
+   * nothing: the next message or Continue goes to that agent. Refused when the chat went back to before that agent left it.
+   */
+  returnToAgent: { params: z.strictObject({ chatId: id, agentId: id }), result: nothing },
   /** Stops the agent and takes the chat away. The user's files stay as they are. */
   removeChat: { params: z.strictObject({ chatId: id }), result: nothing },
   /** What is still going on in this project, in sentences, such as "2 agents are at work. They stop." Empty when it can go without a question. */

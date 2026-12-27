@@ -692,6 +692,21 @@ export class Store {
     else this.db.prepare('insert or replace into session (chatId, id, isEarlier) values (?, ?, ?)').run(chatId, id, Number(isEarlier));
   }
 
+  /** Another agent goes on, and cannot read any session of this chat, also not after going back. That of now is kept for when the first one comes back. */
+  handOver(chatId: string, from: string, backTo: string | null) {
+    const session = backTo === null ? null : (this.keptSession(`${chatId}/${backTo}`) ?? null);
+    this.putKeptSession(`${chatId}/${from}`, chatId, this.session(chatId), null, false);
+    this.db.prepare("update sessionBefore set session = null where chatId = ? and id not like '%/%'").run(chatId);
+    this.setSession(chatId, session);
+  }
+
+  hasMemoryOf = (chatId: string, agentId: string) => typeof this.keptSession(`${chatId}/${agentId}`) === 'string';
+
+  /** Those that go on by themselves at a time. */
+  chatsThatGoOn(): Chat[] {
+    return this.read(Chat, `from chat where body ->> 'goesOn' is not null and body ->> 'removedAt' is null order by rowid`);
+  }
+
   /** True after a rewind, until the agent told its next session: the conversation went on after this one. */
   isEarlierSession(chatId: string): boolean {
     return this.db.prepare('select isEarlier from session where chatId = ?').get(chatId)?.isEarlier === 1;

@@ -1,4 +1,4 @@
-import type { Chat, Item, Later } from './records.ts';
+import type { Agent, Chat, Item, Later } from './records.ts';
 import type { PluginWait } from './plugins.ts';
 import { isUnhurried, needsOf, waitsForUser, type ChatState, type ClientState, type NeedsYouItem } from './state.ts';
 import { resultStatus, statusOf } from './status.ts';
@@ -104,6 +104,7 @@ function lookAt(state: ChatState): Waiting[] {
   const one = (kind: WaitingKind): Waiting[] => [{ id: `${kind}:${chat.id}`, version: turn.id, kind, projectId: chat.projectId, chatId: chat.id, since: turn.endedAt ?? turn.startedAt, agentWaits: false }];
   if (status === 'needs-you') return one('stuck');
   if (status === 'failed' && turn.problem?.code === 'agent-at-limit') {
+    if (chat.goesOn?.turnId === turn.id) return []; // The user chose already.
     const { until } = turn.problem;
     // It is so for as long as it lasts, also when the user saw it. Without an end it goes as any other failure does.
     return until === undefined && chat.unread !== turn.id ? [] : one('agent-limit').map((it) => ({ ...it, limit: { agentId: chat.agentId, ...(until !== undefined && { until }) } }));
@@ -138,4 +139,16 @@ function rowsOf(all: Waiting[], where = ''): WaitingRow[] {
   return [...groups]
     .flatMap(([key, members]) => (members.length >= ENOUGH || members[0]!.limit ? [rowOf(key, members)] : members.map((one) => rowOf(one.id, [one]))))
     .sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || a.since - b.since);
+}
+
+/** Whether an agent is at its limit as far as Puffin knows, with the end when that is known. For who is offered to go on with the work of another. */
+export function limitOf({ agents, chats }: { agents: Pick<Agent, 'id' | 'subscription'>[]; chats: Iterable<Pick<ChatState, 'turns'> & { chat: Pick<Chat, 'agentId'> }> }, agentId: string, now: number): { until: number | null } | null {
+  // A limit for a part, such as one model, has a comma in its name. The agent still works without it.
+  const windows = agents.find(({ id }) => id === agentId)?.subscription?.windows ?? [];
+  const full = windows.filter(({ name, usedPercent, resetsAt }) => usedPercent >= 100 && !name.includes(', ') && (resetsAt === null || resetsAt > now)).map(({ resetsAt }) => resetsAt);
+  for (const { chat, turns } of chats) {
+    const problem = turns.at(-1)?.problem;
+    if (chat.agentId === agentId && problem?.code === 'agent-at-limit' && (problem.until ?? 0) > now) full.push(problem.until!);
+  }
+  return full.length ? { until: full.every((one) => one !== null) ? Math.max(...full) : null } : null;
 }

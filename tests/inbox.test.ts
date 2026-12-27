@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { chatStatus, inboxOf, type ChatState, type Item, type Plugin, type PluginWait, type Waiting } from '../src/protocol/index.ts';
+import { chatStatus, inboxOf, limitOf, type ChatState, type Item, type Plugin, type PluginWait, type Waiting } from '../src/protocol/index.ts';
 import { laterTimes } from '../src/ui/inbox/later.ts';
 import { after, choiceOf, find, inPlace, step, type Found } from '../src/ui/inbox/places.ts';
 import { aChat, aTurn } from './records.ts';
@@ -73,6 +73,15 @@ test('all chats of an agent at its limit are one line, of whatever project, unti
   expect(at(100, [full('d', undefined, { unread: 'd-t' })]).map(({ kind }) => kind)).toEqual(['agent-limit']);
   expect(at(100, [full('d', undefined)])).toEqual([]);
   expect(chatStatus(chats[0]!)).toMatchObject({ state: 'failed', text: 'The agent is at its limit' });
+});
+
+test('whether an agent is at its limit comes from what it says of the plan, and from where its chats ended', () => {
+  const at = (windows: { name: string; usedPercent: number; resetsAt: number | null }[], chats: ChatState[] = []) => limitOf({ agents: [{ id: 'fake', subscription: { name: 'Max', windows, readAt: 0 } }], chats }, 'fake', 100);
+  expect([at([]), at([{ name: 'Week', usedPercent: 99, resetsAt: 300 }]), at([{ name: 'Week', usedPercent: 100, resetsAt: 90 }]), at([{ name: 'Week, Opus', usedPercent: 100, resetsAt: 300 }])]).toEqual([null, null, null, null]);
+  expect(at([{ name: 'Week', usedPercent: 100, resetsAt: 300 }, { name: '5 hours', usedPercent: 100, resetsAt: 200 }])).toEqual({ until: 300 });
+  expect(at([{ name: 'Week', usedPercent: 100, resetsAt: null }])).toEqual({ until: null });
+  const full = (until: number) => ({ ...chat('a', [], { state: 'failed' }), turns: [aTurn('t', 'a', { state: 'failed', problem: { code: 'agent-at-limit', message: '', fix: null, until } })] });
+  expect([at([], [full(300)]), at([], [full(90)])]).toEqual([{ until: 300 }, null]);
 });
 
 test('what was put away counts from its time on, or as soon as the thing itself is another one', () => {

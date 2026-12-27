@@ -388,6 +388,18 @@ export const Chat = z.object({
   used: Usage.nullable().default(null),
   /** The turn that ended without the user having seen how, with `seeChat`. It only counts while that is the last one. Not for what nobody waits for, such as a scheduled run that went well. */
   unread: id.optional(),
+  /** The user chose that this turn, which ended at the limit of its agent, goes on by itself at that time. It only counts while that turn is the last one. */
+  goesOn: z.object({ turnId: id, at: time }).optional(),
+  /** Other agents worked in this chat, up to and with `turn`. */
+  tookOver: z
+    .object({
+      turn: z.number().int(),
+      /** Up to this turn the agent of now has it in its own memory: more than 0 when the user came back to it. */
+      knows: z.number().int(),
+      /** Those agents, the last one at the end. `turn` is the last one of which it knows. `returnToAgent` goes back to one of them. */
+      before: z.array(z.object({ agentId: id, name: z.string(), modelId: id, effortId: id.nullable(), turn: z.number().int() })),
+    })
+    .optional(),
   /** What the user keeps in view, the oldest first. */
   inView: z.array(KeptInView).optional(),
   /** When the user rewound it. Until the next message, undoRewind brings back what was taken away. */
