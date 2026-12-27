@@ -71,8 +71,10 @@ test('what was done is a row in the list and a page with what others can see apa
   await runs.press('Enter');
   await expect(own).toContainText('It changed nothing.');
   await shoot(garden, 'done-page-light');
-  await garden.palette('dark mode');
-  expect(await weakText(garden.page)).toEqual([]);
+  for (const theme of ['light mode', 'ledger', 'dark mode']) {
+    await garden.palette(theme);
+    await expect.poll(async () => (await weakText(garden.page)).weak).toEqual([]);
+  }
   await shoot(garden, 'done-page-dark');
 
   await own.getByRole('button', { name: 'Open the chat' }).click();
