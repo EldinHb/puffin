@@ -4,7 +4,7 @@ import { ProblemError, type Problem, type WatchItem } from '../../protocol/index
 import { Followers } from '../followers.ts';
 import { MOST_ROUNDS, PullSettings, PullsForAll, type AnyPull, type Chosen, type git as contract, type Own, type PullPlace, type Watch } from './contract.ts';
 import { fakeTrial } from './fake-trial.ts';
-import { otherwise } from './outward.ts';
+import { Otherwise } from './outward.ts';
 import { waitOf, type PullStatus } from './pull-status.ts';
 import { askAboutKeys } from './sensitive.ts';
 import { projectOf } from './shared.ts';
@@ -144,7 +144,7 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
       // "first try" plays that an answer with other words came through before.
       if (text.includes('first try') && ![...sent.values()].some((one) => one.threadId === threadId)) {
         sent.set('first', { threadId, text: 'What I wrote first.', at: Date.now() });
-        throw otherwise('reply');
+        throw new Otherwise('reply', null);
       }
       if (!sent.has(sendId)) sent.set(sendId, { threadId, text, at: Date.now() });
       return { url: `${url}#${sendId}` };

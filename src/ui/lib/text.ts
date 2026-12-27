@@ -8,7 +8,7 @@ export const listed = (words: string[]) => (words.length < 2 ? words.join() : `$
 
 /**
  * How many letters at the start of a name are the same in one of the others, up to a whole word. Zero
- * when that is too little to matter, or when nothing would be left.
+ * when that is so little that cutting it off gains nothing, or when nothing would be left.
  */
 export function sharedStart(name: string, others: string[]): number {
   let most = 0;
@@ -17,7 +17,7 @@ export function sharedStart(name: string, others: string[]): number {
     while (at < name.length && name[at] === other[at]) at++;
     if (at < name.length) most = Math.max(most, name.lastIndexOf(' ', at - 1) + 1);
   }
-  return most >= 4 ? most : 0;
+  return most >= 6 ? most : 0;
 }
 
 /** When the mode of a file changed (`chmod +x`). */

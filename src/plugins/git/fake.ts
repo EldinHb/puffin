@@ -5,7 +5,7 @@ import { ProblemError, type Problem, type PullRequestItem, type ReviewItem, type
 import { Followers } from '../followers.ts';
 import { fakePulls, REPLIED } from './fake-pulls.ts';
 import { git as contract, manifest, type Commit, type GitFile, type GitState, type PullRequest, type Thread, MEANS, NOT_WITH, type Watch, SIGNATURE } from './contract.ts';
-import { otherwise } from './outward.ts';
+import { Otherwise } from './outward.ts';
 import { sendsRound, type PullStatus } from './pull-status.ts';
 import { mustName } from './shared.ts';
 
@@ -445,7 +445,7 @@ export const fakeGit = (pace = 15) => ({
             // "first try" plays that it was opened before, with other words.
             const isOtherwise = title.includes('first try');
             const opened = { ...sourceOf('pull-request', 50 + index, isOtherwise ? before.title : title), repository: before.repository };
-            host.chats.changeItem(itemId, { drafts: item.drafts.with(index, { ...before, ...(!isOtherwise && { title, text }), opened }), problem: isOtherwise ? otherwise('open').problem : null });
+            host.chats.changeItem(itemId, { drafts: item.drafts.with(index, { ...before, ...(!isOtherwise && { title, text }), opened }), problem: isOtherwise ? new Otherwise('open', null).problem : null });
           }
           if (openItem(itemId, 'pull-request').drafts.every(({ opened }) => opened)) host.chats.changeItem(itemId, { state: 'done' });
           // A round in the chat of the user, which is paused halfway.
