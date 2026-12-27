@@ -329,18 +329,45 @@ test('a page in an endless loop says so, and can be left, loaded again and stopp
   await web.ask('step', { pageId, to: 'stop' });
   await expect.poll(async () => (await web.state(pageId)).problem?.message, { timeout: 15_000 }).toBe('You stopped this page.');
 
-  // One that asks something over and over is not left by an answer.
-  await web.ask('go', { pageId, address: web.at('/run?for(;;)alert(1)') });
-  await expect.poll(async () => (await web.state(pageId)).dialog?.kind).toBe('alert');
-  await pause(7000);
-  expect((await web.state(pageId)).isHanging).toBe(false); // It waits for the user.
-  await web.ask('go', { pageId, address: next });
-  await isAt(pageId, next);
-
   await web.ask('go', { pageId, address: atOnce });
   await hangs(pageId);
   await web.ask('close', { pageId });
   await expect.poll(async () => (await web.ask('pages', {})).pages).toEqual([]);
+});
+
+test('a page that asks something over and over can be left and stopped at once', async ({ web }) => {
+  test.setTimeout(90_000);
+  const next = web.at('/next');
+  const { id: pageId } = await web.visit(next);
+  const asks = async (code: string) => {
+    await web.ask('go', { pageId, address: web.at(`/run?${quoted(code)}`) });
+    await expect.poll(async () => (await web.state(pageId)).dialog?.kind, { timeout: 10_000 }).toBe('alert');
+  };
+  const leaves = async (how: () => Promise<unknown>, to: Partial<Awaited<ReturnType<typeof web.state>>>) => {
+    const began = Date.now();
+    await how();
+    await expect.poll(() => web.state(pageId), { timeout: 15_000 }).toMatchObject({ isHanging: false, isLoading: false, dialog: null, ...to });
+    expect(Date.now() - began).toBeLessThan(4000); // Sooner than Puffin finds out that a page hangs.
+  };
+  const goes = () => web.ask('go', { pageId, address: next });
+
+  await asks('for (;;) alert(1)');
+  await pause(7000);
+  expect((await web.state(pageId)).isHanging).toBe(false); // It waits for the user.
+  await leaves(goes, { address: next, problem: null });
+  // Puffin asked for a sign of life while it was busy, and gets an answer when it starts to leave.
+  await asks('const end = Date.now() + 1500; while (Date.now() < end); for (;;) alert(1)');
+  await leaves(goes, { address: next, problem: null });
+  await asks('setInterval(() => alert(1), 1)');
+  await leaves(goes, { address: next, problem: null });
+  await asks('for (;;) alert(1)');
+  await leaves(() => web.ask('step', { pageId, to: 'back' }), { address: next, problem: null });
+  await asks('for (;;) alert(1)');
+  await leaves(() => web.ask('step', { pageId, to: 'stop' }), { problem: expect.objectContaining({ message: 'You stopped this page.' }) as never });
+  // One alert more is no reason to end it.
+  await asks('alert(1); alert(2); document.title = "Free"');
+  await web.ask('step', { pageId, to: 'stop' });
+  await expect.poll(() => web.state(pageId)).toMatchObject({ title: 'Free', dialog: null, problem: null });
 });
 
 test('a page that is only busy for a while says so no longer than that', async ({ web }) => {

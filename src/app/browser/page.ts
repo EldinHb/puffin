@@ -23,6 +23,8 @@ const BEAT = 1000;
 const MISSES = 5;
 /** For what Chromium has to know before a pop-up loads, in milliseconds. */
 const READY = 1000;
+/** So many alerts of a page that is being left, and it does not let go. */
+const MOST_KEPT = 5;
 
 /** With which the user does what was refused after all. `goes`: the page becomes another document with it. */
 interface Allow {
@@ -84,6 +86,8 @@ export class Page implements Owner {
   private isHanging = false;
   /** What the user or the agent wanted last that needs the document of now to let go. A page that hangs then gets no say in it. */
   private wish: (() => void) | null = null;
+  /** Dialogs of the page since then. */
+  private kept = 0;
   private ending: Promise<void> | null = null;
   /** Its process ended, so there is no document. */
   private isGone = false;
@@ -149,13 +153,15 @@ export class Page implements Owner {
   private readonly askForLife = () => {
     // One that waits for the user in a dialog is not busy.
     if (this.isGone || this.ending || (this.shown.dialog && this.shown.dialog.kind !== 'leave')) return void (this.missed = 0);
-    const answered = () => {
+    const { wish, kept } = this;
+    const answered = (isFree: boolean) => {
       if (this.ending) return;
       this.missed = 0;
-      this.wish = null; // It is free to do that by itself.
+      if (isFree) this.wish = null; // It does that by itself.
       this.hangs(false);
     };
-    void this.ask('Runtime.evaluate', { expression: '1' }).then(answered, answered); // An error is an answer too.
+    // An error is an answer too, but it also comes when the page only starts to leave. And an alert after the question can keep it once more.
+    void this.ask('Runtime.evaluate', { expression: '1' }).then(() => answered(this.wish === wish && this.kept === kept), () => answered(false));
     if (++this.missed > MISSES) this.hangs(true);
   };
 
@@ -170,6 +176,7 @@ export class Page implements Owner {
   /** Does what the document of now can hold up. When that hangs, its process ends first. */
   private leave(how: () => void) {
     this.wish = how;
+    this.kept = 0;
     if (!this.isHanging && !this.ending) return how();
     void this.end().then(() => !this.isClosed && this.wish === how && how());
   }
@@ -239,6 +246,8 @@ export class Page implements Owner {
       if (this.isHanging) return this.leave(this.halt);
       page.stop();
       this.wish = this.halt; // It may be too busy to hear that.
+      this.kept = 0;
+      this.answer(false);
       return;
     }
     this.answer(false); // It waits for an answer that nobody will give.
@@ -622,11 +631,15 @@ export class Page implements Owner {
     // What Electron does by itself is a dialog of the system, over everything. `prompt` it does not have.
     page.removeAllListeners('-run-dialog');
     page.on('-run-dialog' as 'did-finish-load', ((about: { dialogType: string; messageText: string }, answer: (isYes: boolean, text: string) => void) => {
+      if (this.wish) {
+        answer(false, ''); // It does not keep who already left, and one that asks over and over does not leave by itself.
+        if (++this.kept >= MOST_KEPT) this.hangs(true);
+        return;
+      }
       if (this.hand?.holds) {
         this.hand.note(`The page ${about.dialogType === 'confirm' ? 'asked, and Puffin answered no' : 'said'}: “${visible(about.messageText).slice(0, LONGEST_TEXT)}”`);
         return answer(false, '');
       }
-      if (this.wish) return answer(false, ''); // It does not keep who already left.
       this.onAnswer?.(false);
       this.onAnswer = (isYes) => answer(isYes, '');
       this.shown.dialog = { kind: about.dialogType === 'confirm' ? 'confirm' : 'alert', text: visible(about.messageText).slice(0, LONGEST_TEXT) };
