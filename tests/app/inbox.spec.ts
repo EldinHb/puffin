@@ -133,7 +133,7 @@ test('three of a kind are one line that counts as one, and there is no yes to al
   await garden.palette('inbox');
   await rows(garden).filter({ hasText: '3 approvals' }).click();
   await expect(heading(garden)).toHaveText('3 approvals');
-  await expect(garden.view.locator('.line .rowbtn')).toHaveCount(3);
+  await expect(garden.view.locator('.bundle .rowbtn')).toHaveCount(3);
   await expect(garden.view.getByRole('button', { name: /allow/i })).toHaveCount(0);
   await shoot(garden, 'inbox-line-light-1440');
   await garden.view.getByRole('button', { name: 'Start with the first' }).press('Enter');
