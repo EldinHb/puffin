@@ -240,7 +240,7 @@ function problemOf(chatId: string): Error {
 export function AtLimit({ all }: { all: Waiting[] }) {
   const { give } = useAnswering();
   const [first] = all;
-  const { agentId, until } = first!.limit!;
+  const { agentId, until, isOver } = first!.limit!;
   const problem = useEngine((state) => state.chats.get(first!.chatId!)?.turns.at(-1)?.problem);
   const chats = all.map(({ chatId, version }) => ({ chatId: chatId!, turnId: version }));
   const name = all.length > 1 ? `${all.length} chats wait` : nameOf(first!); // Which agent it is stands above it.
@@ -250,7 +250,8 @@ export function AtLimit({ all }: { all: Waiting[] }) {
         <Icon name={iconOf(first!)} />
         {name}
       </h3>
-      {problem && (
+      {isOver && <p>The limit is over. Nothing goes on before you say so.</p>}
+      {problem && !isOver && (
         <p>
           <Words text={inWords(withoutFix(problem))} />
         </p>
@@ -319,7 +320,7 @@ function PluginCard({ one }: { one: Waiting }) {
   return (
     <Entering as="section" kind="grow" className="card ask" id={`${one.id} ${one.version}`} label={nameOf(one)}>
       <h3>
-        <Icon name="error" />
+        <Icon name={problem ? 'error' : iconOf(one)} />
         <span>
           <Words text={problem?.message ?? one.wait!.title} />
         </span>

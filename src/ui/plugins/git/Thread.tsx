@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Markdown } from '../../chat/markdown/Markdown.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { plural } from '../../lib/text.ts';
@@ -12,6 +12,7 @@ export interface Remark {
   text: string;
   /** Of itself on GitHub. */
   url?: string;
+  isByAgent?: boolean;
 }
 
 export const Link = ({ url, children }: { url: string; children: string }) => (
@@ -31,18 +32,22 @@ interface About {
   path: string | null;
   line: number | null;
   isSolved?: boolean;
+  /** Although it is solved: the user has something in it that is not sent. */
+  startsOpen?: boolean;
   /** Oldest first. The first one began it. */
   said: Remark[];
   /** How many are not here. */
   more: number;
   /** Of the pull request or issue. */
   url: string;
+  /** Below what was said. */
+  children?: ReactNode;
 }
 
 /** A comment with its replies, as one block. What others wrote looks like nothing that the user wrote in a chat. */
-export function Thread({ path, line, isSolved = false, said: [first, ...replies], more, url }: About) {
+export function Thread({ path, line, isSolved = false, startsOpen = false, said: [first, ...replies], more, url, children }: About) {
   // One that is solved while the user reads it stays open, so that nothing moves.
-  const [isOpen, setOpen] = useState(!isSolved);
+  const [isOpen, setOpen] = useState(!isSolved || startsOpen);
   const where = path && (line ? `${path}:${line}` : path);
   if (!first) return null;
   return (
@@ -64,18 +69,20 @@ export function Thread({ path, line, isSolved = false, said: [first, ...replies]
               ))}
             </div>
           )}
+          {children}
         </>
       )}
     </div>
   );
 }
 
-function One({ remark: { by, when, text, url }, name, where }: { remark: Remark; name: 'Comment' | 'Reply'; where?: string | null }) {
+function One({ remark: { by, when, text, url, isByAgent }, name, where }: { remark: Remark; name: 'Comment' | 'Reply'; where?: string | null }) {
   return (
     <article aria-label={`${name} by ${by}`}>
       <p className="dim">
         <b>{by === 'you' ? 'You' : by}</b>
         {when && ` · ${when}`}
+        {isByAgent && <span className="byagent">written by the agent</span>}
         {url && (
           <>
             {' '}

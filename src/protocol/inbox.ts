@@ -7,7 +7,10 @@ import { resultStatus, statusOf } from './status.ts';
 // this. It is worked out from the state each time, so nothing in it can be old.
 
 /** In the order of the Inbox: agents that cannot go on without you, then finished work, then pull requests, first your own. */
-const KINDS = ['question', 'approval', 'plan', 'team', 'repository', 'limit', 'agent-limit', 'watch', 'stuck', 'failed', 'cut', 'plugin', 'result', 'answer', 'pull-request', 'review'] as const;
+const KINDS = [
+  'question', 'approval', 'plan', 'team', 'repository', 'limit', 'agent-limit', 'watch', 'stopped', 'stuck', 'failed', 'cut', 'plugin', 'result', 'answer',
+  'pull-request', 'ready', 'to-merge', 'before', 'comments', 'changes-asked', 'check-failed', 'went-back', 'changed-after', 'review', 'asks-review', 'changed-often',
+] as const;
 export type WaitingKind = (typeof KINDS)[number];
 
 export interface Waiting {
@@ -60,7 +63,7 @@ const ENOUGH = 3;
 const waitsOfItem = (chat: Chat, item: NeedsYouItem): Waiting => ({
   id: item.id,
   version: item.kind === 'result' ? [resultStatus(item).text, item.problem?.message].join(' ') : 'open',
-  kind: item.kind,
+  kind: item.kind === 'watch' && item.why === 'ready' ? 'ready' : item.kind,
   projectId: chat.projectId,
   chatId: chat.id,
   since: item.createdAt,
@@ -111,7 +114,7 @@ function lookAt(state: ChatState): Waiting[] {
     // It is so for as long as it lasts, also when the user saw it. Without an end it goes as any other failure does.
     return until === undefined && chat.unread !== turn.id ? [] : one('agent-limit').map((it) => ({ ...it, limit: { agentId: chat.agentId, ...(until !== undefined && { until }) } }));
   }
-  if (chat.unread !== turn.id) return [];
+  if (chat.unread !== turn.id || chat.forPull) return []; // What else went wrong there is told with the pull request.
   if (status === 'stopped') return turn.stoppedBy === 'engine' ? one('cut') : [];
   return status === 'failed' ? one('failed') : status === 'done' ? one('answer') : [];
 }
@@ -119,7 +122,7 @@ function lookAt(state: ChatState): Waiting[] {
 const waitsOfPlugins = (plugins: ClientState['plugins']): Waiting[] =>
   plugins
     .filter(({ isOn, outside }) => isOn && !outside)
-    .flatMap(({ id: pluginId, waits = [] }) => waits.map((wait) => ({ id: `${pluginId}:${wait.id}`, version: `${wait.since} ${wait.version}`, kind: 'plugin' as const, projectId: wait.projectId, chatId: null, since: wait.since, agentWaits: false, wait: { ...wait, pluginId } })));
+    .flatMap(({ id: pluginId, waits = [] }) => waits.map((wait) => ({ id: `${pluginId}:${wait.id}`, version: `${wait.since} ${wait.version}`, kind: wait.group ?? ('plugin' as const), projectId: wait.projectId, chatId: null, since: wait.since, agentWaits: false, wait: { ...wait, pluginId } })));
 
 /**
  * When the limit is over nothing goes on by itself, so the chat stays here until the user dealt with it. What Puffin runs

@@ -1,17 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CallResult, TabProps } from '../../../plugin-api/index.ts';
-import type { git, PullRequest } from '../../../plugins/git/contract.ts';
+import type { git } from '../../../plugins/git/contract.ts';
 import { toProblem } from '../../../protocol/index.ts';
 import { Markdown } from '../../chat/markdown/Markdown.tsx';
 import { Notice } from '../../chat/Notice.tsx';
 import { onBack, useEngine } from '../../client.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { useProblem } from '../../lib/problems.ts';
+import { Theirs } from '../../components/Theirs.tsx';
 import { cx, listed, plural, when } from '../../lib/text.ts';
 import { linkProps } from '../../shell/links.ts';
 import { Slow } from '../Refused.tsx';
+import { allPulls, hasReply } from './all-pulls.ts';
 import { learn, nameOf, nameOfAuthor, pulls, read, talkAbout } from './github.ts';
+import { Facts, usePull } from './PullFacts.tsx';
+import { PullCard, PullPart } from './PullPart.tsx';
 import { Elsewhere, Thread } from './Thread.tsx';
+import { ThreadReply } from './ThreadReply.tsx';
 import { WatchPart } from './WatchPanel.tsx';
 import { agentNow, startReview, useCall } from './proposals.ts';
 
@@ -22,21 +27,25 @@ export function SourceTab({ about: url, isInView }: TabProps) {
   const [seen, setSeen] = useState<Read | null>(null);
   const [problem, setProblem] = useProblem();
   const [isLooking, setLooking] = useState(false);
-  const isAsking = useRef(false);
+  const asking = useRef<'no' | 'yes' | 'again'>('no');
   const [isFilling, setFilling] = useState(false);
 
+  const isAgain = () => asking.current === 'again';
   const look = useCallback(async () => {
-    if (isAsking.current) return;
-    isAsking.current = true;
+    if (asking.current !== 'no') return void (asking.current = 'again'); // What is on its way can be from before the change.
+    asking.current = 'yes';
     try {
-      const found = await read(url);
-      learn(found.source);
-      setSeen(found);
-      setProblem(null);
+      do {
+        asking.current = 'yes';
+        const found = await read(url);
+        learn(found.source);
+        setSeen(found);
+        setProblem(null);
+      } while (isAgain());
     } catch (error) {
       setProblem(toProblem(error));
     } finally {
-      isAsking.current = false;
+      asking.current = 'no';
     }
   }, [url, setProblem]);
   const lookAgain = async () => {
@@ -53,21 +62,40 @@ export function SourceTab({ about: url, isInView }: TabProps) {
   useEffect(() => onBack(() => void look()), [look]);
 
   const source = seen?.source;
+  const isPull = source?.kind === 'pull-request';
+  // In a repository that agents may not know, or before the list is there, only GitHub's own page counts.
+  const all = allPulls.use({}, isInView && isPull).value;
+  const any = isPull ? all?.pulls.find((one) => one.source.url === source.url) : undefined;
+  // One repository can be in two folders, and this one is where agents work on it.
+  const place = all?.places.find(({ repositoryId }) => repositoryId === (any?.repositoryId ?? seen?.repositoryId));
+  const pull = usePull(isPull ? source.url : '', isPull ? seen!.repositoryId : null, isInView && isPull);
+  // What is said there is read again when the list shows that something happened.
+  const facts = any && [any.updatedAt, any.head, any.state, any.review, any.openComments, any.status.is].join();
+  const before = useRef(facts);
+  useEffect(() => {
+    const isNew = before.current !== undefined && facts !== undefined && facts !== before.current;
+    before.current = facts ?? before.current;
+    if (isNew) void look();
+  }, [facts, look]);
+  const isOn = any !== undefined && place?.settings.isOn === true;
   return (
     <div className="scroll" tabIndex={0} data-first role="region" aria-label={source ? nameOf(source) : 'From GitHub'}>
       <div className="col page source">
         {source && (
           <>
             <div>
-              <h2>{source.title}</h2>
-              <p className="dim">
-                {nameOf(source)} in {source.repository}
+              <h2>{seen.isMine ? `Your ${nameOf(source).toLowerCase()}` : `${nameOf(source)} of ${nameOfAuthor(seen)}`}</h2>
+              <p className="quoted">
+                <Theirs text={source.title} />
               </p>
+              <p className="dim">In {source.repository}</p>
               <p className="dim">
                 Opened by <b>{nameOfAuthor(seen)}</b> · {when(seen.at)}
               </p>
             </div>
-            {source.kind === 'pull-request' && seen.repositoryId && isInView && <PullFacts repositoryId={seen.repositoryId} url={source.url} />}
+            {pull && <Facts pull={pull} />}
+            {any && isOn && any.state === 'open' && <PullPart pull={any} isPaused={all!.isPaused} login={place.login} />}
+            {any?.chat?.itemId && <PullCard key={any.chat.itemId} chatId={any.chat.chatId} itemId={any.chat.itemId} />}
           </>
         )}
         {problem && <Notice problem={problem} />}
@@ -78,7 +106,7 @@ export function SourceTab({ about: url, isInView }: TabProps) {
               Start a chat about this
             </button>
           )}
-          {source?.kind === 'pull-request' && seen?.repositoryId && isInView && <ReviewButton repositoryId={seen.repositoryId} url={url} />}
+          {isPull && !isOn && seen?.repositoryId && isInView && <ReviewButton repositoryId={seen.repositoryId} url={url} />}
           <button type="button" className="text" {...linkProps(url)}>
             Open on GitHub
           </button>
@@ -86,7 +114,7 @@ export function SourceTab({ about: url, isInView }: TabProps) {
             <Icon name="sync" />
           </button>
         </div>
-        {source?.kind === 'pull-request' && seen?.repositoryId && (isInView || isFilling) && <WatchPart repositoryId={seen.repositoryId} url={source.url} threads={seen.threads} isOpen={isFilling} setOpen={setFilling} />}
+        {source && isPull && !isOn && seen.repositoryId && (isInView || isFilling) && <WatchPart repositoryId={seen.repositoryId} url={source.url} threads={seen.threads} isOpen={isFilling} setOpen={setFilling} />}
         {source && !seen.repositoryId && <p className="dim">Puffin does not know a folder with this repository. Open that folder first, and an agent can work on it.</p>}
         {seen && (
           <>
@@ -98,9 +126,14 @@ export function SourceTab({ about: url, isInView }: TabProps) {
               <p className="dim">Nobody wrote a text with it.</p>
             )}
             <Older notShown={seen.notShown} url={url} />
-            {seen.threads.map(({ id, said, ...thread }) => (
-              <Thread key={id} {...thread} url={url} said={said.map((one) => ({ ...one, by: nameOfAuthor(one), when: when(one.at) }))} />
-            ))}
+            {seen.threads.map((thread) => {
+              const { id, path, line, isSolved, more, said } = thread;
+              return (
+                <Thread key={id} path={path} line={line} isSolved={isSolved} startsOpen={hasReply(url, id)} more={more} url={url} said={said.map((one) => ({ ...one, by: nameOfAuthor(one), when: when(one.at) }))}>
+                  {isPull && <ThreadReply url={url} thread={thread} login={place?.login ?? null} onChanged={look} />}
+                </Thread>
+              );
+            })}
           </>
         )}
       </div>
@@ -127,26 +160,5 @@ function ReviewButton({ repositoryId, url }: { repositoryId: string; url: string
       </button>
       {problem && <Notice problem={problem} />}
     </>
-  );
-}
-
-const REVIEWS: Record<PullRequest['review'], string | null> = { none: null, asked: 'A review is asked', approved: 'Approved', 'changes-asked': 'Changes are asked' };
-const CHECKS: Record<PullRequest['checks'], string | null> = { none: null, running: 'Checks run now', passed: 'Checks passed', failed: 'Checks failed' };
-const STATES: Record<PullRequest['state'], string | null> = { open: null, merged: 'Merged', closed: 'Closed' };
-
-function PullFacts({ repositoryId, url }: { repositoryId: string; url: string }) {
-  const pull = pulls.use({ repositoryId }).value?.pulls.find(({ source }) => source.url === url);
-  if (!pull) return null;
-  const { branch, base, isDraft, state, review, checks, openComments } = pull;
-  const facts = [STATES[state], isDraft && 'Draft', REVIEWS[review], CHECKS[checks], openComments > 0 && `${plural(openComments, 'open comment')}`].filter(Boolean);
-  return (
-    <p className="facts">
-      <span>
-        <code>{branch}</code> into <code>{base}</code>
-      </span>
-      {facts.map((fact) => (
-        <span key={String(fact)}>{fact}</span>
-      ))}
-    </p>
   );
 }

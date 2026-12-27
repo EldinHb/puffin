@@ -10,8 +10,10 @@ import { useProblem } from '../../lib/problems.ts';
 import { useStore } from '../../lib/store.ts';
 import { plural } from '../../lib/text.ts';
 import { linkProps } from '../../shell/links.ts';
-import { accounts, nameOf } from './github.ts';
-import { drop, editPull, editReview, openPulls, postReview, pullEdits, pullKey, reviewEdits, reviewOf, useCall, waitingDrafts, type Says } from './proposals.ts';
+import { accounts } from './github.ts';
+import { KeyNotice } from './KeyNotice.tsx';
+import { Facts, usePull, Which } from './PullFacts.tsx';
+import { drop, editPull, editReview, forget, openPulls, postReview, pullEdits, pullKey, reviewEdits, reviewOf, useCall, waitingDrafts, type Says } from './proposals.ts';
 
 const itemOf = (about: string, state = engineState()): Item | undefined => {
   const [chatId, itemId] = partsOf(about);
@@ -27,7 +29,7 @@ export function isProposalThere(about: string): boolean {
 }
 
 /** The whole chat has to be here before an item in it can be shown. */
-function useItem(about: string) {
+export function useItem(about: string) {
   const [chatId] = partsOf(about);
   const item = useEngine((state) => itemOf(about, state));
   const mustLoad = useEngine((state) => state.connection === 'online' && !item && state.chats.get(chatId)?.loaded === false);
@@ -90,7 +92,8 @@ function Drafts({ item }: { item: PullRequestItem }) {
       {waiting.map((draft) => (
         <Draft key={draft.repositoryId} itemId={item.id} draft={draft} isBusy={isBusy} />
       ))}
-      {wrong && <Notice problem={wrong} />}
+      {wrong && <KeyNotice problem={wrong} onMeant={() => void openPulls(item, true)} />}
+      {!waiting.length && wrong?.code === 'sent-otherwise' && <NotSent item={item} />}
       {waiting.length > 0 && (
         <div className="row end">
           <button type="button" className="text" aria-disabled={isBusy || undefined} onClick={() => void drop(item)}>
@@ -101,6 +104,32 @@ function Drafts({ item }: { item: PullRequestItem }) {
           </button>
         </div>
       )}
+    </>
+  );
+}
+
+/** What the user changed after a first try that came through. It is theirs to copy, and goes when they say so. */
+function NotSent({ item: { id: itemId, drafts } }: { item: PullRequestItem }) {
+  const edits = useStore(pullEdits, (all) => all);
+  const kept = drafts.flatMap(({ repositoryId, repository }) => {
+    const own = edits[pullKey(itemId, repositoryId)];
+    return own?.title !== undefined || own?.text !== undefined ? [{ repositoryId, repository, ...own }] : [];
+  });
+  if (!kept.length) return null;
+  return (
+    <>
+      {kept.map(({ repositoryId, repository, title, text }) => (
+        <section key={repositoryId} className="promptform" aria-label={`What you wrote for ${repository}`}>
+          <p className="dim">What you wrote for {repository}, and is not on GitHub:</p>
+          {title !== undefined && <input className="input" aria-label="Title" readOnly value={title} />}
+          {text !== undefined && <textarea className="input" aria-label="Text" rows={6} readOnly value={text} />}
+        </section>
+      ))}
+      <div className="row end">
+        <button type="button" className="text" onClick={() => forget(itemId)}>
+          Throw this away
+        </button>
+      </div>
     </>
   );
 }
@@ -130,23 +159,30 @@ function Draft({ itemId, draft: { repositoryId, repository, branch, base, title,
   );
 }
 
-export function ReviewTab({ about }: TabProps) {
+export function ReviewTab({ about, isInView }: TabProps) {
   const { item, problem } = useItem(about);
   return (
-    <Page label="Review to post">
+    <Page label="Review to look at">
       {problem && <Notice problem={problem} />}
-      {item?.kind === 'review' && <Review item={item} />}
+      {item?.kind === 'review' && <Review item={item} isInView={isInView} />}
     </Page>
   );
 }
 
 const SAYS: Record<Says, string> = { comment: 'Only comment', approve: 'Approve', 'ask-changes': 'Ask for changes' };
 
-function Review({ item }: { item: ReviewItem }) {
+/** One button sends it, and says what it does and as whom. */
+const sends = (says: Says, count: number, login: string) =>
+  says === 'comment' ? `${count ? `Post ${plural(count, 'comment')}` : 'Comment'} as ${login}` : `${SAYS[says]} as ${login}${count ? `, with ${plural(count, 'comment')}` : ''}`;
+
+function Review({ item, isInView }: { item: ReviewItem; isInView: boolean }) {
   const { isBusy, problem } = useCall(item.id);
   const edit = useStore(reviewEdits, (all) => all[item.id]);
   const chat = useEngine((state) => state.chats.get(item.chatId)?.chat);
-  const { source, posted } = item;
+  const { source, posted, commit } = item;
+  const repositoryId = chat?.repositories[0]?.repositoryId ?? null;
+  const pull = usePull(source.url, repositoryId, isInView);
+  const login = accounts.use({ repositoryId: repositoryId ?? '' }, isInView && repositoryId !== null).value?.login ?? 'you';
   const { says, text, comments } = reviewOf(item, edit);
   if (posted) {
     return (
@@ -167,10 +203,16 @@ function Review({ item }: { item: ReviewItem }) {
   return (
     <>
       <div>
-        <h2>{source.title}</h2>
-        <p className="dim">Review of {nameOf(source).toLowerCase()}</p>
+        <Which source={source} pull={pull} />
       </div>
-      {chat && <Sender repositoryId={chat.repositories[0]!.repositoryId} to={source.repository} />}
+      {pull && <Facts pull={pull} commit={commit} />}
+      {commit && pull?.head && pull.head !== commit && <p role="status">There are newer commits than the agent read, so Puffin does not send an approval of this one.</p>}
+      <div className="row">
+        <button type="button" className="tonal" {...linkProps(`${source.url}/files`)}>
+          Look at the changes on GitHub
+        </button>
+      </div>
+      {repositoryId && <Sender repositoryId={repositoryId} to={source.repository} />}
       <div className="promptform">
         <label>
           <span>About the whole</span>
@@ -200,13 +242,13 @@ function Review({ item }: { item: ReviewItem }) {
           </section>
         );
       })}
-      {wrong && <Notice problem={wrong} />}
+      {wrong && <KeyNotice problem={wrong} onMeant={() => void postReview(item, true)} />}
       <div className="row end">
         <button type="button" className="text" aria-disabled={isBusy || undefined} onClick={() => void drop(item)}>
           Put away
         </button>
         <button type="button" className="filled" aria-disabled={isBusy || undefined} onClick={() => void postReview(item)}>
-          {isBusy ? 'Posting…' : count ? `Post with ${plural(count, 'comment')}` : 'Post'}
+          {isBusy ? 'Posting…' : sends(says, count, login)}
         </button>
       </div>
     </>

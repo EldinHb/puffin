@@ -21,6 +21,7 @@ test('the start that two names share ends at a whole word, and leaves something 
   expect(sharedStart('Fix the date', ['Fix the data'])).toBe('Fix the '.length);
   expect(sharedStart('Same', ['Same'])).toBe(0);
   expect(sharedStart('A pear', ['A plum'])).toBe(0);
+  expect(sharedStart('What Puffin may approve', ['What is allowed'])).toBe(0);
   expect(sharedStart('topics', ['topic one'])).toBe(0);
 });
 

@@ -2,13 +2,17 @@ import type { TabType, WindowPlugin } from '../../../plugin-api/index.ts';
 import type { GitState } from '../../../plugins/git/contract.ts';
 import { engineState } from '../../client.ts';
 import { drawNow, focusInside } from '../../lib/focus.ts';
-import { showSide, showSnack } from '../../shell/state.ts';
+import { say, showSide, showSnack } from '../../shell/state.ts';
+import { quoted } from '../../lib/theirs.ts';
 import { whereNow } from '../where.ts';
+import { allPulls, openAllPulls, pause } from './all-pulls.ts';
+import { AllPulls } from './AllPulls.tsx';
 import { DiffTab } from './DiffTab.tsx';
 import { GitList } from './GitList.tsx';
 import { known, linkIn, nameOf, openSource, read } from './github.ts';
 import { DraftTab, isProposalThere, ReviewTab } from './ProposalTabs.tsx';
 import { SourceTab } from './SourceTab.tsx';
+import { RulesTab } from './RulesTab.tsx';
 import { askPush, branchesOf, focusMessage, lookForNew, pull, stateSoon, states, switchTo } from './repository.ts';
 
 const repositoriesNow = () => whereNow().project?.repositories.map(({ repositoryId }) => repositoryId) ?? [];
@@ -24,9 +28,14 @@ async function inOne(makesSense: (state: GitState) => boolean, run: (repositoryI
   else showSnack(found.length ? texts.more : texts.none);
 }
 
-/** By address. Its name is known once it was read. Each kind of tab needs an object of its own. */
+async function pauseAll(isPaused: boolean) {
+  if (await pause(isPaused)) say(isPaused ? 'Pull requests are paused' : 'Pull requests go on');
+  else focusInside(openAllPulls().id);
+}
+
+/** By address, and named by its number once it was read: the title is of someone else. Each kind of tab needs an object of its own. */
 const sourceTab = (): TabType => ({
-  title: (url) => known.get()[url]?.title ?? 'From GitHub',
+  title: (url) => (known.get()[url] ? nameOf(known.get()[url]!) : 'From GitHub'),
   exists: (url) => linkIn(url) !== null,
   subscribe: known.subscribe,
   View: SourceTab,
@@ -45,14 +54,23 @@ export const gitWindow: WindowPlugin = {
       exists: (about) => engineState().repositories.some(({ id }) => id === about),
       View: DiffTab,
     },
+    pulls: { title: () => 'Pull requests', exists: (about) => about === 'all', View: AllPulls },
+    trial: { title: () => 'What Puffin may approve', exists: (about) => engineState().repositories.some(({ id }) => id === about), View: RulesTab },
     issue: sourceTab(),
     'pull-request': sourceTab(),
     draft: { title: () => 'Pull request to open', exists: isProposalThere, View: DraftTab },
-    review: { title: () => 'Review to post', exists: isProposalThere, View: ReviewTab },
+    review: { title: () => 'Review to look at', exists: isProposalThere, View: ReviewTab },
   },
   commands: () => {
     const cannot = repositoriesNow().length ? null : 'Open a folder first.';
+    const all = allPulls.seen({}).value;
+    const isPaused = all?.isPaused;
+    const notOn = all && !all.places.some(({ settings }) => settings.isOn) ? 'Agents do not work on pull requests yet.' : null;
     return {
+      pulls: { cannot, run: () => focusInside(openAllPulls().id) },
+      // The list says what went wrong, and what the pause means.
+      'pause-pulls': { cannot: cannot ?? notOn ?? (isPaused ? 'They are paused already.' : null), run: () => void pauseAll(true) },
+      'resume-pulls': { cannot: cannot ?? notOn ?? (isPaused === false ? 'They are not paused.' : null), run: () => void pauseAll(false) },
       commit: { cannot, run: () => void inOne(({ files }) => files.length > 0, focusMessage, { none: 'There is nothing to commit.', more: 'Choose where to commit.' }) },
       push: { cannot, run: () => void inOne(({ unpushed }) => unpushed.length > 0, askPush, { none: 'There is nothing to push.', more: 'Choose which one to push.' }) },
       pull: { cannot, run: () => void inOne(({ upstream }) => upstream !== null, pull, { none: 'There is nothing to pull.', more: 'Choose which one to pull.' }) },
@@ -70,7 +88,7 @@ export const gitWindow: WindowPlugin = {
     const address = linkIn(text);
     if (address) {
       const { source } = await read(address);
-      return [{ id: `source ${source.url}`, title: source.title, sub: source.repository, icon: source.kind === 'issue' ? 'adjust' : 'merge', kind: nameOf(source), isExact: true, run: () => focusInside(openSource(source).id) }];
+      return [{ id: `source ${source.url}`, title: quoted(source.title), sub: source.repository, icon: source.kind === 'issue' ? 'adjust' : 'merge', kind: nameOf(source), isExact: true, run: () => focusInside(openSource(source).id) }];
     }
     const words = text.toLowerCase();
     const all = await Promise.all(repositoriesNow().map(async (id) => ({ id, branches: await branchesOf(id).catch(() => []) })));

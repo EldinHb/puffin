@@ -83,10 +83,11 @@ export class Unsure extends Error {}
 
 /** The words of the first try are there, as `there`. Those of now did not go, and are not lost. */
 export class Otherwise extends ProblemError {
-  constructor(what: What, readonly there: unknown) {
-    const name = what === 'approve' ? 'review' : what;
-    if (what === 'open') super('sent-otherwise', 'It was open already, with the words of your first try. What you changed after it was not sent.', 'Change it on GitHub.');
-    else super('sent-otherwise', `Your ${name} is on GitHub already, with the words of your first try. What you changed after it was not sent.`, what === 'reply' ? 'Send it as a new reply, or change the first one on GitHub.' : 'Change it on GitHub.');
+  readonly there: unknown;
+  constructor(what: What, there: unknown) {
+    const [thing, fix] = what === 'open' ? ['It was open already', 'Change it on GitHub.'] : [`Your ${what === 'approve' ? 'review' : what} is on GitHub already`, what === 'reply' ? 'Send it as a new reply, or change the first one on GitHub.' : 'Change it on GitHub.'];
+    super('sent-otherwise', `${thing}, with the words of your first try. What you changed after it was not sent.`, fix);
+    this.there = there;
   }
 }
 

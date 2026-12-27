@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
-import { answeredBy, repositoriesOf, waitsForUser, type Agent, type AgentModel, type ChatState, type ProjectRepository, type WaitingMessage } from '../../protocol/index.ts';
+import { repositoriesOf, waitsForUser, type Agent, type AgentModel, type ChatState, type ProjectRepository, type RoundItem, type WaitingMessage } from '../../protocol/index.ts';
 import { engineState, request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
@@ -10,9 +10,11 @@ import { useStore } from '../lib/store.ts';
 import { ownProjects, placed, placeOf } from '../lib/places.ts';
 import { tabById } from '../panes/workspace.ts';
 import { openMenu, type MenuItem } from '../shell/state.ts';
+import { askedIn, ofLastTurn, typeDraft } from './answers.ts';
 import { attempt, modeOf, openFolder, problems, sendDraft, setLimit, setProblem, startChat, stopTurn, takeBack } from './actions.ts';
-import { choices, choose, draftFrom, drafts, lastChoice, newChatLimit, resolve, setDraft, type Start } from './drafts.ts';
+import { choices, choose, draftFrom, drafts, lastChoice, newChatLimit, resolve, type Start } from './drafts.ts';
 import { canRead, linkIn, nameOf as nameOfSource, takeAlong } from '../plugins/git/github.ts';
+import { PullLine, WhyItWaits } from '../plugins/git/PullPart.tsx';
 import { PluginLines } from '../plugins/outside/slots.tsx';
 import { chooseFiles, addFiles, filesIn } from './add-files.ts';
 import { DraftFiles } from './Files.tsx';
@@ -33,12 +35,6 @@ import { Trust } from './Trust.tsx';
 import { isAtWork, isWorking, totalUse } from './turns.ts';
 import { describeUse } from './Work.tsx';
 
-/** What an agent that has a turn can stand still for. */
-const ofLastTurn = ({ turns, items }: ChatState) => {
-  const last = turns.at(-1);
-  return last?.state === 'working' ? items.filter(({ turnId }) => turnId === last.id) : [];
-};
-
 /** The message box of a chat, with everything that belongs to it. A chat without `chat` has not started. */
 export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatState | undefined; onSend: () => void }) {
   const key = chat?.chat.id ?? tabId;
@@ -49,7 +45,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
   const isBusy = chat !== undefined && isAtWork(chat);
   const isPlugin = useStore(choices, (all) => Boolean(all[tabId]?.studio));
   const hasTeam = chat?.chat.team?.state === 'working';
-  const isAsked = chat !== undefined && answeredBy(ofLastTurn(chat)) !== null;
+  const isAsked = askedIn(chat) !== null;
   const hasModes = useEngine((state) => state.agents.some(({ modes }) => modes.length > 0));
 
   const submit = (event?: FormEvent) => {
@@ -104,7 +100,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
         aria-label="Message"
         placeholder={!chat ? (isPlugin ? 'Say what you want to have' : 'Say what you want to make or fix') : isAsked ? 'Answer, or write something else' : isBusy ? `Add something while ${hasTeam ? 'they work' : 'it works'}` : 'Reply'}
         value={text}
-        onChange={(event) => setDraft(key, event.target.value)}
+        onChange={(event) => typeDraft(key, event.target.value)}
         onKeyDown={onKeyDown}
         onPaste={onPaste}
       />
@@ -211,12 +207,16 @@ export function ComposerNews({ tabId, chat }: { tabId: string; chat: ChatState |
       {from && <p className="dim from">Some of this text is from the plugin {listed(from)}. Read it before you send it.</p>}
       {chat && chat.chat.waiting.length > 0 && <Waiting chat={chat} />}
       {chat && <Programs tabId={tabId} chat={chat} />}
+      {chat && <PullLine chat={chat} />}
       <OnItsWay chatKey={chat?.chat.id ?? tabId} waiting={chat?.chat.waiting} />
     </>
   );
 }
 
 const TELL_AFTER = 250;
+
+/** What an agent did on a pull request is being sent, and the messages in this chat wait for that. */
+const holdingRound = ({ items }: ChatState) => items.findLast((item): item is RoundItem => item.kind === 'round' && item.holdsChat === true && (item.state === 'working' || item.state === 'sending'));
 
 /** Messages that the engine did not answer yet. Mostly that takes no time, and then there is nothing to see. */
 function OnItsWay({ chatKey, waiting = [] }: { chatKey: string; waiting?: WaitingMessage[] | undefined }) {
@@ -265,6 +265,7 @@ function Waiting({ chat: state }: { chat: ChatState }) {
   const isBusy = isWorking(state);
   const isHeldUp = ofLastTurn(state).some(waitsForUser);
   const takesMessages = useEngine((state) => state.agents.find(({ id }) => id === chat.agentId)?.takesMessages ?? true);
+  const round = holdingRound(state);
   return (
     <ul className="waiting" aria-label="Messages that wait">
       {chat.waiting.map((message) => (
@@ -280,13 +281,14 @@ function Waiting({ chat: state }: { chat: ChatState }) {
               <Icon name="ads_click" />
             </small>
           )}
-          <small className="dim">{!isBusy ? 'Not sent' : isHeldUp ? 'Waits for your answer above' : takesMessages ? 'Waits for the agent' : 'Waits until the agent is done'}</small>
+          <small className="dim">{!isBusy ? (round ? 'Waits' : 'Not sent') : isHeldUp ? 'Waits for your answer above' : takesMessages ? 'Waits for the agent' : 'Waits until the agent is done'}</small>
           <button type="button" className="icon" aria-label="Take back" data-tip="Take back" onClick={() => void takeBack(chat.id, message.id)}>
             <Icon name="undo" />
           </button>
         </li>
       ))}
-      {!isBusy && (
+      {!isBusy && round && <WhyItWaits round={round} />}
+      {!isBusy && !round && (
         <li>
           <span />
           <button type="button" className="text" onClick={() => void attempt(chat.id, () => request('sendWaiting', { chatId: chat.id }))}>

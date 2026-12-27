@@ -30,7 +30,7 @@ export interface Sending {
   /** What it points at in the browser. */
   pointed: Pointed | null;
   files: Attachment[];
-  /** What it replies to, of what the user keeps in view. */
+  /** What it replies to: of what the user keeps in view, or the question that the box asked for. */
   repliesTo?: string | undefined;
 }
 
@@ -49,7 +49,7 @@ export const sending = savedStore<Sending[]>('sending', [], (saved) =>
 
 export const isStarting = (tabId: string) => sending.get().some(({ key }) => key === tabId);
 
-export function putOnItsWay(key: string, text: string, start: ChatStart | null, { pointed = null, files = [], repliesTo }: { pointed?: Pointed | null | undefined; files?: Attachment[]; repliesTo?: string } = {}): Sending {
+export function putOnItsWay(key: string, text: string, start: ChatStart | null, { pointed = null, files = [], repliesTo }: { pointed?: Pointed | null | undefined; files?: Attachment[]; repliesTo?: string | undefined } = {}): Sending {
   const message = { id: crypto.randomUUID(), key, text, start, pointed, files, repliesTo };
   sending.set((now) => [...now, message]);
   return message;

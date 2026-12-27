@@ -1,13 +1,18 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Waiting, WaitingRow } from '../../protocol/index.ts';
+import type { ReviewItem, Waiting, WaitingRow } from '../../protocol/index.ts';
 import { AnsweringContext, type Answering } from '../chat/answering.ts';
 import { Gist } from '../chat/Exact.tsx';
 import { Notice } from '../chat/Notice.tsx';
 import { useEngine } from '../client.ts';
+import { Delta } from '../components/Delta.tsx';
 import { Icon } from '../components/Icon.tsx';
+import { Theirs } from '../components/Theirs.tsx';
 import { useStore } from '../lib/store.ts';
 import { useNow } from '../lib/useNow.ts';
 import { cx, moment, plural } from '../lib/text.ts';
+import { withoutUnseen } from '../lib/theirs.ts';
+import { nameOfAuthor } from '../plugins/git/github.ts';
+import { titled, usePull } from '../plugins/git/PullFacts.tsx';
 import { isTabInView, workspace, type Tab } from '../panes/workspace.ts';
 import { AtLimit, Card } from './Card.tsx';
 import { allDone, filled, shownStretch, wantDone } from './done.ts';
@@ -16,7 +21,7 @@ import { backInList, choose, chosen, deal, dealing, focusCard, go, inbox, openIn
 import { openPlace, placeButton } from './open.ts';
 import { find, firstOf, type Found } from './places.ts';
 import { nameOfStretch } from './stretches.ts';
-import { aboutOf, iconOf, isLine, longAsked, longWait, nameOf, projectName, shortWait, titleOf } from './words.ts';
+import { aboutOf, foundIn, iconOf, isLine, longAsked, longWait, nameOf, projectName, shortWait, titleOf } from './words.ts';
 
 const answering: Answering = { isInbox: true, hasKeys: true, give: async (_, work, said) => void (await deal(work, said)) };
 
@@ -131,15 +136,25 @@ function One({ one, row, isInView, tabId }: { one: Waiting; row: WaitingRow; isI
   const project = useEngine(() => projectName(one.projectId));
   const what = one.chatId ? 'Chat' : one.kind === 'plugin' && one.wait?.opens ? 'Schedule' : 'GitHub';
   const at = row.all.findIndex(({ id }) => id === one.id);
+  const review = one.item?.kind === 'review' ? one.item : null;
+  const about = review?.source ?? one.wait?.source;
+  const source = about ?? (one.item?.kind === 'watch' ? one.item.source : null);
+  const repositoryId = useEngine((state) => state.chats.get(one.chatId ?? '')?.chat.repositories[0]?.repositoryId ?? null);
+  const pull = usePull(about?.url ?? '', repositoryId, isInView && about !== undefined);
   // Nobody waits for it while the agent works on.
   const isWaited = useStore(inbox, ({ whenTime }) => !whenTime.some(({ all }) => all.some(({ id }) => id === one.id)));
   return (
     <>
       <div className="where-from">
         <h2>
-          <bdi>{one.wait && !one.wait.opens ? one.wait.title : title}</bdi>
+          <bdi>{about ? titled(about, pull) : one.wait && !one.wait.opens ? one.wait.title : title}</bdi>
         </h2>
-        <p className="dim">{[what, project, isWaited ? longWait(one.since, now) : longAsked(one.since, now), isLine(row) && `${at + 1} of ${row.all.length} in this line`].filter(Boolean).join(' · ')}</p>
+        {source && (
+          <p className="quoted">
+            <Theirs text={source.title} />
+          </p>
+        )}
+        <p className="dim">{[review ? 'Reviewed by an agent' : what, project, isWaited ? longWait(one.since, now) : longAsked(one.since, now), isLine(row) && `${at + 1} of ${row.all.length} in this line`].filter(Boolean).join(' · ')}</p>
       </div>
       <Card one={one} isInView={isInView} tabId={tabId} />
       {isLine(row) && (
@@ -156,6 +171,37 @@ function One({ one, row, isInView, tabId }: { one: Waiting; row: WaitingRow; isI
 /** What tells it from the others in its line. */
 function Asks({ one }: { one: Waiting }) {
   return one.item?.kind === 'approval' ? <Gist item={one.item} /> : <bdi>{nameOf(one)}</bdi>;
+}
+
+/** With what the agent found, so that the user can choose where to begin. */
+function ReviewRow({ one, item }: { one: Waiting; item: ReviewItem }) {
+  const pull = usePull(item.source.url, null);
+  const said = item.comments[0]?.text ?? item.text;
+  return (
+    <button type="button" className="rowbtn" onClick={() => openInLine(one)}>
+      <Icon name="merge" />
+      <span className="t">
+        <b>{nameOf(one)}</b>
+        <small>
+          {item.source.number}
+          {pull && ` of ${nameOfAuthor(pull)}`}
+          {pull?.lines && (
+            <>
+              {' · '}
+              <Delta {...pull.lines} />
+            </>
+          )}
+          {said.trim() && (
+            <>
+              {' · '}
+              <bdi>{withoutUnseen(said).trim()}</bdi>
+            </>
+          )}
+        </small>
+      </span>
+      <span className="found">{foundIn(item)}</span>
+    </button>
+  );
 }
 
 /** Three or more of a kind. There is no yes to all of them. */
@@ -178,18 +224,14 @@ function Line({ row }: { row: WaitingRow }) {
         </div>
       )}
       <div className="bundle">
-        {row.all.map((one) => (
+        {row.all.map((one) => one.item?.kind === 'review' ? <ReviewRow key={one.id} one={one} item={one.item} /> : (
           <button key={one.id} type="button" className="rowbtn" onClick={() => openInLine(one)}>
             <Icon name={iconOf(one)} />
             <span className="t">
               <b>
-                <bdi>{aboutOf(one) || nameOf(one)}</bdi>
+                <bdi>{one.wait?.source ? nameOf(one) : aboutOf(one) || nameOf(one)}</bdi>
               </b>
-              {!one.limit && (
-                <small>
-                  <Asks one={one} />
-                </small>
-              )}
+              {!one.limit && <small>{one.wait?.source ? `${one.wait.source.number} · ${one.wait.title}` : <Asks one={one} />}</small>}
             </span>
             <time>{shortWait(one.since, now)}</time>
           </button>

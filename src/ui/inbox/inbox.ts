@@ -10,7 +10,7 @@ import { activeTab, findTab, isInView, isTabInView, openTab, workspace } from '.
 import { openMenu, say, showSide, showSnack, side } from '../shell/state.ts';
 import { allDone, filled, isSameStretch, shownStretch } from './done.ts';
 import { laterTimes, timeBack } from './later.ts';
-import { after, choiceOf, find, firstOf, inPlace, step, type Choice, type Found } from './places.ts';
+import { after, choiceOf, find, firstOf, inPlace, nextOfKind, step, type Choice, type Found } from './places.ts';
 import { nameOfStretch, type Stretch } from './stretches.ts';
 import { isLine, nameOf, titleOf } from './words.ts';
 
@@ -201,10 +201,10 @@ export function openInbox() {
   else focusInside(id);
 }
 
-const saysWhere = ({ one, place, row }: Choice) => {
+const saysWhere = ({ one, place, row }: Choice, count?: number) => {
   const { now, whenTime, later } = inbox.get();
   const rows = [now, whenTime, later].find((all) => all.includes(row)) ?? now;
-  const line = one && isLine(row) ? `${row.all.indexOf(one) + 1} of ${row.all.length} in this line` : rows === whenTime ? 'when you have time' : `${place + 1} of ${rows.length}`;
+  const line = one && isLine(row) ? `${row.all.indexOf(one) + 1} of ${row.all.length} in this line` : rows === whenTime ? 'when you have time' : `${place + 1} of ${count ?? rows.length}`;
   return `${one ? nameOf(one) : titleOf(row)}, ${line}`;
 };
 
@@ -285,6 +285,19 @@ export async function deal(work: () => Promise<unknown>, said: string, place: Pl
   focusPlace(place);
   say(`${said}. ${next ? `Next: ${saysWhere(next)}` : 'Nothing waits for you any more'}`);
   return true;
+}
+
+/** Shows the next one after something was dealt with in a tab of its own. The focus goes to its card, never to a button. */
+export function openNext(before: WaitingRow[], id: string, said: string) {
+  const one = before.flatMap(({ all }) => all).find((one) => one.id === id);
+  if (one) done.add(keyOf(one));
+  refresh();
+  const now = inbox.get().now.filter(({ all }) => all.some((one) => one.id !== id));
+  const next = nextOfKind(before, now, id);
+  choose(next);
+  openTab('inbox', null);
+  focusPlace('card');
+  say(`${said}. ${next ? `Next: ${saysWhere(next, now.length)}` : 'Nothing waits for you any more'}`);
 }
 
 const putLater = (all: Waiting[], until: number | null) => request('putLater', { all: all.map(({ id, version }) => ({ id, version })), until });

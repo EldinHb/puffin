@@ -1,6 +1,6 @@
 import type { CallParams } from '../../../plugin-api/index.ts';
 import type { git, Watch } from '../../../plugins/git/contract.ts';
-import { engineState, request } from '../../client.ts';
+import { request } from '../../client.ts';
 import { openChat } from '../../chat/actions.ts';
 import { focusInside } from '../../lib/focus.ts';
 import { say } from '../../shell/state.ts';
@@ -22,25 +22,33 @@ export async function endWatch(url: string) {
   if (await act(url, () => link.call('endWatch', { url }))) say('Stopped watching');
 }
 
+export type How = NonNullable<CallParams<typeof git, 'answerWatch'>['how']>;
+
+export interface Sends {
+  commit: string | null;
+  /** Null for one that the user leaves out. */
+  answers: { commentId: string; text: string | null }[];
+}
+
 interface Answer {
   goOn: boolean;
   text?: string;
   also?: string[];
   open?: string[];
+  /** All that goes out, taken from what the card shows: nobody says yes to something they did not see. */
+  sends?: Sends;
+  /** The user saw that something in them looks like a key. */
+  isMeant?: boolean;
+  /** For the point that is left. */
+  how?: How;
   /** Where the chat stops from now on, in dollars. */
   limit?: number;
 }
 
-/** What a yes sends: all of the round, as the card shows it. */
-function seenIn({ chatId, roundId }: WatchItem) {
-  const round = engineState().chats.get(chatId)?.items.find((one) => one.kind === 'round' && one.id === roundId);
-  return round?.kind === 'round' && { commit: round.commit ?? null, answers: round.answers.map(({ commentId, text }) => ({ commentId, text })) };
-}
-
-export const answerWatch = (item: WatchItem, { goOn, text = '', also = [], open = [], limit }: Answer) =>
+export const answerWatch = (item: WatchItem, { goOn, text = '', also = [], open = [], sends, isMeant, how, limit }: Answer) =>
   act(item.id, async () => {
     if (limit !== undefined) await request('updateChat', { chatId: item.chatId, limit });
-    await link.call('answerWatch', { ...naming(item), goOn, text: text.trim() || null, also, open, ...(goOn && !text.trim() && seenIn(item)) });
+    await link.call('answerWatch', { ...naming(item), goOn, text: text.trim() || null, also, open, ...sends, ...(isMeant && { isMeant }), ...(how && { how }) });
   });
 
 export const STATES: Record<Watch['state'], string> = {

@@ -188,6 +188,7 @@
 }
 .waiting li > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .waiting .dim { flex: none; }
+.waiting .why > .dim { flex: 1; white-space: normal; }
 .waiting .dim:last-child { padding-right: 14px; }
 
 /* What an agent left running. */

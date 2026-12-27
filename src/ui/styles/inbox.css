@@ -36,7 +36,8 @@
 .bundle .rowbtn .t { flex: 1; min-width: 0; text-align: left; }
 .bundle .t > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bundle .t b { font-weight: 520; }
-.bundle :is(small, time) { color: var(--on-surface-variant); }
+.bundle :is(small, time, .found) { color: var(--on-surface-variant); }
+.bundle .found { flex: none; font-size: var(--t-small); }
 .bundle time { flex: none; font-size: var(--t-small); font-variant-numeric: tabular-nums; }
 
 /* What was done, by kind */

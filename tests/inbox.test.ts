@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { chatStatus, inboxOf, limitOf, type Chat, type ChatState, type Item, type Plugin, type PluginWait, type Waiting } from '../src/protocol/index.ts';
 import { laterTimes, timeBack } from '../src/ui/inbox/later.ts';
-import { after, choiceOf, find, firstOf, inPlace, step, type Found } from '../src/ui/inbox/places.ts';
+import { after, choiceOf, find, firstOf, inPlace, nextOfKind, step, type Found } from '../src/ui/inbox/places.ts';
 import { aChat, aTurn } from './records.ts';
 
 let number = 0;
@@ -58,6 +58,31 @@ test('what happens again while it was put away is there again: a team that got s
   };
   expect(again(state([stuck(3)]), state([stuck(4)]))).toEqual([0, 1]);
   expect(again(state([], [plugin([wait('s')])]), state([], [plugin([wait('s', { since: 4 })])]))).toEqual([0, 1]);
+});
+
+test('what is ready to push comes after finished work, and before reviews', () => {
+  const done = { state: 'done' } as const;
+  expect(kinds([chat('r', [item('review', 'r', 1)], done), chat('w', [item('watch', 'w', 2, { why: 'ready' })], done), chat('d', [item('watch', 'd', 3, { why: 'left' })], done), chat('a', [], { ...done, unread: 'a-t' })])).toEqual(['watch', 'answer', 'ready', 'review']);
+});
+
+test('a pull request that waits without a card has its own kind: first where an agent stopped, then your own, then reviews', () => {
+  const pull = (group: NonNullable<PluginWait['group']>, at: number, projectId = 'p') => wait(`${group} ${at}`, { group, since: at, projectId, problem: null });
+  const groups = ['changed-often', 'asks-review', 'check-failed', 'changes-asked', 'comments', 'before', 'to-merge', 'stopped'] as const;
+  const chats = [chat('q', [item('question', 'q', 9)]), chat('w', [item('watch', 'w', 2, { why: 'ready' })], { state: 'done' }), chat('r', [item('review', 'r', 1)], { state: 'done' })];
+  expect(kinds(chats, [plugin(groups.map((group, at) => pull(group, at)))])).toEqual(['question', 'stopped', 'ready', 'to-merge', 'before', 'comments', 'changes-asked', 'check-failed', 'review', 'asks-review', 'changed-often']);
+  expect(rows([], [plugin([pull('to-merge', 1), pull('to-merge', 2), pull('to-merge', 3), pull('before', 1), pull('to-merge', 4, 'other')])]).map(({ kind, all }) => [kind, all.length])).toEqual([['to-merge', 3], ['to-merge', 1], ['before', 1]]);
+});
+
+test('after a review in a tab of its own the next review is there, also when other things came before it', () => {
+  const review = (id: string, at: number) => chat(id, [item('review', id, at, { id })], { state: 'done' });
+  const ask = chat('q', [item('question', 'q', 9)]);
+  const [a, b, c] = [review('a', 1), review('b', 2), review('c', 3)] as const;
+  const goes = (before: ChatState[], now: ChatState[], id: string) => nextOfKind(rows(before), rows(now), id)?.one?.id;
+  expect(goes([ask, a, b], [ask, b], 'a')).toBe('b');
+  expect(goes([ask, a, b], [ask, a], 'b')).toBe('a');
+  expect(goes([a, b, c], [ask, a, c], 'b')).toBe('c'); // Out of a line of three.
+  expect(goes([ask, a], [ask], 'a')).toBe(ask.items[0]!.id);
+  expect(goes([a], [], 'a')).toBeUndefined();
 });
 
 test('three of a kind in one project are one line and count as one; two are not, and other projects stand apart', () => {

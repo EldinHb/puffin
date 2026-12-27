@@ -4,15 +4,19 @@ import { ProblemError, type Problem, type WatchItem } from '../../protocol/index
 import { Followers } from '../followers.ts';
 import { Merge, MOST_ROUNDS, PullSettings, WentBack, PullsForAll, type AnyPull, type Chosen, type git as contract, type Own, type PullPlace, type Watch } from './contract.ts';
 import { fakeTrial } from './fake-trial.ts';
+import { Otherwise } from './outward.ts';
 import { backOf, waitOf, type PullStatus } from './pull-status.ts';
+import { askAboutKeys } from './sensitive.ts';
 import { lookAgain, projectOf } from './shared.ts';
 
 /** While a file with this name is in the data folder, there is no connection, or GitHub takes no more questions. */
 const OFFLINE = 'github-offline';
 const LIMIT = 'github-limit';
+/** While a file with this name is in the data folder, the first thread of each has one reply more. */
+export const REPLIED = 'github-replied';
 const HOUR = 60 * 60 * 1000;
 
-type Given = Pick<AnyPull, 'source' | 'author' | 'isMine' | 'isDraft'> & { status: PullStatus; checks?: AnyPull['checks']; review?: AnyPull['review'] };
+type Given = Pick<AnyPull, 'source' | 'author' | 'isMine' | 'isDraft'> & { status: PullStatus; checks?: AnyPull['checks']; review?: AnyPull['review']; asOf?: number };
 
 /** Plays the list of all pull requests: every status once, and what the calls change. */
 export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
@@ -28,6 +32,7 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
   const merged = new Map<string, PullStatus>();
   const leftReady = new Set<string>();
   const solved = new Map<string, boolean>();
+  const began = Date.now();
   const sent = new Map<string, { threadId: string; text: string; at: number }>();
 
   const wrong = (): PullPlace['wrong'] => {
@@ -53,12 +58,12 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
     // Of number 39, where nothing was found.
     if (played.is === 'reviewed' && !played.comments && isOn && approve === 'by-itself' && !isPaused()) return { is: 'approved', at: began };
     const isAtWork = ['works', 'reviews', 'turn', 'agent-limit'].includes(played.is);
-    if (isAtWork && played.is !== 'agent-limit' && isPaused()) return { is: 'paused' };
+    // Who is at work finishes first.
+    if (played.is === 'turn' && isPaused()) return { is: 'paused' };
     if (isOn || reviewed.has(url)) return played;
     if (isMine) return isAtWork || played.is === 'before' || played.is === 'left' || played.is === 'ready' ? { is: 'comments', comments: 2 } : played;
     return isAtWork || played.is === 'reviewed' || played.is === 'changed-often' ? { is: 'asks-review' } : played;
   };
-  const began = Date.now();
   const value = () => {
     const repositories = host.repositories().slice(0, 1);
     const bad = wrong();
@@ -72,11 +77,11 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
         const watch = watchOf(url);
         const card = cardOf(url);
         const stops = !one.isMine && statusOf(one, settings).is === 'reviewed' && settings.isOn && settings.approve === 'try' ? trial.value({ repositoryId: id }).pulls.find((it) => it.source.number === number)?.stops : undefined;
-        const { source, author, isMine, isDraft, checks = 'passed', review = isMine ? 'none' : 'asked' } = one;
+        const { source, author, isMine, isDraft, checks = 'passed', review = isMine ? 'none' : 'asked', asOf } = one;
         return {
-          source, author, isMine, isDraft, checks, review, repositoryId: id, status: statusOf(one, settings), state: statusOf(one, settings).is === 'merged' ? 'merged' : 'open', branch: `work-${number}`, base: 'main', updatedAt: Date.now() - number * 60_000, head: `${number}c0ffee`,
-          openComments: 1, lines: { added: number, removed: number % 7 }, files: 1 + (number % 4), asksYou: !isMine, since: began - number * 60_000, problem: watch?.problem ?? null,
-          chat: watch ? { chatId: watch.chatId, turnId: card?.turnId ?? null, itemId: card?.id ?? null } : null, workId: null, own: isMine ? { does: own.get(url)?.does ?? settings.own, isChosen: own.get(url)?.does !== undefined, agent: own.get(url)?.agent ?? null } : null, ...(stops && { stops }),
+          source, author, isMine, isDraft, checks, review, repositoryId: id, status: statusOf(one, settings), state: statusOf(one, settings).is === 'merged' ? 'merged' : 'open', branch: `work-${number}`, base: 'main', updatedAt: began - number * 60_000 + (existsSync(REPLIED) ? 1 : 0), head: `${number}c0ffee`,
+          openComments: 1, lines: { added: number, removed: number % 7 }, files: 1 + (number % 4), asksYou: !isMine && one.status.is !== 'posted', since: began - number * 60_000, problem: watch?.problem ?? null,
+          chat: watch ? { chatId: watch.chatId, turnId: card?.turnId ?? null, itemId: card?.id ?? null } : null, workId: null, own: isMine ? { does: own.get(url)?.does ?? settings.own, isChosen: own.get(url)?.does !== undefined, agent: own.get(url)?.agent ?? null } : null, ...(stops && { stops }), ...(asOf && { asOf }),
           ...(isMine && settings.isOn && settings.merge !== 'never' && ['to-merge', 'left-ready'].includes(statusOf(one, settings).is) && { merge: Merge.parse(mergeOf(one.source)) }),
         };
       })),
@@ -106,7 +111,7 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
     return {};
   };
   type Calls = 'mergePull' | 'leaveMerge' | 'setRules' | 'setPulls' | 'setPullsForAll' | 'setPull' | 'pausePulls' | 'takeBefore' | 'reviewPull' | 'reply' | 'solve';
-  const calls: { [K in Calls]: (params: CallParams<typeof contract, K>) => K extends 'reply' ? { url: string } : Record<string, never> } = {
+  const calls: { [K in Calls]: (params: CallParams<typeof contract, K>) => K extends 'reply' ? Promise<{ url: string }> : Record<string, never> } = {
     setPulls: ({ repositoryId, ...change }) => {
       host.store.write({ [`pulls:${repositoryId}`]: { ...settingsOf(repositoryId), ...change }, ...(change.approve && { [`back:${repositoryId}`]: undefined }) });
       // By itself, as soon as it may.
@@ -163,9 +168,15 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
       }, 500);
       return done();
     },
-    reply: ({ url, threadId, sendId, text }) => {
+    reply: async ({ url, threadId, sendId, text, isMeant }) => {
       known(url);
+      await askAboutKeys(host, [text], isMeant);
       if (wrong()) throw new ProblemError('github-unavailable', 'GitHub did not answer.', 'Look whether you are online, then try again.');
+      // "first try" plays that an answer with other words came through before.
+      if (text.includes('first try') && ![...sent.values()].some((one) => one.threadId === threadId)) {
+        sent.set('first', { threadId, text: 'What I wrote first.', at: Date.now() });
+        throw new Otherwise('reply', null);
+      }
       if (!sent.has(sendId)) sent.set(sendId, { threadId, text, at: Date.now() });
       return { url: `${url}#${sendId}` };
     },
@@ -175,5 +186,5 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
       return done();
     },
   };
-  return { topic: all.topic, trial: tried.topic, changed, forUser, calls, solved, repliesTo: (threadId: string) => [...sent].filter(([, one]) => one.threadId === threadId).map(([id, one]) => ({ id, text: one.text, at: one.at })), stop: () => clearInterval(timer) };
+  return { isPaused, topic: all.topic, trial: tried.topic, changed, forUser, calls, solved, repliesTo: (threadId: string) => [...sent].filter(([, one]) => one.threadId === threadId).map(([id, one]) => ({ id, text: one.text, at: one.at })), stop: () => clearInterval(timer) };
 }

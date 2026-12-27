@@ -107,7 +107,7 @@ test('from an issue to an answered review, and your own branch and files are as 
     // A review by an agent of the work of someone else, that the user posts.
     await (await openList('Pull requests')).filter({ hasText: 'Water the plants' }).click();
     await press(/^Review it with/);
-    await expect(view.locator('.proposal')).toContainText('Review to post', { timeout: 30_000 });
+    await expect(view.locator('.proposal')).toContainText('Review to look at', { timeout: 30_000 });
     await view.locator('.proposal').getByRole('button', { name: 'Look at it' }).click();
     await look('review');
     await press(/^Post/);
