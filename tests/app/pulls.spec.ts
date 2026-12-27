@@ -30,7 +30,7 @@ test('before agents work on them the list says what they would do, and after one
   const { view } = garden;
   await openAll(garden);
   await expect(view).toContainText('Nothing is approved or merged by itself');
-  await expect(view).toContainText('8 of yours are open, 7 wait for your review');
+  await expect(view).toContainText('10 of yours are open, 5 wait for your review');
   await expect(view.getByRole('button', { name: 'Pause pull requests' })).toHaveCount(0);
   // It is of use without agents too.
   await expect(row(garden, 'Read the forecast in parts')).toContainText('Asks for your review');
@@ -195,6 +195,7 @@ test('a round that is ready is changed and sent, or given back to the agent', as
   await say.fill('');
   await send.click();
   await expect(view).toContainText('Ready to push and answer. You answered this.');
+  await expect(view.getByRole('article', { name: 'Answer under your name' })).toContainText('Done, in my own words.');
 });
 
 test('the point that is left shows both sides as quotations, in the chat, the Inbox and the pull request', async ({ garden }) => {

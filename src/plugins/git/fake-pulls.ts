@@ -62,7 +62,7 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
         const { source, author, isMine, isDraft, checks = 'passed', review = isMine ? 'none' : 'asked' } = one;
         return {
           source, author, isMine, isDraft, checks, review, repositoryId: id, status: statusOf(one, settings), state: statusOf(one, settings).is === 'merged' ? 'merged' : 'open', branch: `work-${number}`, base: 'main', updatedAt: Date.now() - number * 60_000, head: `${number}c0ffee`,
-          openComments: 1, lines: { added: number, removed: number % 7 }, files: 1 + (number % 4), asksYou: !isMine, since: Date.now() - number * 60_000, problem: watch?.problem ?? null,
+          openComments: 1, lines: { added: number, removed: number % 7 }, files: 1 + (number % 4), asksYou: !isMine && one.status.is !== 'posted', since: Date.now() - number * 60_000, problem: watch?.problem ?? null,
           chat: watch ? { chatId: watch.chatId, turnId: card?.turnId ?? null, itemId: card?.id ?? null } : null, workId: null, own: isMine ? { does: own.get(url)?.does ?? settings.own, isChosen: own.get(url)?.does !== undefined, agent: own.get(url)?.agent ?? null } : null,
         };
       })),

@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { EngineHalf, Host } from '../../plugin-api/index.ts';
-import { ProblemError, type Problem, type PullRequestItem, type ReviewItem, type Source, type WatchItem } from '../../protocol/index.ts';
+import { ProblemError, type Problem, type PullRequestItem, type ReviewItem, type RoundItem, type Source, type WatchItem } from '../../protocol/index.ts';
 import { Followers } from '../followers.ts';
 import { fakePulls } from './fake-pulls.ts';
 import { git as contract, manifest, type Commit, type GitFile, type GitState, type PullRequest, type Thread, MEANS, NOT_WITH, type Watch, SIGNATURE } from './contract.ts';
@@ -225,8 +225,21 @@ export const fakeGit = (pace = 15) => ({
         return void setWatch(now, { state: 'needs-you' });
       }
       setWatch(now, { state: 'sending' });
-      const answers = comments.map(({ id }) => ({ commentId: id, text: ['Done, with a test for it.', watch.signature].filter(Boolean).join('\n\n'), url: null as string | null, isResolved: false }));
-      host.chats.changeItem(itemId, { state: 'sending', files: [{ path: 'src/frost/warning.ts', added: 4, removed: 1, change: 'changed' }], tests: { command: 'npm test', state: 'passed', output: '12 passed' }, answers });
+      host.chats.changeItem(itemId, { state: 'sending', ...workFor(comments, watch) });
+      await send(now, itemId);
+    };
+    const workFor = (comments: { id: string }[], { signature }: Watch): Pick<RoundItem, 'files' | 'tests' | 'answers'> => ({
+      files: [{ path: 'src/frost/warning.ts', added: 4, removed: 1, change: 'changed' }],
+      tests: { command: 'npm test', state: 'passed', output: '12 passed' },
+      answers: comments.map(({ id }) => ({ commentId: id, text: ['Done, with a test for it.', signature].filter(Boolean).join('\n\n'), url: null, isResolved: false })),
+    });
+    const roundIn = (itemId: string | undefined) => {
+      const item = host.chats.item(itemId ?? '');
+      return item?.kind === 'round' ? item : null;
+    };
+    const send = async (watch: Watch, itemId: string) => {
+      const isOver = () => watchOf(watch.source.url)?.state === 'ended';
+      const { comments, answers } = roundIn(itemId)!;
       await wait(30);
       host.chats.changeItem(itemId, { pushed: { commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', branch: `work-${watch.source.number}`, at: Date.now() } });
       await wait(30);
@@ -234,19 +247,21 @@ export const fakeGit = (pace = 15) => ({
       const askedAgain = [...new Set(comments.map(({ author }) => author))];
       host.chats.changeItem(itemId, { state: 'done', askedAgain, answers: answers.map((one) => ({ ...one, url: `${watch.source.url}#answer-${one.commentId}`, isResolved: true })) });
       if (isOver()) return;
-      setWatch(now, { state: 'watching', lookedAt: Date.now() });
+      setWatch(watch, { state: 'watching', lookedAt: Date.now() });
       await wait(200);
       if (isOver()) return;
       ended.add(watch.source.number);
       pulls.changed();
-      setWatch(now, { state: 'ended' });
+      setWatch(watch, { state: 'ended' });
     };
     const look = async (watch: Watch) => {
       await wait(60);
       if (watchOf(watch.source.url)?.state !== 'watching') return;
       const { says, stops } = pullOf(watch.source.number);
       if (!stops) return round(watch, null);
-      const card = host.chats.addItem(watch.chatId, { kind: 'watch', source: watch.source, ...stops, ...newIn(says, watch.source.url), state: 'open' });
+      const news = newIn(says, watch.source.url);
+      const roundId = stops.why === 'ready' ? host.chats.addItem(watch.chatId, { kind: 'round', source: watch.source, round: 1, ...news, ...workFor(news.comments, watch), pushed: null, askedAgain: [], state: 'ready' }) : null;
+      const card = host.chats.addItem(watch.chatId, { kind: 'watch', source: watch.source, ...stops, ...news, ...(roundId && { roundId }), state: 'open' });
       cards.set(watch.source.url, card);
       setWatch(watch, { state: 'needs-you', lookedAt: Date.now() });
     };
@@ -465,13 +480,20 @@ export const fakeGit = (pace = 15) => ({
           return {};
         },
         ...played.calls,
-        answerWatch: async ({ itemId, goOn: isOn, text, also, open = [] }) => {
-          const { source, chatId, why } = openItem(itemId, 'watch');
+        answerWatch: async ({ itemId, goOn: isOn, text, also, open = [], answers = [] }) => {
+          const { source, chatId, why, roundId } = openItem(itemId, 'watch');
           if (open.length) await host.chats.openFor(chatId, open);
           openItem(itemId, 'watch');
           host.chats.changeItem(itemId, { state: 'done' });
           const watch = watchOf(source.url);
           if (!watch) return {};
+          const ready = roundIn(roundId);
+          if (ready && isOn && !text) {
+            host.chats.changeItem(ready.id, { state: 'sending', answers: ready.answers.map((one) => ({ ...one, text: answers.find(({ commentId }) => commentId === one.commentId)?.text ?? one.text })) });
+            goOn(() => send(setWatch(watch, { state: 'sending' }), ready.id));
+            return {};
+          }
+          if (ready) host.chats.changeItem(ready.id, { state: 'stopped' });
           if (!isOn) setWatch(watch, { state: 'ended' });
           else if (why === 'stranger' && !also.length) setWatch(watch, { state: 'watching' });
           else goOn(() => round(setWatch(watch, { alsoFrom: [...watch.alsoFrom, ...also] }), text));
