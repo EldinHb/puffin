@@ -160,7 +160,7 @@ function Words({ added: { text, words, isFolded, hasToOpen }, onOpened }: { adde
 }
 
 function Line({ line: { id, text, isNew, items } }: { line: RightLine }) {
-  const Item = id === 'sends' ? 'span' : 'code'; // Those are sentences.
+  const Item = id === 'sends' || id === 'keys' ? 'span' : 'code'; // Those are sentences.
   return (
     <>
       {text}

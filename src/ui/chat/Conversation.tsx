@@ -4,6 +4,7 @@ import { isUnhurried, teamAsks, waitsForUser, workerOf } from '../../protocol/in
 import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { markSeen } from '../lib/motion.ts';
+import { withoutFix } from '../lib/problems.ts';
 import { useStore } from '../lib/store.ts';
 import { PullRequestCard, ReviewCard } from '../plugins/git/Cards.tsx';
 import { CameIn, Round, WatchCard } from '../plugins/git/WatchCards.tsx';
@@ -279,7 +280,7 @@ function Ending({ turn, canContinue, isWatched }: { turn: Turn; canContinue: boo
           <Icon name="pause_circle" /> {turn.stoppedBy === 'engine' ? ENGINE_STOPPED : 'You stopped this.'}
         </p>
       )}
-      {problem && <Notice problem={problem} />}
+      {problem && <Notice problem={isAtLimit ? withoutFix(problem) : problem} />}
       {turn.state === 'failed' && turn.isUnseen === false && (
         <p className="dim">
           <Icon name="check" /> Puffin has looked since then. The result has all of the work.

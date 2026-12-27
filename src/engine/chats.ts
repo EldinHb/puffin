@@ -55,9 +55,10 @@ import { capture, changedFiles, deleteCheckpoint, GitError, repositoryOf, saveCh
 import { planGitChange, type GitRequest } from './git-tool.ts';
 import { makeQuiet, ProcessTree, type Command } from './leftovers.ts';
 import { logFault } from './log.ts';
+import { sentBy } from './guard.ts';
 import { isInside, realPath } from './paths.ts';
 import { changedList, checkTogether } from './projects.ts';
-import { onlyServers, Programs } from './programs.ts';
+import { onlyServers, plain, Programs } from './programs.ts';
 import { describePush, planPush, push, tellOwner, type PushRequest } from './push.ts';
 import { allowAddress, allowAlways, findRepository, openRepository, settingsIfTrusted, repository, trustedSettings, trustRepository } from './repositories.ts';
 import { Queue } from './queue.ts';
@@ -1057,7 +1058,7 @@ export class Chats {
     const { agent } = this.agent(agentId);
     if (agent.problem) throw new ProblemError(agent.problem.code, agent.problem.message, agent.problem.fix);
     const all = this.store.chats().map((chat) => ({ chat, turns: [this.store.lastTurn(chat.id)].flatMap((turn) => turn ?? []) }));
-    if (limitOf({ agents: [agent], chats: all }, agentId, Date.now())) throw new ProblemError('agent-at-limit', `${agent.name} is at its limit too.`, 'Choose another agent, or wait.');
+    if (limitOf({ agents: [agent], chats: all }, agentId, Date.now())) throw new ProblemError('agent-at-limit', `${agent.name} is at its limit now.`, 'Choose another agent, or wait.');
     return agent;
   }
 
@@ -1936,6 +1937,8 @@ export class Chats {
       this.asksNothing(turn) || (await this.waitForUser<boolean>(turn, running, { kind: 'approval', title, detail: visible(detail), note: null, reason, ...OPEN, repositoryId }));
     if (!allowed) return 'The user did not allow this push. Do not try it another way.';
     await this.queue.run([top], () => push(plan, request, signal));
+    const by = this.asksNothing(turn) ? 'itself' : 'yes';
+    this.store.did({ id: `push:${randomUUID()}`, what: 'push', by, projectId: this.store.chat(turn.chatId)!.projectId, chatId: turn.chatId, about: plan.branch, commit: plan.commit, facts: [by === 'yes' ? 'You allowed it in the chat.' : 'The chat works in Full access.', `It went to ${plan.address}.`] });
     const { folder } = repository(this.store, repositoryId);
     if (!this.store.chat(turn.chatId)!.worksInFolder) await this.queue.run([folder], async () => tellOwner(plan, await repositoryOf(folder))).catch((error: unknown) => logFault('telling the user’s repository about a push', error)); // A fetch does it too.
     return `Pushed ${plan.branch} (${plan.commit.slice(0, 10)}) to ${plan.remote}.`;
@@ -1950,6 +1953,18 @@ export class Chats {
       if (!allowed) return { text: 'The user did not allow this. Do not try it another way.', worktree: null };
     }
     return this.queue.run([top], run);
+  }
+
+  /** A command that did not fail and that sends something, by the same rules as the question about it. Also where nobody was asked: that is what the user did not see. */
+  private writeDownSending(turn: Turn, running: RunningTurn, itemId: string, command: string, isEndKnown: boolean) {
+    const why = sentBy(command);
+    if (!why) return;
+    const { projectId, repositories } = this.store.chat(turn.chatId)!;
+    const wasAsked = this.store.itemsOfTurn(turn.id).some((item) => item.kind === 'approval' && item.allowed === true && visible(command).includes(item.detail));
+    const [first] = repositories.map(({ repositoryId }) => this.store.repository(repositoryId));
+    // In the sandbox it reaches only what the user opened.
+    if (!wasAsked && first?.sandbox && !first.addresses.length && !running.addresses.size) return;
+    this.store.did({ id: `command:${itemId}`, what: 'command', by: wasAsked ? 'yes' : 'itself', projectId, chatId: turn.chatId, about: plain(command, '', []), facts: [why, wasAsked ? 'You allowed it in the chat.' : 'Nobody was asked about it.', isEndKnown ? 'It ended without an error. Puffin did not look at what others got.' : 'It went on in the background. Puffin does not know how it ended.'] });
   }
 
   private eventsFor(turn: Turn, running: RunningTurn): TurnEvents & { flush(): void } {
@@ -2012,7 +2027,7 @@ export class Chats {
       this.keepPrompt(turn.chatId, running);
     };
 
-    const showStep: TurnEvents['step'] = (key, given) => {
+    const showStep: TurnEvents['step'] = (key, given, isEndKnown = true) => {
       flush();
       if (given.state !== 'working') running.doing.delete(key);
       else if (!running.doing.has(key)) running.doing.set(key, { command: given.action === 'command' ? (given.detail ?? given.title) : null, title: visible(given.title), since: Date.now() });
@@ -2021,6 +2036,7 @@ export class Chats {
       const before = store.item(itemIds.get(key) ?? '');
       if (before?.kind === 'step') store.putItem({ ...before, ...step });
       else itemIds.set(key, this.addItem(turn, { kind: 'step', ...step }).id);
+      if (given.action === 'command' && given.state === 'done' && given.detail) this.writeDownSending(turn, running, itemIds.get(key)!, given.detail, isEndKnown);
     };
 
     return {
@@ -2040,9 +2056,9 @@ export class Chats {
         buffer = { itemId, text: buffer.text + piece };
         timer ??= setTimeout(flushLater, TEXT_INTERVAL);
       },
-      step: (key, given) => {
+      step: (key, given, isEndKnown) => {
         begun();
-        showStep(key, given);
+        showStep(key, given, isEndKnown);
       },
       ownStep: (key, given) => {
         running.aliveAt = Date.now();
@@ -2223,6 +2239,10 @@ export class Chats {
       const used = !now.usage ? chat.used : chat.used ? addUsage(chat.used, now.usage) : this.store.turns(chat.id).flatMap((one) => one.usage ?? []).reduce(addUsage);
       const isUnread = isForUser(chat, now, end);
       if (now.usage || isUnread) this.store.putChat({ ...chat, used, ...(isUnread && { unread: turn.id }) });
+      if (end.state === 'done' && chat.schedule && now.number === 1) {
+        const hasWork = this.store.itemsOfTurn(turn.id).some(({ kind }) => kind === 'result');
+        this.store.did({ id: `run:${turn.id}`, what: 'run', by: 'itself', projectId: chat.projectId, chatId: chat.id, about: chat.schedule.name, facts: [hasWork ? 'Its work waits for you.' : 'It changed nothing.'] });
+      }
       if (end.isUnseen) this.results?.tellUnseen(turn.chatId);
       if (end.isUnseen && end.problem && end.state === 'stopped') this.sayUnseen(turn, end.problem);
       if (end.stoppedBy === 'limit' && !chat.byItself) this.askForMore(this.leadOf(this.store.chat(turn.chatId)!));

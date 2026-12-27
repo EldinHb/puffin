@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ProblemError } from '../../protocol/index.ts';
 import { shellEnv } from '../shell-env.ts';
-import { compareVersions, findProgram, versionOf, type AgentProgram } from './program.ts';
+import { compareVersions, findProgram, versionOf, withoutDebugger, type AgentProgram } from './program.ts';
 
 /** The version that all of this was tried with. */
 export const TESTED = [0, 177, 4];
@@ -16,7 +16,7 @@ export async function findCodex(): Promise<AgentProgram> {
   const env = await shellEnv();
   const path = findProgram('codex', env.PATH);
   if (!path) throw new ProblemError('agent-not-installed', 'Codex is not installed on this computer.', 'Install it with `npm install -g @openai/codex`. Puffin notices it by itself.');
-  return { path, env: Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined && !OUTER_SESSION.test(entry[0]))) };
+  return { path, env: withoutDebugger(Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined && !OUTER_SESSION.test(entry[0])))) };
 }
 
 /** Gives a warning for a version that we did not try. */

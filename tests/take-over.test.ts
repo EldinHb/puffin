@@ -89,7 +89,7 @@ test('an agent that cannot work, or is at its own limit, takes nothing over, and
   await until(client, done, 'Done');
   const chatId = await begin(client, 'full');
   await until(client, chatId, LIMIT);
-  await expect(client.ask('goOnWith', { chats: [last(client, chatId)], agentId: 'fake', modelId: null, effortId: null })).rejects.toThrow('at its limit too');
+  await expect(client.ask('goOnWith', { chats: [last(client, chatId)], agentId: 'fake', modelId: null, effortId: null })).rejects.toThrow('at its limit now');
   await expect(client.ask('goOnWith', { chats: [last(client, chatId)], ...other, modelId: 'fake-large' })).rejects.toThrow('does not have this model');
   const { refused } = await client.ask('goOnWith', { chats: [last(client, done), last(client, chatId)], ...other });
   expect(refused.map((one) => one.chatId)).toEqual([done]);

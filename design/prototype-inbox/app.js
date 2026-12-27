@@ -1,6 +1,6 @@
 // Draws the window again after each change, and keeps the focus. A sketch: the app does this with React.
 const TABS = { inbox: ['inbox', 'Inbox'], pulls: ['merge', 'Pull requests'], pr: ['merge', ''], settings: ['settings', 'Pull requests'], rules: ['rule', 'What Puffin may approve'], chat: ['forum', 'Compare dates across zones'], projects: ['settings', 'Projects'], notices: ['settings', 'Notifications'], plugin: ['extension', 'Weather board'] };
-const VIEWS = { inbox: inboxView, pulls: pullsView, pr: prView, settings: settingsView, rules: rulesView, chat: () => (S.tab.of === 'disagree' ? watchedChat() : chatView()), projects: projectsView, notices: noticesView, plugin: pluginView };
+const VIEWS = { inbox: inboxView, pulls: pullsView, pr: prView, settings: settingsView, rules: rulesView, chat: () => (S.tab.of === 'disagree' ? watchedChat() : S.tab.of ? longChat() : chatView()), projects: projectsView, notices: noticesView, plugin: pluginView };
 const nameOfTab = ({ kind, n, of }) => (kind === 'pr' ? `Pull request ${n}` : of ? ITEMS[of].chat : TABS[kind][1]);
 
 const pane = (tab, view, place, isFocus) => `<section class="pane ${isFocus ? 'focus' : ''}" style="${place}"><div class="strip"><div class="tabs" role="tablist"><div class="tab" role="tab" aria-selected="true" tabindex="0">${icon(TABS[tab.kind][0], { filled: true })}<span class="name"><span>${esc(nameOfTab(tab))}</span></span><span class="x">${icon('close')}</span></div></div><button type="button" class="icon" aria-label="Open">${icon('add')}</button></div></section>
@@ -18,12 +18,25 @@ function draw() {
   document.getElementById('side').innerHTML = sideView();
   const view = VIEWS[S.tab.kind]();
   const right = 'left:calc(100% - 392px);right:0;top:0;bottom:0';
-  document.getElementById('work').innerHTML = S.split ? pane({ kind: 'chat' }, chatView(), 'left:0;right:400px;top:0;bottom:0', false) + pane(S.tab, view, right, true) : pane(S.tab, view, 'inset:0', true);
+  document.getElementById('work').innerHTML = S.beside ? pane(S.tab, view, 'left:0;right:50.4%;top:0;bottom:0', true) + pane({ kind: 'chat', of: 'question' }, waitingChat(), 'left:50.4%;right:0;top:0;bottom:0', false) : S.split ? pane({ kind: 'chat' }, chatView(), 'left:0;right:400px;top:0;bottom:0', false) + pane(S.tab, view, right, true) : pane(S.tab, view, 'inset:0', true);
   if (was === draw.what) document.querySelectorAll('.scroll').forEach((one, i) => (one.scrollTop = scrolls[i] ?? 0));
-  if (key) document.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus();
+  placeAsks(was !== draw.what);
+  if (key === 'card') toCard();
+  else if (key) document.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus();
   if (S.consent) document.querySelector('.fullask')?.scrollIntoView({ block: 'nearest' });
   document.querySelector('#float dialog')?.remove();
   if (S.dialog) { document.getElementById('float').insertAdjacentHTML('beforeend', dialogView()); const own = document.querySelector('#float dialog'); own.showModal(); own.addEventListener('cancel', () => { S.dialog = null; }); }
+}
+
+/** The focus goes to the card. From the list it goes on to the main button, but only when that just opens something: a second Enter never decides. */
+function toCard(fromList) {
+  const main = document.querySelector('#work .col .filled');
+  if (fromList && /^(Look at|Open|Start with) /.test(main?.textContent ?? '')) return main.focus();
+  const card = document.querySelector('#work .col :is(.card, .approval)') ?? document.querySelector('#work .col');
+  if (!card) return;
+  card.tabIndex = -1;
+  card.dataset.key = 'card';
+  card.focus();
 }
 
 const go = (kind) => { S.tab = { kind }; S.cat = { pulls: 'git', settings: 'settings', rules: 'settings', projects: 'settings', notices: 'settings', chat: 'chats', plugin: 'plugins', inbox: 'inbox' }[kind]; S.consent = null; };
@@ -33,7 +46,7 @@ const set = (id, value) => { if (value === 'self') S.consent = id; else { S[id] 
 function later(anchor) {
   const id = S.sel;
   const put = (until) => { S.later.push({ id, until }); const list = S.later; leave(id, `Back ${until}`); S.later = list; };
-  menu(anchor, [{ head: ['question', 'approval'].includes(ITEMS[id].kind) ? 'The agent waits until you answer' : 'Bring it back' }, { text: 'With the next summary', sub: '14:00', icon: 'schedule', run: () => put('at 14:00') }, { text: 'Tomorrow', sub: 'Monday, 09:00', icon: 'schedule', run: () => put('tomorrow') }, { text: 'Next week', sub: 'Monday 4 January, 09:00', icon: 'schedule', run: () => put('4 January') }]);
+  menu(anchor, [{ head: ['question', 'approval'].includes(ITEMS[id].kind) && !ITEMS[id].meanwhile ? 'The agent waits until you answer' : 'Bring it back' }, { text: 'With the next summary', sub: '14:00', icon: 'schedule', run: () => put('at 14:00') }, { text: 'Tomorrow', sub: 'Monday, 09:00', icon: 'schedule', run: () => put('tomorrow') }, { text: 'Next week', sub: 'Monday 4 January, 09:00', icon: 'schedule', run: () => put('4 January') }]);
 }
 
 const DO = {
@@ -42,13 +55,14 @@ const DO = {
   cat: (id) => { if (S.cat === id && id !== 'inbox') S.noside = !S.noside; else S.noside = false; S.cat = id; if (id === 'inbox') choose(S.sel && S.waiting.includes(S.sel) ? S.sel : S.waiting[0] ?? null); if (id === 'git') go('pulls'); if (id === 'settings') go('settings'); if (id === 'chats') go('chat'); if (id === 'plugins') go('plugin'); },
   choose: (id) => choose(id),
   period: (id) => { S.period = id; S.sel = null; S.tab = { kind: 'inbox' }; S.cat = 'inbox'; },
-  step: (by) => { const at = S.waiting.indexOf(S.sel) + Number(by); if (S.waiting[at]) choose(S.waiting[at]); },
+  step: (by) => { const all = [...S.waiting, ...S.asks]; const at = all.indexOf(S.sel) + Number(by); if (all[at]) choose(all[at]); },
+  ...ASKS_DO,
   later: (_, anchor) => later(anchor),
   'later-fold': () => { S.laterOpen = !S.laterOpen; },
   'back-now': () => { const { id } = S.later.find((one) => one.id === S.sel); S.later = S.later.filter((one) => one.id !== id); S.waiting.unshift(id); choose(id); },
   'open-place': () => { const { kind, pr } = ITEMS[S.sel] ?? { pr: 41 }; if (pr) return openPr(pr); if (kind === 'bundle') return go('pulls'); if (kind === 'approval') return go('chat'); snack('Opens the chat, at the question'); },
   'open-changes': () => snack('Opens the chat, with its changes beside it'),
-  answer: (name) => leave(S.sel, `You chose “${name}”. The agent goes on`, false),
+  answer: (name) => ITEMS[S.sel].meanwhile ? DO.settle(`You answered “${name}”. The agent gets it now`) : leave(S.sel, `You chose “${name}”. The agent goes on`, false),
   allow: () => leave('approval', 'Allowed. The agent goes on', false),
   refuse: () => leave('approval', 'Not allowed. The agent goes on without it', false),
   auto: () => { S.isAuto = true; S.waiting = S.waiting.filter((id) => id !== 'approval'); snack('This chat is in Auto now'); },
@@ -83,6 +97,8 @@ const DO = {
   key: (state) => { S.key = state; if (state === 'none') snack('The key is gone from this Mac'); },
 };
 const FORMS = {
+  settle: (text) => DO.settle(`You answered “${text}”. The agent gets it now`),
+  about: () => { S.pinned = false; snack('Sent, with what it is about'); },
   answer: (text) => leave(S.sel, `You answered “${text}”. The agent goes on`, false), reply: () => leave(S.sel, 'Sent', false), agree: () => {}, key: () => { S.key = 'saved'; },
   thread: (text, id) => { (S.replies[id] ??= []).push([ME, 'now', text]); snack('Posted as sam'); },
 };
@@ -95,6 +111,7 @@ document.addEventListener('click', (event) => {
   if (!one) return;
   DO[one.dataset.do](one.dataset.arg, one);
   if (!document.querySelector('.menu')) draw();
+  if (one.dataset.do.startsWith('bundle')) toCard();
 });
 document.addEventListener('submit', (event) => {
   event.preventDefault();
@@ -127,7 +144,7 @@ document.addEventListener('keydown', (event) => {
     return;
   }
   if (!item || event.repeat) return;
-  if (inList && event.key === 'Enter') { event.preventDefault(); return document.querySelector('#work .col :is(.option, .answers button, .filled, .tonal, input)')?.focus(); }
+  if (inList && event.key === 'Enter') { event.preventDefault(); return toCard(true); }
   if (Date.now() - shownAt < 400) return;
   const did = { l: () => later(document.querySelector('[data-key=later-button]')), o: () => DO['open-place'](), r: () => document.querySelector('#work [data-words]')?.focus(), a: () => item.kind === 'approval' && DO.allow(), d: () => item.kind === 'approval' && DO.refuse() }[key] ?? (item.options?.[key - 1] && (() => DO.answer(item.options[key - 1][0])));
   if (!did) return;
@@ -171,6 +188,12 @@ const SCREENS = [
   ['Narrow pane: Inbox beside a chat', (s) => { inbox(s, 'disagree'); s.split = true; }],
   ['Inbox: ready to push and answer', (s) => inbox(s, 'prepared', EVERY)],
   ['Inbox: a line of reviews, one by one', (s) => { inbox(s, 'bundle'); s.bundleAt = 0; }],
+  ['Questions: one line, while the agent goes on', (s) => asking(s, ['old'])],
+  ['Questions: open', (s) => { asking(s, ['old', 'broken']); s.asksOpen = true; }],
+  ['Questions: two chats side by side', (s) => { asking(s, ['old', 'broken']); s.beside = true; }],
+  ['Questions: a message that you keep in view', (s) => { asking(s, []); s.pinned = true; s.asksOpen = true; }],
+  ['Inbox: a question that nobody waits for', (s) => { inbox(s, 'old'); s.asks = ['old', 'broken']; }],
+  ['Questions: the turn is over, and one is open', (s) => { asking(s, ['old']); s.isOver = true; s.waiting = ['old', ...NORMAL]; }],
   ['Light or dark', (s) => { s.mode = s.mode === 'dark' ? 'light' : 'dark'; }],
 ];
 // For the pictures: index.html?screen=3&mode=dark

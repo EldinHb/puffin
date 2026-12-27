@@ -107,6 +107,7 @@ test('words in the reply box answer the one question that holds up the agent, an
 });
 
 test('a question that the agent does not wait for says what it does meanwhile, and does not count until the turn is over', async ({ garden }) => {
+  test.slow(); // The agent works on for a while.
   const { page } = garden;
   await longChat(garden);
   await garden.send('ask later slowly');
@@ -131,6 +132,7 @@ test('a question that the agent does not wait for says what it does meanwhile, a
   await expect(card).toBeFocused();
 
   // Now nothing goes on without the user.
+  await expect(garden.view.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0, { timeout: 60_000 });
   await garden.finished();
   await expect(garden.category('Inbox, 1 waiting for you')).toBeVisible();
   await expect(row(garden)).toContainText('Needs you');
@@ -264,7 +266,7 @@ test('Accept says what the agent chose while its question is open, and settles t
   await garden.repository();
   await garden.newChat();
   await garden.say('ask later');
-  await garden.say('Change some files');
+  await garden.say('A job');
   const result = inChat(garden, 'Result');
   await expect(result).toContainText('1 question still open. This was made with “I keep them for 30 days.” Accept agrees with that.');
   await shoot(garden, 'asks-result-light');
@@ -299,5 +301,5 @@ test('an agent at its limit: wait for its end, take that back, or let another on
   await garden.finished();
   await garden.view.getByRole('button', { name: /^Model:/ }).click();
   await garden.page.getByRole('menuitem', { name: /^Back to/ }).click();
-  await expect(garden.view.getByRole('alert')).toHaveCount(0);
+  await expect(garden.view.getByRole('alert').last()).toHaveText('Fake agent is at its limit now. Choose another agent, or wait.');
 });

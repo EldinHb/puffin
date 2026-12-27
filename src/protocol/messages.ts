@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { FieldValue, From, Plugin, PluginProposal } from './plugins.ts';
+import { FieldValue, From, Plugin, PluginKey, PluginProposal } from './plugins.ts';
 import { Problem } from './problem.ts';
-import { Access, Agent, AgentMessage, Attachment, Brought, Chat, FileDiff, Item, Kept, KeptInView, Later, LowRoom, MOST_FILES, Pointed, Program, Project, ProjectRepository, Prompt, Repository, Source, Task, Turn, WorkerMode } from './records.ts';
+import { Access, Agent, AgentMessage, Attachment, Brought, Chat, ClockTime, Done, FileDiff, Item, Kept, KeptInView, Later, LowRoom, MOST_FILES, Pointed, Program, Project, ProjectRepository, Prompt, Repository, Source, Summary, Task, Turn, WorkerMode } from './records.ts';
 import { LARGEST_PASTED, fileSize } from './sizes.ts';
 
 /** Raise this when messages change in a way an older client or engine cannot follow. */
@@ -297,11 +297,17 @@ export const requests = {
     params: z.strictObject({ ...ask, modeId: id.nullable(), text: z.string().trim().min(1).nullable() }),
     result: nothing,
   },
-  /** A new one without an id. */
   /** The user has seen how this turn ended, or leaves it. Then it is not in the Inbox any more. */
   seeChat: { params: z.strictObject({ chatId: id, turnId: id }), result: nothing },
   /** Puts something in the Inbox away until a time, or with null back in the list. */
   putLater: { params: z.strictObject({ all: z.array(z.strictObject({ id, version: z.string() })).min(1).max(1000), until: z.number().nullable() }), result: nothing },
+  /** All that was done in the last 30 days, the newest first. A change "done" tells what comes after. */
+  listDone: { params: z.strictObject({}), result: z.object({ all: z.array(Done) }) },
+  /** When the user hears what waits and what was done, and whether they do. */
+  setSummaries: { params: z.strictObject({ isOn: z.boolean(), times: z.array(ClockTime).min(1, 'Choose at least one time.').max(4, 'Four times a day is the most.') }), result: nothing },
+  /** The user was told what was `due`, or there was nothing to tell. `until` says which one. */
+  seeSummary: { params: z.strictObject({ until: z.number() }), result: nothing },
+  /** A new one without an id. */
   savePrompt: { params: z.strictObject({ id: id.optional(), name: z.string().trim().min(1, 'A prompt needs a name.').max(100), text, projectId: id.nullable() }), result: z.object({ id }) },
   removePrompt: { params: z.strictObject({ id }), result: nothing },
   /** What the agent itself can do by name in this project, such as its skills. `text` is what to put in the reply box. */
@@ -310,6 +316,13 @@ export const requests = {
   setPlugin: { params: z.strictObject({ pluginId: id, isOn: z.boolean() }), result: nothing },
   /** One of `manifest.settings` of a plugin from outside. Null goes back to the default. */
   setPluginField: { params: z.strictObject({ pluginId: id, field: id, value: FieldValue.nullable() }), result: nothing },
+  /** Deletes one that the user gave. To give one, use `setPluginKey` of the bridge. */
+  removePluginKey: { params: z.strictObject({ pluginId: id, keyId: id }), result: nothing },
+  /** These four are for the app, which encrypts and opens them. No request gives a key. What `binding` says goes with the key into what is encrypted. */
+  bindPluginKey: { params: z.strictObject({ pluginId: id, keyId: id, hash: id }), result: z.object({ binding: z.string() }) },
+  putPluginKey: { params: z.strictObject({ pluginId: id, keyId: id, binding: z.string(), key: PluginKey, sealed: z.string().max(20_000) }), result: nothing },
+  closedPluginKeys: { params: z.strictObject({}), result: z.object({ keys: z.array(z.object({ pluginId: id, keyId: id, sealed: z.string() })) }) },
+  openPluginKeys: { params: z.strictObject({ keys: z.array(z.strictObject({ pluginId: id, keyId: id, sealed: z.string(), /** Null when it could not be opened. */ text: z.string().nullable() })) }), result: nothing },
   /** One of `manifest.commands` with `runs`. `chatId` is the chat in view. Takes until the plugin is done with it, half a minute at most. */
   runPluginCommand: { params: z.strictObject({ pluginId: id, commandId: id, projectId: id.nullable(), chatId: id.nullable() }), result: nothing },
   /** Puffin was opened without the plugins that the user added: none of them runs, also not for agents, until a window says otherwise. What is on stays chosen. */
@@ -408,6 +421,7 @@ export const Snapshot = z.object({
   /** Of all chats, what their agents left running. */
   programs: z.array(Program).default([]),
   later: z.array(Later).default([]),
+  summary: Summary.nullable().default(null),
 });
 export type Snapshot = z.infer<typeof Snapshot>;
 
@@ -426,6 +440,9 @@ export const Change = z.discriminatedUnion('type', [
   z.object({ type: z.literal('low-room'), lowRoom: LowRoom.nullable() }),
   /** All that the user put away in the Inbox. */
   z.object({ type: z.literal('later'), later: z.array(Later) }),
+  /** For who shows the list of `listDone`. It is not in the state. */
+  z.object({ type: z.literal('done'), done: Done }),
+  z.object({ type: z.literal('summary'), summary: Summary }),
   /** All that the agent of this chat left running, now that something in it changed: one more, one less, or another port. */
   z.object({ type: z.literal('programs'), chatId: id, programs: z.array(Program) }),
   z.object({ type: z.literal('chat'), chat: Chat }),

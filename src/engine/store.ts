@@ -3,9 +3,10 @@ import { closeSync, existsSync, fsyncSync, openSync, readdirSync, renameSync, rm
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Job } from './jobs.ts';
+import type { DidOne } from '../plugin-api/index.ts';
 import type { AgentProcess } from './leftovers.ts';
 import { PluginVersion, type OutsidePlugin } from './outside-plugins.ts';
-import { AgentMessage, Attachment, Change, Chat, Item, KEEP_WITH_PROJECT, Later, Problem, Project, Prompt, Repository, Task, Turn, type Checkpoint, type NumberedChange, type Snapshot, isSettled, ProblemError } from '../protocol/index.ts';
+import { AgentMessage, Attachment, Change, Chat, Done, Item, KEEP_DONE, KEEP_WITH_PROJECT, Later, Problem, Project, Prompt, Repository, Task, Turn, type Checkpoint, type NumberedChange, type Snapshot, isSettled, ProblemError } from '../protocol/index.ts';
 import { privateFile } from '../system/data-folder.ts';
 import { damaged, explained } from '../system/problems.ts';
 import { repositoryIn, upgradeChat, upgradeItem, upgradeProject, upgradeTurn } from './upgrade.ts';
@@ -137,6 +138,15 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   '',
   // Nothing is different in the tables. The changes that are kept can tell what was put away in the Inbox.
   '',
+  // Nothing is different in the tables. The changes that are kept can tell what is known of a key of a plugin.
+  '',
+  // Nothing is different in the tables. A round on a pull request can wait for a yes, and has a chat of its own.
+  '',
+  // What was done, for a month.
+  `
+  create table if not exists done (id text primary key, at integer not null, body text not null) strict;
+  create index if not exists doneAt on done (at);
+  `,
   // Nothing is different in the tables. A question can stay open after its turn, and an older app would let it expire, or show it as one that holds up the agent.
   '',
 ];
@@ -486,6 +496,7 @@ export class Store {
    */
   purgeRemoved(now: number) {
     this.db.exec('delete from picture where chatId not in (select id from chat)'); // Of a chat that never came to be.
+    this.db.prepare('delete from done where at <= ?').run(now - KEEP_DONE);
     const old = this.db.prepare(`select id from chat where ${IS_OLD}`).all(now - KEEP_WITH_PROJECT, now - KEEP_REMOVED);
     if (!old.length) return;
     this.write(() => {
@@ -657,6 +668,29 @@ export class Store {
       this.setSetting('later', JSON.stringify(later));
       this.announce({ type: 'later', later });
     });
+  }
+
+  /** Writes down that something was done. A second time with the same id changes nothing, so it can be told again after a crash. */
+  did({ id, what, by, projectId, chatId = null, source = null, about = null, url = null, commit = null, facts = [] }: DidOne) {
+    const project = projectId === null ? undefined : this.project(projectId);
+    this.putDone({ id, at: Date.now(), what, by, project: project ? { id: project.id, name: project.name } : null, chatId, source, about, url, commit, facts });
+  }
+
+  putDone(done: Done) {
+    this.write(() => {
+      const { changes } = this.db.prepare('insert or ignore into done (id, at, body) values (?, ?, ?)').run(done.id, done.at, JSON.stringify(done));
+      if (changes) this.announce({ type: 'done', done });
+    });
+  }
+
+  /** The newest first. */
+  done(): Done[] {
+    return this.read(Done, 'from done where at > ? order by at desc, rowid desc', Date.now() - KEEP_DONE);
+  }
+
+  /** How much was done without the user in this time. */
+  countDone(since: number, until = Infinity): number {
+    return Number(this.db.prepare(`select count(*) as count from done where at >= ? and at < ? and body ->> 'by' = 'itself'`).get(since, Math.min(until, Number.MAX_SAFE_INTEGER))!.count);
   }
 
   setting(name: string): string | null {
@@ -849,7 +883,7 @@ export class Store {
     return Number(row!.next);
   }
 
-  snapshot(): Omit<Snapshot, 'agents' | 'plugins' | 'lowRoom' | 'programs'> {
+  snapshot(): Omit<Snapshot, 'agents' | 'plugins' | 'lowRoom' | 'programs' | 'summary'> {
     return {
       projects: this.projects(),
       repositories: this.repositories(),

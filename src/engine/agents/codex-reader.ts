@@ -162,7 +162,7 @@ export class CodexReader {
     if (!this.steps.has(item.id) || item.type === 'subAgentActivity') return;
     // A command can end well for Codex, and with an error for the user.
     const isDone = !['failed', 'declined'].includes(item.status ?? '') && !item.error && (item.exitCode ?? 0) === 0;
-    this.close(item.id, isDone ? 'done' : 'failed', item.error?.message ?? outputOf(item.aggregatedOutput ?? item.result?.content ?? ''));
+    this.close(item.id, isDone ? 'done' : 'failed', item.error?.message ?? outputOf(item.aggregatedOutput ?? item.result?.content ?? ''), typeof item.exitCode === 'number');
   }
 
   private stepOf(item: Item): Omit<Step, 'output' | 'state'> | null {
@@ -203,12 +203,12 @@ export class CodexReader {
     this.events.step(id, this.steps.get(id)!);
   }
 
-  private close(id: string, state: 'done' | 'failed', output: string | null) {
+  private close(id: string, state: 'done' | 'failed', output: string | null, isEndKnown = true) {
     const step = this.steps.get(id);
     if (!step) return;
     const closed = { ...step, state, output: output || step.output };
     this.steps.set(id, closed);
-    this.events.step(id, closed);
+    this.events.step(id, closed, isEndKnown);
   }
 
   /** Codex counts per thread and from its beginning. Of a thread that goes on it first tells what there was already. */

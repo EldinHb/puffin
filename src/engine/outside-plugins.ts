@@ -346,9 +346,10 @@ export class OutsidePlugins {
       hash: stored.hash,
       versions: versions.map(({ hash, manifest, commit, installedAt }) => ({ hash, version: manifest.version, commit, installedAt })),
       problem: removed ? null : await this.problemWith(version),
-      // The plugins themselves know these three.
+      // The plugins themselves know these four.
       stopped: null,
       settings: {},
+      keys: {},
       shown: [],
       removed,
     };

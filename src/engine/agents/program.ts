@@ -13,6 +13,17 @@ export interface AgentProgram {
   env: Record<string, string>;
 }
 
+/**
+ * For the program of an agent and its commands: NODE_OPTIONS without what opens a debugger. An agent that runs on Node, as one from npm
+ * does, would wait for that debugger for ever with `--inspect-brk`.
+ */
+export function withoutDebugger(env: Record<string, string>): Record<string, string> {
+  const { NODE_OPTIONS: options, ...others } = env;
+  // One can be between quotes, with spaces in it. A port can be the next word.
+  const kept = options?.replace(/(?<=^|\s)"?--(inspect|debug-port)[^\s"=]*("|=("(\\.|[^"])*"|[^\s"]*)"?|\s+[\d.:[\]]+)?(?=\s|$)/g, '').trim().replace(/\s+/g, ' ');
+  return kept ? { ...others, NODE_OPTIONS: kept } : others;
+}
+
 /** Where a program is that the user can start from a terminal, or undefined. */
 export function findProgram(name: string, path: string | undefined): string | undefined {
   const folders = [...safePath(path).split(delimiter), ...shell.programFolders()];

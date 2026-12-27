@@ -46,6 +46,8 @@ export class Puffin {
 
   /** Until nothing glides or enters any more. What turns for as long as the agent works does not count. */
   async settled() {
+    // A page hears of another look of the system, such as dark, in its next frame.
+    await this.page.evaluate(() => new Promise((done) => requestAnimationFrame(done)));
     const isStill = () =>
       this.page.evaluate(() => {
         const moves = document.getAnimations().some(({ playState, effect }) => playState === 'running' && effect?.getComputedTiming().endTime !== Infinity);

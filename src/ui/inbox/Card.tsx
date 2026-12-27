@@ -21,7 +21,7 @@ import { Icon } from '../components/Icon.tsx';
 import { Words } from '../components/Words.tsx';
 import { isFront } from '../lib/front.ts';
 import { useStore } from '../lib/store.ts';
-import { inWords } from '../lib/problems.ts';
+import { inWords, withoutFix } from '../lib/problems.ts';
 import { listed } from '../lib/text.ts';
 import { PullRequestCard, ReviewCard } from '../plugins/git/Cards.tsx';
 import { WatchCard } from '../plugins/git/WatchCards.tsx';
@@ -250,7 +250,7 @@ export function AtLimit({ all }: { all: Waiting[] }) {
       </h3>
       {problem && (
         <p>
-          <Words text={inWords(problem)} />
+          <Words text={inWords(withoutFix(problem))} />
         </p>
       )}
       <WaysOn chats={chats} agentId={agentId} until={until} />
