@@ -500,6 +500,7 @@ export const fakeGit = (pace = 15) => ({
         pulls: pulls.topic,
         watches: watches.topic,
         allPulls: played.topic,
+        trial: played.trial,
       },
       running: () => {
         const on = host.store.list('watch:').filter(({ value }) => (value as Watch).state !== 'ended').length;

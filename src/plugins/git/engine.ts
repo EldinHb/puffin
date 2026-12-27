@@ -21,6 +21,7 @@ import { askAccount, askIssues, askOne, askPulls, asText, readLink } from './que
 import { Reviews } from './review.ts';
 import { askAboutKeys } from './sensitive.ts';
 import { AtOnce } from './shared.ts';
+import { Trial } from './trial.ts';
 import { Watching, WATCH_PACES, type WatchPaces } from './watch.ts';
 import { doPush, idOf, messagesOf, planOf, shownPlan } from './push.ts';
 import { ask, backTo, busyIn, logOf, stateOf, upstreamOf, type Git } from './state.ts';
@@ -90,9 +91,10 @@ export const gitWith = (paces: Paces) => ({
     });
     const atOnce = new AtOnce(MOST_AT_ONCE);
     const watching = new Watching(tools, paces.watch ?? WATCH_PACES, () => pulls, atOnce);
-    const others = new Others(tools, reviews, () => pulls, atOnce, paces.again);
+    const trial: Trial = new Trial(tools, (repositoryId) => pulls.settingsOf(repositoryId), () => pulls.changed());
+    const others = new Others(tools, reviews, () => pulls, atOnce, trial, paces.again);
 
-    const pulls: AllPulls = new AllPulls(tools, paces.list ?? LIST_PACES, [watching, others], (url) => pullRequests.madeBy(url));
+    const pulls: AllPulls = new AllPulls(tools, paces.list ?? LIST_PACES, [watching, others, trial], (url) => pullRequests.madeBy(url), trial.stopsOf);
     const byHand = new ByHand(tools, (url) => {
       const known = pulls.find(url);
       return known ? { at: known.place.at, number: known.facts.number } : readLink(url, null);
@@ -379,6 +381,10 @@ export const gitWith = (paces: Paces) => ({
           watching.takeBefore(given);
           return {};
         },
+        setRules: ({ repositoryId, ...change }) => {
+          trial.setRules(repositoryId, change);
+          return {};
+        },
         reviewPull: ({ url }) => {
           others.now(url);
           return {};
@@ -405,6 +411,7 @@ export const gitWith = (paces: Paces) => ({
         pulls: ({ repositoryId }, send, refuse) => repeated<TopicValue<typeof contract, 'pulls'>>({ pulls: [], problem: null }, async () => ({ pulls: await askPulls(github, await baseOf(repositoryId), repositoryId) }))(send, refuse),
         watches: (_, send) => watching.follow(send),
         allPulls: (_, send) => pulls.follow(send),
+        trial: ({ repositoryId }, send) => trial.follow(repositoryId, send),
       },
       running: () => [...new Set([...busy].map(({ what }) => what)), ...watching.running(), ...pulls.running()],
       inProject: (projectId) => [...watching.inProject(projectId), ...pulls.inProject(projectId)],

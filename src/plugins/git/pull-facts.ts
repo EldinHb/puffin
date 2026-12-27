@@ -16,13 +16,13 @@ const FACTS = `number url title isDraft state createdAt updatedAt headRefName he
   reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Team { slug } } } }
   viewerLatestReview { state submittedAt commit { oid } }
   latestOpinionatedReviews(first: 20) { nodes { state authorCanPushToRepository author { login __typename } commit { oid } } }
-  reviewThreads(first: 100) { nodes { isResolved } } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }`;
+  reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved } } commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 1) { statusContextCount checkRunCountsByState { state count } } } } } }`;
 
 const each = (count: number) => Array.from({ length: count }, (_, n) => n);
 export const FACTS_QUESTIONS = {
   open: (count: number) => `query Open($asks: String!, ${each(count).map((n) => `$owner${n}: String!, $name${n}: String!, $after${n}: String`).join(', ')}) { viewer { login }
     search(first: 100, type: ISSUE, query: $asks) { nodes { ... on PullRequest { url } } }
-    ${each(count).map((n) => `r${n}: repository(owner: $owner${n}, name: $name${n}) { nameWithOwner pullRequests(first: ${MOST}, after: $after${n}, states: OPEN, orderBy: { field: UPDATED_AT, direction: DESC }) { pageInfo { hasNextPage endCursor } nodes { ${FACTS} } } }`).join('\n')} }`,
+    ${each(count).map((n) => `r${n}: repository(owner: $owner${n}, name: $name${n}) { nameWithOwner defaultBranchRef { name } pullRequests(first: ${MOST}, after: $after${n}, states: OPEN, orderBy: { field: UPDATED_AT, direction: DESC }) { pageInfo { hasNextPage endCursor } nodes { ${FACTS} } } }`).join('\n')} }`,
 };
 
 interface Person {
@@ -53,8 +53,8 @@ interface Node {
   reviewRequests: { nodes: ({ requestedReviewer: { __typename: string; login?: string; slug?: string } | null } | null)[] } | null;
   viewerLatestReview: { state: string; submittedAt: string | null; commit: { oid: string } | null } | null;
   latestOpinionatedReviews: { nodes: ({ state: string; authorCanPushToRepository: boolean; author: Person | null; commit: { oid: string } | null } | null)[] } | null;
-  reviewThreads: { nodes: ({ isResolved: boolean } | null)[] };
-  commits: { nodes: ({ commit: { statusCheckRollup: { state: string } | null } } | null)[] };
+  reviewThreads: { pageInfo: { hasNextPage: boolean }; nodes: ({ isResolved: boolean } | null)[] };
+  commits: { nodes: ({ commit: { statusCheckRollup: { state: string; contexts: { statusContextCount: number; checkRunCountsByState: { state: string; count: number }[] | null } } | null } } | null)[] };
 }
 
 /** One open pull request, as GitHub said it last. */
@@ -70,6 +70,8 @@ export interface Facts {
   updatedAt: number;
   branch: string;
   base: string;
+  /** The default branch of the repository. */
+  trunk: string | null;
   head: string;
   /** Null when the repository with its branch is gone. */
   from: string | null;
@@ -77,7 +79,11 @@ export interface Facts {
   files: number;
   review: PullRequest['review'];
   checks: PullRequest['checks'];
+  /** One of them did something. GitHub also says that all passed when each of them was skipped. */
+  hasRun: boolean;
   openThreads: number;
+  /** There are more than Puffin reads, so one of those can be open too. */
+  hasMoreThreads: boolean;
   /** Whom GitHub waits for. A team by its short name. */
   asked: string[];
   asksYou: boolean;
@@ -114,10 +120,10 @@ export async function askOpen(github: GitHub, places: Address[]): Promise<Found>
       const asks = new Set((answer.search?.nodes ?? []).flatMap((one) => one?.url ?? []));
       found.login = answer.viewer.login;
       for (const [n, { at, index }] of part.entries()) {
-        const one = answer[`r${n}`] as { nameWithOwner: string; pullRequests: { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: (Node | null)[] } } | null;
+        const one = answer[`r${n}`] as { nameWithOwner: string; defaultBranchRef: { name: string } | null; pullRequests: { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: (Node | null)[] } } | null;
         const known = found.repositories[index]?.pulls ?? [];
         // One that moves up while Puffin turns the page comes twice.
-        const pulls = (one?.pullRequests.nodes ?? []).flatMap((node) => (node && !known.some(({ url }) => url === node.url) ? [factsOf(node, one!.nameWithOwner, found.login, asks)] : []));
+        const pulls = (one?.pullRequests.nodes ?? []).flatMap((node) => (node && !known.some(({ url }) => url === node.url) ? [factsOf(node, one!, found.login, asks)] : []));
         found.repositories[index] = one && { repository: one.nameWithOwner, pulls: [...known, ...pulls] };
         if (one?.pullRequests.pageInfo.hasNextPage) next.push({ at, index, after: one.pullRequests.pageInfo.endCursor });
       }
@@ -127,16 +133,19 @@ export async function askOpen(github: GitHub, places: Address[]): Promise<Found>
   return found;
 }
 
-function factsOf(one: Node, repository: string, login: string, asks: Set<string>): Facts {
+function factsOf(one: Node, { nameWithOwner: repository, defaultBranchRef }: { nameWithOwner: string; defaultBranchRef: { name: string } | null }, login: string, asks: Set<string>): Facts {
   const isMe = (name: string | undefined) => name?.toLowerCase() === login.toLowerCase();
   const asked = (one.reviewRequests?.nodes ?? []).flatMap((it) => it?.requestedReviewer ?? []);
   const { viewerLatestReview: yours } = one;
+  const rollup = one.commits.nodes[0]?.commit.statusCheckRollup;
   return {
     repository, number: one.number, url: one.url, title: visible(one.title.replace(/\s+/g, ' ').trim()), author: person(one.author), isMine: one.viewerDidAuthor, isDraft: one.isDraft, createdAt: Date.parse(one.createdAt), updatedAt: Date.parse(one.updatedAt),
-    branch: one.headRefName, base: one.baseRefName, head: one.headRefOid, from: one.headRepository?.nameWithOwner ?? null, lines: { added: one.additions, removed: one.deletions }, files: one.changedFiles,
+    branch: one.headRefName, base: one.baseRefName, trunk: defaultBranchRef?.name ?? null, head: one.headRefOid, from: one.headRepository?.nameWithOwner ?? null, lines: { added: one.additions, removed: one.deletions }, files: one.changedFiles,
     review: one.reviewDecision === 'APPROVED' ? 'approved' : one.reviewDecision === 'CHANGES_REQUESTED' ? 'changes-asked' : asked.length ? 'asked' : 'none',
-    checks: CHECKS[one.commits.nodes[0]?.commit.statusCheckRollup?.state ?? ''] ?? 'none',
+    checks: CHECKS[rollup?.state ?? ''] ?? 'none',
+    hasRun: rollup ? rollup.contexts.statusContextCount > 0 || (rollup.contexts.checkRunCountsByState ?? []).some(({ state, count }) => state === 'SUCCESS' && count > 0) : false,
     openThreads: one.reviewThreads.nodes.filter((thread) => thread && !thread.isResolved).length,
+    hasMoreThreads: one.reviewThreads.pageInfo.hasNextPage,
     asked: asked.flatMap(({ login: name, slug }) => name ?? slug ?? []),
     asksYou: !one.viewerDidAuthor && (asks.has(one.url) || asked.some(({ login: name }) => isMe(name)) || one.assignees.nodes.some((it) => isMe(it?.login))),
     yours: yours?.submittedAt ? { is: YOURS[yours.state] ?? 'comment', commit: yours.commit?.oid ?? null, at: Date.parse(yours.submittedAt) } : null,

@@ -40,12 +40,16 @@ export interface Pull {
   requests?: string[];
   /** When it was opened. */
   at?: string;
-  /** The state of its checks together, as GitHub calls it. */
+  /** The state of its checks together, as GitHub calls it. "SKIPPED": all of them were, which it calls a success. */
   checks?: string;
   /** Those of its newest commit, or of the commit `of`. */
   runs?: Check[];
   /** What GitHub makes of all reviews together. */
   decision?: string;
+  /** GitHub merges it by itself once it is approved. */
+  mergesItself?: boolean;
+  /** Who pushed, the newest first, when that is not its author. */
+  pushedBy?: string[];
   reviews: { url: string; body: string; author: string; event: string; commit: string; comments: { path: string; line: number; side: string; body: string }[] }[];
 }
 
@@ -78,6 +82,7 @@ export interface Repo {
 type Fault = { at: RegExp; how: 'lost' | 'away' | { status: number; body: object } | /** An answer that nobody expects. */ { says: object } | 'signed-out'; times: number };
 
 const person = (login: string) => ({ login, __typename: login.endsWith('[bot]') ? 'Bot' : 'User' });
+const STATES: Record<string, string> = { APPROVE: 'APPROVED', REQUEST_CHANGES: 'CHANGES_REQUESTED', COMMENT: 'COMMENTED' };
 const URL_OF = 'https://github.com';
 const AT = '2026-12-24T10:00:00Z';
 
@@ -157,7 +162,7 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
     if (activity) {
       this.calls.push('Activity');
       const pull = this.repos.get(activity[1]!)?.pulls.find(({ head }) => head === decodeURIComponent(activity[2]!));
-      return pull ? { code: 0, output: JSON.stringify([{ after: this.headOf(pull), actor: { login: pull.author }, timestamp: AT }]), said: '' } : refused(404, { message: 'Not Found' });
+      return pull ? { code: 0, output: JSON.stringify((pull.pushedBy ?? [pull.author]).map((login) => ({ after: this.headOf(pull), actor: { login }, timestamp: AT }))), said: '' } : refused(404, { message: 'Not Found' });
     }
     if (args[0] !== 'api' || option('--hostname') !== 'github.com' || option('--input') !== '-') return { code: 1, output: '', said: `The stand-in does not know ${args.join(' ')}.` };
     const isQuestion = args[1] === 'graphql';
@@ -180,6 +185,11 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
       return done({ data: { search: { nodes: this.repos.get(at!)!.issues.filter(({ title }) => title.includes(words!)).map((one) => this.issue(at!, one)) } } });
     }
     if (name === 'Open') return this.open(given as never);
+    if (name === 'Approved') {
+      const { text, me } = given as unknown as { text: string; me: string };
+      const at = /^repo:(\S+) is:pr -author:@me reviewed-by:@me updated:>=\d{4}-\d\d-\d\d sort:updated-desc$/.exec(text)![1]!;
+      return done({ data: { search: { nodes: this.repos.get(at)!.pulls.filter(({ author, reviews }) => author !== me && reviews.some((one) => one.author === me)).map((one) => ({ url: urlOf(at, one), author: person(one.author), reviews: { nodes: one.reviews.filter(({ author, event }) => author === me && event === 'APPROVE').map(() => ({ submittedAt: one.at ?? AT })) } })) } } });
+    }
     if (name === 'Resolve' || name === 'Reopen') {
       const { thread } = given as unknown as { thread: string };
       const found = [...this.repos.values()].flatMap(({ pulls }) => pulls).flatMap(({ threads = [] }) => threads).find(({ id }) => id === thread)!;
@@ -210,6 +220,7 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
         const user = pull && { user: { login: pull.author } };
         return answer({ pullRequest: pull && { headRefName: pull.head, headRepository: { nameWithOwner: pull.from }, commits: { totalCount: all.length, nodes: all.map((oid) => ({ commit: { oid, author: user, committer: user, signature: null } })) } } });
       }
+      case 'Yours': return answer({ pullRequest: pull && { reviews: { nodes: pull.reviews.filter(({ author }) => author === (given as unknown as { me: string }).me).map(({ event, commit }) => ({ state: STATES[event], commit: { oid: commit } })) } } });
       case 'Issues': return answer({ issues: { nodes: repo.issues.map((one) => this.issue(at, one)) } });
       case 'Pulls': return answer({ pullRequests: { nodes: repo.pulls.filter(({ state }) => state === 'OPEN').map((one) => ({
         number: one.number, url: urlOf(at, one), title: one.title, isDraft: one.draft, state: one.state, updatedAt: AT, headRefName: one.head, baseRefName: one.base, viewerDidAuthor: one.author === this.me, reviewDecision: null,
@@ -256,24 +267,25 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
     const asks = all.flatMap(({ at, repo }) => (repo?.pulls ?? []).filter((one) => one.state === 'OPEN' && isAsked(one) && given.asks.includes(`repo:${at}`)).map((one) => ({ url: urlOf(at, one) })));
     const about = (at: string, one: Pull) => ({
       number: one.number, url: urlOf(at, one), title: one.title, isDraft: one.draft, state: one.state, createdAt: one.at ?? AT, updatedAt: new Date(Date.parse(AT) - parseInt(this.changedAt(one).slice(0, 6), 16)).toISOString(), headRefName: one.head, headRefOid: this.headOf(one), baseRefName: one.base, additions: 3, deletions: 1, changedFiles: 2,
-      viewerDidAuthor: one.author === this.me, reviewDecision: one.decision ?? null, isInMergeQueue: false, author: person(one.author), headRepository: { nameWithOwner: one.from }, autoMergeRequest: null, assignees: { nodes: [] },
-      reviewRequests: { nodes: (one.asked ?? []).map((name) => ({ requestedReviewer: name.startsWith('@') ? { __typename: 'Team', slug: name.slice(1) } : person(name) })) }, viewerLatestReview: this.yoursIn(one), latestOpinionatedReviews: { nodes: [] },
-      reviewThreads: { nodes: (one.threads ?? []).map(({ resolved }) => ({ isResolved: resolved })) }, commits: { nodes: [{ commit: { statusCheckRollup: this.stateOf(one) } }] },
+      viewerDidAuthor: one.author === this.me, reviewDecision: one.decision ?? null, isInMergeQueue: false, author: person(one.author), headRepository: { nameWithOwner: one.from }, autoMergeRequest: one.mergesItself ? { enabledAt: AT } : null, assignees: { nodes: [] },
+      reviewRequests: { nodes: (one.asked ?? []).map((name) => ({ requestedReviewer: name.startsWith('@') ? { __typename: 'Team', slug: name.slice(1) } : person(name) })) }, viewerLatestReview: this.yoursIn(one), latestOpinionatedReviews: { nodes: one.reviews.filter(({ event }) => event !== 'COMMENT').map(({ author, event, commit }) => ({ state: STATES[event], authorCanPushToRepository: true, author: person(author), commit: { oid: commit } })) },
+      reviewThreads: { pageInfo: { hasNextPage: false }, nodes: (one.threads ?? []).map(({ resolved }) => ({ isResolved: resolved })) }, commits: { nodes: [{ commit: { statusCheckRollup: this.stateOf(one) } }] },
     });
     return done({ data: { viewer: { login: this.me }, search: { nodes: asks }, ...Object.fromEntries(all.map(({ at, repo }, n) => {
       const { all: some, pageInfo } = page(n, repo?.pulls.filter(({ state, number }) => state === 'OPEN' && !repo.tooFar?.includes(number)) ?? []);
-      return [`r${n}`, repo ? { nameWithOwner: at, pullRequests: { pageInfo, nodes: some.map((one) => about(at, one)) } } : null];
+      return [`r${n}`, repo ? { nameWithOwner: at, defaultBranchRef: { name: 'main' }, pullRequests: { pageInfo, nodes: some.map((one) => about(at, one)) } } : null];
     })) } });
   }
 
   private yoursIn = ({ reviews }: Pull) => {
     const mine = reviews.findLast(({ author }) => author === this.me);
-    return mine ? { state: { APPROVE: 'APPROVED', REQUEST_CHANGES: 'CHANGES_REQUESTED' }[mine.event] ?? 'COMMENTED', submittedAt: new Date().toISOString(), commit: { oid: mine.commit } } : null;
+    return mine ? { state: STATES[mine.event], submittedAt: new Date().toISOString(), commit: { oid: mine.commit } } : null;
   };
   private stateOf = (one: Pull) => {
     const runs = (one.runs ?? []).filter(({ of }) => !of || of === this.headOf(one));
     const state = one.checks ?? (runs.some(({ conclusion }) => conclusion !== 'SUCCESS') ? 'FAILURE' : runs.length ? 'SUCCESS' : null);
-    return state && { state };
+    const count = one.checks ? Number(one.checks !== 'SKIPPED') : runs.filter(({ conclusion }) => conclusion === 'SUCCESS').length;
+    return state && { state: state === 'SKIPPED' ? 'SUCCESS' : state, contexts: { statusContextCount: 0, checkRunCountsByState: [{ state: count ? 'SUCCESS' : 'SKIPPED', count: count || 1 }] } };
   };
   private allRuns = (at: string) => [...(this.repos.get(at)?.runs ?? []), ...(this.repos.get(at)?.pulls ?? []).flatMap(({ runs = [] }) => runs)];
   private rollup = (at: string, runs: Check[]) => ({ statusCheckRollup: runs.length ? { contexts: { nodes: runs.map((one) => {

@@ -4,8 +4,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { describe, expect, test } from 'vitest';
 import type { AnyPull, PullSettings } from '../src/plugins/git/contract.ts';
-import type { Read } from '../src/plugins/git/others.ts';
 import { filesRead } from '../src/plugins/git/read-facts.ts';
+import type { Tried } from '../src/plugins/git/rules.ts';
 import type { Host } from '../src/plugin-api/index.ts';
 import type { ReviewItem } from '../src/protocol/index.ts';
 import { eventually, folder, naming, online, stop, type TestClient } from './engine-client.ts';
@@ -65,11 +65,11 @@ async function item(on: On, number?: number): Promise<ReviewItem> {
 }
 const posts = (client: TestClient, one: ReviewItem, says: 'comment' | 'approve' = 'comment') => client.call(plugin, 'postReview', { ...naming(one), says, text: one.text, comments: one.comments.map(({ id, text }) => ({ id, text })) });
 /** What is stored of one, for later rules. */
-function keptOf(url: string): Read {
+function keptOf(url: string): Tried {
   const data = new DatabaseSync(join(folder, 'puffin.db'), { readOnly: true });
-  const { value } = data.prepare('SELECT value FROM setting WHERE name = ?').get(`plugin:git:other:${url}`) as { value: string };
+  const { value } = data.prepare('SELECT value FROM setting WHERE name = ?').get(`plugin:git:trial:${url}`) as { value: string };
   data.close();
-  return JSON.parse(value) as Read;
+  return JSON.parse(value) as Tried;
 }
 /** Long enough for a few looks. */
 const aMoment = () => sleep(500);
@@ -157,10 +157,10 @@ describe('reading', () => {
   });
 
   test.each(['by itself', 'when the user asks'])('a review after an unexpected fault is not left as it is: %s', async (how) => {
-    theirs();
+    theirs(how === 'by itself' ? {} : { asked: [] });
     reviews();
     github.fail(/^Accounts$/, { says: { data: { repository: { pullRequest: { headRepository: null } } } } });
-    const on = await turnedOn(how === 'by itself' ? {} : { isOn: false });
+    const on = await turnedOn();
     if (how !== 'by itself') {
       await eventually(() => expect(on.one()).toBeDefined());
       await on.client.call(plugin, 'reviewPull', { url: URL });
@@ -189,9 +189,9 @@ describe('reading', () => {
     reviews();
     const on = await turnedOn();
     await is(on, 'reviewed');
-    const kept = keptOf(URL);
-    expect(kept).toMatchObject({ commit: pull.headOid, facts: { accounts: { commits: [{ commit: pull.headOid, author: 'noor', isSigned: false }], hasMore: false, pushes: [{ commit: pull.headOid, by: 'noor' }] }, facts: { head: pull.headOid, base: 'main' } } });
-    expect(kept.facts!.files!.map(({ path, added, removed }) => [path, added, removed])).toEqual([['CLAUDE.md', 1, 0], ['a.txt', 1, 5]]);
+    const { looks: [kept] } = keptOf(URL);
+    expect(kept).toMatchObject({ commit: pull.headOid, accounts: { commits: [{ commit: pull.headOid, author: 'noor', isSigned: false }], hasMore: false, pushes: [{ commit: pull.headOid, by: 'noor' }] }, facts: { head: pull.headOid, base: 'main', trunk: 'main' } });
+    expect(kept!.files!.map(({ path, added, removed }) => [path, added, removed])).toEqual([['CLAUDE.md', 1, 0], ['a.txt', 1, 5]]);
     const place = join(home, 'facts');
     gitIn(home, 'init', '-q', place);
     write('old.txt', 'x\n'.repeat(20), place);
@@ -204,7 +204,7 @@ describe('reading', () => {
     gitIn(place, 'add', 'big.bin');
     gitIn(place, 'update-index', '--add', '--cacheinfo', `160000,${pull.headOid},sub`);
     gitIn(place, 'commit', '-qm', 'two');
-    const host = { git: (top: string, args: string[]) => Promise.resolve(gitIn(top, ...args)) } as unknown as Host;
+    const host = { git: (top: string, args: string[]) => Promise.resolve(gitIn(top, ...args)), env: () => Promise.resolve({}) } as unknown as Host;
     const files = await filesRead(host, place, 'HEAD~1', 'HEAD');
     expect(files!.sort((a, b) => a.path.localeCompare(b.path))).toMatchObject([
       { path: 'a new "name"\n.txt', oldPath: 'old.txt', added: 0, removed: 0 },

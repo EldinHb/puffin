@@ -18,8 +18,9 @@ const PLACES: [RegExp, string][] = [
   [/\.(pem|key|p12|pfx|jks|keystore|kdbx|ppk|asc|gpg)$|(^|\/)id_(rsa|dsa|ecdsa|ed25519)[^/]*$|(^|\/)(credentials|secrets?)(\.[^/]*)?$/i, 'a file for keys'],
 ];
 
-/** Something that starts by itself, or that decides what agents and programs do. */
-export const startsSomething = (path: string) => PLACES.some(([place]) => place.test(path));
+/** Something that starts by itself, or that decides what agents and programs do: what it is. */
+export const startsWhat = (path: string) => PLACES.find(([place]) => place.test(path))?.[1];
+export const startsSomething = (path: string) => startsWhat(path) !== undefined;
 
 /** Scripts that run when somebody only installs. */
 const BY_ITSELF = /^[+-]\s*"(pre|post)?(install|prepare|publish|pack|prepublishOnly|dependencies)"\s*:/;
@@ -39,7 +40,7 @@ export async function askAboutKeys(host: Host, texts: string[], isMeant = false)
 }
 
 /** Code gives things a name like "token" all the time, so there only the shape of a key counts. */
-function keyInCode(text: string, env: Record<string, string | undefined>): string | null {
+export function keyInCode(text: string, env: Record<string, string | undefined>): string | null {
   const plain = text.replace(/\s+/g, '');
   if (KEYS.some((one) => one.test(text))) return LIKE_A_KEY;
   const found = Object.entries(env).find(([name, value]) => value && value.length >= SHORTEST_SECRET && SECRET_NAME.test(name) && !/^[/~]|^\d+$|^(true|false)$/i.test(value) && [value, Buffer.from(value).toString('base64').replace(/=+$/, '')].some((one) => plain.includes(one.replace(/\s+/g, ''))));
@@ -58,7 +59,7 @@ export async function sensitiveIn(host: Host, top: string, before: string, after
     if ([from, to].includes('120000')) return `${path}, a link to another file`;
   }
   for (const path of paths) {
-    const why = PLACES.find(([place]) => place.test(path))?.[1];
+    const why = startsWhat(path);
     if (why) return `${path}: ${why}`;
   }
   // As text also what a setting of the repository calls something else.

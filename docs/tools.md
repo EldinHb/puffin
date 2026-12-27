@@ -245,6 +245,17 @@ With agents on for a repository (`setPulls`), the same machine works on each ope
 - **Kept for later rules** (`read-facts.ts`): the commit that was read, and of each file both names, its kind, its lines and whether it is in LFS, as git on this computer says it; and what GitHub said at that moment. No rule uses it yet.
 - The review and its chat are removed when the pull request is merged or closed; the chat stays in the list of removed ones as every other.
 
+### What is safe to approve, and the trial
+`rules.ts` has the rules, and asks nobody. `trial.ts` keeps what they need to know of each pull request that an agent read, and what the user did with it. Nothing is approved in here.
+- **All rules have to hold**, and what is not known does not hold. They go by what git says of the exact commit that was read, and by what GitHub says of it. The agent can only say no: it has to say that all is fine (`isFine` of `propose_review`), without a comment. Words in a pull request can get that out of an agent, and then all other rules still have to hold.
+- **What changed** comes from git here (`filesRead`): both names, what each file is, and what a person does not see in the lines that came in. A file that is no text does not hold, also a picture, because the agent cannot read it. Above 1,000 lines Puffin does not look through them, and no rule allows more.
+- **Kinds of files** go by name and folder, and what is not surely something else is code: `.mdx`, `.svg`, and a `.txt` that is not in `docs`.
+- **People** go by the account behind each commit and each push. A name in a commit can be made up, so the push counts too. When GitHub does not show who pushed, such as for some forks, the rule does not hold. The user themselves always counts.
+- **Checks:** GitHub also says that all passed when each of them was skipped. One has to have run.
+- **What is compared.** The facts of GitHub stay as they were at the moment when Puffin would have approved. Before that, a review of the user on that commit stops them too, except for the checks: their own comments would otherwise be in the way of the rules. Only a yes or a request for changes on the same commit counts, and a request for changes stays one. A pull request that is gone is asked about once more, because a yes and a merge can come between two looks.
+- **Whom the user approved** is asked once a day, and judged for the day on which the pull request was read.
+- Kept for 90 days, at most 200 for each repository.
+
 ## 8. Subscription and prompts
 
 - **Subscription.** `agent.subscription` has each limit with its percentage and when it starts again. Claude Code and Codex report it. It is asked with the models, and follows while an agent works. In Claude Code's SDK the call is marked experimental; when it goes, nothing is shown. Antigravity reports nothing that we found; then nothing is shown. The Agent menu says it in words beside the bar, such as “62% used, starts again at 18:00”.

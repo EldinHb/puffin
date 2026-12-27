@@ -18,8 +18,8 @@ const URL = `https://github.com/${AT}/pull/`;
 const thread = (id: string, resolved = false) => ({ id, resolved, path: 'a.txt', line: 1, comments: [{ id: `r${id.replace(/\D/g, '')}`, author: 'noor', body: 'Why?' }] });
 
 const facts: Facts = {
-  repository: AT, number: 1, url: '', title: '', author: { login: 'sam', isBot: false }, isMine: true, isDraft: false, createdAt: 0, updatedAt: 0, branch: 'b', base: 'main', head: 'c', from: AT, lines: { added: 1, removed: 1 }, files: 1,
-  review: 'none', checks: 'none', openThreads: 0, asked: [], asksYou: false, yours: null, verdicts: [], mergesItself: false,
+  repository: AT, number: 1, url: '', title: '', author: { login: 'sam', isBot: false }, isMine: true, isDraft: false, createdAt: 0, updatedAt: 0, branch: 'b', base: 'main', trunk: 'main', head: 'c', from: AT, lines: { added: 1, removed: 1 }, files: 1,
+  review: 'none', checks: 'none', hasRun: false, openThreads: 0, hasMoreThreads: false, asked: [], asksYou: false, yours: null, verdicts: [], mergesItself: false,
 };
 test.each<[string, Partial<Facts>, string]>([
   ['a draft', { isDraft: true, openThreads: 2 }, 'draft'],
@@ -125,7 +125,7 @@ test('settings are kept, and one pull request can differ', async () => {
   pull(2);
   const { client, repositoryId, now, of } = await listed();
   await eventually(() => expect(now().pulls).toHaveLength(2));
-  expect(now().places[0]!.settings).toEqual({ isOn: false, own: 'prepare', reviews: 'asked', comments: 'ask' });
+  expect(now().places[0]!.settings).toEqual({ isOn: false, own: 'prepare', reviews: 'asked', comments: 'ask', approve: 'try' });
   await client.call(plugin, 'setPulls', { repositoryId, own: 'by-itself' });
   await client.call(plugin, 'setPull', { url: `${URL}1`, own: 'nothing' });
   await client.call(plugin, 'setPullsForAll', { signature: null });

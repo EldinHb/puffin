@@ -30,3 +30,14 @@ test('the played list has everybody with the ball, and what the calls change', a
   const [after] = (await read()).threads;
   expect([after!.said.length - first!.said.length, after!.isSolved]).toEqual([1, true]);
 });
+
+test('the played trial counts another rule at once', async () => {
+  const client = await online();
+  const repositoryId = firstOf(client, await openTrusted(client, folder)).id;
+  const values = await client.watch(plugin, 'trial', { repositoryId });
+  const now = () => values.at(-1)!;
+  await eventually(() => expect(now()).toMatchObject({ people: ['mila', 'noor', 'ravi', 'tom'], others: ['jonas'], counts: { all: 10, would: 5, agreed: 3, missed: 1 }, isProven: false }));
+  const missed = now().pulls.find(({ is }) => is === 'missed')!;
+  await client.call(plugin, 'setRules', { repositoryId, paths: [missed.neverPath!] });
+  expect(now().counts).toEqual({ all: 10, would: 4, agreed: 3, missed: 0 });
+});

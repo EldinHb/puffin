@@ -155,6 +155,8 @@ export const PullSettings = z.object({
   reviews: z.enum(['asked', 'all', 'nothing']).default('asked'),
   /** When a review has comments. "post": only as comments, never as asking for changes. */
   comments: z.enum(['ask', 'post']).default('ask'),
+  /** "try": Puffin approves nothing, and shows which ones it would have by the rules. */
+  approve: z.enum(['never', 'try']).default('try'),
 });
 export type PullSettings = z.infer<typeof PullSettings>;
 
@@ -173,6 +175,37 @@ export const PullsForAll = z.object({
 });
 export type PullsForAll = z.infer<typeof PullsForAll>;
 
+// What is safe to approve without a look of the user. All rules have to hold, those that are always on too.
+
+export const KINDS = ['docs', 'texts', 'tests', 'styles', 'code'] as const;
+export type Kind = (typeof KINDS)[number];
+
+/** Those of the user, for one repository. */
+export const SafeRules = z.object({
+  /** Not more changed lines than this. */
+  lines: z.number().int().min(1).max(1000).default(100),
+  /** Only these kinds of files. Tests count only beside nothing but tests, documentation and texts. */
+  kinds: z.array(z.enum(KINDS)).default(['docs', 'texts']),
+  /** Only of these accounts. Null: of those whose pull requests the user approved in the last 90 days. */
+  people: z.array(z.string().trim().min(1).max(100)).max(500).nullable().default(null),
+  /** Never when it changes one of these, such as `billing/**`. A folder stands for all that is in it. */
+  paths: z.array(z.string().trim().min(1).max(200)).max(100).default([]),
+  /** Not more of them in one day. */
+  perDay: z.number().int().min(1).max(100).default(10),
+});
+export type SafeRules = z.infer<typeof SafeRules>;
+
+const RULES = ['read', 'places', 'hides', 'open', 'checks', 'target', 'kinds', 'lines', 'people', 'paths', 'day'] as const;
+/** A rule that does not hold. */
+export const Stop = z.object({
+  rule: z.enum(RULES),
+  /** A sentence of Puffin. */
+  why: z.string(),
+  /** What it is about: a path, or an account. Others gave it its name, so it is shown as a quotation. */
+  about: z.string().nullable(),
+});
+export type Stop = z.infer<typeof Stop>;
+
 export const AnyPull = PullRequest.omit({ cannotWatch: true }).extend({
   /** The newest commit. */
   head: z.string(),
@@ -185,6 +218,8 @@ export const AnyPull = PullRequest.omit({ cannotWatch: true }).extend({
   /** Since when it is so. */
   since: z.number(),
   problem: Problem.nullable(),
+  /** Of others, once the agent read the newest commit: the rules that do not hold for approving it, the most telling first. Empty: Puffin would approve it. Absent when that is not known, or the user chose "never". */
+  stops: z.array(Stop).optional(),
   /** The chat to open: the one that made it, or that has its review. `itemId` is the card that waits in it. */
   chat: z.object({ chatId: id, turnId: id.nullable(), itemId: id.nullable() }).nullable(),
   /** GitHub did not say how it is since then, because the repository has more open ones than Puffin reads. Absent when this is new. */
@@ -211,6 +246,43 @@ export const PullPlace = z.object({
   wrong: z.object({ is: z.enum(['signed-out', 'offline', 'limit', 'other']), until: z.number().nullable(), problem: Problem }).nullable(),
 });
 export type PullPlace = z.infer<typeof PullPlace>;
+
+/** One that an agent read, for "What Puffin may approve". */
+export const TriedPull = z.object({
+  source: Source, author: Person, state: z.enum(['open', 'merged', 'closed']),
+  /** The commit that this is about, and when the agent read it. */
+  commit: z.string(), at: z.number(),
+  lines: z.number().int(),
+  /** Null when there are too many. */
+  files: z.number().int().nullable(),
+  kinds: z.array(z.enum(KINDS)),
+  /** What the agent had to say. */
+  comments: z.number().int(),
+  /** "missed": Puffin would have approved it, and the user asked for changes. "agreed": both said yes. "alone": the user did not say. "stopped": a rule does not hold. */
+  is: z.enum(['missed', 'agreed', 'alone', 'stopped']),
+  /** For "stopped", the most telling first. */
+  stops: z.array(Stop),
+  you: z.enum(['approved', 'changes-asked']).nullable(),
+  /** For "missed": add this to `paths`, and it would not have been approved. Null when no one folder has all of it. */
+  neverPath: z.string().nullable(),
+});
+export type TriedPull = z.infer<typeof TriedPull>;
+export const TrialValue = z.object({
+  rules: SafeRules,
+  /** Who counts now: those in the rules, or else those whom the user approved in the last 90 days. */
+  people: z.array(z.string()),
+  /** Others whom Puffin saw there, to choose from. */
+  others: z.array(z.string()),
+  /** Null: none yet. */
+  since: z.number().nullable(),
+  counts: z.object({ all: z.number().int(), would: z.number().int(), agreed: z.number().int(), missed: z.number().int() }),
+  /** The user looked at ten of them or more, and agreed with each. */
+  isProven: z.boolean(),
+  /** No pull request there had a check, so none can be approved. */
+  hasNoChecks: z.boolean(),
+  /** Newest first. */
+  pulls: z.array(TriedPull),
+});
 
 /** What the user says yes to when they choose "by-itself" or "post", in the place of `{project}` and `{login}`. */
 export const YES = {
@@ -301,7 +373,9 @@ export const git = contract({
     answerWatch: { permission: null, params: z.strictObject({ ...item, goOn: z.boolean(), text: z.string().trim().min(1).nullable(), /** For "ready": the answers as the user left them. Without `text` a yes sends all of it; with it the agent works again. */ answers: z.array(z.strictObject({ commentId: id, text: z.string().trim().min(1) })).optional(), /** As with `openPulls`, for those answers. */ isMeant: z.boolean().optional(), /** For "left": do what they ask, keep it and say why, or the user answers there themselves. */ how: z.enum(['as-asked', 'keep', 'myself']).optional(), also: z.array(z.string()).default([]), open: z.array(z.string().trim().min(1)).max(50).optional() }), result: nothing },
 
     /** What is not named stays. Say `YES` first for "by-itself" and "post". Turning it off stops what agents do there; what is being sent is finished. */
-    setPulls: { permission: null, params: z.strictObject({ ...one, isOn: z.boolean().optional(), own: Own.optional(), reviews: PullSettings.shape.reviews.unwrap().optional(), comments: PullSettings.shape.comments.unwrap().optional() }), result: nothing },
+    setPulls: { permission: null, params: z.strictObject({ ...one, isOn: z.boolean().optional(), own: Own.optional(), reviews: PullSettings.shape.reviews.unwrap().optional(), comments: PullSettings.shape.comments.unwrap().optional(), approve: PullSettings.shape.approve.unwrap().optional() }), result: nothing },
+    /** What is safe to approve there. What is not named stays, and all of it counts for the past at once. `people` null: again those whom the user approved. */
+    setRules: { permission: null, params: z.strictObject({ ...one, lines: SafeRules.shape.lines.unwrap().optional(), kinds: SafeRules.shape.kinds.unwrap().optional(), people: SafeRules.shape.people.unwrap().optional(), paths: SafeRules.shape.paths.unwrap().optional(), perDay: SafeRules.shape.perDay.unwrap().optional() }), result: nothing },
     setPullsForAll: { permission: null, params: z.strictObject({ reviewer: PullsForAll.shape.reviewer.unwrap().optional(), leavesPart: z.boolean().optional(), signature: PullsForAll.shape.signature.unwrap().optional() }), result: nothing },
     /**
      * For one of the user's own. What is not named stays. `own` null goes back to that of the repository, and `agent` null to the agent
@@ -326,6 +400,8 @@ export const git = contract({
       params: z.strictObject({}),
       value: z.object({ isPaused: z.boolean(), forAll: PullsForAll, places: z.array(PullPlace), /** Newest first in each group. */ pulls: z.array(AnyPull) }),
     },
+    /** What Puffin would have approved there by the rules, and what the user did with it on GitHub. It approves nothing. */
+    trial: { permission: null, params: z.strictObject(one), value: TrialValue },
     /** Again at every change, also one from a terminal. */
     state: { permission: 'git:read', params: z.strictObject(one), value: GitState },
     /** Whether `gh` is there and signed in, for the address of this repository. `login` is null when it is not. */

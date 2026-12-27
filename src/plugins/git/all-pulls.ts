@@ -1,7 +1,7 @@
 import type { TopicValue } from '../../plugin-api/index.ts';
 import { ProblemError, toProblem } from '../../protocol/index.ts';
 import { isOfGitHub, placesOf } from './address.ts';
-import { NOT_WITH, PullSettings, PullsForAll, type AnyPull, type Chosen, type git as contract, type Own, type PullPlace } from './contract.ts';
+import { NOT_WITH, PullSettings, PullsForAll, type AnyPull, type Chosen, type git as contract, type Own, type PullPlace, type Stop } from './contract.ts';
 import { named, NotDone, type Address } from './github.ts';
 import { askOpen, type Facts } from './pull-facts.ts';
 import type { PullStatus } from './pull-status.ts';
@@ -40,6 +40,8 @@ export interface Worker {
   doing(facts: Facts, settings: PullSettings): Doing | null;
   /** After each look at a repository, whether agents are on there or not. */
   seen?(place: Place, pulls: Facts[]): void;
+  /** It was open a moment ago. */
+  gone?(place: Place, facts: Facts, state: 'merged' | 'closed'): void;
   /** The user chose something else, or let everything go on. */
   judge?(): void;
   /** The user paused everything. */
@@ -71,6 +73,7 @@ export class AllPulls {
   private readonly workers: Worker[];
   /** The chat in which this pull request was made, when Puffin made it. */
   readonly homeOf: (url: string) => string | null;
+  private readonly stopsOf: (facts: Facts, repositoryId: string) => Stop[] | null;
   /** By the id of the repository. Only what is on GitHub. */
   private readonly places = new Map<string, Place>();
   private readonly addresses = new Map<string, { at: Address | null; until: number }>();
@@ -84,11 +87,12 @@ export class AllPulls {
   private looksAgain = false;
   private hasStopped = false;
 
-  constructor(tools: Tools, paces: ListPaces, workers: Worker[], homeOf: (url: string) => string | null) {
+  constructor(tools: Tools, paces: ListPaces, workers: Worker[], homeOf: (url: string) => string | null, stopsOf: (facts: Facts, repositoryId: string) => Stop[] | null) {
     this.tools = tools;
     this.paces = paces;
     this.workers = workers;
     this.homeOf = homeOf;
+    this.stopsOf = stopsOf;
     this.later(0);
   }
 
@@ -280,7 +284,10 @@ export class AllPulls {
     if (!now) return gone.map(asOf); // The next look tells.
     for (const [index, one] of gone.entries()) {
       const state = now[index]?.state;
-      if (state === 'MERGED' || state === 'CLOSED') this.finish({ ...this.shown(place, one), status: { is: state === 'MERGED' ? 'merged' : 'closed' }, state: state === 'MERGED' ? 'merged' : 'closed', since: Date.now() });
+      if (state !== 'MERGED' && state !== 'CLOSED') continue;
+      const is = state === 'MERGED' ? 'merged' : 'closed';
+      this.finish({ ...this.shown(place, one), status: { is }, state: is, since: Date.now() });
+      for (const worker of this.workers) worker.gone?.(place, one, is);
     }
     return gone.filter((_, index) => now[index]?.state === 'OPEN').map(asOf);
   }
@@ -352,11 +359,12 @@ export class AllPulls {
     const home = doing.chat ? null : this.homeOf(url);
     const chat = doing.chat ?? (home ? { chatId: home, turnId: null, itemId: null } : null);
     const known = this.changedAt.get(url);
+    const stops = isMine ? null : this.stopsOf(facts, repositoryId);
     const since = known?.is === doing.status.is ? known.at : known ? Date.now() : updatedAt;
     this.changedAt.set(url, { is: doing.status.is, at: since });
     return {
       source: { kind: 'pull-request', url, repository, number, title }, repositoryId, author, isMine, isDraft, state: 'open', branch, base, updatedAt, head, lines, files, review, checks, openComments: openThreads, asksYou,
-      ...doing, chat, since, own: isMine ? this.ownOf(url, settings) : null, ...(asOf && { asOf }),
+      ...doing, chat, since, own: isMine ? this.ownOf(url, settings) : null, ...(asOf && { asOf }), ...(stops && { stops }),
     };
   }
 }
