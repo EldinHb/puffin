@@ -1,7 +1,8 @@
 import { expect, test } from 'vitest';
-import { eventually, stop } from './engine-client.ts';
+import { eventually, naming, stop } from './engine-client.ts';
 import { gitIn, project } from './worktree-client.ts';
-import { github, repo, run, connected, pullItems, drafted, open, second } from './github-client.ts';
+import { github, repo, run, connected, pullItems, drafted, open, plugin, second, textsOf } from './github-client.ts';
+import { wentOut } from './went-out.ts';
 
 // Every request that opening two takes, and what can go wrong with it.
 const STEPS = ['POST repos/garden/greenhouse/pulls', 'POST repos/garden/shed/pulls', 'OfBranch', 'Body', /PATCH/];
@@ -47,4 +48,19 @@ test('a pull request that was merged before Puffin heard of it is not opened or 
   await open(client, item);
   expect(pullItems(client, chatId)[0]).toMatchObject({ state: 'done' });
   expect([repo.pulls.length, gitIn(repo.git, 'branch', '--list', 'warm')]).toEqual([1, '']);
+});
+
+test('a title that was changed after a first try that came is not lost without a word', async () => {
+  const { client, chatId, item } = await drafted();
+  github.fail(/POST/, 'lost');
+  github.after = (name) => {
+    if (name.startsWith('POST')) github.fail(/OfBranch/, 'away');
+  };
+  await open(client, item);
+  expect(pullItems(client, chatId)[0]).toMatchObject({ state: 'open', problem: { code: 'github-unavailable' } });
+  github.after = () => {};
+  await client.call(plugin, 'openPulls', { ...naming(item), drafts: textsOf(item).map((one) => ({ ...one, title: 'Another title' })) });
+  expect(pullItems(client, chatId)[0]).toMatchObject({ state: 'done', problem: { code: 'sent-otherwise' }, drafts: [{ title: 'Another title', opened: { number: repo.pulls[0]!.number } }] });
+  expect(repo.pulls.map(({ title }) => title)).toEqual([item.drafts[0]!.title]);
+  expect(await wentOut(client, 'Another title')).toEqual(['yes: push', 'yes: open']);
 });

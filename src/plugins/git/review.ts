@@ -6,7 +6,7 @@ import { placesOf } from './address.ts';
 import { NOT_WITH } from './contract.ts';
 import { linesIn, type Line } from './diff-lines.ts';
 import { named, NotDone, type Address } from './github.ts';
-import { isAsSent, NoRoom, notSure, otherwise } from './outward.ts';
+import { isAsSent, NoRoom, notSure, Otherwise, sourceOf } from './outward.ts';
 import { askAboutKeys } from './sensitive.ts';
 import { askOne, asText, noRepository } from './questions.ts';
 import { filesRead, onlyBase } from './read-facts.ts';
@@ -228,7 +228,7 @@ export class Reviews {
         const there = repository.pullRequest.reviews.nodes.find((one) => one?.viewerDidAuthor && one.body.includes(mark));
         if (!there) return null;
         const onLines = there.comments.nodes.flatMap((one) => (one ? [asOne(one.path, one.body)] : []));
-        if ((there.state !== DONE[says] && there.state !== 'DISMISSED') || !isAsSent(there.body, body) || !isAsSent(onLines.sort().join('\n'), chosen.map(({ path, text }) => asOne(path, text)).sort().join('\n'))) throw otherwise('review');
+        if ((there.state !== DONE[says] && there.state !== 'DISMISSED') || !isAsSent(there.body, body) || !isAsSent(onLines.sort().join('\n'), chosen.map(({ path, text }) => asOne(path, text)).sort().join('\n'))) throw new Otherwise(says === 'approve' ? 'approve' : 'review', there.url);
         return there.url;
       };
       try {
@@ -241,7 +241,12 @@ export class Reviews {
           }
         }
         const url = await out.send({
-          id: `review:${id.itemId}`, what: 'review', url: record.source.url, isByHand: may === undefined, may, find, words: JSON.stringify([says, body, chosen.map((one) => [one.id, one.text])]), mayBeThere: before !== undefined,
+          id: `review:${id.itemId}`, what: says === 'approve' ? 'approve' : 'review', url: record.source.url, by: may ? 'itself' : 'yes', may,
+          about: {
+            projectId: host.chats.get(id.chatId)?.projectId ?? null, chatId: id.chatId, source: sourceOf(record.source), url: record.source.url, commit,
+            facts: [may ? 'You let Puffin post comments of agents by themselves.' : 'You chose what went along.', ...(chosen.length ? [`${chosen.length} ${chosen.length === 1 ? 'comment' : 'comments'} on lines.`] : [])],
+          },
+          shown: (there) => ({ url: there }), find, words: JSON.stringify([says, body, chosen.map((one) => [one.id, one.text])]), mayBeThere: before !== undefined,
           go: async (ticket) => (await github.send<{ html_url: string }>(ticket, at, 'POST', `repos/${named(at)}/pulls/${number}/reviews`, {
             commit_id: commit, event: EVENTS[says], body,
             comments: chosen.map((one) => ({ path: one.path, line: one.line, side: one.side === 'new' ? 'RIGHT' : 'LEFT', body: one.text })),

@@ -93,6 +93,9 @@
 .project li > :is(small, .text) { flex: none; }
 
 .setting { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.setting small { display: block; }
+.setting .row { flex-wrap: wrap; justify-content: flex-end; }
+.time { display: inline-flex; align-items: center; }
 .project .setting small { display: block; }
 .page .option { background: var(--card); }
 .page .option[aria-pressed=true] { background: var(--secondary-container); color: var(--on-secondary-container); }
@@ -132,6 +135,16 @@
 .plugin .notice { padding: 0; }
 .servicekey { display: flex; flex-direction: column; gap: 8px; }
 .servicekey .input { flex: 1; min-width: 0; }
+.servicekey code { user-select: text; }
+.accountfields { display: flex; flex-direction: column; gap: 8px; }
+.accountfields label { display: flex; flex-direction: column; gap: 4px; }
+.account .seg button { overflow-wrap: anywhere; }
+.account { gap: 12px; }
+.account .seg { margin-top: 6px; }
+.account summary { cursor: pointer; }
+.account details form { margin-top: 8px; }
+.account .filledin { margin-right: 8px; }
+.plainlist small.block { display: block; }
 .can li { display: flex; gap: 8px; align-items: flex-start; padding: 2px 0; overflow-wrap: anywhere; }
 .can li > :is(span, div) { min-width: 0; }
 .can .fold { margin-left: -10px; }

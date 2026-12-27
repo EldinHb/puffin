@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { exactPieces } from './exact.ts';
+import type { ApprovalItem } from '../../protocol/index.ts';
+import { exactPieces, gistOf, RUN } from './exact.ts';
 
 /** Text in which nothing can hide. */
 export function Exact({ text }: { text: string }) {
@@ -16,6 +17,26 @@ export function Exact({ text }: { text: string }) {
         ),
       )}
     </bdo>
+  );
+}
+
+/** What an approval is for, in one line: the command itself, or its title with what comes first. */
+export function Gist({ item: { title, detail } }: { item: Pick<ApprovalItem, 'title' | 'detail'> }) {
+  const { folder, first, more } = gistOf(detail);
+  return (
+    <>
+      {title !== RUN && (
+        <>
+          <Exact text={title} />
+          {' · '}
+        </>
+      )}
+      <code>
+        {folder && '… '}
+        <Exact text={first} />
+        {more && ' …'}
+      </code>
+    </>
   );
 }
 

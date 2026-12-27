@@ -7,7 +7,7 @@ import { byGitHub, type Doing, type Place } from './all-pulls.ts';
 import { askChecks, type Checks, type Failed } from './checks.ts';
 import { INSTEAD, MEANS, MOST_ROUNDS, NOT_WITH, type Chosen, type git as contract, type Own, type PullSettings, type PullsForAll } from './contract.ts';
 import { isSame, named, NotDone, SignInNeeded, type Address } from './github.ts';
-import { IsPaused, NoRoom, Unsure } from './outward.ts';
+import { commitUrl, IsPaused, NoRoom, sourceOf, Unsure, type About } from './outward.ts';
 import type { Facts } from './pull-facts.ts';
 import { heldBy, sendsRound } from './pull-status.ts';
 import {
@@ -40,6 +40,8 @@ const HOUR = 60 * 60_000;
 const LONGEST_PAUSE = 30 * 60_000;
 /** How often work that was cut off begins again, before the user is asked. */
 const MOST_CUTS = 2;
+/** What GitHub takes as a name. */
+const LOGIN = /^[a-z\d][a-z\d-]{0,38}$/i;
 /** How often a round fails because nobody is signed in, although the agent says that somebody is, before the user is asked. */
 const MOST_SIGNED_OUT = 5;
 /** What agents say after how to sign in. It is about a chat of the user: a watch has no such button. */
@@ -985,6 +987,16 @@ export class Watching {
     return does === 'by-itself' || (does === 'prepare' && round.isYes === true);
   };
 
+  /** What is the same for all that goes out in a round. */
+  private errandFor(one: Kept, round: Round, facts: string[] = [], more: Partial<About> = {}): { url: string; by: 'yes' | 'itself'; about: About } {
+    const { host } = this.tools;
+    const { url } = one.source;
+    const chatId = one.own ? one.own.homeId : one.chatId;
+    const why = round.isYes ? 'You said yes to it.' : one.own ? 'You let agents work on your pull requests by themselves.' : 'You let an agent watch this pull request.';
+    const projectId = (chatId && host.chats.get(chatId)?.projectId) || projectOf(host.projects(), one.repositoryId)?.id || null;
+    return { url, by: round.isYes ? 'yes' : 'itself', about: { projectId, chatId, source: sourceOf(one.source), url, facts: [why, ...facts], ...more } };
+  }
+
   private closeRound(one: Kept, round: Round) {
     this.show(one);
     this.tools.host.chats.changeItem(round.itemId, { state: 'done' });
@@ -996,7 +1008,9 @@ export class Watching {
     await this.checkPlace(one);
     const place = placeOf(one);
     const there = await remote.tip(one.repositoryId, place);
-    if (there !== commit) {
+    const thing = `push:${one.source.url}:${commit}`;
+    if (there === commit) this.tools.out.isThere(thing);
+    else {
       if (there !== round.head) {
         const units = round.units.filter(({ number }) => !round.leftOut?.includes(number));
         if (round.hasMoved || !isUnsent(round) || !units.length) return this.ask(one, 'clash', there ? `Somebody else pushed to ${one.branch} while the agent worked.` : `The branch ${one.branch} is not on GitHub any more.`);
@@ -1009,7 +1023,7 @@ export class Watching {
       const may = this.mayStill(one, round);
       const find = async () => ((await remote.tip(one.repositoryId, place)) === commit ? commit : null);
       await this.tools.out.send({
-        what: 'push', url: one.source.url, isByHand: round.isYes === true, may, find,
+        ...this.errandFor(one, round, ['It went to the branch of the pull request.'], { commit, url: commitUrl(one.from, commit) }), thing, what: 'push', may, find,
         // Whatever it said: only the branch tells whether it is there.
         go: async () => {
           await remote.push(one.repositoryId, place, commit, round.head!);
@@ -1046,7 +1060,7 @@ export class Watching {
     const where = unit.replyTo === null ? `\n\nAbout ${unit.parts.at(-1)!.url}` : '';
     try {
       const url = await out.send({
-        id: errandOf(round, number), what: 'answer', url: one.source.url, isByHand: round.isYes === true, mayBeThere, may,
+        ...this.errandFor(one, round), id: errandOf(round, number), what: 'answer', shown: (there) => ({ url: there }), mayBeThere, may,
         find: async () => (await this.full(one)).talks.flatMap(({ said }) => said).find((it) => it.isMine && it.raw.includes(mark))?.url ?? null,
         go: async (ticket) => (unit.kind === 'thread' && unit.replyTo !== null
           ? await github.send<{ html_url: string }>(ticket, one.at, 'POST', `${at}/pulls/${one.number}/comments/${unit.replyTo}/replies`, { body })
@@ -1072,18 +1086,20 @@ export class Watching {
   private async settle(one: Kept, round: Round): Promise<boolean> {
     const { github, out } = this.tools;
     const pull = await this.full(one);
-    const errand = { url: one.source.url, isByHand: round.isYes === true, may: this.mayStill(one, round) };
+    const errand = { ...this.errandFor(one, round), may: this.mayStill(one, round) };
     for (const { number, kind } of round.answers) {
       const unit = unitOf(round, number);
       const sent = round.sent[number]!;
       const talk = pull.talks.find(({ id }) => id === unit.talkId);
       if (kind !== 'done' || unit.kind !== 'thread' || sent.state !== 'done' || !talk) continue;
-      if (!talk.isResolved) {
+      const thing = `solve:${unit.talkId}`;
+      if (talk.isResolved) out.isThere(thing);
+      else {
         // Somebody wrote more in it since. That is for the next round, and it would be out of sight.
         const isLast = talk.said.at(-1)!.raw.includes(markOf(this.installation, round.id, number));
         if (!talk.canResolve || !isLast) continue;
         const isTaken = await out.send({
-          ...errand, what: 'solve', find: async () => ((await this.full(one)).talks.find(({ id }) => id === unit.talkId)?.isResolved || null),
+          ...errand, thing, what: 'solve', find: async () => ((await this.full(one)).talks.find(({ id }) => id === unit.talkId)?.isResolved || null),
           go: (ticket) => github.change(ticket, one.at, WATCH_QUESTIONS.resolve, { thread: unit.talkId }).then(() => true as const),
         }).catch(ifRefused);
         if (!isTaken) continue; // It stays open, for the people there.
@@ -1097,9 +1113,11 @@ export class Watching {
     this.save(one);
     for (const [login, isDone] of Object.entries(round.askAgain)) {
       if (isDone) continue;
-      if (!pull.asked.some((name) => name.toLowerCase() === login.toLowerCase())) {
+      const thing = `ask-review:${one.source.url}:${login}`;
+      if (pull.asked.some((name) => name.toLowerCase() === login.toLowerCase())) out.isThere(thing);
+      else {
         const isTaken = await out.send({
-          ...errand, what: 'ask-review', find: async () => ((await this.full(one)).asked.some((name) => name.toLowerCase() === login.toLowerCase()) || null),
+          ...errand, ...(LOGIN.test(login) && this.errandFor(one, round, [`It asked ${login} to look again.`])), thing, what: 'ask-review', find: async () => ((await this.full(one)).asked.some((name) => name.toLowerCase() === login.toLowerCase()) || null),
           go: (ticket) => github.send(ticket, one.at, 'POST', `repos/${named(one.at)}/pulls/${one.number}/requested_reviewers`, { reviewers: [login] }).then(() => true as const),
         }).catch(ifRefused);
         if (!isTaken) {

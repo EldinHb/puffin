@@ -1,40 +1,5 @@
-import { expect, test, type Puffin } from './driver.ts';
-
-interface Shown {
-  title: string;
-  body: string;
-  isSilent: boolean;
-  isClosed: boolean;
-}
-
-/** Keeps what would be shown, and shows nothing. A hidden app never shows one. */
-const listen = ({ app }: Puffin) =>
-  app.evaluate(({ Notification }) => {
-    const shown: Electron.Notification[] = [];
-    const closed = new Set<Electron.Notification>();
-    Object.assign(globalThis, { shown, closed });
-    Notification.prototype.show = function (this: Electron.Notification) {
-      shown.push(this);
-    };
-    Notification.prototype.close = function (this: Electron.Notification) {
-      closed.add(this);
-    };
-  });
-
-const shown = ({ app }: Puffin): Promise<Shown[]> =>
-  app.evaluate(() => {
-    const { shown, closed } = globalThis as unknown as { shown: Electron.Notification[]; closed: Set<Electron.Notification> };
-    return shown.map((one) => ({ title: one.title, body: one.body, isSilent: one.silent, isClosed: closed.has(one) }));
-  });
-
-const last = async (puffin: Puffin) => (await shown(puffin)).at(-1);
-
-/** The window of a test never really has the focus. */
-const isInFront = ({ app }: Puffin, isFront: boolean) =>
-  app.evaluate(({ BrowserWindow }, name) => void BrowserWindow.getAllWindows()[0]!.emit(name), isFront ? 'focus' : 'blur');
-
-const does = ({ app }: Puffin, name: string) =>
-  app.evaluate((_, name) => void (globalThis as unknown as { shown: Electron.Notification[] }).shown.at(-1)!.emit(name), name);
+import { expect, test } from './driver.ts';
+import { does, isInFront, last, listen, shown } from './notifications.ts';
 
 test('a notification comes while you look elsewhere, goes when the chat is opened, and a click opens the chat', async ({ garden }) => {
   await listen(garden);
@@ -90,7 +55,9 @@ test('one switch turns it off, and the settings say when the system does not all
   await does(garden, 'failed');
   await garden.palette('notifications');
   await expect(garden.view.getByRole('status')).toContainText('Allow notifications for Puffin in System Settings');
-  await garden.view.getByRole('switch', { name: 'Show notifications' }).press('Space');
+  await garden.view.getByRole('switch', { name: 'For chats that you started' }).press('Space');
+  await expect(garden.view.getByRole('status')).toHaveCount(1); // The summaries need it too.
+  await garden.view.getByRole('switch', { name: 'Summaries' }).press('Space');
   await expect(garden.view.getByRole('status')).toHaveCount(0);
   await expect.poll(async () => (await last(garden))!.isClosed).toBe(true);
   await garden.newChat();

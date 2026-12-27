@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type FormEvent } from 'react';
 import { workerOf, type ChatState, type KeptInView } from '../../protocol/index.ts';
 import { Icon } from '../components/Icon.tsx';
-import { nameOfItem } from '../inbox/words.ts';
+import { iconOf, nameOfItem } from '../inbox/words.ts';
 import { drawNow, focusInside, panelElement } from '../lib/focus.ts';
 import { enter } from '../lib/motion.ts';
 import { useStore } from '../lib/store.ts';
@@ -12,6 +12,7 @@ import { say } from '../shell/state.ts';
 import { attempt, goToAsk, keepInView, sendReply } from './actions.ts';
 import { AnsweringContext, useTyped, type Answering } from './answering.ts';
 import { Approval, Limit, Question } from './Ask.tsx';
+import { Gist } from './Exact.tsx';
 import { askRows, inAsks, isElsewhere, outOfView, unfold, unfolded, type AskRow } from './asks.ts';
 
 const NONE: string[] = [];
@@ -26,20 +27,21 @@ export function Asks({ tabId, chat }: { tabId: string; chat: ChatState }) {
   const rows = askRows(chat);
   const out = useStore(outOfView, (all) => all[chatId] ?? NONE);
   const isHeld = useStore(inAsks, (id) => id === chatId);
-  useReadOnce(tabId, rows);
   const first = rows.find(({ id }) => out.includes(id)) ?? (isHeld ? rows[0] : undefined);
+  useNews(tabId, chat, rows, first !== undefined);
   return first ? <Strip tabId={tabId} chat={chat} rows={rows} first={first} /> : null;
 }
 
-/** A screen reader hears a new question once, when the user is with this chat. */
-function useReadOnce(tabId: string, rows: AskRow[]) {
+/** A screen reader hears a new question once, when the user is with this chat. And a new one is a line: only the user makes that a card. */
+function useNews(tabId: string, { chat: { id: chatId }, loaded }: ChatState, rows: AskRow[], isShown: boolean) {
   const known = useRef<Set<string> | null>(null);
   useEffect(() => {
     const isNew = ({ id, kept }: AskRow) => !kept && !known.current?.has(id);
-    const news = known.current && isTabInView(tabId) ? rows.filter(isNew) : [];
-    if (news.length) say(news.map((row) => `${labelOf(row)}: ${textOf(row)}`).join('. '));
+    const news = known.current ? rows.filter(isNew) : [];
+    if (loaded && unfolded.get().includes(chatId) && (!rows.length || (news.length > 0 && !isShown))) unfold(chatId, false);
+    if (news.length && isTabInView(tabId)) say(news.map((row) => `${labelOf(row)}: ${textOf(row)}`).join('. '));
     known.current = new Set([...(known.current ?? []), ...rows.map(({ id }) => id)]);
-  }, [tabId, rows]);
+  }, [tabId, chatId, loaded, rows, isShown]);
 }
 
 function Strip({ tabId, chat, rows, first }: { tabId: string; chat: ChatState; rows: AskRow[]; first: AskRow }) {
@@ -115,9 +117,9 @@ function Strip({ tabId, chat, rows, first }: { tabId: string; chat: ChatState; r
         </>
       ) : (
         <button type="button" className="askline" aria-expanded={isElsewhere(row) ? undefined : false} onClick={() => (isElsewhere(row) ? show() : openCard(tabId, chatId))}>
-          <Icon name={row.kept ? 'keep' : 'help'} />
+          <Icon name={row.kept ? 'keep' : iconOf(row.item)} />
           <span className="t">
-            <b>{labelOf(row)}:</b> <bdi>{textOf(row)}</bdi>
+            <b>{labelOf(row)}:</b> {!row.kept && row.item.kind === 'approval' ? <Gist item={row.item} /> : <bdi>{textOf(row)}</bdi>}
           </span>
           {rows.length > 1 && <small>{rows.length} open</small>}
           <Icon name={isElsewhere(row) ? 'arrow_upward' : 'keyboard_arrow_down'} className={isElsewhere(row) ? undefined : 'up'} />

@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { processes, sandbox } from '../platform/index.ts';
-import { PRODUCT, ProblemError, toProblem, visible, type From, type Manifest, type Shown } from '../protocol/index.ts';
+import { PRODUCT, ProblemError, toProblem, visible, type Done, type From, type Manifest, type PluginTool, type Shown } from '../protocol/index.ts';
 import { recordOne, spawnRecorded } from './leftovers.ts';
 import { logFault } from './log.ts';
 import { realPath } from './paths.ts';
@@ -23,6 +24,7 @@ const MOST_LINE = 2_500_000;
 /** In bytes, that wait until it reads them. */
 const MOST_UNREAD = 30_000_000;
 const MOST_CALLS = 50;
+const MOST_FETCHING = 4;
 const MOST_FOLLOWED = 50;
 const A_SECOND = 200;
 const MOST_SHOWN = 200;
@@ -40,14 +42,31 @@ const Said = z.union([
   z.strictObject({ done: id, problem: z.string() }),
 ]);
 
+/**
+ * What the code of a tool can do: "reads" nothing but look at what the user agreed to, and `fetches` nothing but ask with that one
+ * account or key. Null is all rights of the plugin.
+ */
+export type Bounds = 'reads' | { fetches: string } | null;
+export const boundsOf = ({ onlyReads, fetches }: PluginTool): Bounds => (onlyReads ? 'reads' : fetches === undefined ? null : { fetches });
+
+/** Something that the user did or allowed, during which code may send with an account or key of theirs. */
+export interface Sender {
+  by: Done['by'];
+  /** In a sentence, for the record of what was done. */
+  why: string;
+  chatId: string | null;
+  /** Aborts when it is over before the code is. */
+  signal?: AbortSignal;
+}
+
 /** What the rest of the engine does for it. */
 export interface Around {
   /** Those that are on. */
   plugins(): { manifest: Manifest; hash: string }[];
   /** Its files, checked again. */
   files(id: string, hash: string): Promise<Map<string, Buffer>>;
-  /** `isSealed`: it may only read, and also not keep or show a thing. */
-  call(from: From, id: string, name: string, params: unknown, isSealed: boolean): Promise<unknown>;
+  /** Without a sender it sends nothing in the name of the user. */
+  call(from: From, id: string, name: string, params: unknown, bounds: Bounds, sender: Sender | null): Promise<unknown>;
   watch(from: From, watches: Watches, watchId: string, what: { pluginId: string; topic: string; params: unknown }, send: (value: unknown) => void, ended: (error: unknown) => void): Promise<void>;
   /** It ended and should not have. */
   failed(id: string, hash: string, message: string): Promise<void>;
@@ -73,11 +92,13 @@ class Code {
   private calls = 0;
   private hasEnded = false;
   private left = A_SECOND;
+  /** What goes on in it that the user did or allowed, the last one at the end. */
+  private readonly senders = new Set<Sender>();
 
   constructor(
     store: Store,
     readonly from: From,
-    readonly isSealed: boolean,
+    readonly bounds: Bounds,
     private readonly manifest: Manifest,
     files: Map<string, Buffer>,
     private readonly around: Around,
@@ -129,13 +150,15 @@ class Code {
   }
 
   /** Has it do something that it offers with `puffin.on`. */
-  async do(name: string, params: unknown): Promise<unknown> {
+  async do(name: string, params: unknown, sender: Sender | null): Promise<unknown> {
     this.usedAt = Date.now();
     await this.ready;
     if (this.hasEnded) throw this.over();
     const id = ++this.count;
     const { promise, resolve, reject } = Promise.withResolvers<unknown>();
     this.asked.set(id, { resolve, reject });
+    const own = sender && { ...sender }; // Two can be the same.
+    if (own) this.senders.add(own);
     this.say({ do: id, name, params });
     const began = Date.now();
     let late = setTimeout(function check(this: Code) {
@@ -147,6 +170,7 @@ class Code {
       return await promise;
     } finally {
       clearTimeout(late);
+      if (own) this.senders.delete(own);
       this.asked.delete(id);
       this.usedAt = Date.now();
     }
@@ -191,7 +215,7 @@ class Code {
     if ('ready' in said) this.isReady.resolve();
     else if ('fault' in said) this.end(`There is an error in its code: ${visible(said.fault).slice(0, 300)}`);
     else if ('unwatch' in said) this.watches.get(String(said.unwatch))?.();
-    else if ('call' in said) void this.answer(said.id, () => this.around.call(this.from, ...said.call, this.isSealed));
+    else if ('call' in said) void this.answer(said.id, () => this.around.call(this.from, ...said.call, this.bounds, [...this.senders].findLast(({ signal }) => !signal?.aborted) ?? null));
     else if ('watch' in said) void this.follow(said.id, said.watch);
     else if ('problem' in said) this.asked.get(said.done)?.reject(new ProblemError('command-failed', `${this.manifest.name}: ${visible(said.problem).slice(0, 300) || 'This did not work.'}`));
     else this.asked.get(said.done)?.resolve(said.value);
@@ -214,6 +238,7 @@ class Code {
   private async follow(id: number, [pluginId, topic, params]: [string, string, unknown]) {
     const over = (error: unknown) => this.say({ over: id, problem: toProblem(error) });
     if (this.watches.size >= MOST_FOLLOWED) return over(new ProblemError('busy', 'This plugin follows too much at once.', 'Its author has to repair this.'));
+    if (this.bounds !== null && this.bounds !== 'reads') return over(new ProblemError('no-access', 'A tool that only fetches cannot follow anything.', 'Its author has to repair this.'));
     try {
       await this.around.watch(this.from, this.watches, String(id), { pluginId, topic, params }, (is) => this.say({ value: id, is }), over);
       if (this.hasEnded) this.watches.get(String(id))?.();
@@ -234,6 +259,8 @@ export class PluginCodes {
   private readonly telling = new Map<string, NodeJS.Timeout>();
   /** After something went wrong it waits a moment, in milliseconds. */
   private readonly notBefore = new Map<string, number>();
+  /** How many tools that fetch are at it, by plugin. Each has a process. */
+  private readonly fetching = new Map<string, number>();
   private readonly clocks: NodeJS.Timeout[];
 
   constructor(private readonly store: Store, private readonly around: Around) {
@@ -265,11 +292,26 @@ export class PluginCodes {
   }
 
   /**
-   * Sealed is a process of its own, for a tool of agents that only reads. What such a tool gets cannot reach the other process,
-   * which could send it later.
+   * With bounds it is a process of its own, for a tool of agents that only reads or fetches. What such a tool gets cannot reach the
+   * other process, which could send it later.
    */
-  async do(from: From, name: string, params: unknown, isSealed = false): Promise<unknown> {
-    return (await this.start({ ...from, chatId: null }, isSealed)).do(name, params);
+  async do(from: From, name: string, params: unknown, bounds: Bounds = null, sender: Sender | null = null): Promise<unknown> {
+    const at = { ...from, chatId: null };
+    if (bounds === null || bounds === 'reads') return (await this.start(at, bounds)).do(name, params, bounds ? null : sender);
+    const now = this.fetching.get(from.pluginId) ?? 0;
+    if (now >= MOST_FETCHING) throw new ProblemError('busy', `Its tools look up ${MOST_FETCHING} things already.`, 'Try it again when those are done.');
+    this.fetching.set(from.pluginId, now + 1);
+    try {
+      // One for each call: what it got is gone with it, and nothing is there for a next one.
+      const code = await this.start(at, bounds);
+      try {
+        return await code.do(name, params, null);
+      } finally {
+        await code.stop();
+      }
+    } finally {
+      this.fetching.set(from.pluginId, this.fetching.get(from.pluginId)! - 1);
+    }
   }
 
   /** Fills a slot, or empties it. */
@@ -305,11 +347,11 @@ export class PluginCodes {
     await Promise.all([...this.alive].map((code) => code.stop()));
   }
 
-  private start(from: From, isSealed = false): Promise<Code> {
-    const key = keyOf(from.pluginId, from.projectId) + (isSealed ? SEALED : '');
+  private start(from: From, bounds: Bounds = null): Promise<Code> {
+    const key = keyOf(from.pluginId, from.projectId) + (bounds === null ? '' : bounds === 'reads' ? SEALED : `|${randomUUID()}`);
     const known = this.running.get(key);
     if (known) return known;
-    const making: Promise<Code> = this.make(key, from, isSealed, () => this.running.get(key) === making);
+    const making: Promise<Code> = this.make(key, from, bounds, () => this.running.get(key) === making);
     this.running.set(key, making);
     making.catch(() => {
       if (this.running.get(key) === making) this.running.delete(key);
@@ -317,7 +359,7 @@ export class PluginCodes {
     return making;
   }
 
-  private async make(key: string, from: From, isSealed: boolean, isWanted: () => boolean): Promise<Code> {
+  private async make(key: string, from: From, bounds: Bounds, isWanted: () => boolean): Promise<Code> {
     const { pluginId, hash } = from;
     const manifest = this.around.plugins().find((one) => one.manifest.id === pluginId && one.hash === hash)?.manifest;
     if (!manifest?.code) throw new ProblemError('invalid', 'This plugin has no code that could do this.', 'Its author has to repair this.');
@@ -325,7 +367,7 @@ export class PluginCodes {
     if (can !== true) throw new ProblemError('invalid', can.message);
     const files = await this.around.files(pluginId, hash);
     if (!isWanted()) throw new ProblemError('plugin-off', `${manifest.name} was stopped.`);
-    const code = new Code(this.store, from, isSealed, manifest, files, this.around, (message) => {
+    const code = new Code(this.store, from, bounds, manifest, files, this.around, (message) => {
       if (this.now.get(key) !== code) return;
       this.now.delete(key);
       this.running.delete(key);
@@ -356,7 +398,7 @@ export class PluginCodes {
   private async lookAfter() {
     const projects = new Set([...this.inView.values()].flat());
     for (const code of this.now.values()) {
-      const isShown = !code.isSealed && code.from.projectId !== null && projects.has(code.from.projectId) && this.around.plugins().some(({ manifest }) => manifest.id === code.from.pluginId && manifest.slots.length > 0);
+      const isShown = code.bounds === null && code.from.projectId !== null && projects.has(code.from.projectId) && this.around.plugins().some(({ manifest }) => manifest.id === code.from.pluginId && manifest.slots.length > 0);
       if (!isShown && !code.isBusy && Date.now() - code.usedAt > TIMES.quiet) code.end(null);
     }
     const all = [...this.now.values()].filter(({ pid }) => pid !== undefined);

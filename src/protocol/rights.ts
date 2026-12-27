@@ -1,12 +1,13 @@
-import type { ForAgents, Manifest, Permission, Right, Screen, ServiceKey } from './plugins.ts';
+import { goesWith, onlyReadsWith, signInHost, tokenHost, type Account, type ToolChoice } from './accounts.ts';
+import { stampOf, type ForAgents, type Manifest, type Permission, type Right, type Screen, type ServiceKey } from './plugins.ts';
 import { PRODUCT } from './product.ts';
 
 // What a plugin wants, in plain words. The window shows it before the user agrees, and the engine uses
 // the same to know whether an update wants more than what was agreed.
 
 export interface RightLine {
-  /** "keys" is what can be done with a key, and "key" for which site it is. */
-  id: Permission | 'sends' | 'keys' | 'key';
+  /** "keys" is what can be done with a key, and "key" for which site it is. "account" is one for each place to sign in. */
+  id: Permission | 'sends' | 'keys' | 'key' | 'account';
   text: string;
   /** Not in the version in use. Of a first install nothing is new, because all of it is. */
   isNew: boolean;
@@ -60,11 +61,30 @@ export function askedBy(rights: Right[]): Map<Permission, Set<string>> {
   return all;
 }
 
-type Asks = Pick<Manifest, 'permissions'> & { agent?: ForAgents | undefined; keys?: ServiceKey[] | undefined };
+type Asks = Pick<Manifest, 'permissions'> & { agent?: ForAgents | undefined; keys?: ServiceKey[] | undefined; accounts?: Account[] | undefined };
 /** All in the words of Puffin, because a plugin could call a key anything. */
 const sitesOf = ({ keys = [] }: Asks) => new Map(keys.map(({ host, header, prefix, query }) => [`${host}${query === undefined ? '' : ', in the address, which services often write in their logs'}`, `${host} ${header?.toLowerCase()} ${prefix} ${query}`]));
 /** What a tool that only reads gets cannot leave. */
 const canSend = (name: Permission, { permissions, agent }: Asks) => askedBy(permissions).has(name) && (name !== 'agents:tools' || !!agent?.tools.some(({ onlyReads }) => !onlyReads));
+
+/** One place to sign in, in words of Puffin. Its scopes stand there as the site knows them: nobody else can say what each one means. */
+function accountLine(account: Account, had: Account | null | undefined): RightLine {
+  const [site, tokens] = [signInHost(account), tokenHost(account)];
+  const canChange = !onlyReadsWith(account);
+  const others = account.hosts.filter((host) => !goesWith(account, host));
+  // `had`: undefined for a first install, and null when the version in use has none like it.
+  const isNew = (what: (one: Account) => boolean) => had !== undefined && !(had && what(had));
+  const items = [
+    ...(canChange ? [{ text: 'This can change or send things in your name', isNew: isNew((one) => !onlyReadsWith(one)) }] : []),
+    { text: `It asks ${site} for: ${account.scopes.join(', ')}`, isNew: isNew((one) => account.scopes.every((scope) => one.scopes.includes(scope))) },
+    { text: `${account.hosts.join(', ')} ${account.hosts.length === 1 ? 'gets' : 'get'} what you sign in with`, isNew: isNew((one) => account.hosts.every((host) => one.hosts.includes(host))) },
+    ...others.map((host) => ({ text: `Puffin does not know that ${host} belongs to ${site}. Whoever has it can use your account`, isNew: isNew((one) => one.hosts.includes(host)) })),
+    ...(tokens === site ? [] : [{ text: `The sign-in comes from another site than where you sign in: ${tokens}`, isNew: isNew((one) => tokenHost(one) === tokens) }]),
+    { text: `Its panels and code can read there without asking. Sending something needs a click of yours, or a tool or command that you allowed`, isNew: false },
+  ];
+  const isOther = isNew((one) => JSON.stringify([one.authorize, one.token, one.client, one.fill, one.parameters, one.loopback]) === JSON.stringify([account.authorize, account.token, account.client, account.fill, account.parameters, account.loopback]));
+  return { id: 'account', text: `Lets you sign in at ${site} as you`, isNew: isOther || items.some((one) => one.isNew), isMarked: canChange || others.length > 0 || tokens !== site, items };
+}
 
 /** `before` is the version in use, or null when there is none. */
 export function rightsOf(manifest: Asks, before: Asks | null): RightLine[] {
@@ -90,7 +110,8 @@ export function rightsOf(manifest: Asks, before: Asks | null): RightLine[] {
         [{ id: 'key', text: 'Use your key for this site, and never see it', isNew: isNewKey, isMarked: false, items: sites }],
       ]
     : [[], []];
-  return [...marked, ...keys!, ...lines.filter((one) => one.isMarked), ...key!, ...lines.filter((one) => !one.isMarked)];
+  const accounts = (manifest.accounts ?? []).map((account) => accountLine(account, before ? before.accounts?.find(({ id }) => id === account.id) ?? null : undefined));
+  return [...marked, ...accounts.filter((one) => one.isMarked), ...keys!, ...lines.filter((one) => one.isMarked), ...accounts.filter((one) => !one.isMarked), ...key!, ...lines.filter((one) => !one.isMarked)];
 }
 
 const inWords = (path: string) => (path === '**' ? 'every file, but none that often hold keys' : HOLDS_KEYS.test(path) && !path.includes('*') ? `${path}, which often holds keys` : path);
@@ -118,7 +139,7 @@ export function addsOf(manifest: Manifest, before: Manifest | null): AddedLine[]
     ...commands.map((one) => ({ kind: 'command' as const, text: `A command “${one.name}”` })),
     ...slots.map((one) => ({ kind: 'slot' as const, text: one.where === 'category' ? `A badge on “${categories.find(({ id }) => id === one.category)?.name ?? one.category}”` : one.where === 'reply' ? 'A line at the reply box' : 'A line on the result of a chat' })),
     ...(code ? [{ kind: 'code' as const, text: 'Code that also runs when none of its screens is open, in a sandbox' }] : []),
-    ...(agent?.tools ?? []).map((one) => ({ kind: 'tool' as const, text: `A tool “${one.title}” for your agents, which ${one.onlyReads ? 'only reads' : 'asks you as the mode wants'}`, words: [one.name, one.description, ...one.input.map((field) => `${field.name}: ${field.about}${field.type === 'choice' ? ` (${field.choices.join(', ')})` : ''}`)].join('\n') })),
+    ...(agent?.tools ?? []).map((one) => ({ kind: 'tool' as const, text: `A tool “${one.title}” for your agents, which ${one.onlyReads ? 'only reads' : one.fetches !== undefined ? 'only looks something up with your sign-in' : 'asks you as the mode wants'}`, words: [one.name, one.description, ...one.input.map((field) => `${field.name}: ${field.about}${field.type === 'choice' ? ` (${field.choices.join(', ')})` : ''}`)].join('\n') })),
     ...(agent?.skills ?? []).map((one) => ({ kind: 'skill' as const, text: `Instructions “${one.name}” for your agents`, words: `${one.id}: ${one.when}\n\n${one.text}` })),
     ...(agent?.prompts ?? []).map((one) => ({ kind: 'prompt' as const, text: `A prompt “${one.name}”`, words: one.text })),
     ...(hasSettings || settings.length ? [{ kind: 'settings' as const, text: 'A page in Settings' }] : []),
@@ -127,6 +148,19 @@ export function addsOf(manifest: Manifest, before: Manifest | null): AddedLine[]
   const keyOf = ({ kind, text, words }: Omit<AddedLine, 'isNew'>) => JSON.stringify([kind, text, words]);
   const had = before && new Set(linesOf(before).map(keyOf));
   return linesOf(manifest).map((one) => ({ ...one, isNew: had !== null && !had.has(keyOf(one)) }));
+}
+
+/** The names of tools for which "Don't ask" and "Ask once per chat" go back with this version, and those that stay on "Don't ask" with other code. */
+export function choicesAfter(chosen: Record<string, ToolChoice>, before: Manifest, manifest: Manifest): { back: string[]; stays: string[] } {
+  const [back, stays]: string[][] = [[], []];
+  for (const [name, choice] of Object.entries(chosen)) {
+    if (choice !== 'never' && choice !== 'once') continue;
+    const [had, has] = [before, manifest].map((one) => one.agent?.tools.find((tool) => tool.name === name));
+    if (!had) continue;
+    if (!has || stampOf(before, had) !== stampOf(manifest, has)) back!.push(had.title);
+    else if (choice === 'never') stays!.push(had.title);
+  }
+  return { back: back!, stays: stays! };
 }
 
 /** Whether the user has to agree again: a first install, or an update with anything that was not agreed. */

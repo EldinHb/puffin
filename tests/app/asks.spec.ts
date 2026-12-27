@@ -14,6 +14,7 @@ const scroller = (garden: Puffin) => garden.view.locator('.scroll');
 const row = (garden: Puffin) => garden.page.locator('#side .chatrow').first();
 const shoot = async (garden: Puffin, name: string) => {
   if (!process.env.PUFFIN_SHOTS) return;
+  await garden.page.mouse.move(0, 0);
   await garden.settled();
   await garden.page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/${name}.png` });
 };
@@ -110,6 +111,19 @@ test('words in the reply box answer the one question that holds up the agent, an
   await expect(garden.view.locator('.waiting')).toHaveCount(0, { timeout: 20_000 });
 });
 
+test('the line for an approval says the command, and the ring is around the whole open card', async ({ garden }) => {
+  await longChat(garden);
+  await garden.send('Ask for approval');
+  await garden.asked(inChat(garden, 'Approval'));
+  await scrollTo(garden, 40);
+  await expect(line(garden)).toContainText('Needs you: npm install date-fns');
+  await shoot(garden, 'asks-approval-line-light');
+  await line(garden).press('Enter');
+  const ring = (selector: string) => garden.view.locator(selector).evaluate((element) => getComputedStyle(element).outlineStyle);
+  expect([await ring('.asks'), await ring('.askcard')]).toEqual(['solid', 'none']);
+  await inBothModes(garden, 'asks-approval-open');
+});
+
 test('a question that the agent does not wait for says what it does meanwhile, and does not count until the turn is over', async ({ garden }) => {
   test.slow(); // The agent works on for a while.
   const { page } = garden;
@@ -131,6 +145,7 @@ test('a question that the agent does not wait for says what it does meanwhile, a
   await expect(waiting.locator('.inrow')).toHaveCount(1);
   await expect(garden.view).toContainText(/asked (just now|1 minute ago)/);
   await expect(garden.view.locator('.inbar')).toContainText('When you have time');
+  await expect(garden.view).toContainText('Before it asked, the agent said');
   await shoot(garden, 'asks-inbox-light');
   await garden.view.getByRole('button', { name: /Open the chat/ }).click();
   await expect(card).toBeFocused();
@@ -182,6 +197,26 @@ test('“Fine as it is” settles one of two, the next takes its place, and the 
   await expect(strip(garden)).toHaveCount(0);
 });
 
+test('after the last answer a new question is a line again, and only the user makes it a card', async ({ garden }) => {
+  await longChat(garden);
+  await garden.say('ask later');
+  await scrollTo(garden, 40);
+  await line(garden).click();
+  await garden.asked(inStrip(garden));
+  await inStrip(garden).getByRole('button', { name: 'Fine as it is' }).click();
+  await expect(strip(garden)).toHaveCount(0);
+  await garden.say('ask later second');
+  await scrollTo(garden, 40);
+  await expect(line(garden)).toBeVisible();
+  await expect(inStrip(garden)).toHaveCount(0);
+});
+
+test('a time that is past is not offered, and “Try now” is all that is left', async ({ garden }) => {
+  await garden.send('use up the limit shortly');
+  await expect(garden.view.getByRole('button', { name: 'Try now' })).toBeVisible({ timeout: 20_000 });
+  await expect(garden.view.getByRole('button', { name: /^(Wait until|Let )/ })).toHaveCount(0);
+});
+
 test('a message that the user keeps in view stays until they reply to it, and is no question', async ({ garden }) => {
   await longChat(garden);
   await garden.send('Ask for approval');
@@ -206,7 +241,7 @@ test('a message that the user keeps in view stays until they reply to it, and is
   await expect(strip(garden)).toHaveCount(0);
   await expect(garden.box).toBeFocused();
   await garden.page.locator('.snack.on').getByRole('button').click();
-  await expect(strip(garden)).toBeVisible();
+  await line(garden).click(); // It is a line again.
   await inStrip(garden).getByLabel('Reply to this').fill('One day is fine');
   await inStrip(garden).getByLabel('Reply to this').press('Enter');
   await expect(strip(garden)).toHaveCount(0);
@@ -289,14 +324,19 @@ test('an agent at its limit: wait for its end, take that back, or let another on
   await expect(garden.waiting.locator('.inrow')).toContainText('2 chats wait');
   const card = garden.view.locator('.card.ask');
   await garden.asked(card);
+  await expect(card.getByRole('heading')).toHaveText('2 chats wait');
+  await expect(garden.view.getByText('is at its limit')).toHaveCount(1); // Said once.
   await inBothModes(garden, 'limit-inbox');
   await card.getByRole('button', { name: /^Wait until \d\d:\d\d$/ }).click();
   await expect(garden.category(/^Inbox$/)).toBeVisible();
+  await garden.category('Projects and chats').click();
+  await expect(row(garden)).toContainText(/Goes on at \d\d:\d\d/);
   await garden.page.locator('.snack.on').getByRole('button').click();
   await expect(garden.category('Inbox, 1 waiting for you')).toBeVisible();
 
-  await garden.category('Projects and chats').click();
+  await expect(row(garden)).toContainText('The agent is at its limit');
   await row(garden).locator('.item').click();
+  await expect(garden.view.locator('.msg .row').last().getByRole('button').last()).toHaveText('Try now');
   await garden.view.getByRole('button', { name: /^Wait until/ }).click();
   await expect(garden.view).toContainText(/This goes on by itself at \d\d:\d\d, while Puffin is open\./);
   await shoot(garden, 'limit-chat-light');

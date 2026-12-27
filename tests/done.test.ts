@@ -56,6 +56,17 @@ test('a scheduled run is there when it went well, with what came of it, and only
   expect(client.state.summary!.done).toBe(2);
 });
 
+test('a scheduled run in the folder itself says what it changed there, because nothing waits', async () => {
+  stop();
+  await start(0, new FakeAgent(0, 'fake'), undefined, undefined, [schedulesPlugin()]);
+  const client = await online();
+  const projectId = await openTrusted(client, folder);
+  const { scheduleId } = await client.call({ manifest, contract }, 'save', { name: 'Packages', text: 'Hello', projectId, agentId: 'fake', modelId: 'fake-large', effortId: null, modeId: 'edits', limit: null, when: { kind: 'days', days: [1], time: '09:00' } });
+  const { chatId } = await client.call({ manifest, contract }, 'runNow', { scheduleId });
+  await until(client, chatId, 'Done');
+  expect((await client.ask('listDone', {})).all).toMatchObject([{ what: 'run', facts: [expect.stringMatching(/^It changed \d files? in the folder\.$/)] }]);
+});
+
 test('a yes to a command that sends something is there, and a no is not', async () => {
   const client = await online();
   const projectId = await openTrusted(client, folder);

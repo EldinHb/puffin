@@ -14,6 +14,7 @@ import { AT } from './github-client.ts';
 import { atLimit } from '../src/engine/agents/subscription.ts';
 import { answers, commits, fixes, github, held, namedIn, paces, plugin, pull, rare, repo, run, tip, turns, twoAgents, works } from './watch-client.ts';
 import { git, gitIn, read, write } from './worktree-client.ts';
+import { doneOf, wentOut } from './went-out.ts';
 
 // The user's own pull requests, with agents on: rounds on what others write and on checks that fail, by
 // itself or after a yes, and the wall between that agent and the one of the user's chat.
@@ -353,9 +354,18 @@ describe('prepare, then ask me', () => {
       expect(await refusal(answer(on, card, wrong))).toBe('Look at it again, it changed.');
     }
     expect([cards(on).find(({ id }) => id === card.id)!.state, rounds(on)[0]]).toEqual(['open', round]);
+    expect(await wentOut(on.client)).toEqual([]);
     await answer(on, card, { answers: [{ commentId: thread.comments[0]!.id, text: 'Done, thank you!' }] });
     await ended(on);
     expect([commits(), plain(thread.comments[1]!.body), thread.resolved]).toEqual([2, 'Done, thank you!\n\nAn agent wrote this.', true]);
+    expect(await wentOut(on.client, 'Keep it warm', 'Make it better', 'thank you')).toEqual(['yes: push', 'yes: answer', 'yes: solve', 'yes: ask-review']);
+    const source = { kind: 'pull-request', url: URL, repository: AT, number: 7, title: 'Pull request 7' };
+    const same = { project: { id: on.projectId }, chatId: on.home(), source };
+    expect(await doneOf(on.client)).toMatchObject([
+      { ...same, commit: tip(), url: `https://github.com/${AT}/commit/${tip()}`, facts: ['You said yes to it.', 'It went to the branch of the pull request.'] },
+      { ...same, commit: null, url: rounds(on)[0]!.answers[0]!.url, facts: ['You said yes to it.'] },
+      { ...same, url: URL }, { ...same, url: URL, facts: ['You said yes to it.', 'It asked noor to look again.'] },
+    ]);
   });
 
   test('an answer that the user leaves out does not go, and its comment stays with them', async () => {
@@ -980,7 +990,7 @@ describe('stopping it', () => {
 });
 
 test('the engine can stop at each step, and all is there once', async () => {
-  for (const at of [/replies/, /^Resolve$/, /requested_reviewers/]) {
+  for (const [index, at] of [/replies/, /^Resolve$/, /requested_reviewers/].entries()) {
     pull.asked = [];
     await turnedOn();
     const before = { commits: commits(), requests: pull.requests?.length ?? 0, turns: turns.length };
@@ -1002,6 +1012,9 @@ test('the engine can stop at each step, and all is there once', async () => {
     await eventually(() => expect(pull.requests!.length).toBeGreaterThan(before.requests));
     await sleep(300);
     expect([commits(), thread.comments.length]).toEqual([before.commits + 1, 2]);
+    const client = await online();
+    expect(await wentOut(client, 'Keep it warm', 'Make it better', 'I changed it')).toEqual(Array.from({ length: index + 1 }, () => ['push', 'answer', 'solve', 'ask-review'].map((what) => `itself: ${what}`)).flat());
+    client.close();
     github.after = () => {};
   }
 });

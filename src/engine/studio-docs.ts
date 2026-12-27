@@ -18,7 +18,7 @@ export const WORDS: Record<string, string> = {
   'puffin.draft': 'Adds text to the reply box of the user. They send it. Only from a panel in which the user is.',
   'puffin.copy': 'Puts text on the clipboard, right after a click of the user. navigator.clipboard does not work.',
   'puffin.notify': 'Sends the user a notification. Five in an hour at most.',
-  'puffin.fetch': 'Asks a site that plugin.json names. The fetch of the browser does not work. For a service that wants a key, read this one by its name.',
+  'puffin.fetch': 'Asks a site that plugin.json names. The fetch of the browser does not work. For a service that wants a key, or where the user signs in, read this one by its name.',
   'puffin.run': 'Runs a command that plugin.json names, in the copy of a chat whose agent is not at work.',
   'puffin.show': 'Fills one of the slots of plugin.json. Only from code.',
   'puffin.settings': 'What the user chose in the settings that plugin.json names. Again at every change.',
@@ -54,7 +54,28 @@ const reply = await puffin.call('puffin', 'fetch', { key: 'weather', url: '/v1/f
 
 With "key", "url" is only what comes after the site: ${PRODUCT} fills in the site and the key. Or "header": "X-Api-Key" without a prefix. Only when the service takes no header at all: "query": "appid" in the place of "header". The user enters the key on the page of the plugin after installing it. The plugin never gets it, and it is taken out of the answer. While it is not there, the call gives a problem with the code "no-key": show its message and fix.
 
-Never ask for a key: not in the chat, not in a panel, not in "settings", and never write one in a file. When the user gives you one anyway, do not use it, and say that they enter it on the page of the plugin.`,
+Never ask for a key: not in the chat, not in a panel, not in "settings", and never write one in a file. When the user gives you one anyway, do not use it, and say that they enter it on the page of the plugin.
+
+When the user signs in at the service, such as with their Microsoft account, use "accounts" in the place of "keys":
+
+"needs": "1.2",
+"permissions": ["agents:tools", { "right": "network", "hosts": ["graph.microsoft.com"] }],
+"accounts": [{
+  "id": "teams", "name": "Microsoft Teams",
+  "authorize": "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize",
+  "token": "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token",
+  "fill": [{ "id": "tenant", "name": "Tenant", "hint": "The ID or domain of your organisation" }],
+  "scopes": ["offline_access", "Chat.Read"],
+  "hosts": ["graph.microsoft.com"]
+}]
+
+const reply = await puffin.call('puffin', 'fetch', { account: 'teams', url: 'https://graph.microsoft.com/v1.0/me/chats' });
+
+It is OAuth with a code and PKCE, for an app without a secret. ${PRODUCT} does all of it: the button to sign in, the browser, the tokens and renewing them. Do not build a sign-in, and never write a secret in a file. Leave "client" out when the user has an app registration of their own: they fill in its ID on the page of the plugin. Never tell them to use the ID of an app of somebody else. Ask for as few scopes as you can: one that surely only reads, such as "Chat.Read", has agents ask less often. With "offline_access" the user stays signed in. While they are not signed in, the call gives a problem with the code "no-account": show its message and fix.
+
+With a key or an account, anything but GET and HEAD needs something that the user did: a click or key in the panel, in the 5 seconds before and for one request each, or a tool or command that is going on because they allowed it. Code of "slots", a timer or a start cannot do it. Say on a button what it sends.
+
+A tool that only looks something up: give it "fetches" with the id of that account or key. The user is then asked less often. Its code can do nothing else than fetch with that one, with GET and without "headers" of its own but Accept, and it remembers nothing between two calls.`,
 };
 
 interface Offered {
@@ -169,7 +190,7 @@ const TEXTS: Record<Exclude<Topic, 'calls'>, () => string> = {
   start: () => `A plugin is a folder with plugin.json, which says what it is, and what that names: panels (.html), code (.js), skills (.md), fonts (.woff2). It is plain JavaScript and CSS. There is no build step and no npm install: a library has to be a file in this folder.
 
 What the user asks says which parts it needs. Often it is more than one:
-- Something from a service that wants a key: "keys". Read “calls” with the name “puffin.fetch”. Never ask the user for the key.
+- Something from a service that wants a key: "keys". One where they sign in: "accounts". Read “calls” with the name “puffin.fetch”. Never ask the user for a key, a password or a secret.
 - How ${PRODUCT} looks: a "theme". Read “theme”.
 - Something to see or to do on a screen: a tab with a panel. Read “panels”, “calls” and “preview”.
 - Something that their agents do, write down or look up: "agent.tools" and code. Read “agents” and “code”. A panel gives agents nothing, whatever it says.
@@ -194,7 +215,7 @@ ${typeOf(withoutTheme(shapeOf(Manifest, 'input')))}
 - "tabs": a screen beside the chat, with the .html file as "panel". "categories": an icon at the side, whose "panel" is the list there.
 - "commands": in the palette. Each has "opens" (the id of a tab), or "runs": true, and then the code does it.
 - "replaces": a panel that the user can put in the place of a screen of ${PRODUCT}. "blocks": a button on code blocks of these kinds, which opens a tab with the text of the block.
-- "keys": for a service that wants a key. Read “calls” with the name “puffin.fetch”.
+- "keys": for a service that wants a key. "accounts": for one where the user signs in. Read “calls” with the name “puffin.fetch”.
 - "settings": fields that ${PRODUCT} draws. Follow puffin.settings to know what was chosen.
 - "slots": small places that the code fills with puffin.show.
 - "icon" is a name of Material Symbols, such as "bar_chart".

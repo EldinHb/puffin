@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ToolChoice } from './accounts.ts';
 import { FieldValue, From, Plugin, PluginKey, PluginProposal } from './plugins.ts';
 import { Problem } from './problem.ts';
 import { Access, Agent, AgentMessage, Attachment, Brought, Chat, ClockTime, Done, FileDiff, Item, Kept, KeptInView, Later, LowRoom, MOST_FILES, Pointed, Program, Project, ProjectRepository, Prompt, Repository, Source, Summary, Task, Turn, WorkerMode } from './records.ts';
@@ -324,6 +325,22 @@ export const requests = {
   putPluginKey: { params: z.strictObject({ pluginId: id, keyId: id, binding: z.string(), key: PluginKey, sealed: z.string().max(20_000) }), result: nothing },
   closedPluginKeys: { params: z.strictObject({}), result: z.object({ keys: z.array(z.object({ pluginId: id, keyId: id, sealed: z.string() })) }) },
   openPluginKeys: { params: z.strictObject({ keys: z.array(z.strictObject({ pluginId: id, keyId: id, sealed: z.string(), /** Null when it could not be opened. */ text: z.string().nullable() })) }), result: nothing },
+  /** Whether agents have to ask before they use this tool of a plugin. Only after the user chose it. `hash` is the version that they have in view. */
+  setPluginTool: { params: z.strictObject({ pluginId: id, hash: id, tool: id, choice: ToolChoice }), result: nothing },
+  /**
+   * What the user fills in for one of `manifest.accounts`: each of its `fill`, and "client" when the plugin names none. An empty one
+   * is left out. `isPlain`: their app only has `http://localhost`; only when `mayBePlain`. A change signs out.
+   */
+  setPluginAccount: { params: z.strictObject({ pluginId: id, accountId: id, hash: id, filled: z.record(z.string(), z.string().max(200)), isPlain: z.boolean() }), result: nothing },
+  /** Deletes the tokens here. To sign in, use `signIn` of the bridge. */
+  signOutPlugin: { params: z.strictObject({ pluginId: id, accountId: id }), result: nothing },
+  /** These five are for the app, which has the browser and the Keychain. `toSeal` goes into the Keychain and nowhere else. The sign-in ends with this connection. */
+  beginPluginSignIn: { params: z.strictObject({ pluginId: id, accountId: id, hash: id, port: z.number().int().min(1024).max(65535) }), result: z.object({ signInId: id, address: z.string(), toSeal: z.string() }) },
+  /** `address` is where the browser came back. False when that is not the answer, and then it goes on. */
+  answerPluginSignIn: { params: z.strictObject({ signInId: id, address: z.string().max(20_000), sealed: z.string().max(20_000) }), result: z.object({ isIt: z.boolean() }) },
+  cancelPluginSignIn: { params: z.strictObject({ signInId: id }), result: nothing },
+  closedPluginAccounts: { params: z.strictObject({}), result: z.object({ accounts: z.array(z.object({ pluginId: id, accountId: id, sealed: z.string() })) }) },
+  openPluginAccounts: { params: z.strictObject({ accounts: z.array(z.strictObject({ pluginId: id, accountId: id, sealed: z.string(), /** Null when it could not be opened. */ text: z.string().nullable() })) }), result: nothing },
   /** One of `manifest.commands` with `runs`. `chatId` is the chat in view. Takes until the plugin is done with it, half a minute at most. */
   runPluginCommand: { params: z.strictObject({ pluginId: id, commandId: id, projectId: id.nullable(), chatId: id.nullable() }), result: nothing },
   /** Puffin was opened without the plugins that the user added: none of them runs, also not for agents, until a window says otherwise. What is on stays chosen. */
@@ -359,7 +376,7 @@ export const requests = {
   removePlugin: { params: z.strictObject({ pluginId: id, isForGood: z.boolean().default(false) }), result: nothing },
   undoRemovePlugin: { params: z.strictObject({ pluginId: id }), result: nothing },
   /** What `name` takes and gives is in the contract of the plugin. Refused with "plugin-off" when it is not on. */
-  callPlugin: { params: z.strictObject({ pluginId: id, name: id, params: z.unknown(), from: From.optional() }), result: z.object({ value: z.unknown() }) },
+  callPlugin: { params: z.strictObject({ pluginId: id, name: id, params: z.unknown(), from: From.optional(), /** The user clicked or typed in this panel for it, just now. Only the app knows that. */ byUser: z.boolean().optional() }), result: z.object({ value: z.unknown() }) },
   /**
    * Follows a topic of a plugin; its values come as "plugin" messages with this `watchId`, made by the
    * window. It ends with the connection. After a new one, ask again: the first value is complete.
