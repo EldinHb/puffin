@@ -9,6 +9,7 @@ const LONGEST = 1500;
 
 export const desktop: Desktop = {
   words: { system: 'macOS' },
+  safe: { isReal: true, closed: { message: 'The keychain of this Mac did not open.', fix: 'Unlock it, then try again.' } },
 
   proxySettings() {
     try {

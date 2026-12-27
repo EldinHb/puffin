@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import { ProblemError } from '../../protocol/index.ts';
 import { shellEnv } from '../shell-env.ts';
 import { PUSH_KEYS } from './claude-settings.ts';
-import { compareVersions, findProgram, versionOf, type AgentProgram } from './program.ts';
+import { compareVersions, findProgram, versionOf, withoutDebugger, type AgentProgram } from './program.ts';
 
 const run = promisify(execFile);
 /** Older versions cannot take their settings the way the SDK sends them. */
@@ -67,5 +67,5 @@ function agentEnv(env: NodeJS.ProcessEnv): Record<string, string> {
     (entry): entry is [string, string] => entry[1] !== undefined && !OUTER_SESSION.test(entry[0]),
   );
   // A turn is one process. Something left in the background would be cut off when the turn ends.
-  return { ...Object.fromEntries(entries), CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' };
+  return { ...withoutDebugger(Object.fromEntries(entries)), CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' };
 }

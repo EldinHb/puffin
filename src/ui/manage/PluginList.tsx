@@ -8,6 +8,7 @@ import { ChatRow } from '../shell/ChatList.tsx';
 import { SideScroll, useIsShown } from '../shell/Sidebar.tsx';
 import { openPluginStart } from '../chat/actions.ts';
 import { openMaking } from '../studio/studio.ts';
+import { needsKey } from './KeyOf.tsx';
 import { addPlugin, groupsOf, iconOf, PLUGIN } from './manage.ts';
 
 export function PluginList() {
@@ -67,9 +68,10 @@ function Studio() {
   );
 }
 
-function Row({ plugin: { id, manifest, isOn, outside } }: { plugin: Plugin }) {
+function Row({ plugin }: { plugin: Plugin }) {
+  const { id, manifest, isOn, outside } = plugin;
   const isShown = useIsShown(PLUGIN, id);
-  const says = outside?.removed ? `${plural(outside.removed.daysLeft, 'day')} left` : outside?.problem ? 'Does not run' : isOn ? '' : 'Off';
+  const says = outside?.removed ? `${plural(outside.removed.daysLeft, 'day')} left` : outside?.problem ? 'Does not run' : !isOn ? 'Off' : needsKey(plugin) ? 'Needs a key' : '';
   return (
     <button type="button" className={cx('item', isShown && 'cur')} aria-current={isShown || undefined} onClick={() => openTab(PLUGIN, id)}>
       <Icon name={iconOf(manifest)} />

@@ -10,6 +10,8 @@ export type Start = [program: string, args: string[]];
 /** Why something cannot be done here, in a sentence for the user. */
 export interface Reason {
   message: string;
+  /** What to do about it. */
+  fix?: string;
 }
 
 // The engine's half.
@@ -50,6 +52,8 @@ export interface Processes {
   marked(texts: string[]): Promise<Set<number>>;
   /** What works in this folder now, or below it. */
   workingIn(folder: string): Promise<Set<number>>;
+  /** With this signal any program opens the debugger of Node. */
+  debugSignal: NodeJS.Signals;
   /** Whether what started it is gone. */
   isLoose(one: Listed): boolean;
   /** Asks these groups and programs to end, or ends them at once. One that is gone is no fault. */
@@ -148,8 +152,8 @@ export interface Sandbox {
 }
 
 export interface Shell {
-  /** The environment and umask of the user's terminal. */
-  environment(): Promise<{ env: NodeJS.ProcessEnv; umask: string }>;
+  /** The environment and umask of the user's terminal, when it is opened with this one. */
+  environment(from: NodeJS.ProcessEnv): Promise<{ env: NodeJS.ProcessEnv; umask: string }>;
   /** Runs what the user wrote, with one output for all that it says, and nothing to read. */
   run(command: string): Start;
   /** Runs a script, with these as `$0`, `$1` and so on. */
@@ -245,6 +249,8 @@ export interface EngineHalf {
 // The window's half.
 
 export interface Desktop {
+  /** Where the system keeps what only Puffin may read. Electron asks for it, and says nothing when that is no real safe. */
+  safe: { isReal: boolean; closed: Required<Reason> };
   words: {
     /** The name of the system. */
     system: string;

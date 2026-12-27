@@ -7,6 +7,7 @@ import { ClaudeAgent } from './agents/claude.ts';
 import { CodexAgent } from './agents/codex.ts';
 import { FakeAgent } from './agents/fake.ts';
 import { startEngine } from './engine.ts';
+import { noDebugger, takeNodeSettings } from '../system/node-settings.ts';
 import { exitCodeFor } from '../system/problems.ts';
 import { logFault } from './log.ts';
 import { ScriptedCopies } from './scripted-copies.ts';
@@ -34,12 +35,15 @@ if (!folder || !socketPath || !agent) throw new Error('Usage: engine.js <data fo
 
 // Electron's binary runs as plain Node because of this. The programs we start must not inherit it.
 delete process.env.ELECTRON_RUN_AS_NODE;
+takeNodeSettings();
 
 // Without this, Node writes the whole error to engine.log, with whatever is in it.
 process.on('uncaughtException', (error) => {
   logFault('something nobody handled', error);
   process.exit(1);
 });
+
+noDebugger();
 
 function cannotStart(error: unknown): never {
   logFault('starting', error);

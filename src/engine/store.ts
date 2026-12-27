@@ -135,6 +135,10 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   `,
   // Nothing is different in the tables. A project can be removed, and an older app would show it again without its chats.
   '',
+  // Nothing is different in the tables. The changes that are kept can tell what was put away in the Inbox.
+  '',
+  // Nothing is different in the tables. The changes that are kept can tell what is known of a key of a plugin.
+  '',
 ];
 
 /** An app with a lower one does not open the database. See "What an older version can read" in docs/development.md. */

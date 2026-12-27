@@ -1,6 +1,7 @@
 import type { CallParams, CallResult, SomeChat } from '../plugin-api/index.ts';
 import type { core } from '../plugin-api/index.ts';
 import { ProblemError, visible, waitsForUser, withoutKeys, type Chat, type FieldValue, type From, type Manifest, type Place } from '../protocol/index.ts';
+import type { PluginKeys } from './plugin-keys.ts';
 import { askSite } from './plugin-net.ts';
 import type { Gate } from './plugin-gate.ts';
 import type { Store } from './store.ts';
@@ -13,6 +14,8 @@ type Given<K extends keyof Core['calls']> = CallParams<Core, K>;
 export interface CoreAround {
   run(plugin: string, chatId: string, repositoryId: string | null, command: string, stopped: AbortSignal): Promise<{ hasWorked: boolean; output: string }>;
   show(from: From, given: Given<'show'>): void;
+  /** Those that the user gave for plugins. */
+  keys: PluginKeys;
   /** For its code. That of a panel, the app says. */
   notice(pluginId: string, text: string): void;
 }
@@ -148,7 +151,12 @@ export class PluginCore {
       if (now >= MOST_FETCHES) throw new ProblemError('busy', `${manifest.name} can ask ${MOST_FETCHES} things of sites at once.`, 'Its author has to repair this.');
       this.fetching.set(pluginId, now + 1);
       try {
-        return await askSite(given, gate.which('network'), manifest.name, stopped);
+        const { keys } = this.around;
+        const sites = gate.which('network');
+        const sent = given.key === null ? null : await keys.toSend(pluginId, manifest, given.key, stopped);
+        const answer = await askSite(given, sites, manifest.name, stopped, { sent, all: keys.of(pluginId) });
+        if (given.key !== null) keys.used(pluginId, given.key, sent!.value, answer.status);
+        return answer;
       } finally {
         this.fetching.set(pluginId, this.fetching.get(pluginId)! - 1);
       }
