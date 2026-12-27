@@ -113,6 +113,9 @@ function WhichProject({ name, now, places, onChoose }: { name: string; now?: str
   );
 }
 
+/** Beside what turns it on again. */
+const Again = ({ all }: { all: { does: string }[] }) => all.length > 0 && <small className="dim">You said yes to this before, so it goes out again without asking: {listed(all.map(({ does }) => does.toLowerCase()))}.</small>;
+
 const MERGE: Record<Settings['merge'], string> = { never: 'Never', ask: 'Ask me', 'by-itself': 'By itself' };
 
 function OfPlace({ place, pulls, places, onChoose }: { place: PullPlace; pulls: AnyPull[]; places: PullPlace[]; onChoose: (id: string) => void }) {
@@ -126,6 +129,8 @@ function OfPlace({ place, pulls, places, onChoose }: { place: PullPlace; pulls: 
   const name = nameOfPlace(repositoryId);
   const { isOn, own, reviews, comments, approve, merge } = settings;
   const again = withoutAsking(settings);
+  /** What only waits for reviews to be on. */
+  const withReviews = withoutAsking({ ...settings, reviews: 'asked' }).filter((one) => !again.includes(one));
   const apart = chosenByItself(repositoryId, pulls);
   /** Back to the button that asked it. */
   const close = (id: Asks) => {
@@ -159,7 +164,7 @@ function OfPlace({ place, pulls, places, onChoose }: { place: PullPlace; pulls: 
       <div className="setting">
         <span>
           Let agents work on pull requests
-          {!isOn && again.length > 0 && <small className="dim">You said yes to this before, so it goes out again without asking: {listed(again.map(({ does }) => does.toLowerCase()))}.</small>}
+          {!isOn && <Again all={again} />}
         </span>
         <Switch isOn={isOn} label="Let agents work on pull requests" onChange={(isOn) => void setPlace(repositoryId, { isOn })} />
       </div>
@@ -170,7 +175,9 @@ function OfPlace({ place, pulls, places, onChoose }: { place: PullPlace; pulls: 
             {instead && <Instead to={instead} numbers={apart.map(({ source }) => source.number)} onNo={() => close('own')} onYes={(isAll) => void goBack(instead, isAll)} />}
             {failed.length > 0 && <p role="alert">Puffin could not take back {named(failed)}. Agents still push and answer there without asking. You can change it in its tab.</p>}
           </Choice>
-          <Choice id="reviews" name="Reviews of others" about="An agent reads it as soon as Puffin sees it. It runs no code of it." all={REVIEWS} now={reviews} onChoose={(reviews: Settings['reviews']) => void setPlace(repositoryId, { reviews })} />
+          <Choice id="reviews" name="Reviews of others" about="An agent reads it as soon as Puffin sees it. It runs no code of it." all={REVIEWS} now={reviews} onChoose={(reviews: Settings['reviews']) => void setPlace(repositoryId, { reviews })}>
+            <Again all={withReviews} />
+          </Choice>
           {reviews !== 'nothing' && (
             <Choice id="comments" name="When it has comments" all={COMMENTS} now={comments} onChoose={(comments: Settings['comments']) => take('comments', { comments })}>
               {ask('comments')}

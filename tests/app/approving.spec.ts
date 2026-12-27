@@ -138,6 +138,27 @@ test('while paused nothing is approved or merged by itself, and after "Go on" it
   await expect(garden.view).not.toContainText('Nothing is approved or merged by itself');
 });
 
+test('who turns reviews on again is told that approving by itself goes on with them', async ({ garden }) => {
+  const { view } = garden;
+  await start(garden);
+  await openSettings(garden);
+  const reviews = choice(garden, 'Reviews of others');
+  const again = 'You said yes to this before, so it goes out again without asking: approve.';
+  await reviews.getByRole('button', { name: 'Nothing' }).click();
+  await expect(choice(garden, 'Approve what is safe')).toHaveCount(0);
+  await expect(view).not.toContainText('You said yes to this before');
+  await reviews.getByRole('button', { name: 'When my review is asked' }).click();
+  await approveByItself(garden);
+  await expect(view).not.toContainText('You said yes to this before');
+  await reviews.getByRole('button', { name: 'Nothing' }).click();
+  await expect(view).toContainText(again);
+  await expect(view).toContainText('Nothing goes out as sam without asking');
+  await shoot(garden, 'reviews off');
+  await reviews.getByRole('button', { name: 'All of them' }).click();
+  await expect(view).not.toContainText(again);
+  await expect(view.getByRole('region', { name: 'Without asking' })).toContainText('Approve pull requests of others that meet your rules');
+});
+
 test('from the page with the rules it is turned on and off, and another rule goes back to the trial', async ({ garden }) => {
   const { view } = garden;
   await start(garden);
