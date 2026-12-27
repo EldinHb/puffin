@@ -195,6 +195,7 @@ test('a round that is ready is changed and sent, or given back to the agent', as
   await say.fill('');
   await send.click();
   await expect(view).toContainText('Ready to push and answer. You answered this.');
+  await view.getByRole('button', { name: 'Round 1: Pushed and answered 1 comment' }).press('Enter');
   await expect(view.getByRole('article', { name: 'Answer under your name' })).toContainText('Done, in my own words.');
 });
 
