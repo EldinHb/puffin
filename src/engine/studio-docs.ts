@@ -73,7 +73,7 @@ const reply = await puffin.call('puffin', 'fetch', { account: 'teams', url: 'htt
 
 It is OAuth with a code and PKCE, for an app without a secret. ${PRODUCT} does all of it: the button to sign in, the browser, the tokens and renewing them. Do not build a sign-in, and never write a secret in a file. Leave "client" out when the user has an app registration of their own: they fill in its ID on the page of the plugin. Never tell them to use the ID of an app of somebody else. Ask for as few scopes as you can: one that surely only reads, such as "Chat.Read", has agents ask less often. With "offline_access" the user stays signed in. While they are not signed in, the call gives a problem with the code "no-account": show its message and fix.
 
-With a key or an account, anything but GET and HEAD needs something that the user did: a click or key in the panel, in the 5 seconds before and for one request each, or a tool or command that is going on because they allowed it. Not from "slots", a timer or a start. Say on a button what it sends.
+With a key or an account, anything but GET and HEAD needs something that the user did: a click or key in the panel, in the 5 seconds before and for one request each, or a tool or command that is going on because they allowed it. Code of "slots", a timer or a start cannot do it. Say on a button what it sends.
 
 A tool that only looks something up: give it "fetches" with the id of that account or key. The user is then asked less often. Its code can do nothing else than fetch with that one, with GET and without "headers" of its own but Accept, and it remembers nothing between two calls.`,
 };
