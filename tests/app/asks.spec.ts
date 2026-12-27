@@ -197,6 +197,26 @@ test('“Fine as it is” settles one of two, the next takes its place, and the 
   await expect(strip(garden)).toHaveCount(0);
 });
 
+test('after the last answer a new question is a line again, and only the user makes it a card', async ({ garden }) => {
+  await longChat(garden);
+  await garden.say('ask later');
+  await scrollTo(garden, 40);
+  await line(garden).click();
+  await garden.asked(inStrip(garden));
+  await inStrip(garden).getByRole('button', { name: 'Fine as it is' }).click();
+  await expect(strip(garden)).toHaveCount(0);
+  await garden.say('ask later second');
+  await scrollTo(garden, 40);
+  await expect(line(garden)).toBeVisible();
+  await expect(inStrip(garden)).toHaveCount(0);
+});
+
+test('a time that is past is not offered, and “Try now” is all that is left', async ({ garden }) => {
+  await garden.send('use up the limit shortly');
+  await expect(garden.view.getByRole('button', { name: 'Try now' })).toBeVisible({ timeout: 20_000 });
+  await expect(garden.view.getByRole('button', { name: /^(Wait until|Let )/ })).toHaveCount(0);
+});
+
 test('a message that the user keeps in view stays until they reply to it, and is no question', async ({ garden }) => {
   await longChat(garden);
   await garden.send('Ask for approval');

@@ -27,20 +27,21 @@ export function Asks({ tabId, chat }: { tabId: string; chat: ChatState }) {
   const rows = askRows(chat);
   const out = useStore(outOfView, (all) => all[chatId] ?? NONE);
   const isHeld = useStore(inAsks, (id) => id === chatId);
-  useReadOnce(tabId, rows);
   const first = rows.find(({ id }) => out.includes(id)) ?? (isHeld ? rows[0] : undefined);
+  useNews(tabId, chat, rows, first !== undefined);
   return first ? <Strip tabId={tabId} chat={chat} rows={rows} first={first} /> : null;
 }
 
-/** A screen reader hears a new question once, when the user is with this chat. */
-function useReadOnce(tabId: string, rows: AskRow[]) {
+/** A screen reader hears a new question once, when the user is with this chat. And a new one is a line: only the user makes that a card. */
+function useNews(tabId: string, { chat: { id: chatId }, loaded }: ChatState, rows: AskRow[], isShown: boolean) {
   const known = useRef<Set<string> | null>(null);
   useEffect(() => {
     const isNew = ({ id, kept }: AskRow) => !kept && !known.current?.has(id);
-    const news = known.current && isTabInView(tabId) ? rows.filter(isNew) : [];
-    if (news.length) say(news.map((row) => `${labelOf(row)}: ${textOf(row)}`).join('. '));
+    const news = known.current ? rows.filter(isNew) : [];
+    if (loaded && unfolded.get().includes(chatId) && (!rows.length || (news.length > 0 && !isShown))) unfold(chatId, false);
+    if (news.length && isTabInView(tabId)) say(news.map((row) => `${labelOf(row)}: ${textOf(row)}`).join('. '));
     known.current = new Set([...(known.current ?? []), ...rows.map(({ id }) => id)]);
-  }, [tabId, rows]);
+  }, [tabId, chatId, loaded, rows, isShown]);
 }
 
 function Strip({ tabId, chat, rows, first }: { tabId: string; chat: ChatState; rows: AskRow[]; first: AskRow }) {
