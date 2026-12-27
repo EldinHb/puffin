@@ -2,6 +2,7 @@ import { resultStatus, type NeedsYouItem, type Waiting, type WaitingKind, type W
 import { engineState } from '../client.ts';
 import type { IconName } from '../icons/icons.ts';
 import { iconNamed } from '../icons/named.ts';
+import { titleOf as watchTitle } from '../plugins/git/WatchCards.tsx';
 import { wordsFor } from '../studio/studio.ts';
 
 // How the Inbox names things. All of it is in the words of Puffin, except the question of an agent.
@@ -21,7 +22,7 @@ function nameOfItem(item: NeedsYouItem): string {
     case 'limit':
       return 'Stopped at its limit';
     case 'watch':
-      return item.why === 'stranger' ? 'A comment to look at' : 'Stopped watching';
+      return item.why === 'stranger' ? 'A comment to look at' : ['ready', 'left', 'check'].includes(item.why) ? watchTitle(item) : 'Stopped watching';
     case 'result':
       return wordsFor(item.chatId, resultStatus(item).text);
     case 'pull-request':

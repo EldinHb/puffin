@@ -90,7 +90,7 @@ export function SourceTab({ about: url, isInView }: TabProps) {
               </p>
             </div>
             {isPull && (any ? <Facts pull={any} /> : seen.repositoryId && isInView && <PullFacts repositoryId={seen.repositoryId} url={source.url} />)}
-            {any && (isOn || !any.isMine) && any.state === 'open' && <PullPart pull={any} isOn={isOn} />}
+            {any && isOn && any.state === 'open' && <PullPart pull={any} />}
             {any?.chat?.itemId && <PullCard key={any.chat.itemId} chatId={any.chat.chatId} itemId={any.chat.itemId} />}
           </>
         )}
@@ -102,7 +102,7 @@ export function SourceTab({ about: url, isInView }: TabProps) {
               Start a chat about this
             </button>
           )}
-          {isPull && !any && seen?.repositoryId && isInView && <ReviewButton repositoryId={seen.repositoryId} url={url} />}
+          {isPull && !isOn && seen?.repositoryId && isInView && <ReviewButton repositoryId={seen.repositoryId} url={url} />}
           <button type="button" className="text" {...linkProps(url)}>
             Open on GitHub
           </button>

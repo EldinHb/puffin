@@ -74,17 +74,13 @@ test('a pasted link becomes the issue, and can be left out', async ({ garden }) 
   await page.getByRole('combobox').fill('https://example.com/garden/greenhouse/pull/41');
   await expect(page.getByRole('option').first()).toContainText('Use the time zone of the garden');
   await page.keyboard.press('Enter');
-  await expect(garden.tab('Use the time zone of the garden')).toBeVisible();
+  await expect(garden.tab('Pull request 41')).toBeVisible(); // Its title is of someone else.
 });
 
 test('a pull request says how it stands', async ({ garden }) => {
   await openList(garden, 'Issues');
   await list(garden, 'Issues').locator('.item').first().click();
-  await openList(garden, 'Pull requests');
-  const pulls = list(garden, 'Pull requests');
-  await expect(pulls.locator('.item')).toHaveCount(6);
-  await expect(pulls.locator('.item').filter({ hasText: 'Read the forecast in parts' })).toContainText('To review');
-  await pulls.locator('.item').filter({ hasText: 'Use the time zone' }).click();
+  await garden.openPull('Use the time zone');
   const drawn = (name: string) => garden.page.locator(name).first().getAttribute('d');
   expect(await drawn('.tab[aria-selected=true] .ic path')).not.toBe(await drawn('.tab[aria-selected=false] .ic path'));
   await expect(garden.view.locator('.facts')).toContainText('work-41 into main');
@@ -94,17 +90,15 @@ test('a pull request says how it stands', async ({ garden }) => {
 
 test('who opened it stands in the lists and on the page, also when it is in no list', async ({ garden }) => {
   await openList(garden, 'Issues');
-  await openList(garden, 'Pull requests');
   const row = (name: string, title: string) => list(garden, name).locator('.item').filter({ hasText: title });
   await expect(row('Issues', 'frost warning').locator('.t small')).toHaveText('By noor · bug');
-  await expect(row('Pull requests', 'Read the forecast').locator('.t small')).toHaveText('By noor · To review');
-  await expect(row('Pull requests', 'Water the beds').locator('.t small')).toHaveText('By you · 2 comments');
   await row('Issues', 'frost warning').click();
   await expect(garden.view.getByText(/^Opened by noor · /)).toBeVisible();
-  await row('Pull requests', 'Water the beds').click();
+  await garden.openPull('Water the beds');
+  await expect(garden.view.getByRole('heading', { name: 'Your pull request 45' })).toBeVisible();
   await expect(garden.view.getByText(/^Opened by you · /)).toBeVisible();
   // Without the lists it is still there.
-  for (const name of ['Issues', 'Pull requests']) await fold(garden, name).click();
+  await fold(garden, 'Issues').click();
   await garden.page.reload();
   await expect(garden.view.getByText(/^Opened by you · /)).toBeVisible();
 });
@@ -112,8 +106,7 @@ test('who opened it stands in the lists and on the page, also when it is in no l
 const thread = (garden: Puffin, about: string) => garden.view.getByRole('group', { name: `Comments on ${about}` });
 
 test('a comment and its replies are one thread, a solved one is a line that opens, and what is not there is said', async ({ garden }) => {
-  await openList(garden, 'Pull requests');
-  await list(garden, 'Pull requests').locator('.item').filter({ hasText: 'Water the beds' }).click();
+  await garden.openPull('Water the beds');
   const plan = thread(garden, 'src/water/plan.ts:2');
   await expect(plan.getByRole('article')).toHaveCount(3);
   await expect(plan.getByRole('article').first()).toHaveAccessibleName('Comment by noor');
@@ -140,10 +133,8 @@ test('a comment and its replies are one thread, a solved one is a line that open
 
 test('a new reply does not move what is being read', async ({ garden }) => {
   await garden.size(1100, 500);
-  await openList(garden, 'Pull requests');
-  const row = (title: string) => list(garden, 'Pull requests').locator('.item').filter({ hasText: title });
-  await row('Read the forecast').click();
-  await row('Water the beds').click();
+  await garden.openPull('Read the forecast');
+  await garden.openPull('Water the beds');
   await garden.view.getByRole('button', { name: /^Solved/ }).click();
   const read = garden.view.getByRole('article', { name: 'Reply by kim' }).last();
   await read.scrollIntoViewIfNeeded();
@@ -151,9 +142,9 @@ test('a new reply does not move what is being read', async ({ garden }) => {
   const top = async () => (await read.boundingBox())!.y;
   const before = await top();
   // It looks again when the user comes back to it.
-  await garden.tab('Read the forecast in parts').click();
+  await garden.tab('Pull request 38').click();
   writeFileSync(join(garden.home, 'github-replied'), '');
-  await garden.tab('Water the beds at night').click();
+  await garden.tab('Pull request 45').click();
   const late = garden.view.getByText('Can it wait until seven?');
   await expect(late).toHaveCount(1);
   await garden.settled();
@@ -166,7 +157,7 @@ test('without a login one line says what to do, and git goes on', async ({ garde
   await garden.page.locator('#rail').getByRole('button', { name: 'Git', exact: true }).click();
   const why = list(garden, 'GitHub');
   await expect(why).toContainText('You are not signed in to GitHub. Run gh auth login in a terminal.');
-  await expect(list(garden, 'Pull requests')).toHaveCount(0);
+  await expect(list(garden, 'Issues')).toHaveCount(0);
   writeFileSync(join(garden.home, 'github-no-gh'), '');
   await expect(why).toContainText('GitHub’s program gh is not on this computer. Install it, for example with brew install gh');
   for (const theme of ['light mode', 'dark mode', 'ledger']) {
@@ -186,7 +177,7 @@ test('without a login one line says what to do, and git goes on', async ({ garde
   await paste(garden.page, 'https://example.com/garden/greenhouse/issues/9');
   await expect(box(garden)).toHaveValue('See https://example.com/garden/greenhouse/issues/9');
   rmSync(join(garden.home, 'github-signed-out'));
-  await expect(list(garden, 'Pull requests')).toBeVisible(); // By itself.
+  await expect(list(garden, 'Issues')).toBeVisible(); // By itself.
   await expect(why).toHaveCount(0);
 });
 
@@ -260,8 +251,7 @@ test('of two pull requests the one that did not work can be tried again, and the
 
 test('a review is proposed by the agent, and only what the user leaves in is posted', async ({ garden }) => {
   const { page } = garden;
-  await openList(garden, 'Pull requests');
-  await list(garden, 'Pull requests').locator('.item').filter({ hasText: 'Read the forecast in parts' }).click();
+  await garden.openPull('Read the forecast in parts');
   await garden.view.getByRole('button', { name: 'Review it with Fake agent' }).click();
   await expect(card(garden)).toContainText('Review to post');
   await expect(card(garden)).toContainText('Pull request 38 in garden/greenhouse, 2 comments');
@@ -283,17 +273,16 @@ test('all of it can be read, and nothing is cut off: light, dark and Ledger, bot
   const { page } = garden;
   const shots = process.env.PUFFIN_SHOTS;
   await openList(garden, 'Issues');
-  await openList(garden, 'Pull requests');
   await list(garden, 'Issues').locator('.item').first().click();
   await garden.view.getByRole('button', { name: 'Start a chat about this' }).click();
   await expect(garden.view.locator('.about')).toBeVisible();
-  await list(garden, 'Pull requests').locator('.item').filter({ hasText: 'Water the beds' }).click();
+  await garden.openPull('Water the beds');
   await garden.view.getByRole('button', { name: /^Solved/ }).click();
   await expect(garden.view.getByRole('article').first()).toBeVisible();
   const cut = () => page.evaluate(() => [...document.querySelectorAll('#side .scroll, .content[data-focus] .scroll, .composer, .about')].filter((one) => one.scrollWidth > one.clientWidth + 1).map((one) => one.className));
   const look = async (name: string) => {
     // They lie beside each other. With the arrows, because at 200% the pointer of Playwright is not where it thinks.
-    for (const [tab, key] of [['New chat', 'ArrowLeft'], ['Water the beds at night', 'ArrowRight']] as const) {
+    for (const [tab, key] of [['New chat', 'ArrowLeft'], ['Pull request 45', 'ArrowRight']] as const) {
       await page.getByRole('tab', { selected: true }).press(key);
       await expect(garden.tab(tab)).toHaveAttribute('aria-selected', 'true');
       await garden.settled();
@@ -322,8 +311,7 @@ test('what is to be sent can be read, and nothing is cut off: light, dark and Le
   await acceptInNewBranch(garden);
   await garden.view.getByRole('button', { name: 'Make a pull request' }).click();
   await card(garden).getByRole('button', { name: 'Look at it' }).click();
-  await openList(garden, 'Pull requests');
-  await list(garden, 'Pull requests').locator('.item').filter({ hasText: 'Read the forecast in parts' }).click();
+  await garden.openPull('Read the forecast in parts');
   await garden.view.getByRole('button', { name: 'Review it with Fake agent' }).click();
   await card(garden).getByRole('button', { name: 'Look at it' }).click();
   await expect(garden.tab('Review to post')).toBeVisible();

@@ -1,0 +1,241 @@
+import { rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { weakText } from './contrast.ts';
+import { expect, test, type Puffin } from './driver.ts';
+
+// The pull requests of all projects. GitHub is played here, and nothing is sent.
+
+async function openAll(garden: Puffin) {
+  const git = garden.category('Git');
+  if ((await git.getAttribute('aria-expanded')) !== 'true') await git.click();
+  await garden.page.locator('#side').getByRole('button', { name: 'Pull requests all projects' }).click();
+  await expect(garden.view.locator('.prrow').first()).toBeVisible();
+}
+const turnOn = (garden: Puffin) => garden.view.getByRole('button', { name: 'Turn on for garden-planner' }).press('Enter');
+const group = (garden: Puffin, name: string) => garden.view.getByRole('region', { name, exact: true });
+const row = (garden: Puffin, title: string) => garden.view.locator('.prrow').filter({ hasText: title });
+
+async function openSettings(garden: Puffin) {
+  await garden.category('Settings').click();
+  await garden.page.locator('#side').getByRole('button', { name: 'Pull requests' }).click();
+}
+
+async function watch(garden: Puffin, title: string) {
+  await garden.openPull(title);
+  await garden.view.getByRole('button', { name: 'Watch', exact: true }).click();
+  await garden.view.getByRole('button', { name: 'Start watching' }).click();
+}
+
+test('before agents work on them the list says what they would do, and after one click who has the ball', async ({ garden }) => {
+  const { view } = garden;
+  await openAll(garden);
+  await expect(view).toContainText('Nothing is approved or merged by itself');
+  await expect(view).toContainText('8 of yours are open, 7 wait for your review');
+  await expect(view.getByRole('button', { name: 'Pause pull requests' })).toHaveCount(0);
+  // It is of use without agents too.
+  await expect(row(garden, 'Read the forecast in parts')).toContainText('Asks for your review');
+
+  await turnOn(garden);
+  await expect(view).not.toContainText('Turn on');
+  await expect(view.getByRole('region', { name: 'Pull requests' })).toBeFocused();
+  await expect(row(garden, 'Read the forecast in parts')).toContainText('garden-planner 38 · of noor');
+  await expect(group(garden, 'Waits for you').locator('.prrow').filter({ hasText: 'Read the forecast in parts' })).toContainText('Reviewed. 2 comments');
+  await expect(group(garden, 'An agent is at it').locator('.prrow').filter({ hasText: 'Water the beds at night' })).toContainText('Waits for its turn');
+  await expect(group(garden, 'Waits for others').locator('.prrow').filter({ hasText: 'A colour for each bed' })).toContainText('Checks run now');
+  const done = view.getByRole('button', { name: 'Done today, 1' });
+  await expect(row(garden, 'Correct a word')).toHaveCount(0);
+  await done.press('Enter');
+  await expect(done).toBeFocused();
+  await expect(row(garden, 'Correct a word')).toContainText('You reviewed it');
+
+  await view.getByRole('button', { name: 'Yours', exact: true }).click();
+  await expect(row(garden, 'Read the forecast in parts')).toHaveCount(0);
+  await expect(row(garden, 'Sort the plants by thirst')).toContainText('Ready to merge');
+  await view.getByRole('button', { name: 'Of others', exact: true }).click();
+  await expect(row(garden, 'Sort the plants by thirst')).toHaveCount(0);
+});
+
+test('Pause holds at once and after a restart, from the list and from the palette', async ({ garden }) => {
+  const { page, view } = garden;
+  await openAll(garden);
+  await turnOn(garden);
+  const pause = view.getByRole('button', { name: 'Pause pull requests' });
+  await pause.press('Enter');
+  const goOn = view.getByRole('button', { name: 'Go on with pull requests' });
+  await expect(goOn).toBeFocused();
+  await expect(view.getByRole('status').filter({ hasText: 'Paused.' })).toContainText('nothing new goes out by itself');
+  await expect(row(garden, 'Water the beds at night')).toContainText('Paused');
+  await page.reload();
+  await expect(goOn).toBeVisible();
+  await garden.palette('Go on with pull requests');
+  await expect(pause).toBeVisible();
+  await garden.palette('Pause pull requests');
+  await expect(goOn).toBeVisible();
+});
+
+test('without a connection, at the limit of GitHub and without a login it says so, and goes on by itself', async ({ garden }) => {
+  const { view } = garden;
+  await openAll(garden);
+  await turnOn(garden);
+  const file = (name: string) => join(garden.home, name);
+  writeFileSync(file('github-offline'), '');
+  await expect(view).toContainText(/No connection. This is how it was at \d\d:\d\d. Puffin looks again by itself./);
+  await expect(row(garden, 'Read the forecast in parts')).toBeVisible();
+  rmSync(file('github-offline'));
+  writeFileSync(file('github-limit'), '');
+  await expect(view).toContainText(/GitHub takes no more questions until \d\d:\d\d. Nothing is lost/);
+  rmSync(file('github-limit'));
+  writeFileSync(file('github-signed-out'), '');
+  await expect(view).toContainText('Nobody is signed in to GitHub. Run gh auth login in a terminal.');
+  await expect(view.getByRole('button', { name: 'Open a terminal' })).toBeVisible();
+  rmSync(file('github-signed-out'));
+  await expect(row(garden, 'Read the forecast in parts')).toBeVisible();
+});
+
+test('a thread is answered and solved here, and what was not sent stays', async ({ garden }) => {
+  const { page, view } = garden;
+  await garden.openPull('Water the beds');
+  const plan = view.getByRole('group', { name: 'Comments on src/water/plan.ts:2' });
+  const box = plan.getByRole('textbox', { name: 'Reply as sam' });
+  await box.fill('An hour before, then.');
+  await page.reload();
+  await expect(box).toHaveValue('An hour before, then.');
+  writeFileSync(join(garden.home, 'github-offline'), '');
+  await box.press('Meta+Enter');
+  await expect(plan).toContainText('This was not sent. Try again.');
+  await expect(box).toHaveValue('An hour before, then.');
+  rmSync(join(garden.home, 'github-offline'));
+  await plan.getByRole('button', { name: 'Reply', exact: true }).click();
+  await expect(plan.getByRole('article', { name: 'Reply by you' }).last()).toContainText('An hour before, then.');
+  await expect(box).toHaveValue('');
+  await expect(plan).not.toContainText('This was not sent');
+
+  await plan.getByRole('button', { name: 'Mark as solved' }).press('Enter');
+  const again = plan.getByRole('button', { name: 'Open it again' });
+  await expect(again).toBeFocused();
+  await expect(plan.getByRole('article').first()).toBeVisible(); // Nothing that is being read folds away.
+  await again.press('Enter');
+  await expect(plan.getByRole('button', { name: 'Mark as solved' })).toBeFocused();
+  // What is no thread on code takes no answer.
+  await expect(view.locator('.said').filter({ hasText: 'the tomatoes will like it' }).getByRole('textbox')).toHaveCount(0);
+  const byAgent = view.getByRole('group', { name: 'Comments on src/water/beds.ts:2' });
+  await byAgent.getByRole('button', { name: /^Solved/ }).click();
+  await expect(byAgent.getByRole('article', { name: 'Reply by you' })).toContainText('written by the agent');
+});
+
+test('one pull request has its own choice, and what was there before waits for a yes', async ({ garden }) => {
+  const { page, view } = garden;
+  await openAll(garden);
+  await turnOn(garden);
+  await garden.openPull('Faster plant names');
+  const now = view.getByRole('region', { name: 'What the agent does here' });
+  await expect(now).toContainText('3 comments were there before.');
+  await now.getByRole('button', { name: 'Work on them' }).click();
+  await expect(now).toContainText('Waits for its turn.');
+  await now.getByRole('button', { name: 'On this pull request the agent works: Prepare, then ask me' }).press('Enter');
+  await page.getByRole('menuitemradio', { name: 'Nothing' }).click();
+  await expect(now).toContainText('No agent looks at this one.');
+  await expect(now).toContainText('Chosen for this one apart');
+  await now.getByRole('button', { name: /^On this pull request/ }).click();
+  await page.getByRole('menuitemradio', { name: 'As in the project' }).click();
+  await expect(now).not.toContainText('Chosen for this one apart');
+});
+
+test('a round that is ready is changed and sent, or given back to the agent', async ({ garden }) => {
+  const { view } = garden;
+  await watch(garden, 'Close the windows when it rains');
+  const card = view.getByRole('region', { name: 'Ready to push and answer' });
+  await expect(card).toContainText('Nothing is sent before your yes.');
+  const answer = card.getByRole('textbox', { name: /^Answer to / }).first();
+  const send = card.getByRole('button', { name: /^Push and answer/ });
+  await answer.fill('');
+  await send.click();
+  await expect(card).toContainText('An answer is empty.');
+  await answer.fill('Done, in my own words.');
+  const say = card.getByRole('textbox', { name: 'What should be different' });
+  await say.fill('Shorter');
+  await expect(card.getByRole('button', { name: 'Work on it again' })).toBeVisible();
+  await say.fill('');
+  await send.click();
+  await expect(view).toContainText('Ready to push and answer. You answered this.');
+});
+
+test('the point that is left shows both sides as quotations, in the chat, the Inbox and the pull request', async ({ garden }) => {
+  const { view } = garden;
+  await watch(garden, 'One pump for all beds');
+  const card = view.getByRole('region', { name: 'noor and the agent do not agree' });
+  await expect(card.locator('.sides > div').first()).toContainText('“I still think that each bed needs a pump of its own.”');
+  await expect(card.locator('.sides > div').last()).toContainText('“One pump reaches all beds');
+  await garden.waits('noor and the agent do not agree');
+  await garden.openPull('One pump for all beds');
+  await expect(card).toBeVisible();
+  await card.getByRole('button', { name: 'Keep it, and tell noor why' }).click();
+  await expect(card).toHaveCount(0);
+});
+
+test('a check that fails without the change says so, and can be left', async ({ garden }) => {
+  const { view } = garden;
+  await watch(garden, 'Shorter names in the log');
+  const card = view.getByRole('region', { name: 'This check fails without your change too' });
+  await expect(card).toContainText('“integration”');
+  await expect(card.getByRole('group', { name: 'What the check said' })).toContainText('the test garden did not answer');
+  await card.getByRole('button', { name: 'Leave it' }).click();
+  await expect(view).toContainText('This check fails without your change too. You answered this.');
+});
+
+test('what goes out without asking is said first, and each needs one yes', async ({ garden }) => {
+  const { page, view } = garden;
+  await openSettings(garden);
+  const settings = view.getByRole('region', { name: 'Settings' });
+  await expect(settings).toContainText('Nothing goes out as sam without asking');
+  await settings.getByRole('switch', { name: 'Let agents work on pull requests' }).click();
+  const own = settings.getByRole('group', { name: 'Your own' });
+  await expect(own.getByRole('button', { name: 'Prepare, then ask me' })).toHaveAttribute('aria-pressed', 'true');
+  await own.getByRole('button', { name: 'By itself' }).press('Enter');
+  const ask = settings.getByRole('region', { name: 'Let agents push and answer without asking?' });
+  await expect(ask).toBeFocused();
+  await expect(ask).toContainText('In garden-planner, agents then push');
+  await expect(ask).toContainText('as sam');
+  await page.keyboard.press('Escape');
+  await expect(ask).toHaveCount(0);
+  await expect(own.getByRole('button', { name: 'Prepare, then ask me' })).toBeFocused();
+  await own.getByRole('button', { name: 'By itself' }).click();
+  await ask.getByRole('button', { name: 'Let them' }).click();
+  await expect(settings).toContainText('What goes out as sam without asking');
+  await expect(settings).toContainText('Push and answer on your own pull requests, in garden-planner');
+  const last = settings.getByRole('textbox', { name: /^Last line/ });
+  await last.fill('By a machine');
+  await last.press('Enter');
+  await page.reload();
+  await expect(last).toHaveValue('By a machine');
+  await expect(own.getByRole('button', { name: 'By itself' })).toHaveAttribute('aria-pressed', 'true');
+  // It is of the plugin Git, so it goes with it.
+  await garden.turnPlugin('Git');
+  await expect(page.locator('#side').getByRole('button', { name: 'Pull requests' })).toHaveCount(0);
+});
+
+test('all of it can be read, and nothing is cut off: light, dark and Ledger, both sizes', async ({ garden }) => {
+  test.setTimeout(120_000);
+  const { page } = garden;
+  const shots = process.env.PUFFIN_SHOTS;
+  await openAll(garden);
+  if (shots) await page.screenshot({ path: `${shots}/pulls first time.png` });
+  await turnOn(garden);
+  await garden.openPull('Faster plant names');
+  await garden.openPull('Read the forecast in parts');
+  await openSettings(garden);
+  await garden.view.getByRole('button', { name: 'By itself' }).first().click();
+  const cut = () => page.evaluate(() => [...document.querySelectorAll('#side .scroll, .content .scroll, .prrow, .choice, .pullnow, .sides')].filter((one) => one.clientWidth && one.scrollWidth > one.clientWidth + 1).map((one) => one.className));
+  for (const theme of ['light mode', 'dark mode', 'ledger']) {
+    await garden.palette(theme);
+    for (const [width, height] of [[1440, 900], [1100, 700]] as const) {
+      await garden.size(width, height);
+      await garden.eachTab(async (at) => {
+        const name = `${theme} ${width} ${at}`;
+        expect.soft((await weakText(page)).weak, name).toEqual([]);
+        expect.soft(await cut(), name).toEqual([]);
+        if (shots) await page.screenshot({ path: `${shots}/pulls ${name}.png` });
+      });
+    }
+  }
+});

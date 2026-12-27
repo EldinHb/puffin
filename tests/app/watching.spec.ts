@@ -3,26 +3,17 @@ import { join } from 'node:path';
 import { weakText } from './contrast.ts';
 import { expect, test, type Puffin } from './driver.ts';
 
-const side = (garden: Puffin) => garden.page.locator('#side');
 const foot = (garden: Puffin) => garden.view.getByRole('region', { name: 'Watching' });
 
-async function openPull(garden: Puffin, title: string) {
-  const git = garden.page.locator('#rail').getByRole('button', { name: 'Git' });
-  if ((await git.getAttribute('aria-expanded')) !== 'true') await git.click();
-  const fold = side(garden).getByRole('button', { name: 'Pull requests' });
-  if ((await fold.getAttribute('aria-expanded')) !== 'true') await fold.click();
-  await side(garden).getByRole('region', { name: 'Pull requests' }).locator('.item').filter({ hasText: title }).click();
-}
-
 async function watch(garden: Puffin, title: string) {
-  await openPull(garden, title);
+  await garden.openPull(title);
   await garden.view.getByRole('button', { name: 'Watch', exact: true }).click();
   await garden.view.getByRole('button', { name: 'Start watching' }).click();
 }
 
 test('before it watches, Puffin says what that means, and everything can be chosen by keyboard', async ({ garden }) => {
   const { page } = garden;
-  await openPull(garden, 'Use the time zone of the garden');
+  await garden.openPull('Use the time zone of the garden');
   await garden.view.getByRole('button', { name: 'Watch', exact: true }).press('Enter');
   const form = garden.view.getByRole('form', { name: 'Watch this pull request' });
   await expect(form.getByRole('heading')).toBeFocused();
@@ -61,7 +52,7 @@ test('a round is told in one line that opens, comments of others do not look lik
 });
 
 test('threads are the same in the form and in the chat of the watch', async ({ garden }) => {
-  await openPull(garden, 'Water the beds at night');
+  await garden.openPull('Water the beds at night');
   await garden.view.getByRole('button', { name: 'Watch', exact: true }).click();
   const old = garden.view.getByRole('group', { name: 'Of the comments that are there already, work on' });
   // One for each thread, with all that was said in it. A solved one is over.
@@ -69,7 +60,7 @@ test('threads are the same in the form and in the chat of the watch', async ({ g
   await expect(old.locator('label').first()).toContainText(/noor Does this wait.*you Not yet.*kim An hour is fine/s);
   await old.getByRole('checkbox').first().check();
   // What was chosen stays while another tab is in front.
-  await openPull(garden, 'Read the soil data');
+  await garden.openPull('Read the soil data');
   await garden.tab('Water the beds at night').click();
   await expect(old.getByRole('checkbox').first()).toBeChecked();
   await garden.view.getByRole('button', { name: 'Start watching' }).click();
@@ -163,7 +154,7 @@ test('all of watching can be read, and nothing is cut off: light, dark and Ledge
   await expect(garden.view.locator('.watchcard')).toBeVisible();
   await watch(garden, 'Read the soil data');
   await expect(garden.view.locator('.watchcard')).toBeVisible();
-  await openPull(garden, 'Faster plant names');
+  await garden.openPull('Faster plant names');
   await garden.view.getByRole('button', { name: 'Watch', exact: true }).click();
   await page.locator('#rail').getByRole('button', { name: 'Git' }).click(); // Closed, for the room.
   const cut = () => page.evaluate(() => [...document.querySelectorAll('.content .scroll, .watchcard, .promptform, .watchfoot')].filter((one) => one.clientWidth && one.scrollWidth > one.clientWidth + 1).map((one) => one.className));

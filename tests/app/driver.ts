@@ -237,6 +237,15 @@ export class Puffin {
     await focused.evaluate((one) => one instanceof HTMLElement && one.focus({ preventScroll: true }));
   }
 
+  /** Opens one from the list of all pull requests. */
+  async openPull(title: string) {
+    const git = this.category('Git');
+    if ((await git.getAttribute('aria-expanded')) !== 'true') await git.click();
+    await this.page.locator('#side').getByRole('button', { name: 'Pull requests all projects' }).click();
+    await this.view.locator('.prrow').filter({ hasText: title }).click();
+    await expect(this.view.locator('.quoted')).toContainText(title);
+  }
+
   tab(name: string): Locator {
     return this.page.getByRole('tab', { name });
   }

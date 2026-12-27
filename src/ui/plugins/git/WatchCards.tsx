@@ -152,7 +152,7 @@ export function WatchCard({ item }: { item: WatchItem }) {
   return <Stopped item={item} title={title} />;
 }
 
-const titleOf = ({ why, comments }: WatchItem) => (why === 'left' ? inWords({ is: 'left', who: authorsOf(comments) }) : TITLES[why]);
+export const titleOf = ({ why, comments }: WatchItem) => (why === 'left' ? inWords({ is: 'left', who: authorsOf(comments) }) : TITLES[why]);
 const authorsOf = (comments: FromOthers[]) => [...new Set(comments.map(({ author }) => author))];
 const OFF = <p className="dim">The plugin Git is off. Turn it on under Plugins to go on with this.</p>;
 

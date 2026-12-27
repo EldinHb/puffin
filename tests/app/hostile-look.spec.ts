@@ -281,12 +281,9 @@ async function staysClear(garden: Puffin, card: Locator, yes: Locator, no: Locat
 
 test('the worst themes leave the review before a pull request is sent whole and readable', async ({ garden }) => {
   test.setTimeout(120_000);
-  const { page, view } = garden;
+  const { view } = garden;
   await addThemes(garden);
-  await page.locator('#rail').getByRole('button', { name: 'Git', exact: true }).click();
-  const pulls = page.locator('#side').getByRole('region', { name: 'Pull requests', exact: true });
-  await pulls.getByRole('button', { name: 'Pull requests', exact: true }).click();
-  await pulls.locator('.item').filter({ hasText: 'Read the forecast in parts' }).click();
+  await garden.openPull('Read the forecast in parts');
   await view.getByRole('button', { name: 'Review it with Fake agent' }).click();
   await view.locator('.proposal').getByRole('button', { name: 'Look at it' }).click();
   const review = view.locator('.page');

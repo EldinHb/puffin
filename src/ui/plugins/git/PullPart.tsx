@@ -18,8 +18,8 @@ import { WatchCard } from './WatchCards.tsx';
 
 export const OWN: Record<Own, string> = { 'by-itself': 'By itself', prepare: 'Prepare, then ask me', nothing: 'Nothing' };
 
-/** What an agent does with this pull request, and what the user can choose about it. */
-export function PullPart({ pull, isOn }: { pull: AnyPull; /** Whether agents work on pull requests of this repository. */ isOn: boolean }) {
+/** What an agent does with this pull request, and what the user can choose about it. For where agents work on them. */
+export function PullPart({ pull }: { pull: AnyPull }) {
   const { source, status, own, chat, workId, isMine } = pull;
   const { isBusy, problem } = useCall(source.url);
   const hasChat = useEngine((state) => chat !== null && state.chats.has(chat.chatId));
@@ -56,7 +56,7 @@ export function PullPart({ pull, isOn }: { pull: AnyPull; /** Whether agents wor
           </span>
         </div>
       )}
-      {isMine && isOn && own && (
+      {isMine && own && (
         <div className="setting">
           <span>
             On this pull request the agent works
