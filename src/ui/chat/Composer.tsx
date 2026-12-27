@@ -115,7 +115,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
           </button>
         )}
         {(!isBusy || text.trim() || hasFiles) && (
-          <button className="send" aria-label="Send">
+          <button className="send" aria-label="Send" data-tip="Send">
             <Icon name="arrow_upward" />
           </button>
         )}

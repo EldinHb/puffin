@@ -507,9 +507,10 @@ const GONE = (name: string) => new ProblemError('not-found', `“${name}” is g
 /** Sorted by name they are in order. */
 const stillName = (index: number, at: number) => `still-${String(index + 1).padStart(2, '0')}-${at.toFixed(1)}s.jpg`;
 
-/** What a person can read, and no way out of its folder. The end stays, because it says what kind of file it is. */
+/** What a person can read, no way out of its folder, and no option for a program. The end stays, because it says what kind of file it is. */
 export function cleanName(name: string): string {
-  const clean = name.normalize('NFC').replace(/[\p{C}\p{Default_Ignorable_Code_Point}\u2800]/gu, '').replace(/[/\\:]/g, '-').replace(/\p{Z}+/gu, ' ').replace(/^[\s.-]+/, '').trim();
+  const clean = name.normalize('NFC').replace(/[\p{C}\p{Default_Ignorable_Code_Point}\u2800]/gu, '').replace(/[/\\:]/g, '-').replace(/\p{Z}+/gu, ' ').replace(/^(\.\.-|[\s-])+/, '').trim();
+  if (/^\.*$/.test(clean)) return 'file';
   const end = extname(clean).slice(0, 20);
   const start = [...clean.slice(0, clean.length - extname(clean).length)];
   // In bytes, because the disk counts those.

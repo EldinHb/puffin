@@ -110,13 +110,13 @@ test('a link gives a copy of what it leads to, and a name cannot lead elsewhere'
   writeFileSync(join(mine, 'real.txt'), 'Changed');
   expect(readFileSync((await client.ask('loadFile', { fileId: file.id })).path!, 'utf8')).toBe('Real');
   const pasted = await client.ask('addFile', { file: { name: '../../.zshrc', data: Buffer.from('x').toString('base64') } });
-  expect(pasted.file.name).toBe('zshrc');
+  expect(pasted.file.name).toBe('.zshrc');
   await client.ask('removeFile', { fileId: pasted.file.id });
   expect(existsSync(join(`${folder}-files`, 'new', pasted.file.id))).toBe(false);
 });
 
 test.each([
-  ['a/b:c.png', 'a-b-c.png'], ['', 'file'], ['..', 'file'], ['.png', 'png'], ['made', 'file'], ['gpj\u202e.exe', 'gpj.exe'], ['a\nb\u0000.txt', 'ab.txt'], ['Schermafbeelding 2026\u202f10.png', 'Schermafbeelding 2026 10.png'], ['e\u0301.md', 'é.md'], [`${'é'.repeat(300)}.pdf`, `${'é'.repeat(60)}.pdf`],
+  ['a/b:c.png', 'a-b-c.png'], ['', 'file'], ['..', 'file'], ['.png', '.png'], ['.env', '.env'], ['.env.local', '.env.local'], ['.', 'file'], ['...', 'file'], ['-rf .env', 'rf .env'], ['--.env', '.env'], ['../.env', '.env'], ['made', 'file'], ['gpj\u202e.exe', 'gpj.exe'], ['a\nb\u0000.txt', 'ab.txt'], ['Schermafbeelding 2026\u202f10.png', 'Schermafbeelding 2026 10.png'], ['e\u0301.md', 'é.md'], [`${'é'.repeat(300)}.pdf`, `${'é'.repeat(60)}.pdf`],
 ])('the name %j becomes %j', (name, clean) => expect(cleanName(name)).toBe(clean));
 
 test.each([

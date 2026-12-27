@@ -1,7 +1,9 @@
-import { chatStatus, ProblemError, toProblem, type Attachment, type ChatState, type Chat, type Problem, type ResultItem } from '../../protocol/index.ts';
+import { Attachment, chatStatus, ProblemError, toProblem, type ChatState, type Chat, type Problem, type ResultItem } from '../../protocol/index.ts';
 import { engineState, onBack, request, showItem, subscribe } from '../client.ts';
+import { isRecord } from '../lib/check.ts';
 import { focusInside } from '../lib/focus.ts';
 import { isOver } from '../lib/problems.ts';
+import { savedStore } from '../lib/saved.ts';
 import { createStore } from '../lib/store.ts';
 import { activeTab, findTab } from '../panes/workspace.ts';
 import { forgetUndo, say, showSnack, type Undo } from '../shell/state.ts';
@@ -184,14 +186,25 @@ function forgetWhenGone({ chatId, id }: ResultItem, undo: Undo) {
   look();
 }
 
-/** What the user wrote in the message that a chat was rewound to, by chat. */
-const taken = new Map<string, { text: string; files: Attachment[] }>();
+interface Taken {
+  text: string;
+  files: Attachment[];
+}
+
+/** What a rewind put in the message box, by chat. An undo takes it out again, also after a restart. */
+const taken = savedStore<Record<string, Taken>>('taken', {}, (saved) =>
+  isRecord(saved) ? Object.fromEntries(Object.entries(saved).flatMap(([id, one]) => (isRecord(one) && typeof one.text === 'string' ? [[id, { text: one.text, files: Attachment.array().safeParse(one.files).data ?? [] }]] : []))) : null,
+);
+
+/** Only of chats whose rewind can still be undone. */
+const setTaken = (chatId: string, one: Taken) =>
+  taken.set((now) => ({ ...Object.fromEntries(Object.entries(now).filter(([id]) => typeof engineState().chats.get(id)?.chat.rewoundAt === 'number')), [chatId]: one }));
 
 export async function rewind(chatId: string, turnId: string) {
   const before = engineState().chats.get(chatId);
   const asked = before?.items.find((item) => item.turnId === turnId && item.kind === 'text' && item.from === 'user');
   const giveBack = ({ text, files = [] }: { text: string; files?: Attachment[] | undefined }) => {
-    taken.set(chatId, { text, files });
+    setTaken(chatId, { text, files });
     addToDraft(chatId, text);
     returnFiles(chatId, files);
     focusInside(findTab('chat', chatId)?.id ?? activeTab().id);
@@ -213,7 +226,7 @@ export async function undoRewind(chatId: string) {
   await attempt(chatId, async () => {
     const { saved } = await request('undoRewind', { chatId });
     tellReplaced(chatId, saved);
-    const back = taken.get(chatId);
+    const back = taken.get()[chatId];
     if (back && (drafts.get()[chatId] ?? '') === back.text) setDraft(chatId, '');
     if (back) setFiles(chatId, filesOf(chatId).filter(({ id }) => !back.files.some((one) => one.id === id)));
     setProblem(chatId, undefined);

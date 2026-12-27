@@ -127,3 +127,36 @@ test('a real server that the agent leaves running shows its page beside the chat
   await garden.settled();
   if (shots) await garden.page.screenshot({ path: `${shots}/programs-after-quit.png` });
 });
+
+test('removing a chat says what it stops, and each button beside the message says what it does', async ({ garden }) => {
+  const { page } = garden;
+  await garden.say('Hello');
+  await hook(garden);
+  const row = page.locator('[data-chat]').first();
+  const chatId = (await row.getAttribute('data-chat'))!;
+  const program = (id: string): Program => ({ id, chatId, command: 'npm run dev', startedAt: Date.now(), ports: [] });
+  const remove = async (programs: Program[], says: string) => {
+    await tell(garden, { type: 'programs', chatId, programs });
+    await expect(row).toHaveAccessibleDescription(programs.length === 1 ? 'A program is running' : `${programs.length} programs are running`);
+    await garden.palette('remove this chat');
+    await expect(page.locator('.snack')).toContainText(`“Hello” is removed. ${says} Your files stay as they are.`);
+    await page.locator('.snack').getByRole('button', { name: 'Undo' }).click();
+    await expect(garden.box).toBeVisible();
+  };
+  await remove([program('one')], 'Its running program was stopped.');
+  await remove([program('one'), program('two')], 'Its running programs were stopped.');
+
+  const silent = () => garden.view.locator('.composer button').evaluateAll((all) => all.filter((one) => !one.textContent.trim() && !(one as HTMLElement).dataset.tip).map((one) => one.getAttribute('aria-label')));
+  expect(await silent()).toEqual([]);
+  garden.holdAfter('I will look');
+  await garden.send('Once more');
+  await expect(garden.view.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+  await garden.box.fill('And this');
+  await expect(garden.view.getByRole('button', { name: 'Send' })).toHaveAttribute('data-tip', 'Send');
+  expect(await silent()).toEqual([]);
+  await tell(garden, { type: 'programs', chatId, programs: [program('one')] });
+  await expect(row).toHaveAccessibleDescription(/program is running/);
+  await garden.palette('remove this chat');
+  await expect(page.locator('.snack')).toContainText('Its agent and running program were stopped.');
+  garden.goOn();
+});

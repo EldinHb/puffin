@@ -80,7 +80,7 @@ export function PointCard({ page, chosen }: { page: Page; chosen: Chosen }) {
         {isOpen && <PointedFacts pointed={pointed} />}
         <div className="pin-ask">
           <input className="input" aria-label="What should change?" placeholder="What should change?" autoComplete="off" value={text} onChange={(event) => setText(event.target.value)} />
-          <button className="send" aria-label="Send" disabled={!text.trim()}>
+          <button className="send" aria-label="Send" data-tip="Send" disabled={!text.trim()}>
             <Icon name="arrow_upward" />
           </button>
         </div>

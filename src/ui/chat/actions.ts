@@ -11,10 +11,11 @@ import { activeTab, close, findTab, isTabInView, openQuietly, openTab, putBack, 
 import { remember, removal, say, side, showSnack } from '../shell/state.ts';
 import { nameFrom, PREVIEW } from '../studio/names.ts';
 import { addRest } from './add-files.ts';
-import { coming, filesOf, leaving, returnFiles, setFiles } from './files.ts';
+import { coming, filesOf, leaving, returnFiles, setFiles, whyGone } from './files.ts';
 import { modesFor, type ModeChoice } from './modes.ts';
 import { addPoint, points, setPoint } from './pointed.ts';
 import { isWorking } from './turns.ts';
+import { programCount } from './programs.ts';
 import { carryOut, isStarting, putOnItsWay, sending, type Sending } from './sending.ts';
 import { addToDraft, choices, choose, drafts, forgetDraft, lastChoice, resolve, setDraft, type Choice, type Start } from './drafts.ts';
 
@@ -322,6 +323,7 @@ async function deliver(message: Sending) {
     const chatId = await carryOut(message);
     if (start) began(key, chatId, message, isFirst);
   } catch (error) {
+    const isMissing = toProblem(error).code === 'not-found'; // The chat, or a file.
     // The text of a new chat is still in its box. When its tab or its chat is gone, it gets a new one.
     if (start && !tabById(key)) {
       setDraft(key, text);
@@ -330,7 +332,7 @@ async function deliver(message: Sending) {
       choose(key, { ...start, stop: { at: start.limit } });
       bringBack(key);
       tellNotSent(key);
-    } else if (!start && toProblem(error).code === 'not-found') {
+    } else if (!start && isMissing && !engineState().chats.has(key)) {
       putInNewChat(message, null);
       showSnack('A message could not be sent. It is in a new chat.');
     } else if (!start) {
@@ -338,7 +340,7 @@ async function deliver(message: Sending) {
       addPoint(key, pointed);
       returnFiles(key, files);
     }
-    throw error;
+    throw (isMissing && (await whyGone(files))) || error;
   }
 }
 
@@ -438,7 +440,9 @@ export async function keepAndRemove(chatId: string, leave: () => void): Promise<
 export async function removeNow(chatId: string, leave: () => void, about = 'Your files stay as they are.') {
   const chat = engineState().chats.get(chatId);
   const title = chat?.chat.title ?? '';
-  const stopped = chat?.chat.team?.state === 'working' ? 'Its team was stopped.' : chat && isWorking(chat) ? 'Its agent was stopped.' : null;
+  const count = chat ? programCount(chat) : 0;
+  const ended = [chat?.chat.team?.state === 'working' ? 'team' : chat && isWorking(chat) ? 'agent' : [], count ? (count === 1 ? 'running program' : 'running programs') : []].flat();
+  const stopped = ended.length > 0 && `Its ${listed(ended)} ${ended.length > 1 || count > 1 ? 'were' : 'was'} stopped.`;
   const wasOpen = findTab('chat', chatId) !== undefined;
   try {
     await request('removeChat', { chatId });

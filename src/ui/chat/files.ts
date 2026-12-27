@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Attachment, MOST_FILES, fileSize, toProblem } from '../../protocol/index.ts';
+import { Attachment, MOST_FILES, fileSize, ProblemError, toProblem } from '../../protocol/index.ts';
 import { engineState, request } from '../client.ts';
 import type { IconName } from '../icons/icons.ts';
 import { isRecord, isTextList } from '../lib/check.ts';
@@ -104,6 +104,18 @@ function lookAt(id: string, kind: Attachment['kind'], key: string): Promise<Look
   look.catch(() => looks.delete(key)); // Without a connection. It is asked again when it is drawn again.
   if (looks.size > MOST_LOOKS) looks.delete(looks.keys().next().value!);
   return look;
+}
+
+const forgetLook = ({ id }: Attachment) => [...looks.keys()].filter((key) => key.startsWith(`${id}/`)).forEach((key) => looks.delete(key));
+
+/** Why a message with these was refused, when it is because the copy of one is gone. */
+export async function whyGone(all: Attachment[]): Promise<ProblemError | null> {
+  all.forEach(forgetLook);
+  const areGone = await Promise.all(all.map(({ id }) => request('loadFile', { fileId: id }).then(({ path }) => path === null, () => false)));
+  const gone = all.filter((_, index) => areGone[index]);
+  if (!gone.length) return null;
+  const [is, it] = gone.length === 1 ? ['is', 'it'] : ['are', 'them'];
+  return new ProblemError('not-found', `${namesOf(gone)} ${is} not in Puffin any more, so this message was not sent.`, `Leave ${it} out. If you still have ${it}, add ${it} again.`);
 }
 
 /** Undefined until the engine answered. */

@@ -707,3 +707,76 @@ test('a new chat whose agent is gone while it waits does not go to another one',
   expect(said(garden)).toEqual([['Hello']]);
   await picture(garden, 'agent-gone');
 });
+
+for (const isChanged of [false, true])
+  test(`undoing a rewind after a restart ${isChanged ? 'leaves what the user typed' : 'empties the message box'}`, async ({ garden }) => {
+    const all = await made(garden);
+    await garden.say('A job'); // This one gets a copy, so it can be rewound.
+    await chooses(garden, [all.logo]);
+    await garden.view.getByRole('button', { name: 'Add files' }).click();
+    await expect(draft(garden).getByRole('listitem')).toHaveCount(1);
+    await garden.say('More of it');
+    await garden.view.getByRole('button', { name: 'Rewind to before this message' }).last().press('Enter');
+    await expect(garden.box).toHaveValue('More of it');
+    if (isChanged) await garden.box.fill('More of it, but green');
+    await garden.close();
+    await garden.open();
+    await expect(garden.box).toHaveValue(isChanged ? 'More of it, but green' : 'More of it');
+    await garden.view.getByRole('button', { name: 'Undo the rewind' }).click();
+    await expect(garden.view.locator('.msg.user')).toHaveCount(2);
+    await expect(garden.box).toHaveValue(isChanged ? 'More of it, but green' : '');
+    await expect(draft(garden)).toHaveCount(0); // The message in the chat has it again.
+    await expect(garden.view.locator('.sentfiles')).toContainText('logo.svg');
+  });
+
+test('a message whose file is gone from Puffin stays in its chat and names the file', async ({ garden }) => {
+  const all = await made(garden);
+  await garden.say('Hello');
+  await chooses(garden, [all.logo, all.page]);
+  await garden.view.getByRole('button', { name: 'Add files' }).click();
+  await expect(draft(garden).getByRole('button', { name: /^Look at/ })).toHaveCount(2);
+  rmSync(onDisk(garden).find((path) => path.endsWith('/logo.svg'))!);
+  await garden.send('Look at these');
+  await expect(garden.view.locator('.notice')).toContainText('logo.svg is not in Puffin any more, so this message was not sent. Leave it out. If you still have it, add it again.');
+  await expect(garden.box).toHaveValue('Look at these');
+  await expect(garden.page.getByRole('tab')).toHaveCount(1);
+  await expect(draft(garden).getByRole('listitem').filter({ hasText: 'logo.svg' })).toContainText('Not there any more');
+  await picture(garden, 'copy-gone');
+  await draft(garden).getByRole('button', { name: 'Leave out logo.svg' }).click();
+  await garden.box.press('Enter');
+  await expect.poll(() => said(garden)).toEqual([['Hello'], ['Look at these', 'page.html']]);
+  await garden.finished();
+});
+
+test('a file that begins with a dot keeps its name, also for the agent', async ({ garden }) => {
+  const all = await made(garden);
+  writeFileSync(join(all.folder, '.env'), 'A=1');
+  await chooses(garden, [join(all.folder, '.env')]);
+  await garden.view.getByRole('button', { name: 'Add files' }).click();
+  await expect(draft(garden).getByRole('button', { name: 'Look at .env, 3 bytes' })).toBeVisible();
+  await garden.say('Use this');
+  await expect(garden.view.locator('.sentfiles')).toContainText('.env');
+  await garden.wrote('/.env (');
+});
+
+test('a file that is dropped beside a chat does nothing, and the window stays', async ({ garden }) => {
+  const { page } = garden;
+  const all = await made(garden);
+  await garden.say('Hello');
+  await garden.palette('appearance');
+  const address = page.url();
+  await page.evaluate(() => Object.assign(window, { isSame: true }));
+  const session = await page.context().newCDPSession(page);
+  // As the system does it, so that the browser itself would open the file.
+  for (const place of ['#rail', '#side', '.tabs', '.content[data-focus]']) {
+    const { x, y, width, height } = (await page.locator(place).first().boundingBox())!;
+    const at = { x: x + width / 2, y: y + height / 2, data: { items: [], files: [all.page], dragOperationsMask: 1 } };
+    for (const type of ['dragEnter', 'dragOver', 'drop'] as const) await session.send('Input.dispatchDragEvent', { type, ...at });
+    await garden.settled();
+    expect([page.url(), await page.title(), await page.evaluate(() => 'isSame' in window)], place).toEqual([address, 'Puffin', true]);
+  }
+  expect(garden.app.windows()).toHaveLength(1);
+  await garden.tab('Hello').click();
+  await expect(garden.box).toHaveValue('');
+  await expect(draft(garden)).toHaveCount(0);
+});
