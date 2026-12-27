@@ -1,10 +1,11 @@
 import { useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
-import { PRODUCT, rightsOf, type Manifest, type PluginProposal, type Problem, type RightLine } from '../../protocol/index.ts';
+import { choicesAfter, PRODUCT, rightsOf, type Manifest, type PluginProposal, type Problem, type RightLine } from '../../protocol/index.ts';
 import { Exact, ReadAll } from '../chat/Exact.tsx';
+import { useEngine } from '../client.ts';
 import { FixedIcon } from '../components/Icon.tsx';
 import { showOver } from '../lib/focus.ts';
 import { enter } from '../lib/motion.ts';
-import { plural } from '../lib/text.ts';
+import { listed, plural } from '../lib/text.ts';
 import { notUpdate } from './other.ts';
 import { addedWords, type Added } from './words.ts';
 
@@ -65,16 +66,16 @@ export function Rights({ proposal, other, isKept, manifest, isBusy, problem, onY
             </p>
           )}
           <div className="well">
-            {rights.filter(({ isMarked }) => isMarked).map((one) => (
-              <div key={`${one.id} marked`} className="marked">
+            {rights.filter(({ isMarked }) => isMarked).map((one, index) => (
+              <div key={`${one.id} ${index}`} className="marked">
                 <Line line={one} />
               </div>
             ))}
             <h4>It may</h4>
             {rights.length ? (
               <ul>
-                {rights.filter(({ isMarked }) => !isMarked).map((one) => (
-                  <li key={one.id}>
+                {rights.filter(({ isMarked }) => !isMarked).map((one, index) => (
+                  <li key={`${one.id} ${index}`}>
                     <Line line={one} />
                   </li>
                 ))}
@@ -92,6 +93,7 @@ export function Rights({ proposal, other, isKept, manifest, isBusy, problem, onY
               ))}
             </ul>
           </div>
+          <Choices proposal={proposal} />
           <p className="why">{before ? `Version ${before.version} stays, and you can go back to it.` : 'You can turn it off or remove it at any time.'}</p>
         </div>
       </ReadAll>
@@ -114,6 +116,19 @@ export function Rights({ proposal, other, isKept, manifest, isBusy, problem, onY
         </button>
       </div>
     </dialog>
+  );
+}
+
+/** What the user chose for its tools was for what those could do then. */
+export function Choices({ proposal: { manifest, before } }: { proposal: PluginProposal }) {
+  const chosen = useEngine(({ plugins }) => plugins.find(({ id }) => id === manifest?.id)?.outside?.tools);
+  if (!manifest || !before || !chosen) return null;
+  const { back, stays } = choicesAfter(chosen, before, manifest);
+  return (
+    <>
+      {back.length > 0 && <p className="why">You chose when agents ask for {listed(back.map((one) => `“${one}”`))}. That goes back to what the mode of the chat says, because the plugin changed.</p>}
+      {stays.length > 0 && <p className="why">Agents go on using {listed(stays.map((one) => `“${one}”`))} without asking, as you chose. Its code can be different now.</p>}
+    </>
   );
 }
 
@@ -158,7 +173,7 @@ function Words({ added: { text, words, isFolded, hasToOpen }, onOpened }: { adde
 }
 
 function Line({ line: { id, text, isNew, items } }: { line: RightLine }) {
-  const Item = id === 'sends' || id === 'keys' ? 'span' : 'code'; // Those are sentences.
+  const Item = ['sends', 'keys', 'account'].includes(id) ? 'span' : 'code'; // Those are sentences.
   return (
     <>
       {text}

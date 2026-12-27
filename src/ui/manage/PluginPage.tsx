@@ -16,11 +16,13 @@ import { useCopy } from '../shell/copy.ts';
 import { canChange, changePlugin, madeIn, placesOf } from '../studio/studio.ts';
 import { Confirm } from '../shell/Confirm.tsx';
 import { say } from '../shell/state.ts';
+import { AccountOf } from './AccountOf.tsx';
 import { AddPlugin } from './AddPlugin.tsx';
 import { AddsList } from './AddsList.tsx';
 import { Found } from './Found.tsx';
 import { KeyOf } from './KeyOf.tsx';
 import { ADD, iconOf, turn } from './manage.ts';
+import { ToolChoices } from './ToolChoices.tsx';
 import { lookAgain, Repair, sayTaken } from './Repair.tsx';
 
 export function PluginPage({ tab }: { tab: Tab }) {
@@ -92,6 +94,8 @@ function About({ plugin }: { plugin: Plugin }) {
       )}
       {outside && isOn && !outside.problem && !isRemoved && <InPlaceOf plugin={plugin} />}
       {outside && !outside.problem && !isRemoved && manifest.keys.map((one) => <KeyOf key={one.id} plugin={plugin} wanted={one} />)}
+      {outside && !outside.problem && !isRemoved && manifest.accounts.map((one) => <AccountOf key={one.id} plugin={plugin} account={one} />)}
+      {outside && !outside.problem && !isRemoved && <ToolChoices plugin={plugin} />}
       {outside ? <FromOutside plugin={plugin} outside={outside} isMade={isMade} /> : <p className="dim">Comes with Puffin.</p>}
       {isAsked && (
         <Confirm
@@ -241,8 +245,8 @@ function FromOutside({ plugin: { id, manifest }, outside, isMade }: { plugin: Pl
       <h3>What it may do</h3>
       {rights.length ? (
         <ul className="can">
-          {rights.map(({ id: right, text, items }) => (
-            <li key={`${right} ${text}`}>
+          {rights.map(({ id: right, text, items }, index) => (
+            <li key={`${right} ${index}`}>
               <Icon name="check" />
               <Right text={text} items={items.map((one) => one.text)} />
             </li>

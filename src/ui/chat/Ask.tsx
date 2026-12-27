@@ -26,7 +26,7 @@ export function Approval({ item, unanswered, from }: { item: ApprovalItem; unans
 function OpenApproval({ item, from }: { item: ApprovalItem; from: { chatId: string; name: string } | undefined }) {
   const { isInbox, give: carryOut } = useAnswering();
   const give = (allowed: boolean, more: { forProject?: boolean; toAuto?: boolean } = {}) =>
-    carryOut(from?.chatId ?? item.chatId, () => request('answerApproval', { ...naming(item), allowed, ...more }), !allowed ? 'Not allowed' : more.forProject ? 'Allowed for this project' : 'Allowed');
+    carryOut(from?.chatId ?? item.chatId, () => request('answerApproval', { ...naming(item), allowed, ...more }), !allowed ? 'Not allowed' : more.forProject ? (item.isTool ? 'Agents do not ask for this tool any more' : 'Allowed for this project') : 'Allowed');
   return (
     <Entering as="section" kind="grow" className="approval" id={item.id} label="Approval">
       <p className="by">
@@ -60,7 +60,7 @@ function OpenApproval({ item, from }: { item: ApprovalItem; from: { chatId: stri
           The agent says: “<Exact text={item.note} />”
         </p>
       )}
-      {item.always && (
+      {item.always && !item.isTool && (
         <p className="why">
           “Always allow” covers <Rule text={item.always} />.
         </p>
@@ -71,9 +71,14 @@ function OpenApproval({ item, from }: { item: ApprovalItem; from: { chatId: stri
         </button>
         {/* Second, so that a quick Tab and Enter is never a yes for good. */}
         <button type="button" className="yes" {...letter(isInbox, 'A')} onClick={() => void give(true)}>
-          {item.address || item.always ? 'Allow once' : 'Allow'} {isInbox && <small aria-hidden="true">A</small>}
+          {item.address || (item.always && !item.isTool) ? 'Allow once' : 'Allow'} {isInbox && <small aria-hidden="true">A</small>}
         </button>
-        {(item.address || item.always) && (
+        {item.isTool && (
+          <button type="button" aria-haspopup="menu" aria-label="More answers" onClick={(event) => openMenu(event.currentTarget, 'More answers', [{ text: 'Allow, and don’t ask again for this tool', sub: item.always!, run: () => void give(true, { forProject: true }) }])}>
+            <Icon name="more_horiz" />
+          </button>
+        )}
+        {(item.address || (item.always && !item.isTool)) && (
           <button type="button" onClick={() => void give(true, { forProject: true })}>
             {item.address ? 'Allow for this project' : 'Always allow'}
           </button>
@@ -106,9 +111,9 @@ function AnsweredApproval({ item, unanswered }: { item: ApprovalItem; unanswered
 }
 
 /** Without `unanswered` it stands in a list of what was allowed. */
-function AnsweredLine({ item: { title, detail, always, allowed, forProject }, unanswered }: { item: ApprovalItem; unanswered?: string }) {
+function AnsweredLine({ item: { title, detail, always, allowed, forProject, isTool }, unanswered }: { item: ApprovalItem; unanswered?: string }) {
   const [isOpen, setOpen] = useState(false);
-  const said = allowed === null ? unanswered : forProject ? (always ? 'You always allow this in the project' : 'You allowed this for the project') : allowed ? 'You allowed this' : 'You did not allow this';
+  const said = allowed === null ? unanswered : forProject ? (isTool ? 'You allowed this tool from then on' : always ? 'You always allow this in the project' : 'You allowed this for the project') : allowed ? 'You allowed this' : 'You did not allow this';
   const [, folder, first, more] = GIST.exec(detail.trim())!;
   return (
     <>
