@@ -62,6 +62,9 @@ export function moment(time: number): string {
   return `on ${isSoon ? at.toLocaleDateString('en-GB', { weekday: 'short' }) : day(time)} at ${clock}`;
 }
 
+/** "Goes on at 21:22", or "Goes on Mon at 09:00". */
+export const goesOnAt = (time: number, goes: string) => `${goes} on ${moment(time).replace(/^on /, '')}`;
+
 export const dollars = (amount: number) => (amount > 0 && amount < 0.01 ? 'under $0.01' : `about $${amount.toFixed(2)}`);
 
 /** Of a sum in which a price is missing. Rounded down, or it could say too much. Null when that leaves nothing to say. */

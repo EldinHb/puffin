@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { chatStatus, inboxOf, limitOf, type ChatState, type Item, type Plugin, type PluginWait, type Waiting } from '../src/protocol/index.ts';
+import { chatStatus, inboxOf, limitOf, type Chat, type ChatState, type Item, type Plugin, type PluginWait, type Waiting } from '../src/protocol/index.ts';
 import { laterTimes, timeBack } from '../src/ui/inbox/later.ts';
 import { after, choiceOf, find, firstOf, inPlace, step, type Found } from '../src/ui/inbox/places.ts';
 import { aChat, aTurn } from './records.ts';
@@ -86,6 +86,11 @@ test('all chats of an agent at its limit are one line, of whatever project, unti
   expect(at(100, [full('d', undefined, { unread: 'd-t' })]).map(({ kind }) => kind)).toEqual(['agent-limit']);
   expect(at(100, [full('d', undefined)])).toEqual([]);
   expect(chatStatus(chats[0]!)).toMatchObject({ state: 'failed', text: 'The agent is at its limit' });
+  const chosen = (goesOn: Chat['goesOn']) => chatStatus({ ...chats[0]!, chat: { ...chats[0]!.chat, ...(goesOn && { goesOn }) } });
+  const turnId = chats[0]!.turns.at(-1)!.id;
+  expect(chosen({ turnId, at: 9 })).toMatchObject({ state: 'stopped', text: 'Goes on by itself' });
+  expect(chosen({ turnId, at: 9, with: { agentId: 'codex', modelId: 'one', effortId: null } })).toMatchObject({ state: 'stopped', text: 'Waits for another agent' });
+  expect(chosen({ turnId: 'an older one', at: 9 }).state).toBe('failed');
 });
 
 test('whether an agent is at its limit comes from what it says of the plan, and from where its chats ended', () => {

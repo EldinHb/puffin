@@ -1,8 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Waiting, WaitingRow } from '../../protocol/index.ts';
 import { AnsweringContext, type Answering } from '../chat/answering.ts';
-import { Exact } from '../chat/Exact.tsx';
-import { gistOf, RUN } from '../chat/exact.ts';
+import { Gist } from '../chat/Exact.tsx';
 import { Notice } from '../chat/Notice.tsx';
 import { useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
@@ -156,24 +155,7 @@ function One({ one, row, isInView, tabId }: { one: Waiting; row: WaitingRow; isI
 
 /** What tells it from the others in its line. */
 function Asks({ one }: { one: Waiting }) {
-  if (one.item?.kind !== 'approval') return <bdi>{nameOf(one)}</bdi>;
-  const { title, detail } = one.item;
-  const { folder, first, more } = gistOf(detail);
-  return (
-    <>
-      {title !== RUN && (
-        <>
-          <Exact text={title} />
-          {' · '}
-        </>
-      )}
-      <code>
-        {folder && '… '}
-        <Exact text={first} />
-        {more && ' …'}
-      </code>
-    </>
-  );
+  return one.item?.kind === 'approval' ? <Gist item={one.item} /> : <bdi>{nameOf(one)}</bdi>;
 }
 
 /** Three or more of a kind. There is no yes to all of them. */
@@ -203,9 +185,11 @@ function Line({ row }: { row: WaitingRow }) {
               <b>
                 <bdi>{aboutOf(one) || nameOf(one)}</bdi>
               </b>
-              <small>
-                <Asks one={one} />
-              </small>
+              {!one.limit && (
+                <small>
+                  <Asks one={one} />
+                </small>
+              )}
             </span>
             <time>{shortWait(one.since, now)}</time>
           </button>
