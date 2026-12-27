@@ -63,7 +63,7 @@ function Group({ group: { icon, text, all }, stretch, isFirst }: { group: DoneGr
   const [most, setMost] = useState(AT_ONCE);
   return (
     <>
-      <button type="button" className="rowbtn" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
+      <button type="button" className="rowbtn" data-steps aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
         <Icon name={icon} />
         <span>{text}</span>
         <Icon name="chevron_right" />
