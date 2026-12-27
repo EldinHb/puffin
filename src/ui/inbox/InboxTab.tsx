@@ -87,7 +87,7 @@ function Empty() {
         <p>Questions of agents, approvals and finished work come here, from every chat. You can answer most of them here.</p>
       )}
       {newest && (
-        <button type="button" className="tonal" onClick={() => (openStretch(newest), focusCard())}>
+        <button type="button" className="tonal" data-steps onClick={() => (openStretch(newest), focusCard())}>
           See what was done
         </button>
       )}
