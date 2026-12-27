@@ -442,9 +442,16 @@ Rules that keep it calm:
 
 It implements `AgentAdapter` in `src/engine/agents/agent.ts`, and is added in `src/engine/main.ts`. `describe` says what the agent can do; the window shows only that. `run` gets `turn.repositories`, each with its folder, access, settings, rules and sandbox switch, and `turn.notes`. Rules and settings of one repository must not count in another. Work in `repositories[0].folder`; that is a copy, and `origin` is the folder of the user. Give the agent `turn.about` before the notes: it says where it works and what is missing there. The instructions that the agent finds in `origin` and not in the copy have to be added. After a rewind `turn.isRewound` is true: go on from `turn.session` in a fork, so tell `events.session` enough to come back to exactly the last message, and again whenever that changes. Also give the agent the instructions of the others when it does not read them itself. For another repository call `events.repository`, which resolves when its copy is ready; `repositoryTool` in `puffin-tools.ts` is a tool for it. From then on `turn.repositories` and `turn.about` have the new one, so read them again. An agent that cannot take a new folder while it runs starts again within the turn: `inParts` in `parts.ts` goes on with the session and adds up the use. `gitTools` takes the repositories as its third argument, and then the agent can say for which one a push is. Tell `events.usage` after each call of the model, because the limit is checked there: then `signal` aborts.
 
-Two things about messages, for each adapter:
-- All that it tells the engine means that the agent has the prompt, so that Continue does not send it again. What Puffin does itself before that is an `ownStep`.
-- What the agent did not get because the turn ended, such as a message whose picture was still being read at Stop, goes to `unsent`. The chat says so, and it goes along with Continue or the next message.
+What the agent does not have yet, for each adapter. The engine keeps every text for it in the table `prompt` until the agent shows that it has it, or the turn is done. What is left when the turn breaks off, also by a crash of the engine, goes along with Continue or the next message, and the chat says so. In the chat of a worker, or one that Puffin runs by itself, it does not: the user cannot write or choose Continue there.
+- Every text or step that an adapter tells means that the agent has the prompt. What Puffin does itself before that is an `ownStep`. An agent that can work without having looked at the prompt has `saysWhatItRead`, and tells that with `got`.
+- `got` takes one text exactly as it came: of `takeMessages`, or the words of the user with a plan. An adapter that joins several keeps them apart for this. What Puffin itself says for a click, such as a yes to a plan, is never kept.
+- Say `got` only for what the agent shows. When it did read a message, but the engine was gone before it knew, the message goes twice. That is the lesser harm: an agent sees that it has something already, and nobody sees that something is missing.
+
+| Agent | What shows that it has a message |
+| --- | --- |
+| Claude Code | With `--replay-user-messages` it gives the message back with our id. The words with a no to a plan: the answer of that tool |
+| Codex | The item `userMessage` |
+| Antigravity | Its hook before the model or a tool, new text, or the end `cancelled` after Stop: it puts the message in its memory first |
 
 ### Codex
 

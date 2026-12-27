@@ -50,7 +50,7 @@ async function alone(adapter: AgentAdapter, modelId: string) {
   const nobody = () => Promise.reject(new Error('Nobody is here.'));
   const events: TurnEvents = {
     text: none, step: (key, step) => void steps.set(key, step), approve: ({ title, detail }) => (asked.push(`${title}: ${detail}`), Promise.resolve(false)), ask: nobody, plan: nobody, repository: nobody, push: nobody, git: nobody,
-    mode: none, onMode: none, session: none, commitMessage: none, process: none, findStarted: () => Promise.resolve(), staysFor: () => Promise.resolve(false), result: none, usage: none, subscription: none, model: none, chosenModel: none, takeMessages: () => [], alive: none, ownStep: none, unsent: none,
+    mode: none, onMode: none, session: none, commitMessage: none, process: none, findStarted: () => Promise.resolve(), staysFor: () => Promise.resolve(false), result: none, usage: none, subscription: none, model: none, chosenModel: none, takeMessages: () => [], alive: none, ownStep: none, got: none,
   };
   const input: TurnInput = {
     prompt: 'Go.', about: null, notes: null, innerProjects: [], isAlone: true, opened: [at('own/opened.txt')], modelId, effortId: null, modeId: 'edits', session: null, isRewound: false, signal: new AbortController().signal, team: null,

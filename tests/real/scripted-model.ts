@@ -14,9 +14,9 @@ export interface Asked {
 
 /**
  * Takes the place of the model for the real `claude`: it does what a script says, costs nothing and
- * is always the same. The script gives the next tool calls, or a text to end with.
+ * is always the same. The script gives the next tool calls, or a text to end with. With null it never answers.
  */
-export async function scriptedModel(script: (asked: Asked) => Call[] | string) {
+export async function scriptedModel(script: (asked: Asked) => Call[] | string | null) {
   const keys: unknown[] = [];
   const requests: string[] = [];
   let count = 0;
@@ -31,6 +31,7 @@ export async function scriptedModel(script: (asked: Asked) => Call[] | string) {
       const text = JSON.stringify(messages);
       // Requests without tools are for small things, such as a title.
       const next = tools.length ? script({ results: text.split('"type":"tool_result"').length - 1, text, tools: tools.map(({ name }) => name) }) : 'Title';
+      if (next === null) return;
       const usage = { input_tokens: 1, output_tokens: 1 };
       const blocks =
         typeof next === 'string'
@@ -56,7 +57,10 @@ export async function scriptedModel(script: (asked: Asked) => Call[] | string) {
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { keys, requests, address, close: () => server.close() };
+  return { keys, requests, address, close: () => {
+    server.closeAllConnections();
+    server.close();
+  } };
 }
 
 export const bash = (command: string): Call => ({ name: 'Bash', input: { command } });

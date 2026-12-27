@@ -86,7 +86,7 @@ process.stdin.on('end', () => process.exit()).on('data', (some) => {
 `, 0o755);
     const sessions: (string | null)[] = [];
     const nothing = () => {};
-    const events = { onMode: nothing, chosenModel: nothing, process: nothing, findStarted: () => Promise.resolve(), takeMessages: () => [], unsent: nothing, session: (id: string | null) => sessions.push(id) } as unknown as TurnEvents;
+    const events = { onMode: nothing, chosenModel: nothing, process: nothing, findStarted: () => Promise.resolve(), takeMessages: () => [], got: nothing, session: (id: string | null) => sessions.push(id) } as unknown as TurnEvents;
     const one = { id: 'one', name: 'one', access: 'change' as const, folder: work, origin: work, repository: null, hasCheckpoint: true, sandbox: false, settings: [], servers: [], allowRules: [] };
     const turn: TurnInput = { prompt: 'Hello', repositories: [one], about: null, notes: null, innerProjects: [], modelId: 'gemini-4-neon', effortId: 'low', modeId: 'ask', session: null, isRewound: false, team: null, signal: new AbortController().signal };
     const problem = await new AntigravityAgent(join(folder, 'data')).run(turn, events).then(() => null, (error: ProblemError) => error.problem);
@@ -138,19 +138,19 @@ process.stdin.on('end', () => process.exit()).on('data', (some) => {
 `, 0o755);
   const nothing = () => {};
   const sessions: (string | null)[] = [];
-  const unsent: string[] = [];
-  const events = { onMode: nothing, chosenModel: nothing, process: nothing, session: (id: string | null) => sessions.push(id), unsent: (text: string) => unsent.push(text), step: nothing, text: nothing, alive: nothing, findStarted: () => Promise.resolve(), takeMessages: () => [] } as unknown as TurnEvents;
+  const got: string[] = [];
+  const events = { onMode: nothing, chosenModel: nothing, process: nothing, session: (id: string | null) => sessions.push(id), got: (text: string) => got.push(text), step: nothing, text: nothing, alive: nothing, findStarted: () => Promise.resolve(), takeMessages: () => [] } as unknown as TurnEvents;
   const one = { id: 'one', name: 'one', access: 'change' as const, folder: work, origin: work, repository: null, hasCheckpoint: true, sandbox: false, settings: [], servers: [], allowRules: [] };
   const turn: TurnInput = { prompt: 'Hello', repositories: [one], about: null, notes: null, innerProjects: [], modelId: 'gemini-4-neon', effortId: 'low', modeId: 'ask', session: null, isRewound: false, team: null, signal: new AbortController().signal };
   const problem = await new AntigravityAgent(join(folder, 'data')).run(turn, events).then(() => null, (error: ProblemError) => error.problem.message);
   expect(problem).toBe(times === 1 ? null : 'Antigravity ended without looking at your message.');
   expect(readFileSync(join(folder, 'prompts'), 'utf8')).toBe('Hello\n'.repeat(times));
-  expect(unsent).toEqual(times === 1 ? [] : ['Hello']);
+  expect(got).toEqual(times === 1 ? ['Hello'] : []);
   // The next turn goes on in the conversation that has the message.
   expect(sessions.at(-1)?.split('@')[0]).toBe(does.includes('PreToolUse') || times === 1 ? 'talk' : undefined);
 });
 
-test.skipIf(existsSync('/opt/homebrew/bin/agy') || existsSync('/usr/local/bin/agy')).each(['reaches it', 'is stopped', 'goes again when nobody looked at it'])('a message whose files are still being read while only a server is left %s', async (what) => {
+test.skipIf(existsSync('/opt/homebrew/bin/agy') || existsSync('/usr/local/bin/agy')).each(['reaches it', 'is stopped', 'goes again when nobody looked at it', 'goes again with the first when nobody looked at either'])('a message whose files are still being read while only a server is left %s', async (what) => {
   vi.stubEnv('SHLVL', '1');
   vi.stubEnv('PATH', `${folder}/bin:/usr/bin:/bin`);
   vi.stubEnv('HOME', folder);
@@ -169,6 +169,7 @@ const hook = (hookEventName, more) => {
 let rest = '';
 let first;
 let ignores = ${what.startsWith('goes again')};
+const ignoresFirst = ${what.includes('with the first')};
 process.stdin.on('end', () => process.exit()).on('data', (some) => {
   const lines = (rest + some).split('\\n');
   rest = lines.pop();
@@ -179,7 +180,7 @@ process.stdin.on('end', () => process.exit()).on('data', (some) => {
     appendFileSync(${JSON.stringify(join(folder, 'prompts'))}, params.prompt[0].text + '\\n');
     if (first === undefined) {
       first = id;
-      hook('PreInvocation');
+      if (!ignoresFirst) hook('PreInvocation');
       hook('PostToolUse', { toolCall: { id: '1', name: 'run_command', args: {} } });
       hook('Stop', { fullyIdle: false });
     } else (ignores ? (ignores = false) : hook('PreInvocation')), [first, id].forEach((one) => say({ id: one, result: { stopReason: 'end_turn' } }));
@@ -189,8 +190,8 @@ process.stdin.on('end', () => process.exit()).on('data', (some) => {
   const nothing = () => {};
   const stopped = new AbortController();
   const waiting = ['See /beds.png'];
-  const unsent: string[] = [];
-  const events = { onMode: nothing, chosenModel: nothing, process: nothing, session: nothing, unsent: (text: string) => unsent.push(text), findStarted: () => Promise.resolve(), staysFor: () => Promise.resolve(true), takeMessages: () => waiting.splice(0) } as unknown as TurnEvents;
+  const got: string[] = [];
+  const events = { onMode: nothing, chosenModel: nothing, process: nothing, session: nothing, got: (text: string) => got.push(text), findStarted: () => Promise.resolve(), staysFor: () => Promise.resolve(true), takeMessages: () => waiting.splice(0) } as unknown as TurnEvents;
   const files = {
     namedIn: async (text: string) => {
       if (text !== 'Hello') {
@@ -205,8 +206,8 @@ process.stdin.on('end', () => process.exit()).on('data', (some) => {
   const turn: TurnInput = { prompt: 'Hello', repositories: [one], about: null, notes: null, innerProjects: [], modelId: 'gemini-4-neon', effortId: 'low', modeId: 'ask', session: null, isRewound: false, team: null, signal: stopped.signal, files };
   const problem = await new AntigravityAgent(join(folder, 'data')).run(turn, events).then(() => null, (error: ProblemError) => error.problem.code);
   expect(problem).toBe(what === 'is stopped' ? 'agent-failed' : null);
-  expect(unsent).toEqual(what === 'is stopped' ? ['See /beds.png'] : []);
-  expect(readFileSync(join(folder, 'prompts'), 'utf8')).toBe({ 'is stopped': 'Hello\n', 'reaches it': 'Hello\nSee /beds.png\n' }[what] ?? 'Hello\nSee /beds.png\nSee /beds.png\n');
+  expect(got).toEqual(what === 'is stopped' ? ['Hello'] : ['Hello', 'See /beds.png']);
+  expect(readFileSync(join(folder, 'prompts'), 'utf8')).toBe({ 'is stopped': 'Hello\n', 'reaches it': 'Hello\nSee /beds.png\n', 'goes again with the first when nobody looked at either': 'Hello\nSee /beds.png\nHello\n\nSee /beds.png\n' }[what] ?? 'Hello\nSee /beds.png\nSee /beds.png\n');
 });
 
 test('the price counts the cache apart, and is not guessed', () => {

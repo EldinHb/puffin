@@ -75,6 +75,7 @@ interface HookInput {
 export class AntigravityAgent implements AgentAdapter {
   readonly seesVideo = true;
   readonly mixesVoices = true;
+  readonly saysWhatItRead = true;
   readonly leavesRunning = `${IN_BACKGROUND} Do not let the tool itself put it in the background: then your turn ends only when it does, or when it is a server.`;
   private modelNames = new Map<string, string>();
   /** With our hook, a folder for each turn. */
@@ -194,6 +195,12 @@ function checkSandbox({ repositories }: Pick<TurnInput, 'repositories'>) {
   );
 }
 
+/** One message to Antigravity, and what the engine gave us of it: the prompt, and what the user wrote since. */
+interface Said {
+  text: string;
+  ofUser: string[];
+}
+
 /** One turn of a chat: one process, and as many messages to Antigravity as the user and a plan need. */
 class AntigravityTurn {
   /** Where Antigravity starts. Of a project beside it, it takes nothing by itself: no hooks, no servers and no instructions. */
@@ -218,9 +225,9 @@ class AntigravityTurn {
   /** What the hook said about each step: with a server of an earlier turn there are two hooks, and both ask. */
   private readonly answers = new Map<string, Promise<object>>();
   /** What we said and it did not work on yet. Its hook before the model tells that it does, and when that one does not reach us, a step or new text. */
-  private unheard: string[] = [];
+  private unheard: Said[] = [];
   /** Messages for it whose files are still being read. */
-  private readonly onTheirWay: string[] = [];
+  private readonly onTheirWay: Said[] = [];
   /** The conversations of helpers that still work. */
   private readonly busyHelpers = new Set<string>();
   /** The turn is over, and Antigravity only stays for a server. */
@@ -309,7 +316,6 @@ class AntigravityTurn {
       clearTimeout(killTimer);
       signal.removeEventListener('abort', stop);
       if (!this.isLeft) await this.kill();
-      for (const text of [...this.unheard, ...this.onTheirWay]) if (![CONTINUE, NOT_ALLOWED].includes(text)) this.events.unsent(text);
       // As long as it is there, its hook has to say no.
       const cleanUp = () => {
         this.server.close();
@@ -395,42 +401,47 @@ class AntigravityTurn {
 
   private async talk() {
     const { signal } = this.turn;
-    let text = this.turn.prompt ?? CONTINUE;
+    const { prompt } = this.turn;
+    let next: Said = { text: prompt ?? CONTINUE, ofUser: prompt === null ? [] : [prompt] };
     for (;;) {
       signal.throwIfAborted();
-      this.say(text);
+      this.say(next);
       await this.finish();
       const plan = this.guard.modeId === 'plan' ? this.reader.takePlan() : null;
-      const next: string[] = [];
+      const texts: string[] = [];
+      const ofUser: string[] = [];
       if (plan !== null) {
         const answer = await this.events.plan({ text: plan });
-        if (answer.modeId === null) next.push(answer.text ?? 'I do not agree with the plan yet. Change it.');
+        if (answer.text) ofUser.push(answer.text);
+        if (answer.modeId === null) texts.push(answer.text ?? 'I do not agree with the plan yet. Change it.');
         else {
           if (answer.modeId === 'auto') this.checkAuto();
           await this.setMode(answer.modeId);
           this.nowIn(answer.modeId);
           this.events.mode(answer.modeId);
-          next.push(['I agree with the plan. Carry it out.', answer.text].filter(Boolean).join('\n\n'));
+          texts.push(['I agree with the plan. Carry it out.', answer.text].filter(Boolean).join('\n\n'));
         }
       }
-      if (this.wasRefused) next.push(NOT_ALLOWED);
+      if (this.wasRefused) texts.push(NOT_ALLOWED);
       this.wasRefused = false;
-      next.push(...this.events.takeMessages());
-      if (!next.length) return;
-      text = next.join('\n\n');
+      const messages = this.events.takeMessages();
+      texts.push(...messages);
+      if (!texts.length) return;
+      next = { text: texts.join('\n\n'), ofUser: [...ofUser, ...messages] };
     }
   }
 
-  private say(text: string) {
+  private say(said: Said) {
+    const { text } = said;
     this.isLeft = false;
     this.isWaiting = false;
-    this.onTheirWay.push(text);
+    this.onTheirWay.push(said);
     this.latest = this.partsOf(text).then((prompt) => {
       this.turn.signal.throwIfAborted();
       // Its last word of just now was about the message before.
       this.isWaiting = false;
-      this.onTheirWay.splice(this.onTheirWay.indexOf(text), 1);
-      this.unheard.push(text);
+      this.onTheirWay.splice(this.onTheirWay.indexOf(said), 1);
+      this.unheard.push(said);
       return this.peer.call('session/prompt', { sessionId: this.sessionId, prompt });
     });
     this.latest.catch(() => {}); // Another one can take its place before anyone looks.
@@ -447,21 +458,31 @@ class AntigravityTurn {
     return [{ type: 'text', text }, ...parts.flat()];
   }
 
+  /** It has all that was sent. */
+  private heard() {
+    for (const { ofUser } of this.unheard.splice(0)) for (const text of ofUser) this.events.got(text);
+  }
+
   /** Waits until Antigravity is done with everything we said. */
   private async finish() {
     for (let isAgain = false; ; ) {
       const waited = this.latest!;
       const over = new AbortController();
       const { stopReason } = await Promise.race([waited, this.onlyServes(over.signal)]).finally(() => over.abort());
+      // Also when Stop comes before its model is asked, it writes the message in its memory first.
+      if (stopReason === 'cancelled' && this.turn.signal.aborted) this.heard();
       // Told before it looked, the message would count as read, and Continue would not send it again.
       if (this.hasToldSession) this.tellSession();
+      // After Stop, each message has its own answer, and the last one tells whether that is in its memory.
+      if (waited !== this.latest && this.turn.signal.aborted) continue;
       this.reader.ended(waited === this.latest ? stopReason : 'end_turn', this.turn.signal.aborted);
       if (waited !== this.latest) continue;
       if (!this.unheard.length) break;
       // It can say that it is done without having asked its model. Then nobody saw the message.
       if (isAgain) throw new ProblemError('agent-failed', 'Antigravity ended without looking at your message.', 'Choose Continue to try again.');
       isAgain = true;
-      this.say(this.unheard.splice(0).join('\n\n'));
+      const again = this.unheard.splice(0);
+      this.say({ text: again.map(({ text }) => text).join('\n\n'), ofUser: again.flatMap(({ ofUser }) => ofUser) });
     }
     this.latest = null;
   }
@@ -490,7 +511,7 @@ class AntigravityTurn {
     const { messageId } = this.reader;
     this.reader.update(update);
     if (this.reader.messageId === messageId) return;
-    this.unheard = [];
+    this.heard();
     this.tellSession();
   }
 
@@ -508,7 +529,7 @@ class AntigravityTurn {
     if (this.isLeft) return toolCall ? { decision: 'deny', reason: 'This turn is over.' } : { terminationBehavior: 'terminate' };
     this.isGuarded = true;
     // What PostToolUse tells of began before the message.
-    if (conversationId === rootConversationId && ['PreInvocation', 'PreToolUse'].includes(hookEventName)) this.unheard = [];
+    if (conversationId === rootConversationId && ['PreInvocation', 'PreToolUse'].includes(hookEventName)) this.heard();
     const hasStopped = hookEventName === 'Stop';
     if (conversationId === rootConversationId) this.isWaiting = hasStopped && !fullyIdle;
     else if (hasStopped && fullyIdle) this.busyHelpers.delete(conversationId);
@@ -528,7 +549,7 @@ class AntigravityTurn {
       if (call.name === 'invoke_subagent') this.reader.helperStarted(call, JSON.stringify(result ?? ''));
       // Between two steps is the moment that the agent can take a message.
       const messages = this.latest && !this.turn.signal.aborted ? this.events.takeMessages() : [];
-      if (messages.length) this.say(messages.join('\n\n'));
+      if (messages.length) this.say({ text: messages.join('\n\n'), ofUser: messages });
       return {};
     }
     this.reader.start(call);

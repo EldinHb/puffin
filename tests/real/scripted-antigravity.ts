@@ -11,7 +11,7 @@ interface Part {
  * Takes the place of the model for the real `agy`, as scripted-model.ts does for `claude`. An error is
  * what the server answers instead, such as a limit that is reached.
  */
-export async function scriptedAntigravity(script: (asked: Asked) => Call[] | string | { status: number; message: string }) {
+export async function scriptedAntigravity(script: (asked: Asked) => Call[] | string | null | { status: number; message: string }) {
   const requests: string[] = [];
   let count = 0;
   const server = createServer((request, response) => {
@@ -26,6 +26,7 @@ export async function scriptedAntigravity(script: (asked: Asked) => Call[] | str
       const from = contents.findLastIndex(({ role, parts }) => role === 'user' && parts.some(({ text }) => text?.includes('<USER_REQUEST>')));
       const results = contents.slice(from).flatMap(({ parts }) => parts.filter((part) => part.functionResponse)).length;
       const next = isTitle ? 'Title' : script({ results, text: JSON.stringify(contents), tools: [] });
+      if (next === null) return;
       if (typeof next === 'object' && 'status' in next) return answer(next.status, { error: { code: next.status, message: next.message, status: 'X' } });
       const parts = typeof next === 'string' ? next.split(/(?<= )/).map((text) => ({ text })) : next.map(({ name, input }) => ({ functionCall: { name, args: input } }));
       response.writeHead(200, { 'content-type': 'text/event-stream' });
