@@ -3,8 +3,9 @@ import { connect } from 'node:net';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { LONG_REPLY } from '../src/engine/agents/fake.ts';
-import { needsYou, type Method } from '../src/protocol/index.ts';
+import { type Method } from '../src/protocol/index.ts';
 import { eventually, folder, naming, online, openTrusted, start, startChat, stop, TestClient, until } from './engine-client.ts';
+import { needsYou } from './records.ts';
 
 test('a message gets a streamed reply with steps and a result', async () => {
   const client = await online();

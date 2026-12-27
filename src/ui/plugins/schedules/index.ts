@@ -14,10 +14,12 @@ const titleOf = (id: string) => {
 };
 const isUnsaved = (id: string) => keptOf(SCHEDULE, id) !== undefined;
 
+// The palette finds them, and a new one opens, also before the user looked at the list. It is quiet while the plugin is off.
+list.subscribe({}, () => {});
+
 export const schedulesWindow: WindowPlugin = {
   id: 'schedules',
   sidebars: { schedules: ScheduleList },
-  useCount: { schedules: () => list.use({}).value?.schedules.filter(({ needsUser }) => needsUser).length ?? 0 },
   tabs: {
     schedule: {
       title: titleOf,
@@ -37,16 +39,9 @@ export const schedulesWindow: WindowPlugin = {
     },
   },
   commands: () => ({ new: { run: () => void addSchedule(), cannot: whyNone() } }),
-  news: {
-    /** A run that waits is told as a chat. This is for what never became one. */
-    now: () =>
-      allSchedules()?.flatMap((one) => {
-        const { id, due, offBecause } = one;
-        const waits = due?.waits.kind === 'problem' ? due.waits : null;
-        if (!waits && !offBecause) return [];
-        return [{ about: id, tabId: 'schedule', key: waits ? String(waits.since) : 'off', at: waits?.since ?? 0, title: nameOf(one), text: waits ? 'Cannot start' : 'Puffin turned it off' }];
-      }) ?? null,
-    subscribe: (listener) => list.subscribe({}, listener),
+  waitAnswers: ({ id: scheduleId, title }) => {
+    const isOff = title !== 'Cannot start';
+    return [{ text: isOff ? 'Leave it off' : 'Turn the schedule off', says: isOff ? 'Left off' : 'Turned off', run: () => link.call('turn', { scheduleId, isOn: false }) }];
   },
   find: (text) => {
     const words = text.toLowerCase().split(/\s+/).filter(Boolean);

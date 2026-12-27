@@ -31,6 +31,13 @@ export class NotDone extends ProblemError {
   }
 }
 
+/** Only the user can do something about it: sign in, or get `gh`. */
+export class SignInNeeded extends NotDone {
+  constructor(message: string, fix: string, status: number | null = null) {
+    super('github-unavailable', message, fix, true, status);
+  }
+}
+
 interface Ended {
   code: number | null;
   output: string;
@@ -98,7 +105,7 @@ export class GitHub {
         clearTimeout(timer);
         this.running.delete(child);
         if (error.code !== 'ENOENT') return fail(new NotDone('github-unavailable', `\`gh\` does not start: ${error.code}.`, 'Try `gh` in a terminal.', true));
-        fail(new NotDone('github-unavailable', 'GitHub’s program `gh` is not on this computer.', 'Install it, for example with `brew install gh`, and sign in with `gh auth login`. Puffin notices it by itself.', true));
+        fail(new SignInNeeded('GitHub’s program `gh` is not on this computer.', 'Install it, for example with `brew install gh`, and sign in with `gh auth login`. Puffin notices it by itself.'));
       });
       child.on('close', (code) => {
         clearTimeout(timer);
@@ -113,8 +120,8 @@ function problemOf({ code, output, said }: Ended, host: string, isSending: boole
   const status = Number(/\(HTTP (\d{3})\)/.exec(said)?.[1]) || null;
   const signIn = `Run \`gh auth login${host === 'github.com' ? '' : ` --hostname ${host}`}\` in a terminal. Puffin notices it by itself.`;
   // It has no login at all, so nothing was sent.
-  if (code === 4 || (status === null && /gh auth login/.test(said))) return new NotDone('github-unavailable', `You are not signed in to ${host === 'github.com' ? 'GitHub' : host}.`, signIn, true);
-  if (status === 401) return new NotDone('github-unavailable', `${host === 'github.com' ? 'GitHub' : host} does not take your login any more.`, signIn, true, status);
+  if (code === 4 || (status === null && /gh auth login/.test(said))) return new SignInNeeded(`You are not signed in to ${host === 'github.com' ? 'GitHub' : host}.`, signIn);
+  if (status === 401) return new SignInNeeded(`${host === 'github.com' ? 'GitHub' : host} does not take your login any more.`, signIn, status);
   if (status === 429 || (status === 403 && /rate limit/i.test(said + output))) return tooOften();
   const words = brief(reasonIn(output) || said.replace(/^gh: /, '').replace(/ \(HTTP \d{3}\)/, ''));
   if (status !== null && status < 500) return new NotDone(status === 404 ? 'not-found' : 'command-failed', status === 404 ? 'GitHub does not have this, or does not show it to your account.' : `GitHub says: ${words}`, null, true, status);

@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react';
-import type { Problem } from '../protocol/index.ts';
+import type { PluginWait, Problem } from '../protocol/index.ts';
 import type { CallParams, CallResult, Contract, TopicParams, TopicValue } from './contract.ts';
 
 /**
@@ -10,8 +10,6 @@ export interface WindowPlugin {
   id: string;
   /** By the ids in the manifest. */
   sidebars: Record<string, ComponentType>;
-  /** A hook, for the number on the icon of a category. Null shows none. */
-  useCount?: Record<string, () => number | null>;
   tabs: Record<string, TabType>;
   /** Asked each time that the commands are shown or a key is pressed, because what can be done depends on what is in view. `cannot` is the reason that it cannot be chosen. */
   commands?: () => Record<string, { run: () => void; cannot?: string | null }>;
@@ -20,21 +18,8 @@ export interface WindowPlugin {
   Settings?: ComponentType;
   /** Above the projects in the list of chats, for what goes on out of view. It draws nothing when there is nothing. */
   InChats?: ComponentType;
-  /** What the user has to know while they look elsewhere, besides what chats tell. */
-  news?: { /** All that holds now. Null while that is not known. */ now: () => PluginNews[] | null; subscribe: (listener: () => void) => () => void };
-}
-
-/** One notification of the system. It can appear on a locked screen, so no code, commands or paths. */
-export interface PluginNews {
-  /** The tab that a click opens, by its id in the manifest and what it is about. */
-  tabId: string;
-  about: string;
-  /** The same one is told once. */
-  key: string;
-  at: number;
-  title: string;
-  /** What is the matter, in a few words. */
-  text: string;
+  /** What the user can do in the Inbox about something that waits, besides opening its place: the `waits` of the half in the engine. `says` is for a screen reader. */
+  waitAnswers?: (wait: PluginWait) => { text: string; says: string; run: () => Promise<unknown> }[];
 }
 
 export interface Found {

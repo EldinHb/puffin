@@ -4,7 +4,7 @@ import { FixedIcon, Icon } from '../components/Icon.tsx';
 import { request, useEngine } from '../client.ts';
 import { cx } from '../lib/text.ts';
 import { openMenu } from '../shell/state.ts';
-import { answer } from './actions.ts';
+import { useAnswering, useTyped } from './answering.ts';
 import { Entering } from './Entering.tsx';
 import { Exact, ReadAll } from './Exact.tsx';
 import { money, raised } from './limit.ts';
@@ -14,10 +14,19 @@ import { WhatItBrings } from './Trust.tsx';
 
 const naming = ({ chatId, turnId, id }: AskItem | LimitItem) => ({ chatId, turnId, itemId: id });
 
+/** The key that does the same in the Inbox. */
+const letter = (isInbox: boolean, key: string) => isInbox && { 'data-letter': key, 'aria-keyshortcuts': key };
+
 /** `unanswered` says why there is no answer, for when it is too late to give one. `from` is for what a worker of a team asks: it stands in the chat of the lead. */
 export function Approval({ item, unanswered, from }: { item: ApprovalItem; unanswered: string; from?: { chatId: string; name: string } }) {
   if (item.state !== 'open') return <AnsweredApproval item={item} unanswered={unanswered} />;
-  const give = (allowed: boolean, more: { forProject?: boolean; toAuto?: boolean } = {}) => answer(from?.chatId ?? item.chatId, () => request('answerApproval', { ...naming(item), allowed, ...more }));
+  return <OpenApproval item={item} from={from} />;
+}
+
+function OpenApproval({ item, from }: { item: ApprovalItem; from: { chatId: string; name: string } | undefined }) {
+  const { isInbox, give: carryOut } = useAnswering();
+  const give = (allowed: boolean, more: { forProject?: boolean; toAuto?: boolean } = {}) =>
+    carryOut(from?.chatId ?? item.chatId, () => request('answerApproval', { ...naming(item), allowed, ...more }), !allowed ? 'Not allowed' : more.forProject ? 'Allowed for this project' : 'Allowed');
   return (
     <Entering as="section" kind="grow" className="approval" id={item.id} label="Approval">
       <p className="by">
@@ -57,12 +66,12 @@ export function Approval({ item, unanswered, from }: { item: ApprovalItem; unans
         </p>
       )}
       <div className="answers">
-        <button type="button" onClick={() => void give(false)}>
-          Don’t allow
+        <button type="button" {...letter(isInbox, 'D')} onClick={() => void give(false)}>
+          Don’t allow {isInbox && <small aria-hidden="true">D</small>}
         </button>
         {/* Second, so that a quick Tab and Enter is never a yes for good. */}
-        <button type="button" className="yes" onClick={() => void give(true)}>
-          {item.address || item.always ? 'Allow once' : 'Allow'}
+        <button type="button" className="yes" {...letter(isInbox, 'A')} onClick={() => void give(true)}>
+          {item.address || item.always ? 'Allow once' : 'Allow'} {isInbox && <small aria-hidden="true">A</small>}
         </button>
         {(item.address || item.always) && (
           <button type="button" onClick={() => void give(true, { forProject: true })}>
@@ -70,7 +79,7 @@ export function Approval({ item, unanswered, from }: { item: ApprovalItem; unans
           </button>
         )}
         {/* At the left, and last for Tab: never the one that is hit by habit. */}
-        {item.canGoToAuto && !from && (
+        {item.canGoToAuto && !from && !isInbox && (
           <button type="button" className="auto" onClick={() => void give(true, { toAuto: true })}>
             Allow, and switch this chat to Auto
           </button>
@@ -171,6 +180,7 @@ const GIVES: Record<Access, string> = { change: 'Let it change files', read: 'On
 
 /** The agent asks for another repository. One yes also trusts its folder, so what that brings is in the same question. */
 export function AskedRepository({ item, unanswered }: { item: RepositoryItem; unanswered: string }) {
+  const { give: carryOut } = useAnswering();
   const [forProject, setForProject] = useState(false);
   const repository = useEngine((state) => state.repositories.find(({ id }) => id === item.repositoryId));
   const project = useEngine((state) => state.projects.find(({ id }) => id === state.chats.get(item.chatId)?.chat.projectId));
@@ -190,7 +200,7 @@ export function AskedRepository({ item, unanswered }: { item: RepositoryItem; un
   }
 
   const give = (access: Access | null) =>
-    answer(item.chatId, () => request('answerRepository', { ...naming(item), answer: access && { access, forProject, trusts: trustedAt === null ? brings : null } }));
+    carryOut(item.chatId, () => request('answerRepository', { ...naming(item), answer: access && { access, forProject, trusts: trustedAt === null ? brings : null } }), 'Answered');
   const other: Access = item.access === 'change' ? 'read' : 'change';
   return (
     <Entering as="section" kind="grow" className="approval" id={item.id} label="Repository">
@@ -237,6 +247,7 @@ export function AskedRepository({ item, unanswered }: { item: RepositoryItem; un
 
 /** The chat stopped at its limit, and stays so until you decide. */
 export function Limit({ item }: { item: LimitItem }) {
+  const { give: carryOut } = useAnswering();
   const hasLimit = useEngine((state) => state.chats.get(item.chatId)?.chat.limit != null);
   if (item.state === 'answered') {
     const { raisedTo, limit } = item;
@@ -252,7 +263,7 @@ export function Limit({ item }: { item: LimitItem }) {
     );
   }
   const more = raised(item);
-  const give = (limit: number | 'none' | null) => void answer(item.chatId, () => request('answerLimit', { ...naming(item), limit }));
+  const give = (limit: number | 'none' | null) => void carryOut(item.chatId, () => request('answerLimit', { ...naming(item), limit }), limit === null ? 'Stopped here' : 'It goes on');
   return (
     <Entering as="section" kind="grow" className="card ask" id={item.id} label="Limit">
       <h3>
@@ -277,12 +288,13 @@ export function Limit({ item }: { item: LimitItem }) {
 
 /** A plan waits until you say in which mode to go on, or what should differ. Until then nothing changes. */
 export function Plan({ item, unanswered }: { item: PlanItem; unanswered: string }) {
-  const [text, setText] = useState('');
+  const { isInbox, give: carryOut } = useAnswering();
+  const [text, setText] = useTyped(item.id);
   const [isOpen, setOpen] = useState(false);
   const chat = useEngine((state) => state.chats.get(item.chatId)?.chat);
   const agent = useEngine((state) => state.agents.find(({ id }) => id === chat?.agentId));
   const { all, proposed } = agent && chat ? modesAfterPlan(agent, chat.modelId) : { all: [], proposed: undefined };
-  const give = (modeId: string | null) => answer(item.chatId, () => request('answerPlan', { ...naming(item), modeId, text: text.trim() || null }));
+  const give = (modeId: string | null) => carryOut(item.chatId, () => request('answerPlan', { ...naming(item), modeId, text: text.trim() || null }), modeId ? 'Agreed' : 'Asked for another plan');
 
   const isWaiting = item.state === 'open';
   // One that you wanted to change has a newer one below it.
@@ -317,7 +329,7 @@ export function Plan({ item, unanswered }: { item: PlanItem; unanswered: string 
               if (text.trim()) void give(null);
             }}
           >
-            <input className="input" aria-label="What should be different" placeholder="Say what should be different" value={text} onChange={(event) => setText(event.target.value)} />
+            <input className="input" {...letter(isInbox, 'R')} aria-label="What should be different" placeholder="Say what should be different" value={text} onChange={(event) => setText(event.target.value)} />
             <button className="text" disabled={!text.trim()}>
               Change the plan
             </button>
@@ -345,8 +357,9 @@ export function Plan({ item, unanswered }: { item: PlanItem; unanswered: string 
 }
 
 export function Question({ item, unanswered }: { item: QuestionItem; unanswered: string }) {
+  const { isInbox, give: carryOut } = useAnswering();
   const [chosen, setChosen] = useState<string[]>([]);
-  const [text, setText] = useState('');
+  const [text, setText] = useTyped(item.id);
 
   if (item.state !== 'open') {
     const said = [...(item.answer?.choices ?? []), item.answer?.text].filter(Boolean).join(', ');
@@ -360,7 +373,7 @@ export function Question({ item, unanswered }: { item: QuestionItem; unanswered:
   }
 
   const give = (choices: string[]) =>
-    answer(item.chatId, () => request('answerQuestion', { ...naming(item), choices, text: text.trim() || null }));
+    carryOut(item.chatId, () => request('answerQuestion', { ...naming(item), choices, text: text.trim() || null }), 'Answered');
   const choose = (label: string) => {
     if (!item.multiple) void give([label]);
     else setChosen((now) => (now.includes(label) ? now.filter((one) => one !== label) : [...now, label]));
@@ -378,10 +391,11 @@ export function Question({ item, unanswered }: { item: QuestionItem; unanswered:
         {item.question}
       </h3>
       <div className={isShort ? 'row' : 'options'}>
-        {item.options.map(({ label, description }) =>
+        {item.options.map(({ label, description }, index) =>
           isShort ? (
-            <button key={label} type="button" className="filled" onClick={() => choose(label)}>
+            <button key={label} type="button" className="filled" {...letter(isInbox && index < 9, `${index + 1}`)} onClick={() => choose(label)}>
               {label}
+              {isInbox && index < 9 && <kbd aria-hidden="true">{index + 1}</kbd>}
             </button>
           ) : (
             <button
@@ -389,6 +403,7 @@ export function Question({ item, unanswered }: { item: QuestionItem; unanswered:
               type="button"
               className="option"
               aria-pressed={item.multiple ? chosen.includes(label) : undefined}
+              {...letter(isInbox && index < 9, `${index + 1}`)}
               onClick={() => choose(label)}
             >
               <span>
@@ -396,6 +411,7 @@ export function Question({ item, unanswered }: { item: QuestionItem; unanswered:
                 {description && <small>{description}</small>}
               </span>
               {chosen.includes(label) && <Icon name="check" />}
+              {isInbox && index < 9 && <kbd aria-hidden="true">{index + 1}</kbd>}
             </button>
           ),
         )}
@@ -403,6 +419,7 @@ export function Question({ item, unanswered }: { item: QuestionItem; unanswered:
       <form onSubmit={submit}>
         <input
           className="input"
+          {...letter(isInbox, 'R')}
           aria-label="Your own answer"
           placeholder={item.multiple ? 'Add something' : 'Or write your own answer'}
           value={text}

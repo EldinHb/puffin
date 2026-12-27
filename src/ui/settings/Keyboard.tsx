@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useEngine } from '../client.ts';
-import { PALETTE_KEY, paneKeysOf, WINDOW_KEYS } from '../commands/keys.ts';
+import { INBOX_KEYS, PALETTE_KEY, paneKeysOf, WINDOW_KEYS } from '../commands/keys.ts';
 import { comboOf, DEFAULT_PREFIX, nameOf, prefix, recorder, whyNot } from '../commands/prefix.ts';
 import { useStore } from '../lib/store.ts';
 
@@ -18,6 +18,12 @@ export function Keyboard() {
             </th>
           </tr>
           {paneKeysOf({ plugins }).map(({ does, keys }) => (
+            <Row key={does} does={does} keys={keys} />
+          ))}
+          <tr>
+            <th colSpan={2}>In the Inbox, when you are not typing</th>
+          </tr>
+          {INBOX_KEYS.map(({ does, keys }) => (
             <Row key={does} does={does} keys={keys} />
           ))}
           <tr>

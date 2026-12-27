@@ -18,7 +18,7 @@ export type Place = z.infer<typeof Place>;
 
 /**
  * What a plugin may use of others. A built-in category offers its calls under these names, and Puffin
- * checks them at every call. What an outside plugin can never get has no name here: approvals, Needs you,
+ * checks them at every call. What an outside plugin can never get has no name here: approvals, the Inbox,
  * spending, a terminal, a push, and anything that is posted.
  */
 export const Permission = z.enum(['files:read', 'files:write', 'git:read', 'git:write', 'github:read', 'chats:status', 'chats:read', 'chats:draft', 'network', 'commands', 'agents:tools', 'agents:words', 'notify']);
@@ -76,7 +76,7 @@ export const SCREENS = ['start', 'board', 'files', 'search', 'git'] as const;
 export type Screen = (typeof SCREENS)[number];
 
 /** They stay in reach, whatever a layout says. */
-export const ALWAYS_SHOWN = ['chats', 'plugins', 'settings'];
+export const ALWAYS_SHOWN = ['inbox', 'chats', 'plugins', 'settings'];
 const Category = z.string().regex(/^[a-z][a-z0-9-]*(\.[\w-]+)?$/, 'the name of a category such as files');
 /** Where things are. It counts when the user chooses the look of this plugin, and what they chose themselves comes first. */
 export const Layout = z.strictObject({
@@ -273,12 +273,35 @@ export const PluginProposal = z.object({
 });
 export type PluginProposal = z.infer<typeof PluginProposal>;
 
+/** Something of a plugin that cannot go on without the user, and that is in no chat. Only plugins that come with Puffin can have it. */
+export const PluginWait = z.object({
+  /** Stays the same while it is about the same thing. */
+  id,
+  /** Another one when it changed. */
+  version: z.string(),
+  since: z.number(),
+  projectId: id.nullable(),
+  /** What is the matter, in a few words of Puffin, such as "Cannot start". */
+  title: z.string(),
+  /** What it is about, such as the name of a schedule. */
+  about: z.string(),
+  /** What went wrong and what to do about it. */
+  problem: Problem,
+  /** What to say below that, such as for when it was meant. */
+  note: z.string().nullable(),
+  /** Its tab, by the id in the manifest and what it is about. Null when it has none. */
+  opens: z.object({ tabId: id, about: z.string() }).nullable(),
+});
+export type PluginWait = z.infer<typeof PluginWait>;
+
 export const Plugin = z.object({
   id,
   manifest: Manifest,
   isOn: z.boolean(),
   /** What stops when it is turned off, in words, such as "a program in a terminal". Say it before. */
   running: z.array(z.string()).default([]),
+  /** For the Inbox. */
+  waits: z.array(PluginWait).optional(),
   /** Null for what comes with Puffin. */
   outside: Outside.nullable().default(null),
 });

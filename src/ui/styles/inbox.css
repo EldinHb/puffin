@@ -1,0 +1,39 @@
+/* The list: a row has its name, and below it where it comes from and since when. */
+.inboxlist { outline: none; }
+.inrow { align-items: flex-start; padding: 6px 12px; border-radius: var(--r-m); }
+.inrow > .ic { margin-top: 1px; }
+.inrow .t > :is(b, small) { display: block; overflow: hidden; text-overflow: ellipsis; line-height: 1.4; }
+.inrow .t b { font-weight: 560; }
+.inrow.cur .t b { font-weight: 660; }
+.inrow .t .sub { display: flex; justify-content: space-between; gap: 10px; }
+.inrow .sub > bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.inrow .sub > time { flex: none; font-variant-numeric: tabular-nums; }
+
+/* What waits, in the working area. The bar never moves, so that Later and Open are always in one place. */
+.inbox { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.inbar { flex: none; display: flex; align-items: center; gap: 4px; padding: 0 10px 6px 18px; font-size: var(--t-small); color: var(--on-surface-variant); }
+.inbar .grow { flex: 1; }
+.inbar .text { min-height: 28px; }
+.inbar kbd { min-width: 18px; padding: 0 5px; border-radius: 5px; background: var(--surface-container-high); color: var(--on-surface-variant); font-size: 11.5px; line-height: 18px; text-align: center; }
+.inbox .where-from { display: flex; flex-direction: column; gap: 2px; }
+.where-from h2 { overflow-wrap: anywhere; }
+.lastwords { padding-left: 14px; border-left: 2px solid var(--outline-variant); display: grid; gap: 4px; }
+.lastwords > div { max-height: 220px; overflow-y: auto; }
+.inbox .settled { justify-content: space-between; }
+
+/* The number that chooses an answer */
+.inbox .options kbd { background: color-mix(in srgb, currentColor 12%, transparent); border-radius: 5px; min-width: 20px; margin-left: auto; text-align: center; font-size: 12px; }
+.inbox .reply { display: flex; gap: 8px; }
+.inbox .reply .input { flex: 1; min-width: 0; }
+
+/* Three or more of a kind */
+.bundle { display: flex; flex-direction: column; gap: 2px; }
+.bundle .rowbtn { min-height: 40px; padding: 6px 12px; border-radius: var(--r-m); justify-content: flex-start; }
+.bundle .rowbtn > .ic { width: 20px; height: 20px; flex: none; color: var(--on-surface-variant); }
+.bundle .rowbtn .t { flex: 1; min-width: 0; text-align: left; }
+.bundle .t > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bundle .t b { font-weight: 520; }
+.bundle :is(small, time) { color: var(--on-surface-variant); }
+.bundle time { flex: none; font-size: var(--t-small); font-variant-numeric: tabular-nums; }
+
+@container (max-width: 520px) { .inbar kbd, .inbox .options kbd { display: none; } }

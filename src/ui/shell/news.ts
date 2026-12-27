@@ -1,9 +1,9 @@
-import { chatStatus, needsYou, type ChatState, type ClientState, type Notice } from '../../protocol/index.ts';
-import { isQuietRun } from '../chat/runs.ts';
+import { chatStatus, needsOf, type ChatState, type ClientState, type Notice } from '../../protocol/index.ts';
+import { lastWork } from '../chat/runs.ts';
 
 // Decides what a notification of the system says, and when it is over. It knows nothing of the system.
 
-/** What there is to tell about a chat, or about a tab of a plugin. The same `key` is told once. */
+/** What there is to tell about a chat, or about a tab of a plugin that the user added. The same `key` is told once. */
 export interface News {
   /** What it is about. There is one news about it at a time. */
   id: string;
@@ -16,22 +16,25 @@ export interface News {
   opens: Notice['opens'];
 }
 
+/** What the user wrote in, so they are in the middle of it. Everything that goes on without them is in the Inbox only. */
+const isOfUser = (chat: ChatState) => !chat.chat.byItself && !(chat.chat.schedule && lastWork(chat)[0]?.number === 1);
+
 function newsOf(chat: ChatState): News | null {
   const turn = chat.turns.at(-1);
   const { state, text } = chatStatus(chat);
-  if (!turn || !['needs-you', 'done', 'failed'].includes(state) || isQuietRun(chat)) return null;
-  const item = state === 'needs-you' ? needOf(chat) : undefined;
+  if (!turn || !['needs-you', 'done', 'failed'].includes(state) || !isOfUser(chat)) return null;
   const { id, title } = chat.chat;
+  const needs = state === 'needs-you' ? needsOf(chat) : [];
+  const item = needs.find(({ chatId }) => chatId === id);
+  if (needs.length && !item) return null; // Only a worker of its team asks.
   const key = item?.id ?? (state === 'needs-you' ? `${turn.id} ${text}` : turn.id);
   return { id, key, at: item?.createdAt ?? turn.endedAt ?? turn.startedAt, title, text, needsYou: state === 'needs-you', opens: { chatId: id } };
 }
 
 export const newsOfChats = (chats: ClientState['chats']): News[] => [...chats.values()].flatMap((chat) => newsOf(chat) ?? []);
 
-const needOf = (chat: ChatState) => needsYou({ chats: new Map([[chat.chat.id, chat]]) })[0]?.item;
-
 /** What the chat waits for, when it does. */
-export const firstNeed = (chat: ChatState) => needOf(chat)?.id;
+export const firstNeed = (chat: ChatState) => needsOf(chat)[0]?.id;
 
 type IsSeen = (opens: Notice['opens']) => boolean;
 
@@ -74,7 +77,7 @@ export class Teller {
 
   /**
    * Whether the notification is over: one of its chats was opened, or nothing in it holds any more.
-   * With several, the rest is in Needs you, which the user has in view by then.
+   * With several, the rest is in the Inbox.
    */
   isOver(now: News[], isSeen: IsSeen): boolean {
     if (!this.shown.length) return false;

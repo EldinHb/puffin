@@ -1,4 +1,3 @@
-import { useEffect } from 'react';
 import { toProblem, type Place } from '../../../protocol/index.ts';
 import { useEngine } from '../../client.ts';
 import { Icon } from '../../components/Icon.tsx';
@@ -6,7 +5,7 @@ import { focusInside, focusTab } from '../../lib/focus.ts';
 import { useHeld } from '../../lib/held.ts';
 import { useStore } from '../../lib/store.ts';
 import { openTab, workspace } from '../../panes/workspace.ts';
-import { say, showSnack, sideHeld } from '../../shell/state.ts';
+import { say, showSnack } from '../../shell/state.ts';
 import { placeName } from '../where.ts';
 import { all, end, TERMINAL } from './terminals.ts';
 
@@ -21,12 +20,7 @@ export function OpenTerminals() {
   const tabs = useStore(workspace, (now) => now.tabs);
   const going = (value?.terminals ?? []).filter(({ endedWith }) => endedWith === null);
   const open = going.filter(({ id }) => !tabs.some((tab) => tab.kind === TERMINAL && tab.about === id));
-  const { rows, isHeld, hasEnded: isOver, held } = useHeld(open, going, focusTab);
-
-  useEffect(() => {
-    sideHeld.set(isHeld);
-    return () => sideHeld.set(false);
-  }, [isHeld]);
+  const { rows, hasEnded: isOver, held } = useHeld(open, going, focusTab);
 
   if (!rows.length) return null;
 

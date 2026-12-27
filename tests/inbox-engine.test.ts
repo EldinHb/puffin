@@ -1,0 +1,80 @@
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test } from 'vitest';
+import { inboxOf } from '../src/protocol/index.ts';
+import { eventually, folder, online, openTrusted, start, stop, until, type TestClient } from './engine-client.ts';
+
+const HOUR = 3600_000;
+const garden = () => {
+  const path = join(folder, 'garden');
+  mkdirSync(path, { recursive: true });
+  return path;
+};
+const chatIn = async (client: TestClient, projectId: string, text = 'long') => (await client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: null, text })).chatId;
+const now = (client: TestClient, time = Date.now()) => inboxOf(client.state, time).now.flatMap(({ all }) => all);
+const later = (client: TestClient, time = Date.now()) => inboxOf(client.state, time).later.flatMap(({ all }) => all);
+
+test('an answer waits until it was seen, also over a restart, and a new turn is a new one', async () => {
+  let client = await online();
+  const chatId = await chatIn(client, await openTrusted(client, garden()));
+  await eventually(() => expect(now(client)).toMatchObject([{ kind: 'answer', chatId }]));
+  const [first] = now(client);
+  client.close();
+  stop();
+  await start();
+  client = await online();
+  expect(now(client)).toMatchObject([{ id: first!.id, version: first!.version }]);
+
+  await client.ask('sendMessage', { chatId, text: 'long' });
+  await eventually(() => expect(now(client)[0]?.version).not.toBe(first!.version));
+  await until(client, chatId, 'Done');
+  // What was seen was the one before.
+  await client.ask('seeChat', { chatId, turnId: first!.version });
+  await eventually(() => expect(now(client)).toHaveLength(1));
+  await client.ask('seeChat', { chatId, turnId: now(client)[0]!.version });
+  expect(now(client)).toEqual([]);
+});
+
+test('a turn that failed waits until the user leaves it', async () => {
+  const client = await online();
+  const failed = await chatIn(client, await openTrusted(client, garden()), 'error');
+  await eventually(() => expect(now(client)).toMatchObject([{ kind: 'failed', chatId: failed }]));
+  await client.ask('seeChat', { chatId: failed, turnId: now(client)[0]!.version });
+  expect(now(client)).toEqual([]);
+});
+
+test('a turn that the user stopped does not wait', async () => {
+  const client = await online();
+  const chatId = await chatIn(client, await openTrusted(client, garden()), 'approval');
+  await until(client, chatId, 'Asks for approval');
+  await client.ask('stopTurn', { chatId });
+  await until(client, chatId, 'Stopped');
+  expect(now(client)).toEqual([]);
+});
+
+test('Later is kept over a restart, comes back by itself, and Undo brings it back at once', async () => {
+  let client = await online();
+  const chatId = await chatIn(client, await openTrusted(client, garden()));
+  await eventually(() => expect(now(client)).toHaveLength(1));
+  const { id, version } = now(client)[0]!;
+  await client.ask('putLater', { all: [{ id, version }], until: Date.now() + HOUR });
+  expect([now(client).length, later(client).length]).toEqual([0, 1]);
+  client.close();
+  stop();
+  await start();
+  client = await online();
+  expect([now(client).length, later(client).length]).toEqual([0, 1]);
+  expect(now(client, Date.now() + 2 * HOUR)).toMatchObject([{ chatId }]);
+  await client.ask('putLater', { all: [{ id, version }], until: null });
+  expect([now(client).length, later(client).length]).toEqual([1, 0]);
+});
+
+test('an answer to something that was settled in the meantime is refused', async () => {
+  const client = await online();
+  const chatId = await chatIn(client, await openTrusted(client, garden()), 'approval');
+  await until(client, chatId, 'Asks for approval');
+  const [one] = now(client);
+  const give = () => client.request('answerApproval', { chatId, turnId: one!.item!.turnId, itemId: one!.id, allowed: true });
+  expect(await give()).toMatchObject({ ok: true });
+  expect(await give()).toMatchObject({ ok: false });
+});

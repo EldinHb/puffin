@@ -1,0 +1,84 @@
+import type { Inbox, Waiting, WaitingRow } from '../../protocol/index.ts';
+
+// Where things stand in the Inbox. The rows come from inboxOf; this only keeps them in their place and finds the way.
+
+/** What the working area shows. `one` is null for a line that shows its list. */
+export interface Choice {
+  rowId: string;
+  one: Waiting | null;
+  /** The row as it was. When it goes, this says where the user was and what was in it. */
+  row: WaitingRow;
+  /** Its place in the list, from 0. */
+  place: number;
+}
+
+export interface Found {
+  row: WaitingRow;
+  one: Waiting | null;
+  /** Its list: what waits now, or what was put away. */
+  rows: WaitingRow[];
+  place: number;
+  isLater: boolean;
+  /** It does not wait any more, so this is how it was. */
+  isGone: boolean;
+}
+
+const has = (row: WaitingRow, id: string) => row.all.some((one) => one.id === id);
+
+/**
+ * The rows as they stood, each with what it has now, and then what is new. For while the user is in the list.
+ * What went stays in its place, unless the user dealt with it here.
+ */
+export function inPlace(before: WaitingRow[], now: WaitingRow[], isDone: (one: Waiting) => boolean): WaitingRow[] {
+  const placed: WaitingRow[] = [];
+  const put = (row: WaitingRow | undefined) => row && !placed.includes(row) && placed.push(row);
+  for (const old of before) {
+    const same = now.find(({ id }) => id === old.id);
+    const others = same ? [same] : now.filter((row) => row.all.some(({ id }) => has(old, id)));
+    if (others.length) others.forEach(put);
+    else if (!old.all.every(isDone)) placed.push(old);
+  }
+  now.forEach(put);
+  return placed;
+}
+
+export function find({ now, later }: Inbox, there: ReadonlySet<string>, { rowId, one, row: was, place }: Choice): Found {
+  for (const [rows, isLater] of [[now, false], [later, true]] as const) {
+    const at = rows.findIndex((row) => (one ? has(row, one.id) : row.id === rowId));
+    if (at < 0) continue;
+    const row = rows[at]!;
+    const found = one && row.all.find(({ id }) => id === one.id)!;
+    return { row, one: found, rows, place: at, isLater, isGone: found ? !there.has(found.id) : row.all.every(({ id }) => !there.has(id)) };
+  }
+  // A line of which few are left is no line any more.
+  const left = one ? [] : [...now, ...later].flatMap(({ all }) => all).filter(({ id }) => has(was, id));
+  return { row: left.length ? { ...was, all: left } : was, one, rows: now, place, isLater: false, isGone: !left.length };
+}
+
+const chosen = (rows: WaitingRow[], place: number, one: Waiting | null): Choice | null => {
+  const row = rows[place];
+  return row ? { rowId: row.id, one, row, place } : null;
+};
+
+/** A row opens on the thing itself, and a line on its list. */
+export const choiceOf = (rows: WaitingRow[], place: number): Choice | null => chosen(rows, place, rows[place]?.all.length === 1 ? rows[place].all[0]! : null);
+
+/** The next or the previous one: first within a line, then in the list. Null at the end. */
+export function step({ row, one, rows, place, isGone }: Found, by: 1 | -1): Choice | null {
+  const inLine = one && row.all.length > 1 ? row.all[row.all.findIndex(({ id }) => id === one.id) + by] : undefined;
+  if (inLine) return chosen(rows, place, inLine);
+  return choiceOf(rows, isGone && !rows.includes(row) && by === 1 ? place : place + by);
+}
+
+/** After `was` was dealt with: the next in its line, or else what stands where it stood. Null when nothing waits. */
+export function after(was: Found, now: WaitingRow[]): Choice | null {
+  const { row, one, place, isLater } = was;
+  if (one && row.all.length > 1) {
+    const at = row.all.findIndex(({ id }) => id === one.id);
+    for (const next of [...row.all.slice(at + 1), ...row.all.slice(0, at)]) {
+      const where = now.findIndex((each) => has(each, next.id));
+      if (where >= 0) return chosen(now, where, now[where]!.all.find(({ id }) => id === next.id)!);
+    }
+  }
+  return now.length ? choiceOf(now, isLater ? 0 : Math.min(place, now.length - 1)) : null;
+}

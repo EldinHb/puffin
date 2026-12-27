@@ -11,6 +11,7 @@ import { isAtWork, totalUse } from '../chat/turns.ts';
 import { iconNamed } from '../icons/named.ts';
 import { focusBack, focusInside, isWritingInTab } from '../lib/focus.ts';
 import type { IconName } from '../icons/icons.ts';
+import { openInbox } from '../inbox/inbox.ts';
 import { addPlugin } from '../manage/manage.ts';
 import { openPreview, studioOf } from '../studio/studio.ts';
 import { even, focusedPane, toggleZoom, turnTab } from '../panes/tree.ts';
@@ -185,6 +186,7 @@ export function allCommands(): Command[] {
   const last = undos.get().at(-1);
   return [
     ...(last ? [{ id: 'undo', name: last.name, also: 'undo restore', icon: 'undo', leaves: true, run: () => undo(last) } satisfies Command] : []),
+    { id: 'inbox', name: 'Inbox', also: 'needs you waiting questions approvals', icon: 'inbox', key: 'I', leaves: true, run: openInbox },
     { id: 'chat', name: 'New chat', icon: 'add', key: 'C', leaves: true, run: newChat },
     { id: 'folder', name: 'Open a folder', also: 'project add', icon: 'folder_open', leaves: true, run: () => void openFolderInNewChat() },
     { id: 'add-plugin', name: 'Add a plugin', also: 'install extension theme', icon: 'extension', leaves: true, run: addPlugin },

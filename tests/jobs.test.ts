@@ -1,8 +1,9 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { needsYou, testsOf, type LimitItem, type Params, type ResultItem } from '../src/protocol/index.ts';
+import { testsOf, type LimitItem, type Params, type ResultItem } from '../src/protocol/index.ts';
 import { eventually, firstOf, folder, naming, online, openTrusted, start, stop, TestClient, until } from './engine-client.ts';
+import { needsYou } from './records.ts';
 
 // A job from the first message to Accept: the records and what a window sees. The copies are scripted.
 

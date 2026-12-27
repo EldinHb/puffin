@@ -229,6 +229,10 @@ test('a push asked by the agent waits for the user, and only the shown one happe
     await until(client, chatId, 'Done');
     expect(heard).toEqual([expect.stringContaining('did not allow'), expect.stringContaining('Pushed')]);
     expect(refs()).toContain('refs/heads/');
+    // What others can see is written down, and the no is not.
+    const commit = git('rev-parse', 'HEAD').trim();
+    expect((await client.ask('listDone', {})).all).toMatchObject([{ what: 'push', by: 'yes', project: { id: projectId }, chatId, commit, facts: ['You allowed it in the chat.', `It went to ${remote}.`] }]);
+    expect(client.state.summary!.done).toBe(0);
   } finally {
     rmSync(remote, { recursive: true, force: true });
   }

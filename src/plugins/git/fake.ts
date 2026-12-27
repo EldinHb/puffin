@@ -459,6 +459,11 @@ export const fakeGit = (pace = 15) => ({
         const on = host.store.list('watch:').filter(({ value }) => (value as Watch).state !== 'ended').length;
         return on ? [on === 1 ? 'watching 1 pull request' : `watching ${on} pull requests`] : [];
       },
+      waits: () => {
+        const wrong = existsSync(SIGNED_OUT) ? problem() : null;
+        if (!wrong || !host.store.list('watch:').some(({ value }) => (value as Watch).state !== 'ended')) return [];
+        return [{ id: 'sign-in', version: wrong.message, since: Date.now(), projectId: null, title: 'Sign in to GitHub again', about: 'Pull requests wait until then', problem: wrong, note: 'The pull request that Puffin watches waits until then. Nothing that came in is lost.', opens: null }];
+      },
       stop: () => stopping.abort(),
     };
   },

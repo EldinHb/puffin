@@ -9,6 +9,7 @@ import { choices } from '../chat/drafts.ts';
 import { hasResultProblem, resultOf } from '../chat/results.ts';
 import { engineState, subscribe } from '../client.ts';
 import type { IconName } from '../icons/icons.ts';
+import { InboxTab } from '../inbox/InboxTab.tsx';
 import { focusInside } from '../lib/focus.ts';
 import { ADD } from '../manage/manage.ts';
 import { PluginPage } from '../manage/PluginPage.tsx';
@@ -90,6 +91,12 @@ const KINDS: Record<string, TabKind> = {
     subscribe: titles.subscribe,
     exists: (about, state) => studioOf(about, state) !== undefined,
     View: PreviewTab,
+  },
+  inbox: {
+    icon: 'inbox',
+    title: () => 'Inbox',
+    exists: () => true,
+    View: InboxTab,
   },
   settings: {
     icon: 'settings',
