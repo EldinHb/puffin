@@ -211,6 +211,36 @@
   .programs-head .ports { order: 1; flex: 1 0 100%; max-width: 100%; padding-left: 20px; padding-bottom: 6px; }
 }
 
+/* What the chat asks, above the reply box, which stays where it is. It grows upwards. */
+.asks { margin-bottom: 8px; border-radius: var(--r-l); background: var(--card); overflow: hidden; }
+.asks.needed:not(.open) { background: var(--tertiary-container); color: var(--on-tertiary-container); }
+.askline { width: 100%; min-height: 38px; display: flex; align-items: center; gap: 10px; padding: 6px 12px 6px 16px; border-radius: inherit; color: inherit; font-size: var(--t-small); text-align: left; }
+.askline:hover { background: color-mix(in srgb, currentColor 6%, transparent); }
+.askline:focus-visible { outline-offset: -2px; }
+.askcard:focus-visible { outline: none; }
+.asks:has(> .askcard:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
+.askline .ic { width: 18px; height: 18px; flex: none; }
+.askline .up { transform: rotate(180deg); }
+.askline .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.askline b { font-weight: 640; }
+.askline small { flex: none; }
+.asks.open { display: flex; flex-direction: column; max-height: 56cqh; background: var(--surface-container-high); }
+.askbar { flex: none; display: flex; align-items: center; gap: 2px; padding: 4px 8px 0 16px; font-size: var(--t-small); color: var(--on-surface-variant); }
+.askbar .icon { width: 28px; height: 28px; }
+.askbar .text { min-height: 28px; }
+.askcard { flex: 1; min-height: 0; overflow: auto; border-radius: var(--r-l); }
+.asks .askcard > .card { background: none; color: inherit; padding-top: 6px; }
+.askcard > .approval { width: auto; margin: 6px 10px 10px; }
+.asks.open :is(.input, .option:not([aria-pressed=true])) { background: var(--surface-container-highest); color: var(--on-surface); }
+.asks ::placeholder { color: var(--on-surface-variant); opacity: 1; }
+.asks .card .text { color: var(--primary); }
+/* Without room for both, the card has all of it, and the chat comes back with the line. */
+@container (max-height: 420px) {
+  .chat:has(> .foot > .asks.open) > .scroll { flex: 0 0 0; }
+  .chat:not(.new) > .foot:has(> .asks.open) { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .chat > .foot > .asks.open { flex: 1; width: 100%; min-height: 0; max-height: none; }
+}
+
 /* What plugins say at the reply box and on a result: small, and always after the name of the plugin. */
 .pluginlines { display: flex; flex-wrap: wrap; gap: 2px 4px; min-width: 0; font-size: var(--t-small); }
 .foot > .pluginlines { padding: 0 8px 6px; }
@@ -230,6 +260,13 @@
 .notice .ic { width: 16px; height: 16px; margin-top: 1px; color: var(--error); }
 
 .msg { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; min-width: 0; }
+.msg:has(> .keep) { position: relative; }
+/* It goes along with a message that is longer than the view. */
+.msg > .keep { position: absolute; inset: -4px 0 0 auto; width: 30px; pointer-events: none; }
+.keep .icon { position: sticky; top: 8px; width: 30px; height: 30px; pointer-events: auto; opacity: 0; background: var(--surface); }
+:is(.msg:hover, .msg:focus-within) > .keep .icon, .keep .icon[aria-pressed=true] { opacity: 1; }
+@container (min-width: 820px) { .msg > .keep { right: -38px; } }
+.repliesto { max-width: 100%; margin: 0 0 2px; padding: 2px 12px; border-right: 2px solid var(--outline-variant); color: var(--on-surface-variant); font-size: var(--t-small); text-align: right; overflow-wrap: anywhere; }
 .msg.user { flex-direction: row; justify-content: flex-end; align-items: center; gap: 4px; }
 .msg.user .icon { opacity: 0; }
 .msg.user:hover .icon, .msg.user .icon:focus-visible { opacity: 1; }
@@ -306,6 +343,16 @@ button.step:hover > b { text-decoration: underline; text-underline-offset: 3px; 
 .ask :is(.input, .option) { background: color-mix(in srgb, var(--on-tertiary-container) 10%, var(--tertiary-container)); color: inherit; }
 .ask ::placeholder { color: inherit; opacity: .85; }
 .ask form { display: flex; gap: 8px; }
+/* Nobody waits for it, so it does not have the colour of what waits. */
+.calm.ask { background: var(--card); color: var(--on-surface); }
+.calm.ask :is(.input, .option:not([aria-pressed=true])) { background: var(--surface-container-highest); color: var(--on-surface); }
+.calm.ask ::placeholder { color: var(--on-surface-variant); opacity: 1; }
+.calm.ask .text { color: var(--primary); }
+.calm form { display: flex; gap: 8px; }
+.calm form .input { flex: 1; min-width: 0; }
+.calm .fine { gap: 10px; margin: -4px 0 -4px -10px; }
+.stillopen { display: flex; gap: 8px; }
+.stillopen .ic { flex: none; width: 18px; height: 18px; margin-top: 2px; color: var(--on-surface-variant); }
 .options { display: flex; flex-direction: column; gap: 4px; }
 .option {
   position: relative;

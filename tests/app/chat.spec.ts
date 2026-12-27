@@ -45,10 +45,12 @@ test('an approval and a question are answered in place, and wait in the Inbox un
   await garden.newChat();
   await garden.palette('inbox');
   await garden.view.getByRole('button', { name: 'Open the chat' }).click();
-  // An Enter too many must not say yes.
-  await expect(card.getByRole('button', { name: 'Don’t allow' })).toBeFocused();
+  // An Enter too many decides nothing: the card has the focus, and none of its buttons.
+  await expect(card).toBeFocused();
   await garden.asked();
-  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await expect(card).toBeFocused();
+  await card.getByRole('button', { name: 'Allow once' }).focus();
   await page.keyboard.press('Enter');
   await expect(garden.box).toBeFocused();
   await garden.waits('Approve: Run a command', false);

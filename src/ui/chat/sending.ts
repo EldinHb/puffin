@@ -30,13 +30,15 @@ export interface Sending {
   /** What it points at in the browser. */
   pointed: Pointed | null;
   files: Attachment[];
+  /** What it replies to, of what the user keeps in view. */
+  repliesTo?: string | undefined;
 }
 
 const isStart = (one: unknown): one is ChatStart =>
   isRecord(one) && [one.projectId, one.agentId, one.modelId, one.effortId ?? '', one.modeId ?? ''].every((part) => typeof part === 'string');
 
 const isSending = (one: unknown): one is Sending =>
-  isRecord(one) && [one.id, one.key, one.text].every((part) => typeof part === 'string') && (one.start === null || isStart(one.start));
+  isRecord(one) && [one.id, one.key, one.text, one.repliesTo ?? ''].every((part) => typeof part === 'string') && (one.start === null || isStart(one.start));
 
 export const sending = savedStore<Sending[]>('sending', [], (saved) =>
   // One of an older version points at nothing and has no files.
@@ -47,8 +49,8 @@ export const sending = savedStore<Sending[]>('sending', [], (saved) =>
 
 export const isStarting = (tabId: string) => sending.get().some(({ key }) => key === tabId);
 
-export function putOnItsWay(key: string, text: string, start: ChatStart | null, { pointed = null, files = [] }: { pointed?: Pointed | null | undefined; files?: Attachment[] } = {}): Sending {
-  const message = { id: crypto.randomUUID(), key, text, start, pointed, files };
+export function putOnItsWay(key: string, text: string, start: ChatStart | null, { pointed = null, files = [], repliesTo }: { pointed?: Pointed | null | undefined; files?: Attachment[]; repliesTo?: string } = {}): Sending {
+  const message = { id: crypto.randomUUID(), key, text, start, pointed, files, repliesTo };
   sending.set((now) => [...now, message]);
   return message;
 }
@@ -88,7 +90,7 @@ export async function askAgain<T>(ask: () => Promise<T>): Promise<T> {
  * After a lost connection nobody knows whether it arrived, so it goes again when the engine is back.
  * They wait in the order in which they were written, and so they go.
  */
-export async function carryOut({ id, key, text, start, pointed, files }: Sending): Promise<string> {
+export async function carryOut({ id, key, text, start, pointed, files, repliesTo }: Sending): Promise<string> {
   const words = { text, messageId: id, ...(pointed && { pointed }), ...(files.length && { files: files.map((file) => file.id) }) };
   try {
     for (;;) {
@@ -97,7 +99,7 @@ export async function carryOut({ id, key, text, start, pointed, files }: Sending
           const { modeId, repositories, source, ...rest } = start;
           return (await request('startChat', { ...rest, ...(modeId && { modeId }), ...(repositories && { repositories }), ...(source && { source }), ...words })).chatId;
         }
-        await request('sendMessage', { chatId: key, ...words });
+        await request('sendMessage', { chatId: key, ...words, ...(repliesTo && { repliesTo }) });
         return key;
       } catch (error) {
         if (toProblem(error).code !== 'offline') throw error;

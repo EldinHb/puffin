@@ -1,9 +1,10 @@
 import { memo, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import type { ChatState, Item, Problem, StepItem, TextItem, Turn } from '../../protocol/index.ts';
-import { teamAsks, waitsForUser, workerOf } from '../../protocol/index.ts';
-import { request } from '../client.ts';
+import { isUnhurried, teamAsks, waitsForUser, workerOf } from '../../protocol/index.ts';
+import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { markSeen } from '../lib/motion.ts';
+import { withoutFix } from '../lib/problems.ts';
 import { useStore } from '../lib/store.ts';
 import { PullRequestCard, ReviewCard } from '../plugins/git/Cards.tsx';
 import { CameIn, Round, WatchCard } from '../plugins/git/WatchCards.tsx';
@@ -11,8 +12,11 @@ import { FromTeam, TeamStopped } from '../team/AtWork.tsx';
 import { TeamProposal } from '../team/Proposal.tsx';
 import { attempt, problems } from './actions.ts';
 import { Allowed, Approval, AskedRepository, Limit, Plan, Question } from './Ask.tsx';
+import { GoesOn, WaysOn } from './AtLimit.tsx';
+import { askRows, useOnScreen, wanted } from './asks.ts';
 import { Entering } from './Entering.tsx';
 import { Exact } from './Exact.tsx';
+import { KeepInView } from './KeepInView.tsx';
 import { Markdown } from './markdown/Markdown.tsx';
 import { Notice } from './Notice.tsx';
 import { Result } from './Result.tsx';
@@ -21,6 +25,7 @@ import { rewind, undoRewind } from './results.ts';
 import { Saved } from './Saved.tsx';
 import { PointedNote } from './PointedNote.tsx';
 import { SentFiles } from './Files.tsx';
+import { RepliesTo } from './RepliesTo.tsx';
 import { SourceLink } from './SourceLink.tsx';
 import { isAfter, isAtWork, otherModels, saidIn, turnsOf, whyUnanswered, type TurnView } from './turns.ts';
 import { useStickyScroll } from './useStickyScroll.ts';
@@ -49,11 +54,19 @@ export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNe
   const asked = teamAsks(chat);
   const isAtLimit = chat.items.some((item) => item.kind === 'limit' && item.state === 'open');
   const canRewind = !isAlone && !isAtWork(chat) && chat.chat.repositories.some(({ worktree }) => worktree);
+  // The ids as one text, so that no turn is drawn again while they stay the same.
+  const kept = isAlone ? null : (chat.chat.inView ?? []).map(({ itemId }) => itemId).join(' ');
   const [hidden, setHidden] = useState(() => {
     // What is here already does not enter; only what comes after this does.
     if (!isAllNew) markSeen([...keysOf(views), ...asked.map(({ id }) => id)]);
     return Math.max(0, views.length - TURNS_AT_ONCE);
   });
+
+  // What the user goes to can be further back than what is drawn.
+  const target = useStore(wanted, (one) => (one?.chatId === chat.chat.id ? one.itemId : null));
+  const targetAt = target ? views.findIndex(({ items }) => items.some(({ id }) => id === target)) : -1;
+  if (targetAt >= 0 && targetAt < hidden) setHidden(targetAt);
+  useOnScreen(chat.chat.id, isAlone ? [] : askRows(chat).map(({ id }) => id), hidden, scroller);
 
   // What a way back did, and how to undo it, stands at the end.
   const { rewoundAt } = chat.chat;
@@ -92,7 +105,7 @@ export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNe
         <div className="col" ref={content}>
           <div ref={top} />
           {views.slice(hidden).map((view, index, shown) => (
-            <TurnBlock key={view.turn.id} view={view} canContinue={!isAlone && index === shown.length - 1} canRewind={canRewind && (lastBefore === undefined || view.turn.number <= lastBefore)} />
+            <TurnBlock key={view.turn.id} view={view} canContinue={!isAlone && index === shown.length - 1} canRewind={canRewind && (lastBefore === undefined || view.turn.number <= lastBefore)} kept={kept} />
           ))}
           {asked.map((item) => (
             <Approval key={item.id} item={item} unanswered="" from={{ chatId: chat.chat.id, name: workerOf(chat, item)!.title }} />
@@ -130,9 +143,9 @@ const keysOf = (views: TurnView[]) =>
   views.flatMap(({ turn, items }) => [`${turn.id}-work`, `${turn.id}-end`, ...items.flatMap((item) => (isOpen(item) ? [item.id] : [item.id, `${item.id}-answer`, `${item.id}-auto`, `${item.id}-team`, `${item.id}-done`]))]);
 
 /** What the user decides about it is still to come, and enters then. */
-const isOpen = (item: Item) => waitsForUser(item) || ((item.kind === 'limit' || item.kind === 'pull-request' || item.kind === 'review' || item.kind === 'watch') && item.state === 'open') || (item.kind === 'result' && (item.state === 'open' || item.state === 'partly-accepted'));
+const isOpen = (item: Item) => waitsForUser(item) || isUnhurried(item) || ((item.kind === 'limit' || item.kind === 'pull-request' || item.kind === 'review' || item.kind === 'watch') && item.state === 'open') || (item.kind === 'result' && (item.state === 'open' || item.state === 'partly-accepted'));
 
-const TurnBlock = memo(function TurnBlock({ view: { turn, items }, canContinue, canRewind }: { view: TurnView; canContinue: boolean; canRewind: boolean }) {
+const TurnBlock = memo(function TurnBlock({ view: { turn, items }, canContinue, canRewind, kept }: { view: TurnView; canContinue: boolean; canRewind: boolean; kept: string | null }) {
   const all = items.filter((item): item is StepItem => item.kind === 'step');
   const doings = all.filter((step) => isTold(step) && (canContinue || step.title !== NOT_SENT));
   const steps = all.filter((step) => !isTold(step));
@@ -150,14 +163,14 @@ const TurnBlock = memo(function TurnBlock({ view: { turn, items }, canContinue, 
         Array.isArray(said) ? (
           <Allowed key={said[0]!.id} items={said} />
         ) : (
-          <Said key={said.id} item={said} isStreaming={said.id === writing} unanswered={whyUnanswered(turn)} canRewind={said === first} />
+          <Said key={said.id} item={said} isStreaming={said.id === writing} unanswered={whyUnanswered(turn)} canRewind={said === first} isKept={kept === null ? null : kept.includes(said.id)} />
         ),
       )}
       <Entering as="div" kind="rise" className="msg" id={`${turn.id}-work`}>
         <Work turn={turn} steps={steps} others={otherModels(turn, items)} isWaiting={items.some(waitsForUser)} />
       </Entering>
       {round && <Round item={round} result={items.find((item) => item.kind === 'result')} />}
-      {items.map((item) => isAfter(item) && !(round && item.kind === 'result') && <Said key={item.id} item={item} isStreaming={false} unanswered="" canRewind={false} />)}
+      {items.map((item) => isAfter(item) && !(round && item.kind === 'result') && <Said key={item.id} item={item} isStreaming={false} unanswered="" canRewind={false} isKept={null} />)}
       {doings.map((step) => (
         <Told key={step.id} step={step} />
       ))}
@@ -167,7 +180,7 @@ const TurnBlock = memo(function TurnBlock({ view: { turn, items }, canContinue, 
   );
 });
 
-const Said = memo(function Said({ item, isStreaming, unanswered, canRewind }: { item: Exclude<Item, StepItem>; isStreaming: boolean; unanswered: string; canRewind: boolean }) {
+const Said = memo(function Said({ item, isStreaming, unanswered, canRewind, isKept }: { item: Exclude<Item, StepItem>; isStreaming: boolean; unanswered: string; canRewind: boolean; /** Null where nothing can be kept in view. */ isKept: boolean | null }) {
   switch (item.kind) {
     case 'text':
       return (
@@ -178,6 +191,7 @@ const Said = memo(function Said({ item, isStreaming, unanswered, canRewind }: { 
             </button>
           )}
           {item.from === 'user' ? <UserText item={item} /> : <Markdown text={item.text} isStreaming={isStreaming} />}
+          {item.from === 'agent' && !isStreaming && isKept !== null && <KeepInView item={item} isKept={isKept} />}
         </Entering>
       );
     case 'approval':
@@ -206,9 +220,10 @@ const Said = memo(function Said({ item, isStreaming, unanswered, canRewind }: { 
 });
 
 /** Files, and what went along from GitHub or from a page, stand apart from the words of the user. */
-const UserText = ({ item: { text, source, pointed, files } }: { item: TextItem }) =>
-  source || pointed || files?.length ? (
+const UserText = ({ item: { text, source, pointed, files, repliesTo } }: { item: TextItem }) =>
+  source || pointed || files?.length || repliesTo ? (
     <div className="bubbles">
+      {repliesTo && <RepliesTo to={repliesTo} />}
       {files && <SentFiles files={files} />}
       {text && <div className="bubble">{text}</div>}
       {source && <SourceLink source={source} />}
@@ -254,6 +269,9 @@ function Unseen({ steps }: { steps: StepItem[] }) {
 function Ending({ turn, canContinue, isWatched }: { turn: Turn; canContinue: boolean; isWatched: boolean }) {
   const wrong = turn.state === 'failed' ? turn.problem : unseenIn(turn);
   const problem = wrong && isWatched ? { ...wrong, fix: null } : wrong; // There the card says how to go on.
+  const goesOn = useEngine((state) => state.chats.get(turn.chatId)?.chat.goesOn);
+  const agentId = useEngine((state) => state.chats.get(turn.chatId)?.chat.agentId);
+  const isAtLimit = problem?.code === 'agent-at-limit' && agentId !== undefined;
   const goOn = () => attempt(turn.chatId, () => request('continueChat', { chatId: turn.chatId }));
   return (
     <Entering as="div" kind="rise" className="msg" id={`${turn.id}-end`}>
@@ -262,13 +280,14 @@ function Ending({ turn, canContinue, isWatched }: { turn: Turn; canContinue: boo
           <Icon name="pause_circle" /> {turn.stoppedBy === 'engine' ? ENGINE_STOPPED : 'You stopped this.'}
         </p>
       )}
-      {problem && <Notice problem={problem} />}
+      {problem && <Notice problem={isAtLimit ? withoutFix(problem) : problem} />}
       {turn.state === 'failed' && turn.isUnseen === false && (
         <p className="dim">
           <Icon name="check" /> Puffin has looked since then. The result has all of the work.
         </p>
       )}
-      {canContinue && (
+      {canContinue && isAtLimit && (goesOn?.turnId === turn.id ? <GoesOn chatId={turn.chatId} goesOn={goesOn} /> : <WaysOn chats={[{ chatId: turn.chatId, turnId: turn.id }]} agentId={agentId} until={problem.until} canTry />)}
+      {canContinue && !isAtLimit && (
         <button type="button" className="tonal" onClick={() => void goOn()}>
           Continue
         </button>

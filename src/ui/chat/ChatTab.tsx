@@ -9,6 +9,7 @@ import { StandInPanel } from '../plugins/outside/StandInPanel.tsx';
 import { isTabInView, workspace, type Tab } from '../panes/workspace.ts';
 import { memory } from '../shell/state.ts';
 import { Examples } from '../studio/Examples.tsx';
+import { Asks } from './Asks.tsx';
 import { choices } from './drafts.ts';
 import { attempt, warned, warningOf } from './actions.ts';
 import { Composer, ComposerNews, useStart } from './Composer.tsx';
@@ -42,6 +43,7 @@ export function ChatTab({ tab }: { tab: Tab }) {
       )}
       <div key="foot" className="foot">
         {!isNew && <ComposerNews key="news" tabId={tab.id} chat={chat} />}
+        {chat?.loaded && !chat.chat.byItself && <Asks key="asks" tabId={tab.id} chat={chat} />}
         {chat?.chat.byItself ? <WatchFoot key="watch" chatId={chat.chat.id} /> : <Composer key="composer" tabId={tab.id} chat={chat} onSend={() => conversation.current?.toEnd()} />}
         {isNew && <ComposerNews key="news" tabId={tab.id} chat={undefined} />}
       </div>

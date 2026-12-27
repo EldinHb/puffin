@@ -803,7 +803,7 @@ export class Teams {
     if (this.afterSilence(leadId, chat)) return;
     const task = chat.lead ? this.current(chat) : undefined;
     const tell = (text: string) => this.send({ chatId: leadId, from: null, to: [leadId], taskId: task?.id ?? null, kind: 'message', text, needsAnswer: true });
-    if (chat.lead && state === 'failed') tell(`The turn of ${chat.lead.name} failed: ${problem?.message ?? 'nobody knows why'} A message to ${chat.lead.name} lets it try again.`);
+    if (chat.lead && state === 'failed') tell(`The turn of ${chat.lead.name} failed: ${problem?.message ?? 'nobody knows why'} ${problem?.code === 'agent-at-limit' ? `A message to ${chat.lead.name} does not help until that is over. End your turn when nobody else has work; the user hears why the team stands still.` : `A message to ${chat.lead.name} lets it try again.`}`);
     // What came in during the turn wakes it by itself.
     const hears = this.waitsForAnswer(leadId, chat.id) || this.inbox(chat).some(wakes);
     if (task && state === 'done' && task.takenInAt === null && task.handedInAt === null && task.question === null && !hears) this.nudge(chat, task, tell);
@@ -1077,7 +1077,8 @@ export class Teams {
     const waitsForPlace = !this.hasPlace(leadId);
     if (isAnyone || waitsForPlace || this.store.chat(leadId)?.team?.state !== 'working') return;
     const isByUser = this.workers(leadId).some(({ id }) => this.isStopped(id));
-    this.pause(leadId, isByUser ? null : { code: 'agent-failed', message: 'The team got no further: nobody has anything to do, and not all tasks are done.', fix: 'Write to the lead what should happen, or choose Continue.' });
+    const atLimit = this.workers(leadId).map(({ id }) => this.store.lastTurn(id)?.problem).find((one) => one?.code === 'agent-at-limit');
+    this.pause(leadId, isByUser ? null : atLimit ? { ...atLimit, fix: 'Choose Continue when it is over.' } : { code: 'agent-failed', message: 'The team got no further: nobody has anything to do, and not all tasks are done.', fix: 'Write to the lead what should happen, or choose Continue.' });
   }
 
   // ---- What the user can do ----

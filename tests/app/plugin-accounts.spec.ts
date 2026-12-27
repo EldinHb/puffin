@@ -216,7 +216,12 @@ test('the user decides for each tool whether agents ask, on the page and on the 
   await expect(card).toContainText('Send a message');
   await canBeRead(garden, 'card');
   await garden.asked(card);
-  await card.getByRole('button', { name: 'More answers' }).click();
+  // Enter twice opens it, and never says yes for good.
+  await card.getByRole('button', { name: 'More answers' }).focus();
+  await garden.page.keyboard.press('Enter');
+  await garden.page.keyboard.press('Enter');
+  await garden.page.waitForTimeout(500);
+  await expect(card).toBeVisible();
   const again = garden.page.getByText('Allow, and don’t ask again for this tool');
   await expect(garden.page.getByText('Agents can then send as you without asking')).toBeVisible();
   await canBeRead(garden, 'menu');

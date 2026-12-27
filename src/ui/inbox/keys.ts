@@ -1,9 +1,11 @@
+import { foldAsks } from '../chat/Asks.tsx';
 import { isEditingText } from '../lib/focus.ts';
 import { flash } from '../lib/motion.ts';
+import { activeTab } from '../panes/workspace.ts';
 import { isEarlyKey } from './early.ts';
 import { card, focusList, go, placeNow } from './inbox.ts';
 
-// Letters that work in the Inbox alone. What cannot be taken back, or is a yes for more than this once, has no letter.
+// Letters that work in the Inbox, and on what stands above a reply box. What cannot be taken back, or is a yes for more than this once, has no letter.
 
 const STEPS: Record<string, 1 | -1> = { j: 1, k: -1 };
 const ARROWS: Record<string, 1 | -1> = { ArrowDown: 1, ArrowUp: -1 };
@@ -27,13 +29,31 @@ export function onInboxKey(event: KeyboardEvent): boolean {
     return true;
   }
   const letter = key.toLowerCase();
-  const button = /^[a-z1-9]$/.test(letter) ? card()?.querySelector<HTMLElement>(`[data-letter="${letter.toUpperCase()}"]`) : null;
+  const button = buttonFor(letter, card());
   if (!STEPS[letter] && !button) return false;
   // What is shown is not what has the focus, so nobody can say which of the two is meant.
   const isOtherRow = place === 'list' && !row?.hasAttribute('aria-current');
   if (event.repeat) return true;
   if (STEPS[letter]) go(STEPS[letter]);
   else if (!isOtherRow && !isEarlyKey(button!, event)) press(button!, letter);
+  return true;
+}
+
+const buttonFor = (letter: string, inside: Element | null) => (/^[a-z1-9]$/.test(letter) ? inside?.querySelector<HTMLElement>(`[data-letter="${letter.toUpperCase()}"]`) : null);
+
+/** The same letters on a card above a reply box, while the focus is there. */
+export function onAsksKey(event: KeyboardEvent): boolean {
+  const asks = document.activeElement?.closest('.asks');
+  if (!asks || event.metaKey || event.ctrlKey || event.altKey) return false;
+  if (event.key === 'Escape') {
+    const tab = activeTab();
+    if (tab.about) foldAsks(tab.id, tab.about);
+    return true;
+  }
+  const letter = event.key.toLowerCase();
+  const button = isEditingText() ? null : buttonFor(letter, asks);
+  if (!button) return false;
+  if (!event.repeat && !isEarlyKey(button, event)) press(button, letter);
   return true;
 }
 

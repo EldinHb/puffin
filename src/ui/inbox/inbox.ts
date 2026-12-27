@@ -1,14 +1,17 @@
-import { inboxOf, needsOf, toProblem, type Inbox, type Problem, type Waiting, type WaitingRow } from '../../protocol/index.ts';
+import { inboxOf, toProblem, type Inbox, type Problem, type Waiting, type WaitingRow } from '../../protocol/index.ts';
 import { engineState, loadChat, request, subscribe } from '../client.ts';
 import { forgetAnswered } from '../chat/answering.ts';
+import { askRows } from '../chat/asks.ts';
 import { drawNow, focusInside, panelElement } from '../lib/focus.ts';
 import { isFront, wakes } from '../lib/front.ts';
 import { createStore } from '../lib/store.ts';
 import { moment } from '../lib/text.ts';
 import { activeTab, findTab, isInView, isTabInView, openTab, workspace } from '../panes/workspace.ts';
 import { openMenu, say, showSide, showSnack, side } from '../shell/state.ts';
+import { allDone, filled, isSameStretch, shownStretch } from './done.ts';
 import { laterTimes, timeBack } from './later.ts';
-import { after, choiceOf, find, inPlace, step, type Choice, type Found } from './places.ts';
+import { after, choiceOf, find, firstOf, inPlace, step, type Choice, type Found } from './places.ts';
+import { nameOfStretch, type Stretch } from './stretches.ts';
 import { isLine, nameOf, titleOf } from './words.ts';
 
 // What waits for the user, as the window shows it, and what the user does with it here.
@@ -20,7 +23,7 @@ interface Shown extends Inbox {
   there: ReadonlySet<string>;
 }
 
-export const inbox = createStore<Shown>({ now: [], later: [], count: 0, there: new Set() });
+export const inbox = createStore<Shown>({ now: [], whenTime: [], later: [], count: 0, there: new Set() });
 export const chosen = createStore<Choice | null>(null);
 
 const keyOf = ({ id, version }: Pick<Waiting, 'id' | 'version'>) => `${id} ${version}`;
@@ -49,7 +52,7 @@ export function holdInbox(held: boolean) {
 const done = new Set<string>();
 
 /** They have the chat in front of them, so it is no news that it answered. */
-const isSeen = ({ kind, chatId }: Waiting) => ['answer', 'failed', 'cut'].includes(kind) && isFront.get() && isInView('chat', chatId!);
+const isSeen = ({ kind, chatId }: Waiting) => ['answer', 'failed', 'cut'].includes(kind) && isFront.get() && isInView('chat', chatId);
 
 const isSameOne = (one: Waiting, other: Waiting | undefined) =>
   one === other || (one.id === other?.id && one.version === other.version && one.since === other.since && one.item === other.item && JSON.stringify(one.wait) === JSON.stringify(other.wait));
@@ -66,15 +69,17 @@ function refresh() {
   const state = engineState();
   const time = Date.now();
   const next = inboxOf(state, time, isSeen, lines);
-  lines = new Set([...next.now, ...next.later].filter(isLine).map(({ id }) => id));
+  lines = new Set([...next.now, ...next.whenTime, ...next.later].filter(isLine).map(({ id }) => id));
   const before = inbox.get();
-  const now = isHeld ? inPlace(before.now, next.now, (one) => done.has(keyOf(one))) : next.now;
-  const there = new Set([...next.now, ...next.later].flatMap(({ all }) => all.map(({ id }) => id)));
-  if (!isSame(before.now, now) || !isSame(before.later, next.later) || before.count !== next.now.length || there.size !== before.there.size || [...there].some((id) => !before.there.has(id)))
-    inbox.set({ now, later: next.later, count: next.now.length, there });
+  const held = (rows: WaitingRow[], next: WaitingRow[]) => (isHeld ? inPlace(rows, next, (one) => done.has(keyOf(one))) : next);
+  const now = held(before.now, next.now);
+  const whenTime = held(before.whenTime, next.whenTime);
+  const there = new Set([...next.now, ...next.whenTime, ...next.later].flatMap(({ all }) => all.map(({ id }) => id)));
+  if (!isSame(before.now, now) || !isSame(before.whenTime, whenTime) || !isSame(before.later, next.later) || before.count !== next.now.length || there.size !== before.there.size || [...there].some((id) => !before.there.has(id)))
+    inbox.set({ now, whenTime, later: next.later, count: next.now.length, there });
   lookAtShown();
   clearTimeout(timer);
-  const [soonest] = state.later.map(({ until }) => until).filter((until) => until > time).sort((a, b) => a - b);
+  const [soonest] = [...state.later.map(({ until }) => until), ...[...next.now, ...next.later].flatMap(({ all }) => all.flatMap(({ limit }) => limit?.until ?? []))].filter((until) => until > time).sort((a, b) => a - b);
   if (soonest) timer = setTimeout(refresh, Math.min(soonest - time + 50, LONGEST));
 }
 
@@ -108,13 +113,14 @@ export function followInbox() {
   workspace.subscribe(follow);
   isFront.subscribe(follow);
   wakes.subscribe(follow);
-  forgetAnswered(new Set([...engineState().chats.values()].flatMap((chat) => needsOf(chat).map(({ id }) => id))));
+  forgetAnswered(new Set([...engineState().chats.values()].flatMap((chat) => askRows(chat).map(({ id }) => id))));
   follow();
 }
 
 // ---- What is shown ----
 
 export function choose(next: Choice | null) {
+  shownStretch.set(null);
   chosen.set(next);
   lookAtShown();
   shownAt = performance.now();
@@ -130,6 +136,13 @@ export const openRow = (rows: WaitingRow[], row: WaitingRow) => {
   choose(choiceOf(rows, rows.indexOf(row)));
   openTab('inbox', null);
 };
+
+/** What was done in this time, in the place of what waits. */
+export function openStretch(stretch: Stretch) {
+  choose(null);
+  shownStretch.set(stretch);
+  openTab('inbox', null);
+}
 
 type Place = 'list' | 'card' | null;
 const list = () => document.querySelector<HTMLElement>('#side .inboxlist');
@@ -159,6 +172,8 @@ export const focusList = () => {
   focusPlace('list');
 };
 
+export const focusCard = () => focusPlace('card');
+
 /** In a narrow window the list lies over the card. */
 export const isOverCard = () => matchMedia('(max-width: 580px)').matches;
 
@@ -178,7 +193,7 @@ export function enterCard() {
 /** From anywhere, at the first row. */
 export function openInbox() {
   showSide('inbox');
-  choose(choiceOf(inbox.get().now, 0));
+  choose(firstOf(inbox.get()));
   const { id } = openTab('inbox', null);
   drawNow();
   const first = list()?.querySelector<HTMLElement>('.item');
@@ -186,8 +201,10 @@ export function openInbox() {
   else focusInside(id);
 }
 
-const saysWhere = ({ one, place, row }: Choice, count: number) => {
-  const line = one && isLine(row) ? `${row.all.indexOf(one) + 1} of ${row.all.length} in this line` : `${place + 1} of ${count}`;
+const saysWhere = ({ one, place, row }: Choice) => {
+  const { now, whenTime, later } = inbox.get();
+  const rows = [now, whenTime, later].find((all) => all.includes(row)) ?? now;
+  const line = one && isLine(row) ? `${row.all.indexOf(one) + 1} of ${row.all.length} in this line` : rows === whenTime ? 'when you have time' : `${place + 1} of ${rows.length}`;
   return `${one ? nameOf(one) : titleOf(row)}, ${line}`;
 };
 
@@ -198,17 +215,37 @@ export function openInLine(one: Waiting | null) {
   const next = { rowId: found.row.id, one, row: found.row, place: found.place };
   choose(next);
   focusPlace('card');
-  say(saysWhere(next, found.rows.length));
+  say(saysWhere(next));
+}
+
+const lastRow = () => {
+  const { now, whenTime } = inbox.get();
+  return choiceOf(whenTime, whenTime.length - 1) ?? choiceOf(now, now.length - 1);
+};
+
+/** What was done stands below what waits, so the last of that leads to the first of this and back. */
+function nextStretch(by: 1 | -1, found: Found | null): Stretch | undefined {
+  const all = filled(allDone.get().done ?? [], Date.now());
+  const shown = shownStretch.get();
+  if (shown) return all[all.findIndex((one) => isSameStretch(one, shown)) + by];
+  return by === 1 && found && !found.isGone && !found.isLater ? all[0] : undefined;
 }
 
 export function go(by: 1 | -1) {
   const found = foundNow();
-  const next = found ? step(found, by) : choiceOf(inbox.get().now, 0);
-  if (!next) return;
   const place = placeNow();
-  choose(next);
+  const next = found ? step(found, by, inbox.get()) : !shownStretch.get() ? firstOf(inbox.get()) : null;
+  const stretch = next ? undefined : nextStretch(by, found);
+  if (stretch) {
+    openStretch(stretch);
+    focusPlace(place);
+    return say(nameOfStretch(stretch, Date.now()));
+  }
+  const row = next ?? (shownStretch.get() && by === -1 ? lastRow() : null);
+  if (!row) return;
+  choose(row);
   focusPlace(place);
-  say(saysWhere(next, found?.rows.length ?? inbox.get().now.length));
+  say(saysWhere(row));
 }
 
 // ---- What the user does with it ----
@@ -243,11 +280,10 @@ export async function deal(work: () => Promise<unknown>, said: string, place: Pl
   for (const one of was.one ? [was.one] : was.row.all) done.add(keyOf(one));
   refresh();
   if (chosen.get() !== choice) return true;
-  const { now } = inbox.get();
-  const next = after(was, now);
+  const next = after(was, inbox.get());
   choose(next);
   focusPlace(place);
-  say(`${said}. ${next ? `Next: ${saysWhere(next, now.length)}` : 'Nothing waits for you any more'}`);
+  say(`${said}. ${next ? `Next: ${saysWhere(next)}` : 'Nothing waits for you any more'}`);
   return true;
 }
 
@@ -260,14 +296,13 @@ export function openLater(anchor: HTMLElement) {
   const place = placeNow();
   const all = found.one ? [found.one] : found.row.all;
   const name = found.one ? nameOf(found.one) : titleOf(found.row);
-  const { summary, tomorrow, week } = laterTimes(Date.now());
   const choice = (text: string, until: number) => ({
     text,
     sub: timeBack(until),
     run: () =>
-      void deal(() => putLater(all, until), `Comes back ${moment(until)}`, place).then((isDone) => {
+      void deal(() => putLater(all, until), `Comes back ${moment(until, 'long')}`, place).then((isDone) => {
         if (!isDone) return;
-        showSnack(`Comes back ${moment(until)}`, {
+        showSnack(`Comes back ${moment(until, 'long')}`, {
           name: `Bring back “${name}” in the Inbox`,
           run: () => void putLater(all, null).catch((error: unknown) => showSnack(toProblem(error).message)),
         });
@@ -275,10 +310,7 @@ export function openLater(anchor: HTMLElement) {
   });
   openMenu(anchor, 'Later', [
     ...(all.some(({ agentWaits }) => agentWaits) ? [{ head: 'The agent waits until you answer' }] : []),
-    // In the afternoon the next summary is tomorrow, and on a Sunday the next week is. One moment has one name.
-    ...(summary < tomorrow ? [choice('Later today', summary)] : []),
-    choice('Tomorrow', tomorrow),
-    ...(week > tomorrow ? [choice('Next week', week)] : []),
+    ...laterTimes(Date.now(), engineState().summary).map(({ text, until }) => choice(text, until)),
   ]);
 }
 

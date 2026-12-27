@@ -8,6 +8,7 @@ import { ProblemError, toProblem, type Agent, type AgentMode } from '../../proto
 import { spawnRecorded } from '../leftovers.ts';
 import type { ScriptedCopies } from '../scripted-copies.ts';
 import { FakeTeam, withoutMarks } from './fake-team.ts';
+import { atLimit } from './subscription.ts';
 import { ADDRESS_REASON, MODES, SENDS_REASON, type AgentAdapter, type Step, type TurnEvents, type TurnInput } from './agent.ts';
 
 /** While a file with this name is in the data folder, where the engine runs, nobody is signed in. */
@@ -172,6 +173,7 @@ export class FakeAgent implements AgentAdapter {
 
     if (prompt === null && team?.role === 'worker') prompt = 'Go on with your task.';
     if (prompt === null) return say('I picked up where I was. Everything is finished now.');
+    if (prompt.startsWith('The user answers your question:')) return say('Then I change that now.');
     const asks = (word: string) => prompt.toLowerCase().includes(word);
 
     if (team && (await this.team.play(folder, withoutMarks(prompt), team, { say, step, approve, ask: (question) => events.ask(question) }))) return;
@@ -295,6 +297,26 @@ export class FakeAgent implements AgentAdapter {
       return say((await approve(ask)) ? 'I can reach it.' : 'Then I do it without.');
     }
 
+    // "ask later" asks without waiting, and works on; with "slowly" long enough to answer meanwhile. "take back <id>" takes one back.
+    const later = async (name: string, given: object) => {
+      const tool = tools.find((one) => one.name === name);
+      if (!tool) return 'I cannot ask here.';
+      return await tool.call(z.object(tool.input).parse(given) as never).then((answer) => (typeof answer === 'string' ? answer : answer.text), (error: unknown) => (error as Error).message);
+    };
+    const [, taken] = /^take back (\S+)/m.exec(prompt) ?? [];
+    if (taken) return say(await later('take_back_question', { id: taken, reason: 'You already said it in other words.' }));
+    if (asks('ask later')) {
+      await say('I look at the old readings.');
+      const heard = await later('ask_without_waiting', {
+        question: asks('second') ? 'Which unit should the export use?' : 'How long should old readings stay?',
+        options: asks('second') ? [{ label: 'Celsius' }, { label: 'Fahrenheit' }] : [{ label: '30 days', description: 'Small, and enough for a month.' }, { label: 'A year', description: 'You can compare seasons.' }],
+        multiple: false,
+        meanwhile: asks('second') ? 'I write Celsius.' : 'I keep them for 30 days.',
+      });
+      for (let at = 0; at < (asks('slowly') ? 40 : 1); at++) await step({ action: 'read', title: 'Read a file', detail: 'src/readings.ts' }, null);
+      return say(heard.startsWith('The user sees') ? 'They go after 30 days now.' : heard);
+    }
+
     if (asks('question')) {
       const { choices, text } = await events.ask({
         question: 'Which days should the warning cover?',
@@ -314,6 +336,12 @@ export class FakeAgent implements AgentAdapter {
         report();
       }
       return say('All rows are in.');
+    }
+
+    // "use up the limit" ends at the limit of the subscription, for two hours; with "shortly" for two seconds, and with "for good" without an end.
+    if (asks('use up the limit')) {
+      await say('Let me look at that.');
+      throw atLimit(KINDS[this.id].name, '', asks('for good') ? null : Date.now() + (asks('shortly') ? 2000 : 2 * 60 * 60_000));
     }
 
     if (asks('error')) {

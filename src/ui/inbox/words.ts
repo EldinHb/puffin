@@ -2,11 +2,12 @@ import { resultStatus, type NeedsYouItem, type Waiting, type WaitingKind, type W
 import { engineState } from '../client.ts';
 import type { IconName } from '../icons/icons.ts';
 import { iconNamed } from '../icons/named.ts';
+import { plural } from '../lib/text.ts';
 import { wordsFor } from '../studio/studio.ts';
 
 // How the Inbox names things. All of it is in the words of Puffin, except the question of an agent.
 
-function nameOfItem(item: NeedsYouItem): string {
+export function nameOfItem(item: NeedsYouItem): string {
   switch (item.kind) {
     case 'question':
       return item.question;
@@ -31,11 +32,13 @@ function nameOfItem(item: NeedsYouItem): string {
   }
 }
 
-export const nameOf = ({ kind, item, wait }: Waiting): string =>
-  item ? nameOfItem(item) : wait ? wait.title : kind === 'stuck' ? 'The team got stuck' : kind === 'failed' ? 'The agent could not finish this' : kind === 'cut' ? 'Stopped, because Puffin restarted' : 'Has answered';
+const agentName = (id: string) => engineState().agents.find((agent) => agent.id === id)?.name ?? 'The agent';
+const PLAIN: Partial<Record<WaitingKind, string>> = { stuck: 'The team got stuck', failed: 'The agent could not finish this', cut: 'Stopped, because Puffin restarted' };
+export const nameOf = ({ kind, item, wait, limit }: Waiting): string =>
+  item ? nameOfItem(item) : wait ? wait.title : limit ? `${agentName(limit.agentId)} is at its limit` : (PLAIN[kind] ?? 'Has answered');
 
 /** Of three or more. */
-const MANY: Record<WaitingKind, string> = {
+const MANY: Record<Exclude<WaitingKind, 'agent-limit'>, string> = {
   question: 'questions',
   approval: 'approvals',
   plan: 'plans to look at',
@@ -54,18 +57,18 @@ const MANY: Record<WaitingKind, string> = {
 };
 
 export const isLine = ({ all }: WaitingRow) => all.length > 1;
-export const titleOf = (row: WaitingRow) => (isLine(row) ? `${row.all.length} ${MANY[row.kind]}` : nameOf(row.all[0]!));
+export const titleOf = (row: WaitingRow) => (isLine(row) && row.kind !== 'agent-limit' ? `${row.all.length} ${MANY[row.kind]}` : nameOf(row.all[0]!));
 
 export const projectName = (id: string | null) => engineState().projects.find((project) => project.id === id)?.name ?? '';
 /** The chat, the schedule, or what else it is about. */
 export const aboutOf = ({ chatId, wait }: Waiting) => (wait ? wait.about : (engineState().chats.get(chatId ?? '')?.chat.title ?? ''));
-export const placeOf = (row: WaitingRow) => (isLine(row) ? projectName(row.projectId) : aboutOf(row.all[0]!));
+export const placeOf = (row: WaitingRow) => (isLine(row) ? (row.kind === 'agent-limit' ? `${row.all.length} chats wait` : projectName(row.projectId)) : aboutOf(row.all[0]!));
 
 const ICONS: Record<Exclude<WaitingKind, 'result' | 'plugin'>, IconName> = {
-  question: 'help', approval: 'shield', plan: 'checklist', team: 'checklist', repository: 'folder', limit: 'pause_circle', watch: 'error',
+  question: 'help', approval: 'shield', plan: 'checklist', team: 'checklist', repository: 'folder', limit: 'pause_circle', 'agent-limit': 'pause_circle', watch: 'error',
   stuck: 'error', failed: 'error', cut: 'pause_circle', answer: 'forum', 'pull-request': 'arrow_upward', review: 'checklist',
 };
-export function iconOf({ kind, item, wait }: Waiting): IconName {
+export function iconOf({ kind, item, wait }: Pick<Waiting, 'kind' | 'item' | 'wait'>): IconName {
   if (kind === 'result') return item?.kind === 'result' && resultStatus(item).icon === 'problem' ? 'error' : 'check_circle';
   if (kind !== 'plugin') return ICONS[kind];
   const manifest = engineState().plugins.find(({ id }) => id === wait?.pluginId)?.manifest;
@@ -90,5 +93,11 @@ export function shortWait(since: number, now: number): string {
 /** "waits for 9 minutes", or "just now". */
 export function longWait(since: number, now: number): string {
   const [count, unit] = parts(since, now);
-  return count === 0 ? 'just now' : `waits for ${count} ${unit}${count === 1 ? '' : 's'}`;
+  return count === 0 ? 'just now' : `waits for ${plural(count, unit)}`;
+}
+
+/** "asked 9 minutes ago", or "asked just now". */
+export function longAsked(since: number, now: number): string {
+  const [count, unit] = parts(since, now);
+  return `asked ${count === 0 ? 'just now' : `${plural(count, unit)} ago`}`;
 }

@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { resultStatus, type ChangedFile, type ChangedRepository, type Problem, type ResultItem, type StatusIcon, type TestRun } from '../../protocol/index.ts';
+import { isUnhurried, resultStatus, type ChangedFile, type ChangedRepository, type Problem, type ResultItem, type StatusIcon, type TestRun } from '../../protocol/index.ts';
 import { openChanges } from '../changes/open.ts';
 import { useEngine } from '../client.ts';
 import { Delta } from '../components/Delta.tsx';
@@ -28,6 +28,22 @@ import { nameOf } from './repositories.ts';
 import { accept, bringBack, dealings, lookAgain, solve, targetOf, throwAway } from './results.ts';
 import { Saved } from './Saved.tsx';
 import { isAtWork } from './turns.ts';
+
+/** What the agent chose by itself while its questions are open. A yes to the work is one to that. */
+export function StillOpen({ item: { chatId } }: { item: ResultItem }) {
+  // As one text, so that nothing is drawn again while an agent streams.
+  const open = useEngine((state) => JSON.stringify(state.chats.get(chatId)?.items.filter(isUnhurried).map(({ meanwhile }) => `“${meanwhile}”`) ?? []));
+  const choices = JSON.parse(open) as string[];
+  if (!choices.length) return null;
+  return (
+    <p className="stillopen">
+      <Icon name="help" />
+      <span>
+        {plural(choices.length, 'question')} still open. This was made with {listed(choices)} Accept agrees with that.
+      </span>
+    </p>
+  );
+}
 
 /** The work and the branch do not fit now. What brings them together only takes an open result; the rest of another one comes in the next result. */
 const isBehind = (problem: Problem | null) => problem?.code === 'conflict' || problem?.code === 'outdated';
@@ -269,6 +285,7 @@ function OpenResult({ item }: { item: ResultItem }) {
           )}
         </Notes>
       )}
+      <StillOpen item={item} />
       <Trouble item={item} />
       {!isBusy && canBranch && branch !== null && (
         <NewBranch

@@ -93,6 +93,9 @@
 .project li > :is(small, .text) { flex: none; }
 
 .setting { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.setting small { display: block; }
+.setting .row { flex-wrap: wrap; justify-content: flex-end; }
+.time { display: inline-flex; align-items: center; }
 .project .setting small { display: block; }
 .page .option { background: var(--card); }
 .page .option[aria-pressed=true] { background: var(--secondary-container); color: var(--on-secondary-container); }

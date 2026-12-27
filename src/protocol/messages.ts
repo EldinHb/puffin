@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { ToolChoice } from './accounts.ts';
 import { FieldValue, From, Plugin, PluginKey, PluginProposal } from './plugins.ts';
 import { Problem } from './problem.ts';
-import { Access, Agent, AgentMessage, Attachment, Brought, Chat, ClockTime, Done, FileDiff, Item, Kept, Later, LowRoom, MOST_FILES, Pointed, Program, Project, ProjectRepository, Prompt, Repository, Source, Summary, Task, Turn, WorkerMode } from './records.ts';
+import { Access, Agent, AgentMessage, Attachment, Brought, Chat, ClockTime, Done, FileDiff, Item, Kept, KeptInView, Later, LowRoom, MOST_FILES, Pointed, Program, Project, ProjectRepository, Prompt, Repository, Source, Summary, Task, Turn, WorkerMode } from './records.ts';
 import { LARGEST_PASTED, fileSize } from './sizes.ts';
 
 /** Raise this when messages change in a way an older client or engine cannot follow. */
@@ -29,6 +29,8 @@ const messageId = z.string().min(1).max(100).optional();
 /** In order: the agent starts in the first. Every one is there once. */
 const repositories = z.array(ProjectRepository.strict()).min(1, 'Choose a repository.').max(20);
 const ask = { chatId: id, turnId: id, itemId: id };
+const atLimitChats = z.array(z.strictObject({ chatId: id, turnId: id })).min(1).max(500);
+const refused = z.array(z.object({ chatId: id, problem: Problem }));
 /** What someone changed by hand in a copy that went back to an earlier state: each file, and where that version is for 14 days. Name them when there are any. */
 const savedFiles = z.object({ saved: z.array(z.object({ path: z.string(), place: z.string() })).default([]) });
 
@@ -125,13 +127,34 @@ export const requests = {
    * While the agent works, the message waits in `chat.waiting` until the agent can take it. While the plan for a team
    * waits for an answer, the message goes to the agent at once, and the plan gets the state "expired": the agent can propose it again.
    */
-  sendMessage: { params: z.strictObject({ chatId: id, text: anyText, files, pointed: Pointed.optional(), messageId }).refine(hasWords, WRITE), result: nothing },
+  /**
+   * While exactly one question holds up the agent, and nothing else does, this is the answer to it (`answeredBy` says which).
+   * With anything else that waits, such as an approval, it waits behind that. `repliesTo`: something in `chat.inView`, which goes away then.
+   */
+  sendMessage: { params: z.strictObject({ chatId: id, text: anyText, files, pointed: Pointed.optional(), messageId, repliesTo: id.optional() }).refine(hasWords, WRITE), result: nothing },
+  /** Keeps a message in view, or with null takes it away. Of the same message there is one. */
+  keepInView: { params: z.strictObject({ chatId: id, itemId: id, text: KeptInView.shape.text.nullable() }), result: nothing },
   /** Takes a waiting message back and returns its text, and what the user pointed at with it. Refused with "already-delivered" when it is too late. */
   takeBackMessage: { params: z.strictObject({ chatId: id, messageId: id }), result: z.object({ text: z.string(), pointed: Pointed.optional(), files: z.array(Attachment).optional() }) },
   /** Sends what is still waiting after a turn was stopped or failed. */
   sendWaiting: { params: z.strictObject({ chatId: id }), result: nothing },
   /** Goes on after a turn that was stopped or failed. */
   continueChat: { params: z.strictObject({ chatId: id }), result: nothing },
+  /**
+   * For chats that stand still because their agent is at its limit: they go on by themselves when that is over, or with
+   * `isOn: false` no longer. Each names the turn that ended there, so that it counts once. What cannot is in `refused`, and stays as it was.
+   */
+  goOnLater: { params: z.strictObject({ chats: atLimitChats, isOn: z.boolean() }), result: z.object({ refused }) },
+  /**
+   * Lets another agent go on with such chats now, each from where it stands. Without a model it is the default of that agent.
+   * Refused as a whole when that agent cannot work now or is at its own limit: `limitOf` says so before.
+   */
+  goOnWith: { params: z.strictObject({ chats: atLimitChats, agentId: id, modelId: id.nullable(), effortId: id.nullable() }), result: z.object({ refused }) },
+  /**
+   * Gives a chat back to an agent of `chat.tookOver.before`, with the memory that it had, and with what was said since. It starts
+   * nothing: the next message or Continue goes to that agent. Refused when the chat went back to before that agent left it.
+   */
+  returnToAgent: { params: z.strictObject({ chatId: id, agentId: id }), result: nothing },
   /** Stops the agent and takes the chat away. The user's files stay as they are. */
   removeChat: { params: z.strictObject({ chatId: id }), result: nothing },
   /** What is still going on in this project, in sentences, such as "2 agents are at work. They stop." Empty when it can go without a question. */
@@ -257,10 +280,16 @@ export const requests = {
   /** Takes back an “always” of the user (`repository.allowed`). It is asked again from the next turn on. */
   forgetAllowed: { params: z.strictObject({ repositoryId: id, id }), result: nothing },
   /** Choices are labels of options. Text is the user's own answer, beside or instead of a choice. */
+  /**
+   * To one with `meanwhile` it goes as a message with `repliesTo`: at the next step of the agent, or it starts a turn.
+   * The first answer counts; after it every other one is refused with "already-answered".
+   */
   answerQuestion: {
     params: z.strictObject({ ...ask, choices: z.array(z.string()), text: z.string().trim().min(1).nullable() }),
     result: nothing,
   },
+  /** "Fine as it is", for one with `meanwhile`: the agent goes on as it said. It starts nothing. */
+  leaveQuestion: { params: z.strictObject(ask), result: nothing },
   /**
    * With a mode: carry the plan out in it, and `chat.modeId` becomes that mode. Offer every mode of
    * the agent that does not plan and that the model has. Without one: plan on; `text` says what should differ.

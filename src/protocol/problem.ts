@@ -33,6 +33,7 @@ export const Problem = z.object({
     'agent-not-installed',
     'agent-not-signed-in',
     'agent-failed',
+    'agent-at-limit', // what the user may use of the agent is used up; `until` says when it is over, when the agent says it
     'engine-replaced', // an engine from another version is finishing its work
     'offline', // no connection to the engine
     'engine-hangs', // the engine is there and does not answer; offer to restart it
@@ -42,6 +43,8 @@ export const Problem = z.object({
   ]),
   message: z.string(),
   fix: z.string().nullable(),
+  /** When it is over by itself. Absent when nobody knows. */
+  until: z.number().optional(),
 });
 export type Problem = z.infer<typeof Problem>;
 
@@ -49,9 +52,9 @@ export type Problem = z.infer<typeof Problem>;
 export class ProblemError extends Error {
   readonly problem: Problem;
 
-  constructor(code: Problem['code'], message: string, fix: string | null = null) {
+  constructor(code: Problem['code'], message: string, fix: string | null = null, until?: number) {
     super(message);
-    this.problem = { code, message, fix };
+    this.problem = { code, message, fix, ...(until !== undefined && { until }) };
   }
 }
 

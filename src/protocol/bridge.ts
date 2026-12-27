@@ -28,8 +28,8 @@ export type FreshStartReply = { ok: true; value: FreshStart } | { ok: false; pro
 export interface Notice {
   title: string;
   text: string;
-  /** What a click opens. */
-  opens: { chatId: string } | OpensTab;
+  /** What a click opens. With `since` it is the Inbox, at what was done in that time, or at what waits when that is no time at all. */
+  opens: { chatId: string } | OpensTab | { since: number; until: number };
 }
 
 /** A tab of a plugin, such as the page of a schedule that cannot start. */

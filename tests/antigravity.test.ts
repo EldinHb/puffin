@@ -242,6 +242,17 @@ test('an error that comes as text is a problem and not an answer', () => {
     expect(() => one.ended('end_turn', false), text).toThrow(problem);
     expect(said).toEqual([]);
   }
+  const { reader: full } = reader();
+  full.update(chunk('\n⚠ agent executor error: generating and executing: Error 429, Message: You have reached your quota. Resets in 2h., Status: X, Details: []\n'));
+  const before = Date.now();
+  let problem: ProblemError['problem'] | undefined;
+  try {
+    full.ended('end_turn', false);
+  } catch (error) {
+    problem = (error as ProblemError).problem;
+  }
+  expect(problem?.code).toBe('agent-at-limit');
+  expect(problem!.until! - before).toBeGreaterThanOrEqual(2 * 60 * 60_000);
   const { reader: one, said } = reader();
   one.update(chunk('⚠ Careful with this.'));
   one.ended('end_turn', false);

@@ -1,22 +1,24 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Waiting, WaitingRow } from '../../protocol/index.ts';
 import { AnsweringContext, type Answering } from '../chat/answering.ts';
-import { Exact } from '../chat/Exact.tsx';
-import { gistOf, RUN } from '../chat/exact.ts';
+import { Gist } from '../chat/Exact.tsx';
 import { Notice } from '../chat/Notice.tsx';
 import { useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { useStore } from '../lib/store.ts';
 import { useNow } from '../lib/useNow.ts';
-import { cx, plural } from '../lib/text.ts';
+import { cx, moment, plural } from '../lib/text.ts';
 import { isTabInView, workspace, type Tab } from '../panes/workspace.ts';
-import { Card } from './Card.tsx';
-import { backInList, choose, chosen, deal, dealing, go, inbox, openInLine, openLater } from './inbox.ts';
+import { AtLimit, Card } from './Card.tsx';
+import { allDone, filled, shownStretch, wantDone } from './done.ts';
+import { DonePage } from './DonePage.tsx';
+import { backInList, choose, chosen, deal, dealing, focusCard, go, inbox, openInLine, openLater, openStretch } from './inbox.ts';
 import { openPlace, placeButton } from './open.ts';
-import { choiceOf, find, type Found } from './places.ts';
-import { aboutOf, iconOf, isLine, longWait, nameOf, projectName, shortWait, titleOf } from './words.ts';
+import { find, firstOf, type Found } from './places.ts';
+import { nameOfStretch } from './stretches.ts';
+import { aboutOf, iconOf, isLine, longAsked, longWait, nameOf, projectName, shortWait, titleOf } from './words.ts';
 
-const answering: Answering = { isInbox: true, give: async (_, work, said) => void (await deal(work, said)) };
+const answering: Answering = { isInbox: true, hasKeys: true, give: async (_, work, said) => void (await deal(work, said)) };
 
 /** One thing at a time, with the same card as in its chat. The list is in the sidebar. */
 export function InboxTab({ tab }: { tab: Tab }) {
@@ -25,13 +27,14 @@ export function InboxTab({ tab }: { tab: Tab }) {
   const isInView = useStore(workspace, () => isTabInView(tab.id));
   const found = choice && find(all, all.there, choice);
   // Something is chosen as soon as there is something, and then stays it: what comes before it in the list does not take its place.
+  const stretch = useStore(shownStretch);
   const isEmpty = !choice || (!isInView && found!.isGone);
   useEffect(() => {
-    if (isEmpty) choose(choiceOf(all.now, 0));
-  }, [isEmpty, all.now]);
+    if (isEmpty && !stretch) choose(firstOf(all));
+  }, [isEmpty, stretch, all]);
 
   const scroller = useRef<HTMLDivElement>(null);
-  const id = found && (found.one?.id ?? found.row.id);
+  const id = found ? (found.one?.id ?? found.row.id) : stretch && `${stretch.since}`;
   const isBusy = useStore(dealing, (all) => all[id ?? '']?.isBusy ?? false);
   useLayoutEffect(() => {
     if (scroller.current) scroller.current.scrollTop = 0;
@@ -40,7 +43,7 @@ export function InboxTab({ tab }: { tab: Tab }) {
   return (
     <div className="inbox">
       {found && <Bar found={found} />}
-      <div ref={scroller} className={cx('scroll', !found && 'empty')} tabIndex={0} role="region" aria-label="What waits for you" data-first>
+      <div ref={scroller} className={cx('scroll', !found && !stretch && 'empty')} tabIndex={0} role="region" aria-label={stretch ? 'What was done' : 'What waits for you'} data-first>
         {found ? (
           <AnsweringContext value={answering}>
             <div className="col page" key={id} aria-busy={isBusy}>
@@ -48,25 +51,52 @@ export function InboxTab({ tab }: { tab: Tab }) {
               <End id={id!} isGone={found.isGone} />
             </div>
           </AnsweringContext>
+        ) : stretch ? (
+          <DonePage key={id} stretch={stretch} />
         ) : (
-          <>
-            <Icon name="inbox" />
-            <h2>Nothing waits for you</h2>
-            <p>Questions of agents, approvals and finished work come here, from every chat. You can answer most of them here.</p>
-          </>
+          <Empty />
         )}
       </div>
     </div>
   );
 }
 
+/** Nothing waits. When agents did something without the user, it says that and where it is. */
+function Empty() {
+  const now = useNow();
+  const summary = useEngine((state) => state.summary);
+  const { done } = useStore(allDone);
+  useEffect(wantDone, []);
+  const [newest] = filled(done ?? [], now);
+  const hasDone = summary !== null && newest !== undefined;
+  const since = hasDone && nameOfStretch({ since: summary.since, until: null }, now);
+  return (
+    <>
+      <Icon name="inbox" />
+      <h2>Nothing waits for you</h2>
+      {hasDone ? (
+        <p>
+          {since} agents did {summary.done ? plural(summary.done, 'thing') : 'nothing'} without you.{summary.isOn && ` The next summary comes ${moment(summary.next, 'long')}.`}
+        </p>
+      ) : (
+        <p>Questions of agents, approvals and finished work come here, from every chat. You can answer most of them here.</p>
+      )}
+      {newest && (
+        <button type="button" className="tonal" onClick={() => (openStretch(newest), focusCard())}>
+          See what was done
+        </button>
+      )}
+    </>
+  );
+}
+
 /** It never moves, so that Later and Open are always in one place. */
 function Bar({ found }: { found: Found }) {
-  const { one, place, rows, isLater, isGone } = found;
+  const { one, place, rows, isLater, isTime, isGone } = found;
   const button = one && placeButton(one);
   return (
     <div className="inbar" role="toolbar" data-steps aria-label="What is shown">
-      <span>{isLater ? 'Later' : isGone ? 'Settled' : `${place + 1} of ${rows.length}`}</span>
+      <span>{isLater ? 'Later' : isGone ? 'Settled' : isTime ? 'When you have time' : `${place + 1} of ${rows.length}`}</span>
       <button type="button" className="icon" aria-label="Previous" data-tip="Previous (K)" onClick={() => go(-1)}>
         <Icon name="arrow_upward" />
       </button>
@@ -101,13 +131,15 @@ function One({ one, row, isInView, tabId }: { one: Waiting; row: WaitingRow; isI
   const project = useEngine(() => projectName(one.projectId));
   const what = one.chatId ? 'Chat' : one.kind === 'plugin' && one.wait?.opens ? 'Schedule' : 'GitHub';
   const at = row.all.findIndex(({ id }) => id === one.id);
+  // Nobody waits for it while the agent works on.
+  const isWaited = useStore(inbox, ({ whenTime }) => !whenTime.some(({ all }) => all.some(({ id }) => id === one.id)));
   return (
     <>
       <div className="where-from">
         <h2>
           <bdi>{one.wait && !one.wait.opens ? one.wait.title : title}</bdi>
         </h2>
-        <p className="dim">{[what, project, longWait(one.since, now), isLine(row) && `${at + 1} of ${row.all.length} in this line`].filter(Boolean).join(' · ')}</p>
+        <p className="dim">{[what, project, isWaited ? longWait(one.since, now) : longAsked(one.since, now), isLine(row) && `${at + 1} of ${row.all.length} in this line`].filter(Boolean).join(' · ')}</p>
       </div>
       <Card one={one} isInView={isInView} tabId={tabId} />
       {isLine(row) && (
@@ -123,24 +155,7 @@ function One({ one, row, isInView, tabId }: { one: Waiting; row: WaitingRow; isI
 
 /** What tells it from the others in its line. */
 function Asks({ one }: { one: Waiting }) {
-  if (one.item?.kind !== 'approval') return <bdi>{nameOf(one)}</bdi>;
-  const { title, detail } = one.item;
-  const { folder, first, more } = gistOf(detail);
-  return (
-    <>
-      {title !== RUN && (
-        <>
-          <Exact text={title} />
-          {' · '}
-        </>
-      )}
-      <code>
-        {folder && '… '}
-        <Exact text={first} />
-        {more && ' …'}
-      </code>
-    </>
-  );
+  return one.item?.kind === 'approval' ? <Gist item={one.item} /> : <bdi>{nameOf(one)}</bdi>;
 }
 
 /** Three or more of a kind. There is no yes to all of them. */
@@ -153,7 +168,9 @@ function Line({ row }: { row: WaitingRow }) {
         <h2>{titleOf(row)}</h2>
         <p className="dim">{[project, `the oldest ${longWait(row.since, now)}`].filter(Boolean).join(' · ')}</p>
       </div>
-      {row.all[0] && (
+      {row.all[0]?.limit ? (
+        <AtLimit all={row.all} />
+      ) : (
         <div className="row">
           <button type="button" className="filled" data-opens onClick={() => openInLine(row.all[0]!)}>
             Start with the first
@@ -168,15 +185,17 @@ function Line({ row }: { row: WaitingRow }) {
               <b>
                 <bdi>{aboutOf(one) || nameOf(one)}</bdi>
               </b>
-              <small>
-                <Asks one={one} />
-              </small>
+              {!one.limit && (
+                <small>
+                  <Asks one={one} />
+                </small>
+              )}
             </span>
             <time>{shortWait(one.since, now)}</time>
           </button>
         ))}
       </div>
-      <p className="dim">{plural(row.all.length, 'thing')} of one kind in one project are one line in the Inbox, and count as one.</p>
+      {row.kind !== 'agent-limit' && <p className="dim">{plural(row.all.length, 'thing')} of one kind in one project are one line in the Inbox, and count as one.</p>}
     </>
   );
 }
