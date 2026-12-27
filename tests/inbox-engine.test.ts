@@ -120,7 +120,7 @@ test('an answer to something that was settled in the meantime is refused', async
   expect(await give()).toMatchObject({ ok: false });
 });
 
-test('an agent at its limit waits until the limit is over, also over a restart, and then goes by itself', async () => {
+test('an agent at its limit waits until the limit is over, also over a restart, and then for the user', async () => {
   stop();
   await start(0);
   const before = await online();
@@ -134,5 +134,5 @@ test('an agent at its limit waits until the limit is over, also over a restart, 
   const client = await online();
   const at = (now: number) => inboxOf(client.state, now).now.map(({ id }) => id);
   expect(at(Date.now())).toEqual(['limit:fake']);
-  expect(at(problem!.until!)).toEqual([]);
+  expect(at(problem!.until!)).toEqual(['limit-over:fake']);
 });
