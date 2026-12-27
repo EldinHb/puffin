@@ -285,7 +285,7 @@ function Ending({ turn, canContinue, isWatched }: { turn: Turn; canContinue: boo
           <Icon name="check" /> Puffin has looked since then. The result has all of the work.
         </p>
       )}
-      {canContinue && isAtLimit && (goesOn?.turnId === turn.id ? <GoesOn chatId={turn.chatId} turnId={turn.id} at={goesOn.at} /> : <WaysOn chats={[{ chatId: turn.chatId, turnId: turn.id }]} agentId={agentId} until={problem.until} />)}
+      {canContinue && isAtLimit && (goesOn?.turnId === turn.id ? <GoesOn chatId={turn.chatId} goesOn={goesOn} /> : <WaysOn chats={[{ chatId: turn.chatId, turnId: turn.id }]} agentId={agentId} until={problem.until} />)}
       {canContinue && (!isAtLimit || (problem.until !== undefined && goesOn?.turnId !== turn.id)) && (
         <button type="button" className={isAtLimit ? 'text' : 'tonal'} onClick={() => void goOn()}>
           Continue

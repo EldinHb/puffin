@@ -1,7 +1,7 @@
-import { limitOf, ProblemError } from '../../protocol/index.ts';
+import { limitOf, ProblemError, type Agent, type Chat } from '../../protocol/index.ts';
 import { engineState, request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
-import { moment, plural } from '../lib/text.ts';
+import { listed, moment, plural } from '../lib/text.ts';
 import { showSnack } from '../shell/state.ts';
 import { useAnswering } from './answering.ts';
 
@@ -10,6 +10,9 @@ export interface Stopped {
   chatId: string;
   turnId: string;
 }
+
+const MAKERS: Record<string, string> = { claude: 'Anthropic', codex: 'OpenAI', antigravity: 'Google' };
+const makerOf = ({ id, name }: Pick<Agent, 'id' | 'name'>) => MAKERS[id] ?? `the maker of ${name}`;
 
 /** Throws when none of them could, and else says how many could not. Those stay where they are. */
 function tellRefused(all: Stopped[], refused: { problem: { code: ProblemError['problem']['code']; message: string; fix: string | null } }[]) {
@@ -28,6 +31,7 @@ export function WaysOn({ chats, agentId, until }: { chats: Stopped[]; agentId: s
   const others = useEngine(() => agents.filter(({ id, problem }) => id !== agentId && !problem && limitOf({ agents, chats: engineState().chats.values() }, id, Date.now()) === null).map(({ id }) => id).join(' '));
   const free = agents.filter(({ id }) => others.split(' ').includes(id));
   const isOne = chats.length === 1;
+  const these = isOne ? 'this chat' : 'these chats';
   const first = chats[0]!.chatId;
   const wait = () =>
     give(
@@ -47,7 +51,9 @@ export function WaysOn({ chats, agentId, until }: { chats: Stopped[]; agentId: s
     <>
       {free.length > 0 && (
         <p className="dim">
-          Another agent works on in the same copy. What was said in {isOne ? 'this chat' : 'these chats'} then goes to the makers of {free.length === 1 ? free[0]!.name : 'that agent'} too.
+          {free.length === 1
+            ? `The conversation and the files of ${these} go to ${makerOf(free[0]!)} then.`
+            : `With another agent the conversation and the files of ${these} go to its maker: ${listed(free.map((agent) => `${agent.name} to ${makerOf(agent)}`))}.`}
         </p>
       )}
       <div className="row">
@@ -71,12 +77,13 @@ export function WaysOn({ chats, agentId, until }: { chats: Stopped[]; agentId: s
 }
 
 /** The user chose how this goes on, and it has not begun. */
-export function GoesOn({ chatId, turnId, at }: Stopped & { at: number }) {
+export function GoesOn({ chatId, goesOn: { turnId, at, with: other } }: { chatId: string; goesOn: NonNullable<Chat['goesOn']> }) {
   const { give } = useAnswering();
+  const name = useEngine((state) => state.agents.find(({ id }) => id === other?.agentId)?.name);
   return (
     <>
       <p className="dim">
-        <Icon name="schedule" /> This goes on by itself {moment(at)}, while Puffin is open.
+        <Icon name="schedule" /> {other ? `${name ?? 'Another agent'} goes on with this when it is its turn. An agent works on three of them at a time.` : `This goes on by itself ${moment(at)}, while Puffin is open.`}
       </p>
       <button type="button" className="tonal" onClick={() => void give(chatId, () => goOnLater([{ chatId, turnId }], false), 'It waits for you')}>
         Don’t go on by itself
