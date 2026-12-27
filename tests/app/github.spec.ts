@@ -206,6 +206,7 @@ test('a message that waits for the answers of a round says why, and Go on lets i
   await card(garden).getByRole('button', { name: 'Look at it' }).click();
   await view.getByRole('button', { name: 'Open pull request' }).click();
   await garden.tab('A job that is held back').click();
+  await expect(view).toContainText('Round 1: Pushing and answering');
   await garden.send('Hello meanwhile');
   const waiting = view.getByRole('list', { name: 'Messages that wait' });
   await expect(waiting).toContainText('Waits until the answers of this round are on GitHub. Pull requests are paused.');
