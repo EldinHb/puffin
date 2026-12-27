@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { EnginePlugin } from '../plugin-api/index.ts';
+import { systemClock, type Clock } from '../plugins/schedules/engine.ts';
 import { isPreview, ProblemError, STUDIO, StudioDid, toProblem } from '../protocol/index.ts';
 import { filesFolder, studioFolder } from '../system/data-folder.ts';
 import { explained } from '../system/problems.ts';
@@ -22,6 +23,7 @@ import { logFault } from './log.ts';
 import { EngineServer } from './server.ts';
 import { Store } from './store.ts';
 import { Studio } from './studio.ts';
+import { Summaries } from './summaries.ts';
 
 /** How often it looks again for an agent that has a problem, in milliseconds. */
 const AGENT_CHECK = 5000;
@@ -43,6 +45,8 @@ export interface EngineOptions {
   /** Gets a plugin from a git address. */
   fetchPlugin?: FetchPlugin;
   copies?: Copies | ((store: Store, queue: Queue, kept: string) => Copies);
+  /** By which it is time for a summary. */
+  clock?: Pick<Clock, 'now' | 'zone'>;
   /** How long it stays when no window is open and nothing runs, in milliseconds. */
   idleTime?: number;
   /** The database turned out to be damaged. The next engine tells the user. */
@@ -51,7 +55,7 @@ export interface EngineOptions {
   onDone: () => void;
 }
 
-export async function startEngine({ folder, socketPath, key, build, agents, plugins: builtIn = [], fetchPlugin = (source, place) => fetchWithGit(source, place), copies, idleTime = 10_000, onDamaged = () => {}, onDone }: EngineOptions) {
+export async function startEngine({ folder, socketPath, key, build, agents, plugins: builtIn = [], fetchPlugin = (source, place) => fetchWithGit(source, place), copies, clock: wall = systemClock, idleTime = 10_000, onDamaged = () => {}, onDone }: EngineOptions) {
   const store = new Store(folder);
   const queue = new Queue();
   const kept = join(folder, 'kept');
@@ -78,6 +82,8 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
   await outside.start();
   keys.keepOnly(plugins.list().map(({ id }) => id));
 
+  const summaries = new Summaries(store, wall);
+
   let isReplaced = false;
   let idleSince = Date.now();
   let agentsCheckedAt = Date.now();
@@ -87,7 +93,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
     socketPath,
     key,
     build,
-    snapshot: () => ({ ...store.snapshot(), agents: chats.agentList(), plugins: plugins.list(), lowRoom: chats.lowRoom, programs: chats.programs.list().flatMap(({ programs }) => programs) }),
+    snapshot: () => ({ ...store.snapshot(), summary: summaries.shown(), agents: chats.agentList(), plugins: plugins.list(), lowRoom: chats.lowRoom, programs: chats.programs.list().flatMap(({ programs }) => programs) }),
     lastSeq: () => store.lastSeq(),
     changesSince: (seq) => store.changesSince(seq),
     onConnected: () => {
@@ -259,6 +265,15 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
         store.putLater(all, until);
         return {};
       },
+      listDone: () => ({ all: store.done() }),
+      setSummaries: ({ isOn, times }) => {
+        summaries.set(isOn, times);
+        return {};
+      },
+      seeSummary: ({ until }) => {
+        summaries.seen(until);
+        return {};
+      },
       savePrompt: ({ id = randomUUID(), ...prompt }) => {
         store.putPrompt({ id, ...prompt });
         return { id };
@@ -366,6 +381,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
   store.onChange = (change) => {
     server.broadcast(change);
     plugins.saw(change.change);
+    if (change.change.type === 'done') summaries.tell();
   };
   await refreshUntrusted(store);
   await server.listen();
@@ -390,6 +406,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
   const clock = setInterval(() => {
     const now = Date.now();
     if (isNeeded()) idleSince = now;
+    summaries.look();
     if (isLeaving) return;
     if (mayLeave()) return void leave();
     if (now - purgedAt >= PURGE_CHECK) {

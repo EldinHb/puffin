@@ -1007,3 +1007,57 @@ export type Prompt = z.infer<typeof Prompt>;
 /** Something in the Inbox that the user wants to see again at a later time. It comes back sooner when its version is another one. */
 export const Later = z.object({ id, version: z.string(), until: time });
 export type Later = z.infer<typeof Later>;
+
+/** How long the record of what was done stays. */
+export const KEEP_DONE = 30 * 24 * 60 * 60_000;
+/** Something that Puffin did, for "For your information". */
+export const Done = z.object({
+  id,
+  at: time,
+  /**
+   * Others see all of these but the last two, under the name of the user: see `isForOthers`. "link": added to the text of a pull request which others belong to it. "review": posted
+   * comments. "command": a command of an agent that sends something, as far as Puffin can read it, and that did not fail. The list cannot be complete: say so where it is shown (`NOT_ALL`). "reply": the user answered in a thread. "answer": an agent did. "run": a schedule ran. "read": an agent reviewed a
+   * pull request, and nothing was posted.
+   */
+  what: z.enum(['push', 'open', 'link', 'reply', 'answer', 'solve', 'reopen', 'ask-review', 'review', 'approve', 'merge', 'command', 'run', 'read']),
+  /** "itself": nobody was asked about this one. "yes": after a yes to exactly this. "user": the user did it themselves. Only the first counts as done without them. */
+  by: z.enum(['itself', 'yes', 'user']),
+  /** With its name at that time, because it can be removed since. */
+  project: z.object({ id, name: z.string() }).nullable(),
+  /** It can be gone since. */
+  chatId: id.nullable(),
+  /** The pull request. Its title is what others wrote. */
+  source: Source.nullable(),
+  /** What it is about when that is no pull request, such as the name of a schedule. */
+  about: z.string().nullable(),
+  /** Exactly what was sent, on the website. */
+  url: z.string().nullable(),
+  commit: z.string().nullable(),
+  /** Why it was allowed, and what came of it, in sentences of Puffin: "34 lines, only documentation." */
+  facts: z.array(z.string()),
+});
+export type Done = z.infer<typeof Done>;
+/** Below the list of what others can see. */
+export const NOT_ALL = 'A script or a tool of an MCP server can also send something. Puffin cannot always see that.';
+export const isForOthers = ({ what }: Done) => what !== 'run' && what !== 'read';
+
+/** Such as 09:00, on the clock where the user is. */
+export const ClockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Write the time as 09:00.');
+
+/** What the user hears at a few times in a day, and the stretches between those. */
+export const Summary = z.object({
+  /** Whether there is a notification. The stretches are there without it too. */
+  isOn: z.boolean(),
+  times: z.array(ClockTime).min(1).max(4),
+  /** When the stretch that is going on began, and when it ends. */
+  since: time,
+  next: time,
+  /** How much was done without the user in it. */
+  done: z.number().int(),
+  /**
+   * It is time to tell the user about this stretch, in which so much was done without them. Tell it together with what waits now, or
+   * nothing when there is neither, and then call `seeSummary`. After sleep, or when no window was open, it is one for all of that time.
+   */
+  due: z.object({ since: time, until: time, done: z.number().int() }).nullable(),
+});
+export type Summary = z.infer<typeof Summary>;

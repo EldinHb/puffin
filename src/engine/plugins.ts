@@ -512,6 +512,12 @@ export class Plugins {
     this.stops.set(one.manifest.id, stopping);
     const topOf = (id: string) => repositoryOf(this.trusted(id).folder);
     const own = (key: string) => ownKey(one.manifest.id, key);
+    const write = (changes: Record<string, unknown>) => store.write(() => {
+      for (const [key, value] of Object.entries(changes)) {
+        if (value === undefined) store.removeSetting(own(key));
+        else store.setSetting(own(key), JSON.stringify(value));
+      }
+    });
     return {
       folderOf: (place) => this.chats.folderOf(place),
       inTurn: (repositoryId, work) => this.moves.inTurn(repositoryId, work),
@@ -543,15 +549,14 @@ export class Plugins {
       changed: () => {
         if (this.halves.has(one.manifest.id)) this.tell(one); // Something of it can end after it was turned off.
       },
+      did: ({ id, ...rest }, changes = {}) => store.write(() => {
+        write(changes);
+        store.did({ ...rest, id: `${one.manifest.id}:${id}` });
+      }),
       store: {
         get: (key) => json(store.setting(own(key))),
         list: (prefix) => store.settings(own(prefix)).map(({ name, value }) => ({ key: name.slice(own('').length), value: json(value) })),
-        write: (changes) => store.write(() => {
-          for (const [key, value] of Object.entries(changes)) {
-            if (value === undefined) store.removeSetting(own(key));
-            else store.setSetting(own(key), JSON.stringify(value));
-          }
-        }),
+        write,
       },
       listener: async (port) => {
         const found = (await ports.listeners()).get(port);

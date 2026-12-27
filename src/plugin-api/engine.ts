@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import type { Agent, AgentMode, ChangedFile, Chat, ChatRepository, Item, KeptCommit, Manifest, Params, Place, PluginWait, Problem, Project, Source, StepItem, TestRun, Turn } from '../protocol/index.ts';
+import type { Agent, AgentMode, ChangedFile, Chat, ChatRepository, Done, Item, KeptCommit, Manifest, Params, Place, PluginWait, Problem, Project, Source, StepItem, TestRun, Turn } from '../protocol/index.ts';
 import type { CallParams, CallResult, Contract, TopicParams, TopicValue } from './contract.ts';
 
 /** The part of a plugin that runs in the engine. */
@@ -132,6 +132,11 @@ export interface Host {
     /** Undefined takes it away. */
     write(changes: Record<string, unknown>): void;
   };
+  /**
+   * Writes down that something was done, for "For your information". All that others can see has to be in there, and what an agent did
+   * that began by itself. The same thing has the same `id`, and is there once. `changes` go in the store with it: both or neither.
+   */
+  did(one: DidOne, changes?: Record<string, unknown>): void;
   /** Notes a fault of work that nobody waits for, without its message: that can hold a secret. */
   fault(during: string, error: unknown): void;
   /** Something was done that can have changed files, such as a command in a terminal. Not needed after `inTurn` and `moves`. */
@@ -204,6 +209,9 @@ export interface Host {
     item(itemId: string): Item | undefined;
   };
 }
+
+/** Its `facts` say in sentences of Puffin why it was allowed and what came of it. Words of others are only in `source`. */
+export type DidOne = Pick<Done, 'id' | 'what' | 'by'> & Partial<Pick<Done, 'chatId' | 'source' | 'about' | 'url' | 'commit' | 'facts'>> & { projectId: string | null };
 
 export interface RemoteBranch {
   remote: string;

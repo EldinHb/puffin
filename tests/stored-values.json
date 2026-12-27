@@ -1,5 +1,5 @@
 {
-  "version": 21,
+  "version": 23,
   "values": {
     "Change(agent).agent.modes[].kind": "ask | auto | edits | full | plan",
     "Change(agent).agent.problem.code": "agent-failed | agent-not-installed | agent-not-signed-in | agent-unavailable | already-answered | already-delivered | busy | cannot-accept | command-failed | conflict | data-damaged | data-newer | disk-full | diverged | engine-hangs | engine-replaced | file-changed | folder-changed | folder-missing | github-unavailable | internal | invalid | no-access | no-commits | no-git | no-key | not-found | not-trusted | nothing-to-continue | offline | outdated | over-limit | plugin-off | setup-failed | too-late",
@@ -77,6 +77,10 @@
     "Change(chat-restored).workers[].team.state": "done | stopped | working",
     "Change(chat-restored).workers[].waiting[].files[].kind": "file | image | video",
     "Change(chat-restored).workers[].waiting[].source.kind": "issue | pull-request",
+    "Change(done).done.by": "itself | user | yes",
+    "Change(done).done.source.kind": "issue | pull-request",
+    "Change(done).done.what": "answer | approve | ask-review | command | link | merge | open | push | read | reopen | reply | review | run | solve",
+    "Change(done).type": "done",
     "Change(item).type": "item",
     "Change(later).type": "later",
     "Change(low-room).type": "low-room",
@@ -348,6 +352,7 @@
     "Change(prompt).type": "prompt",
     "Change(prompt-removed).type": "prompt-removed",
     "Change(repository).type": "repository",
+    "Change(summary).type": "summary",
     "Change(task).task.changes[].files[].change": "added | changed | deleted",
     "Change(task).task.check.state": "passed | returned | running | waiting",
     "Change(task).task.check.tests[].state": "failed | passed | running | stopped",
