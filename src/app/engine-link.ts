@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { EngineMessage, FreshStart, PageWork, PluginKey, ProblemError, readLines, STUDIO, StudioJob, toProblem, type Bare, type FreshStartReply, type ClientMessage, type Did, type Params, type Problem, type Result, type StudioDid } from '../protocol/index.ts';
 import type { Safe } from './safe.ts';
+import { withoutNodeSettings } from '../system/node-settings.ts';
 import { startProblem } from '../system/problems.ts';
 import { endEngine, watch } from './engine-process.ts';
 import type { Home } from './home.ts';
@@ -330,8 +331,7 @@ function startEngine({ folder, socketPath, agent }: Home, task?: 'start-fresh') 
     cwd: folder,
     detached: true,
     stdio: ['ignore', task ? 'pipe' : log, log],
-    // Node would write the headers of each request in engine.log, also those with a key.
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', NODE_DEBUG: undefined },
+    env: { ...withoutNodeSettings(process.env), ELECTRON_RUN_AS_NODE: '1' },
   });
   closeSync(log);
   engine.on('error', (error) => console.error(error));

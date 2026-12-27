@@ -214,7 +214,7 @@ A plugin names the keys of services in `keys` of `plugin.json` (API 1.1). You ty
 | A program swaps the files, so that the key goes to another plugin or site | What was encrypted says what it is for, and that has to fit |
 | The plugin is removed | Its key is deleted at once, also when the plugin can still come back |
 | It is in a log, an error, a backup or an export | Puffin's log has no messages, and errors only the name of the site. The database and what is saved of a damaged one never have it. Time Machine copies the encrypted file, and the Keychain with it is locked with your password |
-| Someone looks into the engine | Node opens its debugger for every program that sends one signal, and `NODE_DEBUG` writes headers in the log. Both are shut |
+| Someone looks into the engine | Node opens its debugger for every program that sends one signal, or with `NODE_OPTIONS=--inspect` around Puffin, and `NODE_DEBUG` writes headers in the log. All are shut, in the app too. The engine never gets those two settings, and passes them on to your terminal, agents, set-up and tests (`src/system/node-settings.ts`) |
 | The author asks for the key in a panel, a setting or the chat | The checker warns about such a setting. Agents are told never to ask for one. The only field for a key is Puffin's own, on the page of the plugin |
 
 **What is left**

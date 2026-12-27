@@ -19,5 +19,5 @@ export const elsewhere: EngineHalf & WindowHalf = {
     }),
   },
   shell: { ...mac.shell, utf8: 'C.UTF-8' },
-  desktop: { ...mac.desktop, safe: { message: `${PRODUCT} can only keep a key for a plugin on macOS.` }, proxySettings: () => '', markDownload: () => Promise.resolve(true), isShiftHeld: () => Promise.resolve(false) },
+  desktop: { ...mac.desktop, safe: { ...mac.desktop.safe, isReal: false }, proxySettings: () => '', markDownload: () => Promise.resolve(true), isShiftHeld: () => Promise.resolve(false) },
 };

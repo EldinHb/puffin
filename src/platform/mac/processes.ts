@@ -74,6 +74,7 @@ export const processes: Processes = {
     return there;
   },
 
+  debugSignal: 'SIGUSR1',
   isLoose: ({ parent }) => parent === 1,
 
   end(groups, pids, how) {
@@ -111,8 +112,6 @@ export const processes: Processes = {
     }
     return found;
   },
-
-  noDebugger: () => void process.on('SIGUSR1', () => {}),
 
   bootId() {
     try {

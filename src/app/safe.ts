@@ -32,7 +32,7 @@ export const safe: Safe = {
 };
 
 async function ready() {
-  // Without it, Electron can fall back to a password that everybody knows.
-  if (desktop.safe !== true) throw new ProblemError('no-access', desktop.safe.message);
-  if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new ProblemError('no-access', 'The keychain of this Mac did not open.', 'Unlock it, then try again.');
+  // Elsewhere it can fall back to a password that everybody knows.
+  const { isReal, closed } = desktop.safe;
+  if (!isReal || !(await safeStorage.isAsyncEncryptionAvailable())) throw new ProblemError('no-access', closed.message, closed.fix);
 }
