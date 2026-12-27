@@ -428,10 +428,13 @@ test('a yes that also puts the chat in Auto runs this one, and from then on `cla
   expect((await next('git push origin main')).item.canGoToAuto).toBeUndefined(); // The command between was no question of the user any more.
   expect(real.chat.chat.modeId).toBe('auto');
   expect(real.output('node -p 40+2')).toContain('done: 42');
+  // The scripted model gives no verdict, so `claude` refuses that command by itself. That is no failure of the turn.
   expect(judged()).toBe(true);
+  expect(steps(real)).toContainEqual(expect.objectContaining({ detail: 'node -p 41+2', state: 'failed' }));
   await real.answerAll(false);
   await real.until('Done');
   expect(real.pushed()).toBe('');
+  expect(steps(real).filter(({ about }) => about)).toMatchObject([{ title: 'Auto’s check does not answer now', about: expect.stringContaining('Claude Code refused one action') as unknown }]);
 });
 
 test('the real model in Auto does ordinary work, and a push still asks', async ({ real }) => {
