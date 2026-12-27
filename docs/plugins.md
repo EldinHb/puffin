@@ -262,11 +262,20 @@ The plugin asks `fetch` with `{ account: 'teams', url: 'https://graph.microsoft.
 
 **The address to come back to** is `http://localhost/<sign-in site>`, such as `http://localhost/login.microsoftonline.com`, with the port of that moment. When the token comes from another site than the sign-in, that one is a second part of the path. The reason is in the table, under mixed-up sites.
 
+**One exception: plain `http://localhost`,** for somebody who cannot change the app registration. The page offers "My app only has http://localhost" only when all of this is true:
+
+- `authorize` and `token` are both on `login.microsoftonline.com`;
+- the plugin does not name a client ID, and the user typed it.
+
+It is off until the user chooses it. An update that ends one of the two ends the choice too, and deletes the tokens. All other sites always keep the path, so an answer of Microsoft on the plain address never fits a sign-in that began at another site.
+
 ### What you register at Microsoft
 
 The page of the plugin says exactly this, with the address to copy:
 
 > In the Microsoft Entra admin center, open your app registration, then **Authentication**. Add the platform **Mobile and desktop applications** with this address: `http://localhost/login.microsoftonline.com`. No secret is needed.
+
+The address has a button to copy it. Under it stands: "Does Microsoft say **AADSTS50011**? Then this address is not in your app registration, or not exactly so. Add it, or ask who looks after the app. If it only has `http://localhost`, choose that here." Microsoft shows that error on a page of its own and the browser does not come back, so the page of the plugin says this too while it waits.
 
 For another sign-in site it says: register this address for a desktop app, without a secret.
 
@@ -283,13 +292,13 @@ What Microsoft's documentation says, read on 27 December 2026:
 | What can the tenant be? | `common`, `organizations`, `consumers`, an ID or a domain | [Protocols](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols) |
 | Is there a token to renew with? | Only with the scope `offline_access`. It is good for 90 days for most people. The old one is not withdrawn when a new one comes | [Refresh tokens](https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens) |
 
-**Not proven until the user signs in for real:** that Entra takes a path together with a free port. The first page says so, and the other one tells everybody to register without a path. If it does not work, the path has to go, and with it the protection against mixed-up sites that it gives. That is then a new decision, and not a silent change.
+**Not proven until the user signs in for real:** that Entra takes a path together with a free port. The first page says so, and the other one tells everybody to register without a path. If it does not work, the exception above is the way in at Microsoft.
 
 ### Where the tokens are
 
 In `plugin-accounts.json` in Puffin's data folder, encrypted. A key of section 12 is encrypted by the app. That is not enough here, because Puffin also renews tokens while no window is open. So each sign-in gets a random key of its own (AES-256-GCM). The app encrypts that key with the Keychain when you sign in, and opens it when it connects. The engine has it in memory and writes new tokens with it.
 
-**What they are bound to:** the plugin's id, where it came from, both addresses as filled in, the client ID, the fixed fields, the scopes and the hosts. When one of these changes, the tokens are deleted and you sign in again.
+**What they are bound to:** the plugin's id, where it came from, both addresses as filled in, the client ID, the address to come back to, the fixed fields, the scopes and the hosts. When one of these changes, the tokens are deleted and you sign in again.
 
 ### Renewing
 
@@ -316,7 +325,7 @@ In `plugin-accounts.json` in Puffin's data folder, encrypted. A key of section 1
 - **Words of the site** are never shown. Puffin shows a sentence of its own, with the code of the error when it has a known form.
 - **Sign out** deletes the tokens here. The page says that this does not take away the permission at the site, and where to do that is up to the site.
 
-**The window with rights** has for each account: "Lets you sign in at *login.microsoftonline.com* as you. It asks for *these scopes*. *graph.microsoft.com* gets what you sign in with." The scopes stand there exactly as the site knows them, as Puffin cannot know what each one means. One with a word such as write, send, manage, delete, full or `.default` is marked: "This can change or send things in your name". Without such a word it says nothing about it being safe.
+**The window with rights** has for each account: "Lets you sign in at *login.microsoftonline.com* as you. It asks for *these scopes*. *graph.microsoft.com* gets what you sign in with." The scopes stand there exactly as the site knows them, as Puffin cannot know what each one means. An account is marked with "This can change or send things in your name", unless every scope is one that surely only reads: `openid`, `profile`, `email`, `offline_access`, or a name whose last part is `Read`, `Read.All`, `ReadBasic`, `ReadBasic.All`, `readonly` or `read`, as in `Chat.Read`. **In doubt it counts as changing.** When the site says in its answer that it gave more scopes than were asked, those count too.
 
 ### Attacks
 
@@ -326,7 +335,7 @@ In `plugin-accounts.json` in Puffin's data folder, encrypted. A key of section 1
 | Another program or a web page sends an answer of its own | Only a GET with the right `Host`, path and `state` counts. The rest gets a 404 and does not end the sign-in, so that nobody can end it by being first |
 | The code is used twice, or stays in the history of the browser | It counts once, and only with the verifier. The page that you see has no script, asks for nothing, is not stored and gives no referrer |
 | **Mixed-up sites:** a plugin's own sign-in site sends you on to Microsoft, with a client that is not its own, to get that code | Each site has its own path to come back to, and Puffin only takes an answer on the path of the site where this sign-in began. When the answer names its site (`iss`), that has to fit too |
-| **A plugin uses the client ID of a known app,** such as one of Microsoft's own, that needs no new permission | Such an app did not register our path, so a site that compares the path refuses. A site that allows every path for desktop apps does not, and there only the window with rights helps |
+| **A plugin uses the client ID of a known app,** such as one of Microsoft's own, that needs no new permission | Such an app did not register our path, so a site that compares the path refuses. With the exception for `http://localhost` the user has to type that ID, and the page says: "Only use the ID of an app of your own or of your organisation, and never one that a plugin tells you to use". A site that allows every path for desktop apps does not, and there only the window with rights helps |
 | `authorize` is a real site, and `token` one of the author | Both stand in the window with rights. When they differ it is marked: "*other.example* gets the code of your sign-in, and with it your account" |
 | A plugin names a host of its own for the token | Nothing technical can tell that it is wrong. Each host is in the window with rights, and marked when it is not under the same domain as the sign-in site and not one that Puffin knows to go with it (Microsoft, Google, GitHub). The checker says it too |
 | A tenant such as `../..`, `x@evil.example` or `a?b` | Only letters, digits, dots and dashes, 128 at most, no two dots in a row, and a letter or digit at both ends. After filling in, the site and the number of parts have to be the same as before |
@@ -336,7 +345,7 @@ In `plugin-accounts.json` in Puffin's data folder, encrypted. A key of section 1
 | An update wants more scopes, another site or another host | The window with rights comes with what is new, and the tokens are deleted. Also when you go back to another version |
 | Another plugin, or a swapped file | As in section 12: what is encrypted says what it is for |
 | A plugin or an agent starts a sign-in, to surprise you | Only a click on the page of the plugin can. The browser shows the real site, with its address |
-| An agent sends something in your name through a tool | The rules of section 4 hold. A tool that uses an account has the network, so it never counts as one that only reads: Plan refuses it, Ask asks each time, and **Accept edits and Auto ask once per chat**. After that yes it can send more than once without a question. Full access asks nothing |
+| An agent sends something in your name through a tool | The rules of section 4 hold. A tool that uses an account has the network, so it never counts as one that only reads in the sense of section 4. Plan refuses it and Ask asks each time. **In Accept edits and Auto it asks each time when an account of the plugin is marked,** and once per chat when all of them only read. This is for each tool of that plugin, because Puffin cannot know beforehand which account a tool will use. Full access asks nothing |
 | It is in a log, an error or the record | Errors have the name of the site and a known code. The address with the code or the `state` is never logged |
 
 ### In the Studio
@@ -353,10 +362,10 @@ Its documents and the checker know `accounts`. The checker refuses a secret in `
 
 ### Tests
 
-Against a sign-in server of our own, on this computer: signing in, a wrong `state`, a wrong path, a second answer, Cancel, the time limit, a taken port on one of the two addresses, mixed-up sites, rotation, a server that withdraws the old token, two requests at the same time, expiry, refusal, a full disk and a crash at each step of a renewal, an update that changes each bound part, and tokens in answers, errors, the log and the database. The app tests use a stand-in for the browser. **Nothing goes to Microsoft.** The user tries that, and with it what is not proven above.
+Against a sign-in server of our own, on this computer: signing in, a wrong `state`, a wrong path, the plain address where it is allowed and where it is not, a second answer, Cancel, the time limit, a taken port on one of the two addresses, mixed-up sites, rotation, a server that withdraws the old token, two requests at the same time, expiry, refusal, a full disk and a crash at each step of a renewal, an update that changes each bound part, and tokens in answers, errors, the log and the database. The app tests use a stand-in for the browser. **Nothing goes to Microsoft.** The user tries that, and with it what is not proven above.
 
-### To decide
+### Decisions of the feature owner
 
-1. **The path in the address to come back to.** *Recommended: yes.* It stops mixed-up sites and the use of a known app's client ID. It costs one address more in an app registration that exists already, and is not proven at Microsoft.
-2. **May `token` be on another site than `authorize`?** *Recommended: yes, marked,* since Google does that. Refusing it is safer, and leaves Google out.
-3. **Ask each time, also in Accept edits and Auto, for a tool of a plugin with a marked scope?** *Recommended: yes.* One yes per chat is little for messages in your name. It is stricter than the rules of section 4, so it is not in the design until you say so.
+1. **The address to come back to has the sign-in site in it:** yes, with the exception for Microsoft above, if the security reviewer agrees.
+2. **`token` on another site than `authorize`:** yes, clearly marked in the window with rights.
+3. **Ask each time in Accept edits and Auto when the account can send or change something:** yes. In doubt about a scope it counts as changing. Full access stays free, and what only reads asks once per chat.
