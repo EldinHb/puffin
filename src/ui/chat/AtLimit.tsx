@@ -2,6 +2,7 @@ import { limitOf, ProblemError, type Agent, type Chat } from '../../protocol/ind
 import { engineState, request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { goesOnAt, listed, moment, plural } from '../lib/text.ts';
+import { useIsPast } from '../lib/useNow.ts';
 import { showSnack } from '../shell/state.ts';
 import { useAnswering } from './answering.ts';
 
@@ -27,6 +28,7 @@ const goOnLater = async (chats: Stopped[], isOn: boolean) => tellRefused(chats, 
 /** The ways on for chats of an agent that is at its limit: wait for its end, or let another one go on now. */
 export function WaysOn({ chats, agentId, until, canTry = false }: { chats: Stopped[]; agentId: string; until: number | undefined; /** Also before its end, because the user can know better. */ canTry?: boolean }) {
   const { give } = useAnswering();
+  const isOver = useIsPast(until);
   const agents = useEngine((state) => state.agents);
   const others = useEngine(() => agents.filter(({ id, problem }) => id !== agentId && !problem && limitOf({ agents, chats: engineState().chats.values() }, id, Date.now()) === null).map(({ id }) => id).join(' '));
   const free = agents.filter(({ id }) => others.split(' ').includes(id));
@@ -47,6 +49,12 @@ export function WaysOn({ chats, agentId, until, canTry = false }: { chats: Stopp
   const goOn = async () => {
     for (const { chatId } of chats) await request('continueChat', { chatId });
   };
+  const tryNow = (
+    <button type="button" className={isOver ? 'tonal' : 'text'} onClick={() => void give(first, goOn, 'It goes on')}>
+      Try now
+    </button>
+  );
+  if (isOver) return <div className="row">{tryNow}</div>;
   return (
     <>
       {free.length > 0 && (
@@ -71,11 +79,7 @@ export function WaysOn({ chats, agentId, until, canTry = false }: { chats: Stopp
             Let {name} do {isOne ? 'this' : 'these'}
           </button>
         ))}
-        {canTry && until !== undefined && (
-          <button type="button" className="text" onClick={() => void give(first, goOn, 'It goes on')}>
-            Try now
-          </button>
-        )}
+        {canTry && until !== undefined && tryNow}
       </div>
     </>
   );

@@ -133,7 +133,8 @@ export function inboxOf(state: State, now: number, isSeen: (one: Waiting) => boo
 /** `where` keeps the ids of shared lines apart. */
 function rowsOf(all: Waiting[], lines: ReadonlySet<string>, where = ''): WaitingRow[] {
   const groups = new Map<string, Waiting[]>();
-  for (const one of all.sort((a, b) => a.since - b.since || (a.id < b.id ? -1 : 1))) {
+  // Since the same moment, as when the engine stopped: in the order of the chats, the oldest first.
+  for (const one of all.sort((a, b) => a.since - b.since)) {
     const key = one.limit ? `${where}limit:${one.limit.agentId}` : `${where}many:${one.kind}:${one.projectId ?? ''}`;
     groups.set(key, [...(groups.get(key) ?? []), one]);
   }
