@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
-import { repositoriesOf, type Agent, type AgentModel, type ChatState, type ProjectRepository, type WaitingMessage } from '../../protocol/index.ts';
+import { repositoriesOf, type Agent, type AgentModel, type ChatState, type ProjectRepository, type RoundItem, type WaitingMessage } from '../../protocol/index.ts';
 import { engineState, request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
@@ -13,7 +13,7 @@ import { openMenu, type MenuItem } from '../shell/state.ts';
 import { attempt, modeOf, openFolder, problems, sendDraft, setLimit, setProblem, startChat, stopTurn, takeBack } from './actions.ts';
 import { choices, choose, draftFrom, drafts, lastChoice, newChatLimit, resolve, setDraft, type Start } from './drafts.ts';
 import { canRead, linkIn, nameOf as nameOfSource, takeAlong } from '../plugins/git/github.ts';
-import { PullLine } from '../plugins/git/PullPart.tsx';
+import { PullLine, WhyItWaits } from '../plugins/git/PullPart.tsx';
 import { PluginLines } from '../plugins/outside/slots.tsx';
 import { chooseFiles, addFiles, filesIn } from './add-files.ts';
 import { DraftFiles } from './Files.tsx';
@@ -213,6 +213,9 @@ export function ComposerNews({ tabId, chat }: { tabId: string; chat: ChatState |
 
 const TELL_AFTER = 250;
 
+/** What an agent did on a pull request is being sent, and the messages in this chat wait for that. */
+const holdingRound = ({ items }: ChatState) => items.findLast((item): item is RoundItem => item.kind === 'round' && item.holdsChat === true && (item.state === 'working' || item.state === 'sending'));
+
 /** Messages that the engine did not answer yet. Mostly that takes no time, and then there is nothing to see. */
 function OnItsWay({ chatKey, waiting = [] }: { chatKey: string; waiting?: WaitingMessage[] | undefined }) {
   const all = useStore(sending);
@@ -259,6 +262,7 @@ function Waiting({ chat: state }: { chat: ChatState }) {
   const { chat } = state;
   const isBusy = isWorking(state);
   const takesMessages = useEngine((state) => state.agents.find(({ id }) => id === chat.agentId)?.takesMessages ?? true);
+  const round = holdingRound(state);
   return (
     <ul className="waiting" aria-label="Messages that wait">
       {chat.waiting.map((message) => (
@@ -269,13 +273,14 @@ function Waiting({ chat: state }: { chat: ChatState }) {
               <Icon name="ads_click" />
             </small>
           )}
-          <small className="dim">{!isBusy ? 'Not sent' : takesMessages ? 'Waits for the agent' : 'Waits until the agent is done'}</small>
+          <small className="dim">{isBusy ? (takesMessages ? 'Waits for the agent' : 'Waits until the agent is done') : round ? 'Waits' : 'Not sent'}</small>
           <button type="button" className="icon" aria-label="Take back" data-tip="Take back" onClick={() => void takeBack(chat.id, message.id)}>
             <Icon name="undo" />
           </button>
         </li>
       ))}
-      {!isBusy && (
+      {!isBusy && round && <WhyItWaits round={round} />}
+      {!isBusy && !round && (
         <li>
           <span />
           <button type="button" className="text" onClick={() => void attempt(chat.id, () => request('sendWaiting', { chatId: chat.id }))}>

@@ -27,7 +27,8 @@ type Work = 'commit' | 'push' | 'pull' | 'fetch' | 'other';
 /** What went wrong, and which way on the list offers besides what the words say. */
 interface Trouble {
   problem: Problem;
-  way: 'bring-together' | 'pull' | 'push' | null;
+  /** With `push` this looks like it has a key in it, and goes when the user means that. */
+  way: 'bring-together' | 'pull' | 'push' | { push: PushPlan } | null;
 }
 
 interface Doing {
@@ -184,9 +185,9 @@ export const askPush = (repositoryId: string) =>
     ({ code }) => (code === 'diverged' ? 'pull' : null),
   );
 
-export async function push(repositoryId: string, plan: PushPlan) {
+export async function push(repositoryId: string, plan: PushPlan, isMeant = false) {
   change(repositoryId, { plan: null });
-  const works = await act(repositoryId, 'push', async () => void (await link.call('push', { repositoryId, planId: plan.planId })), ({ code }) => (code === 'diverged' ? 'pull' : code === 'too-late' ? 'push' : null));
+  const works = await act(repositoryId, 'push', async () => void (await link.call('push', { repositoryId, planId: plan.planId, isMeant })), ({ code }) => (code === 'diverged' ? 'pull' : code === 'too-late' ? 'push' : code === 'has-key' ? { push: plan } : null));
   if (works) showSnack(`Pushed to ${plan.branch}.`);
 }
 

@@ -20,6 +20,7 @@ import { listed, plainOutput, plural } from '../../lib/text.ts';
 import { withoutUnseen } from '../../lib/theirs.ts';
 import { answerEdits, answerKey, answersOf, forgetAnswers } from './all-pulls.ts';
 import { canRead, openSource } from './github.ts';
+import { KeyNotice } from './KeyNotice.tsx';
 import { useCall } from './proposals.ts';
 import { Link, Thread, type Remark } from './Thread.tsx';
 import { answerWatch, type How } from './watching.ts';
@@ -185,11 +186,11 @@ function Ready({ item, title }: { item: WatchItem; title: string }) {
   const { files = [], tests = null, answers = [], comments = [] } = round ?? {};
   const sends = [files.length > 0 && 'Push', answers.length > 0 && `${files.length ? 'answer' : 'Answer'} ${plural(answers.length, 'comment')}`].filter(Boolean).join(' and ') || 'Send it';
   const wantsMore = text.trim() !== '';
-  const send = async () => {
+  const send = async (isMeant = false) => {
     setEmptied(null);
     try {
       // With words for the agent it works again, and what it wrote now goes nowhere.
-      if (await answer(wantsMore ? { goOn: true, text } : { goOn: true, answers: answersOf(item.id, answers) }, wantsMore ? 'The agent works on it again' : 'Sent')) forgetAnswers(item.id);
+      if (await answer(wantsMore ? { goOn: true, text } : { goOn: true, answers: answersOf(item.id, answers), isMeant }, wantsMore ? 'The agent works on it again' : 'Sent')) forgetAnswers(item.id);
     } catch (error) {
       setEmptied(toProblem(error));
     }
@@ -227,7 +228,7 @@ function Ready({ item, title }: { item: WatchItem; title: string }) {
             );
           })}
           <Say item={item} label="What should be different" placeholder="Say what should be different, if you like" />
-          {wrong && <Notice problem={wrong} />}
+          {wrong && <KeyNotice problem={wrong} onMeant={() => void send(true)} />}
           <div className="row">
             <button className="filled" aria-disabled={isBusy || undefined}>
               {wantsMore ? 'Work on it again' : sends}

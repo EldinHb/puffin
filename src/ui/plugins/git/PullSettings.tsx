@@ -5,7 +5,7 @@ import { Notice } from '../../chat/Notice.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { Switch } from '../../components/Switch.tsx';
 import type { IconName } from '../../icons/icons.ts';
-import { drawNow } from '../../lib/focus.ts';
+import { drawNow, focusInside } from '../../lib/focus.ts';
 import { listed } from '../../lib/text.ts';
 import { openMenu } from '../../shell/state.ts';
 import { Slow } from '../Refused.tsx';
@@ -15,6 +15,7 @@ import { allPulls, FOR_ALL, nameOfPlace, setForAll, setPlace } from './all-pulls
 import { useCall } from './proposals.ts';
 import { OWN } from './PullPart.tsx';
 import { loginOf } from './pull-list.ts';
+import { openRules, trials } from './rules.ts';
 
 /** What agents may do with pull requests: first what goes out without asking, then the choices of one project, then those of all. */
 export function PullSettings() {
@@ -77,6 +78,7 @@ function WithoutAsking({ places }: { places: PullPlace[] }) {
 }
 
 const REVIEWS: Record<Settings['reviews'], string> = { asked: 'When my review is asked', all: 'All of them', nothing: 'Nothing' };
+const APPROVE: Record<Settings['approve'], string> = { never: 'Never', try: 'Try it out first' };
 const COMMENTS: Record<Settings['comments'], string> = { ask: 'Ask me first', post: 'Post them by itself' };
 
 function OfPlace({ place: { repositoryId, login, settings }, places, onChoose }: { place: PullPlace; places: PullPlace[]; onChoose: (id: string) => void }) {
@@ -121,6 +123,7 @@ function OfPlace({ place: { repositoryId, login, settings }, places, onChoose }:
               {asks === 'comments' && ask('comments')}
             </Choice>
           )}
+          {reviews !== 'nothing' && <Approve repositoryId={repositoryId} now={settings.approve} />}
         </>
       )}
       {problem && <Notice problem={problem} />}
@@ -128,19 +131,46 @@ function OfPlace({ place: { repositoryId, login, settings }, places, onChoose }:
   );
 }
 
-function Choice<T extends string>({ id, name, about, all, now, onChoose, children }: { id: string; name: string; about?: string; all: Record<T, string>; now: T; onChoose: (one: T) => void; children?: ReactNode }) {
+/** Nothing is approved yet. The trial says what the rules would have done. */
+function Approve({ repositoryId, now }: { repositoryId: string; now: Settings['approve'] }) {
+  const { value } = trials.use({ repositoryId });
+  const { all = 0, would = 0, missed = 0 } = value?.counts ?? {};
+  const about = now === 'never' ? 'Each one waits for you.' : `Puffin approves nothing yet.${all ? ` It would have approved ${would} of ${all}, and you did not agree with ${missed || 'none'}.` : ' It shows you what it would have approved.'}`;
+  return (
+    <Choice
+      id="approve"
+      name="Approve what is safe"
+      about={about}
+      all={APPROVE}
+      now={now}
+      onChoose={(approve: Settings['approve']) => void setPlace(repositoryId, { approve })}
+      beside={
+        now === 'try' && (
+          <button type="button" className="text" onClick={() => focusInside(openRules(repositoryId).id)}>
+            Rules and trial
+          </button>
+        )
+      }
+    />
+  );
+}
+
+function Choice<T extends string>({ id, name, about, all, now, onChoose, beside, children }: { id: string; name: string; about?: string; beside?: ReactNode; all: Record<T, string>; now: T; onChoose: (one: T) => void; children?: ReactNode }) {
   return (
     <div className="choice" data-of={id}>
       <span>
         <b>{name}</b>
         {about && <small className="dim">{about}</small>}
       </span>
-      <div className="seg" role="group" aria-label={name}>
-        {(Object.keys(all) as T[]).map((one) => (
-          <button key={one} type="button" aria-pressed={one === now} onClick={() => onChoose(one)}>
-            {all[one]}
-          </button>
-        ))}
+      <div className="row">
+        <div className="seg" role="group" aria-label={name}>
+          {(Object.keys(all) as T[]).map((one) => (
+            <button key={one} type="button" aria-pressed={one === now} onClick={() => onChoose(one)}>
+              {all[one]}
+            </button>
+          ))}
+        </div>
+        {beside}
       </div>
       {children}
     </div>

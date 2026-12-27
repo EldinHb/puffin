@@ -91,14 +91,14 @@ export const draftPulls = (result: ResultItem) => act(result.id, () => link.call
 
 export const waitingDrafts = ({ drafts }: PullRequestItem) => drafts.filter(({ opened }) => !opened);
 
-export async function openPulls(item: PullRequestItem) {
+export async function openPulls(item: PullRequestItem, isMeant = false) {
   const drafts = waitingDrafts(item).map(({ repositoryId, title, text }) => {
     const own = pullEdits.get()[pullKey(item.id, repositoryId)];
     return { repositoryId, title: (own?.title ?? title).trim(), text: own?.text ?? text, isDraft: own?.isDraft ?? false };
   });
   const works = await act(item.id, async () => {
     if (drafts.some(({ title }) => !title)) throw new ProblemError('invalid', 'A pull request needs a title.');
-    await link.call('openPulls', { ...naming(item), drafts });
+    await link.call('openPulls', { ...naming(item), drafts, isMeant });
   });
   // Halfway through, what was not opened keeps what the user wrote.
   const now = engineState().chats.get(item.chatId)?.items.find(({ id }) => id === item.id);
@@ -139,12 +139,12 @@ export const reviewOf = ({ text, comments }: ReviewItem, edit: ReviewEdit = {}) 
   comments: comments.map((one) => ({ ...one, text: edit.texts?.[one.id] ?? one.text, isTicked: !edit.left?.includes(one.id) })),
 });
 
-export async function postReview(item: ReviewItem) {
+export async function postReview(item: ReviewItem, isMeant = false) {
   const { says, text, comments } = reviewOf(item, reviewEdits.get()[item.id]);
   const works = await act(item.id, async () => {
     const own = comments.filter(({ isTicked, text }) => isTicked && text.trim()).map(({ id, text }) => ({ id, text: text.trim() }));
     if (!own.length && !text.trim() && says !== 'approve') throw new ProblemError('invalid', 'There is nothing to post yet.', 'Tick a comment, or write something about the whole.');
-    await link.call('postReview', { ...naming(item), says, text: text.trim(), comments: own });
+    await link.call('postReview', { ...naming(item), says, text: text.trim(), comments: own, isMeant });
   });
   if (!works) return;
   forget(item.id);

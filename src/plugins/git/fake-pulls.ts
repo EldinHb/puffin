@@ -4,6 +4,7 @@ import { ProblemError, type Problem, type WatchItem } from '../../protocol/index
 import { Followers } from '../followers.ts';
 import { MOST_ROUNDS, PullSettings, PullsForAll, type AnyPull, type Chosen, type git as contract, type Own, type PullPlace, type Watch } from './contract.ts';
 import { fakeTrial } from './fake-trial.ts';
+import { askAboutKeys } from './sensitive.ts';
 import type { PullStatus } from './pull-status.ts';
 
 /** While a file with this name is in the data folder, there is no connection, or GitHub takes no more questions. */
@@ -83,7 +84,7 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
     return {};
   };
   type Calls = 'setRules' | 'setPulls' | 'setPullsForAll' | 'setPull' | 'pausePulls' | 'takeBefore' | 'reviewPull' | 'reply' | 'solve';
-  const calls: { [K in Calls]: (params: CallParams<typeof contract, K>) => K extends 'reply' ? { url: string } : Record<string, never> } = {
+  const calls: { [K in Calls]: (params: CallParams<typeof contract, K>) => K extends 'reply' ? Promise<{ url: string }> : Record<string, never> } = {
     setPulls: ({ repositoryId, ...change }) => {
       host.store.write({ [`pulls:${repositoryId}`]: { ...settingsOf(repositoryId), ...change } });
       return done();
@@ -123,8 +124,9 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
       }, 500);
       return done();
     },
-    reply: ({ url, threadId, sendId, text }) => {
+    reply: async ({ url, threadId, sendId, text, isMeant }) => {
       known(url);
+      await askAboutKeys(host, [text], isMeant);
       if (wrong()) throw new ProblemError('github-unavailable', 'GitHub did not answer.', 'Look whether you are online, then try again.');
       if (!sent.has(sendId)) sent.set(sendId, { threadId, text, at: Date.now() });
       return { url: `${url}#${sendId}` };
@@ -135,5 +137,5 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
       return done();
     },
   };
-  return { topic: all.topic, trial: tried.topic, changed: () => all.changed(), calls, solved, repliesTo: (threadId: string) => [...sent].filter(([, one]) => one.threadId === threadId).map(([id, one]) => ({ id, text: one.text, at: one.at })), stop: () => clearInterval(timer) };
+  return { isPaused, topic: all.topic, trial: tried.topic, changed: () => all.changed(), calls, solved, repliesTo: (threadId: string) => [...sent].filter(([, one]) => one.threadId === threadId).map(([id, one]) => ({ id, text: one.text, at: one.at })), stop: () => clearInterval(timer) };
 }

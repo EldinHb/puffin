@@ -257,6 +257,91 @@ test('what goes out without asking is said first, and each needs one yes', async
   await expect(page.locator('#side').getByRole('button', { name: 'Pull requests' })).toHaveCount(0);
 });
 
+test('the trial says what the rules would have approved, and a changed rule counts for the past at once', async ({ garden }) => {
+  const { page, view } = garden;
+  await openSettings(garden);
+  const settings = view.getByRole('region', { name: 'Settings' });
+  await settings.getByRole('switch', { name: 'Let agents work on pull requests' }).click();
+  const approve = settings.getByRole('group', { name: 'Approve what is safe' });
+  await expect(approve.getByRole('button')).toHaveText(['Never', 'Try it out first']);
+  await expect(approve.getByRole('button', { name: 'Try it out first' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(settings).toContainText(/Puffin approves nothing yet\. It would have approved \d+ of 10, and you did not agree with 1\./);
+  await settings.getByRole('button', { name: 'Rules and trial' }).press('Enter');
+
+  const tab = view.getByRole('region', { name: 'What Puffin may approve' });
+  await expect(tab).toBeFocused();
+  await expect(tab).toContainText('garden-planner · a trial: Puffin approves nothing yet');
+  const count = (name: string) => tab.locator('.score > div').filter({ hasText: name }).locator('dd');
+  await expect(count('you did not agree with')).toHaveText('1');
+  const missed = tab.getByRole('region', { name: 'Pull request 32' });
+  await expect(missed).toContainText('You asked for changes in pull request 32 of tom, and these rules would have approved it. It changes docs/setup/');
+  await missed.getByRole('button', { name: 'Never approve this folder' }).press('Enter');
+  await expect(missed).toHaveCount(0);
+  await expect(tab).toBeFocused();
+  await expect(count('you did not agree with')).toHaveText('0');
+  await expect(tab.getByRole('textbox', { name: 'Never when it changes' })).toHaveValue('docs/setup/**');
+
+  const would = tab.getByRole('region', { name: 'Would have been approved' });
+  const came = tab.getByRole('region', { name: 'Would have come to you' });
+  await expect(came.locator('.prrow').filter({ hasText: 'Say how to set up the database' })).toContainText('It changes something that you never want approved by itself. “docs/setup/database.md”');
+  const colours = 'Test gardens without a sensor';
+  await expect(came.locator('.prrow').filter({ hasText: colours })).toHaveCount(1);
+  const tests = tab.getByRole('button', { name: 'Tests', exact: true });
+  await tests.press('Space');
+  await expect(tests).toHaveAttribute('aria-pressed', 'true');
+  await expect(tests).toBeFocused();
+  await expect(would.locator('.prrow').filter({ hasText: colours })).toContainText('You approved it too');
+
+  // A number that cannot be goes back, and one that can counts after Enter.
+  const lines = tab.getByRole('spinbutton', { name: /^Not more changed lines than/ });
+  await lines.fill('0');
+  await lines.press('Enter');
+  await expect(lines).toHaveValue('100');
+  await lines.fill('50');
+  await lines.press('Enter');
+  await expect(came.locator('.prrow').filter({ hasText: colours })).toContainText('It changes 86 lines, and your rules allow 50.');
+
+  // Somebody taken out makes a list of the user's own, which can go again.
+  await tab.getByRole('button', { name: 'Take mila out' }).click();
+  await expect(tab).toContainText('Your own list.');
+  await expect(came.locator('.prrow').filter({ hasText: 'Explain the colours' })).toContainText('It is of somebody who is not in your list. “mila”');
+  await tab.getByRole('button', { name: 'Add', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Again those whom you approved' }).click();
+  await expect(tab.getByRole('button', { name: 'Take mila out' })).toBeVisible();
+
+  await page.reload();
+  await expect(lines).toHaveValue('50');
+});
+
+test('what looks like a key goes only when the user means it', async ({ garden }) => {
+  const { view } = garden;
+  await garden.openPull('Water the beds');
+  const plan = view.getByRole('group', { name: 'Comments on src/water/plan.ts:2' });
+  await plan.getByRole('textbox', { name: 'Reply as sam' }).fill('Use password = "correct-horse-battery" there.');
+  await plan.getByRole('button', { name: 'Reply', exact: true }).click();
+  await expect(plan).toContainText('There is something that looks like a key or a password in it. Nothing was sent.');
+  await expect(plan).not.toContainText('Try again');
+  await plan.getByRole('button', { name: 'Send it as it is' }).press('Enter');
+  await expect(plan.getByRole('article', { name: 'Reply by you' }).last()).toContainText('correct-horse-battery');
+});
+
+test('a message that waits for the answers of a round says why, and Go on lets it go', async ({ garden }) => {
+  const { view } = garden;
+  await openAll(garden);
+  await turnOn(garden);
+  await garden.palette('Pause pull requests');
+  await watch(garden, 'Water the beds');
+  await expect(view).toContainText('Round 1: Pushing and answering', { timeout: 20_000 });
+  await garden.send('Hello meanwhile');
+  const waiting = view.getByRole('list', { name: 'Messages that wait' });
+  await expect(waiting).toContainText('Waits until the answers of this round are on GitHub. Pull requests are paused.');
+  await expect(waiting.getByRole('button', { name: 'Send now' })).toHaveCount(0);
+  await waiting.getByRole('button', { name: 'Go on' }).press('Enter');
+  await expect(waiting).toHaveCount(0);
+  await expect(view.locator('.bubble').last()).toHaveText('Hello meanwhile');
+  await expect(view).toContainText('Round 1: Pushed and answered');
+});
+
 test('all of it can be read, and nothing is cut off: light, dark and Ledger, both sizes', async ({ garden }) => {
   test.setTimeout(120_000);
   const { page } = garden;
@@ -267,8 +352,10 @@ test('all of it can be read, and nothing is cut off: light, dark and Ledger, bot
   await garden.openPull('Faster plant names');
   await garden.openPull('Read the forecast in parts');
   await openSettings(garden);
+  await garden.view.getByRole('button', { name: 'Rules and trial' }).click();
+  await openSettings(garden);
   await garden.view.getByRole('button', { name: 'By itself' }).first().click();
-  const cut = () => page.evaluate(() => [...document.querySelectorAll('#side .scroll, .content .scroll, .prrow, .choice, .pullnow, .sides')].filter((one) => one.clientWidth && one.scrollWidth > one.clientWidth + 1).map((one) => one.className));
+  const cut = () => page.evaluate(() => [...document.querySelectorAll('#side .scroll, .content .scroll, .prrow, .choice, .pullnow, .sides, .score')].filter((one) => one.clientWidth && one.scrollWidth > one.clientWidth + 1).map((one) => one.className));
   for (const theme of ['light mode', 'dark mode', 'ledger']) {
     await garden.palette(theme);
     for (const [width, height] of [[1440, 900], [1100, 700]] as const) {

@@ -11,6 +11,7 @@ import { useStore } from '../../lib/store.ts';
 import { plural } from '../../lib/text.ts';
 import { linkProps } from '../../shell/links.ts';
 import { accounts, nameOf } from './github.ts';
+import { KeyNotice } from './KeyNotice.tsx';
 import { drop, editPull, editReview, openPulls, postReview, pullEdits, pullKey, reviewEdits, reviewOf, useCall, waitingDrafts, type Says } from './proposals.ts';
 
 const itemOf = (about: string, state = engineState()): Item | undefined => {
@@ -90,7 +91,7 @@ function Drafts({ item }: { item: PullRequestItem }) {
       {waiting.map((draft) => (
         <Draft key={draft.repositoryId} itemId={item.id} draft={draft} isBusy={isBusy} />
       ))}
-      {wrong && <Notice problem={wrong} />}
+      {wrong && <KeyNotice problem={wrong} onMeant={() => void openPulls(item, true)} />}
       {waiting.length > 0 && (
         <div className="row end">
           <button type="button" className="text" aria-disabled={isBusy || undefined} onClick={() => void drop(item)}>
@@ -200,7 +201,7 @@ function Review({ item }: { item: ReviewItem }) {
           </section>
         );
       })}
-      {wrong && <Notice problem={wrong} />}
+      {wrong && <KeyNotice problem={wrong} onMeant={() => void postReview(item, true)} />}
       <div className="row end">
         <button type="button" className="text" aria-disabled={isBusy || undefined} onClick={() => void drop(item)}>
           Put away

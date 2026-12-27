@@ -1,22 +1,25 @@
-import type { AnyPull, Own } from '../../../plugins/git/contract.ts';
+import type { AnyPull, Own, Stop } from '../../../plugins/git/contract.ts';
 import { inWords } from '../../../plugins/git/pull-status.ts';
-import type { ChatState } from '../../../protocol/index.ts';
+import type { ChatState, RoundItem } from '../../../protocol/index.ts';
 import { AnsweringContext } from '../../chat/answering.ts';
 import { openChat } from '../../chat/actions.ts';
 import { Chip } from '../../chat/Composer.tsx';
 import { Notice } from '../../chat/Notice.tsx';
 import { useEngine } from '../../client.ts';
 import { Icon } from '../../components/Icon.tsx';
+import { Theirs } from '../../components/Theirs.tsx';
+import { Words } from '../../components/Words.tsx';
 import { focusInside } from '../../lib/focus.ts';
 import { openMenu } from '../../shell/state.ts';
 import { AgentChips } from './AgentChips.tsx';
-import { allPulls, reviewPull, setOwn, takeBefore } from './all-pulls.ts';
+import { allPulls, FOR_ALL, pause, reviewPull, setOwn, takeBefore } from './all-pulls.ts';
 import { ReviewCard } from './Cards.tsx';
 import { canRead, openSource } from './github.ts';
 import { useItem } from './ProposalTabs.tsx';
 import { useCall } from './proposals.ts';
 import { WatchCard } from './WatchCards.tsx';
 import { isOnIn } from './pull-list.ts';
+import { openRules } from './rules.ts';
 
 export const OWN: Record<Own, string> = { 'by-itself': 'By itself', prepare: 'Prepare, then ask me', nothing: 'Nothing' };
 
@@ -94,10 +97,39 @@ export function PullPart({ pull }: { pull: AnyPull }) {
           </button>
         </div>
       )}
+      {pull.stops && <ByTheRules stops={pull.stops} repositoryId={pull.repositoryId} />}
       {wrong && <Notice problem={wrong} />}
     </section>
   );
 }
+
+/** What the rules of the user say of this one. Puffin approves nothing by itself. */
+function ByTheRules({ stops: [first], repositoryId }: { stops: Stop[]; repositoryId: string }) {
+  return (
+    <div className="setting">
+      <span>
+        {first ? 'Puffin would not approve this' : 'By your rules Puffin would have approved this'}
+        <small className="dim">{first ? <Reason stop={first} /> : 'It is only a trial, so it waits for you.'}</small>
+      </span>
+      <button type="button" className="text" onClick={() => focusInside(openRules(repositoryId).id)}>
+        Rules and trial
+      </button>
+    </div>
+  );
+}
+
+/** Why a rule does not hold. The path or the account has a name that others gave it. */
+export const Reason = ({ stop: { why, about } }: { stop: Stop }) => (
+  <>
+    {why}
+    {about && (
+      <>
+        {' '}
+        <Theirs text={about} />
+      </>
+    )}
+  </>
+);
 
 const HERE = { isInbox: false, give: () => Promise.resolve() };
 
@@ -107,6 +139,30 @@ export function PullCard({ chatId, itemId }: { chatId: string; itemId: string })
   if (problem) return <Notice problem={problem} />;
   if (!item || !('state' in item) || item.state !== 'open') return null;
   return <AnsweringContext value={HERE}>{item.kind === 'watch' ? <WatchCard item={item} /> : item.kind === 'review' ? <ReviewCard item={item} /> : null}</AnsweringContext>;
+}
+
+/** Below a message that waits because Puffin is sending what an agent did on a pull request. */
+export function WhyItWaits({ round: { isPaused, problem } }: { round: RoundItem }) {
+  const { isBusy, problem: own } = useCall(FOR_ALL);
+  const wrong = own ?? problem;
+  return (
+    <li className="why" role="status">
+      <span className="dim">
+        Waits until the answers of this round are on GitHub.{isPaused && ' Pull requests are paused.'}
+        {wrong && (
+          <>
+            {' '}
+            <Words text={[wrong.message, wrong.fix].filter(Boolean).join(' ')} />
+          </>
+        )}
+      </span>
+      {isPaused && canRead() && (
+        <button type="button" className="text" aria-disabled={isBusy || undefined} onClick={() => void pause(false)}>
+          Go on
+        </button>
+      )}
+    </li>
+  );
 }
 
 /** Above the reply box of a chat whose pull request an agent works on. The agent of the chat never gets the words of others. */

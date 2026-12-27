@@ -360,6 +360,21 @@ button.place.copy:hover { box-shadow: inset 0 0 0 1px currentColor; }
 .choice b { font-weight: 560; }
 .choice .seg { flex-wrap: wrap; }
 .choice .fullask { align-self: stretch; }
+.rules .setting, .rules .textsetting { max-width: none; }
+.rules .choice > span small { display: block; }
+.rules .chips { justify-content: flex-start; align-items: center; }
+.rules .chips .chip { font-weight: 500; }
+.rules .chips .ic { width: 16px; height: 16px; }
+.rules .chip[aria-pressed=true] { background: var(--primary); color: var(--on-primary); }
+.rules .number { flex: none; width: 84px; text-align: right; }
+.codebox { font-family: var(--font-code); font-size: 12.5px; }
+.score { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 8px; }
+.score > div { display: flex; flex-direction: column-reverse; justify-content: flex-end; gap: 4px; padding: 12px 16px; border-radius: var(--r-l); background: var(--card); }
+.score dd { font: 600 26px/1.2 var(--font-display); font-variant-numeric: tabular-nums; }
+.score dt { font-size: var(--t-small); color: var(--on-surface-variant); }
+.score .off dd { color: var(--error); }
+.prrow > .ic.good { color: var(--good); }
+.prrow > .ic.bad { color: var(--error); }
 .asyou { display: flex; flex-direction: column; gap: 10px; padding: 14px 18px; border-radius: var(--r-l); background: var(--card); }
 .asyou.some { background: var(--tertiary-container); color: var(--on-tertiary-container); }
 .asyou.some .dim { color: inherit; }

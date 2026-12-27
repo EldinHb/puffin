@@ -49,11 +49,11 @@ export const writeReply = (key: string, text: string) =>
     return text ? { ...rest, [key]: { text, sendId: now?.sendId ?? crypto.randomUUID() } } : rest;
   });
 
-export async function sendReply(url: string, threadId: string): Promise<boolean> {
+export async function sendReply(url: string, threadId: string, isMeant = false): Promise<boolean> {
   const key = threadKey(url, threadId);
   const now = replies.get()[key];
   if (!now?.text.trim()) return false;
-  const works = await act(key, () => link.call('reply', { url, threadId, sendId: now.sendId, text: now.text.trim() }));
+  const works = await act(key, () => link.call('reply', { url, threadId, sendId: now.sendId, text: now.text.trim(), isMeant }));
   if (works) writeReply(key, '');
   return works;
 }

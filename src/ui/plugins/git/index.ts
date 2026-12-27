@@ -11,6 +11,7 @@ import { GitList } from './GitList.tsx';
 import { known, linkIn, nameOf, openSource, read } from './github.ts';
 import { DraftTab, isProposalThere, ReviewTab } from './ProposalTabs.tsx';
 import { SourceTab } from './SourceTab.tsx';
+import { RulesTab } from './RulesTab.tsx';
 import { askPush, branchesOf, focusMessage, lookForNew, pull, stateSoon, states, switchTo } from './repository.ts';
 
 const repositoriesNow = () => whereNow().project?.repositories.map(({ repositoryId }) => repositoryId) ?? [];
@@ -53,6 +54,7 @@ export const gitWindow: WindowPlugin = {
       View: DiffTab,
     },
     pulls: { title: () => 'Pull requests', exists: (about) => about === 'all', View: AllPulls },
+    trial: { title: () => 'What Puffin may approve', exists: (about) => engineState().repositories.some(({ id }) => id === about), View: RulesTab },
     issue: sourceTab(),
     // By its number. The title is of someone else.
     'pull-request': { ...sourceTab(), title: (url) => (known.get()[url] ? nameOf(known.get()[url]!) : 'From GitHub') },

@@ -217,6 +217,11 @@ function Trouble({ repositoryId }: { repositoryId: string }) {
             Look again
           </button>
         )}
+        {way !== null && typeof way === 'object' && (
+          <button type="button" className="tonal" onClick={() => void push(repositoryId, way.push, true)}>
+            Push it as it is
+          </button>
+        )}
         <button type="button" className="text" onClick={() => change(repositoryId, { trouble: null })}>
           {way === 'bring-together' ? 'Not now' : 'Close'}
         </button>

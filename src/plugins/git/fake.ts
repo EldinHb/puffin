@@ -243,6 +243,14 @@ export const fakeGit = (pace = 15) => ({
       await wait(30);
       host.chats.changeItem(itemId, { pushed: { commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', branch: `work-${watch.source.number}`, at: Date.now() } });
       await wait(30);
+      // Paused with the push out and the answers not, it holds back what the user writes there.
+      if (played.isPaused()) {
+        const goOn = host.chats.rest(watch.chatId);
+        host.chats.changeItem(itemId, { holdsChat: true, isPaused: true });
+        while (played.isPaused()) await wait(50);
+        host.chats.changeItem(itemId, { holdsChat: false, isPaused: false });
+        goOn();
+      }
       // As the real one: what is being sent is finished, also when the user stops it now.
       const askedAgain = [...new Set(comments.map(({ author }) => author))];
       host.chats.changeItem(itemId, { state: 'done', askedAgain, answers: answers.map((one) => ({ ...one, url: `${watch.source.url}#answer-${one.commentId}`, isResolved: true })) });

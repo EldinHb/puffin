@@ -1,9 +1,9 @@
 import type { FormEvent, KeyboardEvent } from 'react';
 import type { Thread } from '../../../plugins/git/contract.ts';
-import { Notice } from '../../chat/Notice.tsx';
 import { useStore } from '../../lib/store.ts';
 import { say } from '../../shell/state.ts';
 import { replies, sendReply, solve, threadKey, writeReply } from './all-pulls.ts';
+import { KeyNotice } from './KeyNotice.tsx';
 import { useCall } from './proposals.ts';
 
 /** An answer in the words and the name of the user, and whether the thread is solved. The agent leaves it alone after an answer. */
@@ -16,8 +16,8 @@ export function ThreadReply({ url, thread: { id, can, isSolved }, login, onChang
   const canTurn = isSolved ? can.reopen : can.solve;
   const name = login ? `Reply as ${login}` : 'Reply';
 
-  const send = async () => {
-    if (!isBusy && text.trim() && (await sendReply(url, id))) {
+  const send = async (isMeant = false) => {
+    if (!isBusy && text.trim() && (await sendReply(url, id, isMeant))) {
       say('Sent');
       await onChanged();
     }
@@ -42,8 +42,8 @@ export function ThreadReply({ url, thread: { id, can, isSolved }, login, onChang
       {canReply && <textarea className="input" rows={1} maxLength={60_000} aria-label={name} placeholder={name} readOnly={isBusy} value={text} onChange={(event) => writeReply(key, event.target.value)} onKeyDown={onKey} />}
       {problem && (
         <div>
-          {text && <p>This was not sent. Try again.</p>}
-          <Notice problem={problem} />
+          {text && problem.code !== 'has-key' && <p>This was not sent. Try again.</p>}
+          <KeyNotice problem={problem} onMeant={() => void send(true)} />
         </div>
       )}
       <div className="row end">
