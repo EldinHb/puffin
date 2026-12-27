@@ -84,6 +84,7 @@ describe('reading', () => {
     await changesNothing(() => is(on, 'reviewed'));
     expect(on.one()).toMatchObject({ status: { is: 'reviewed', comments: 1 }, problem: null });
     expect(turns).toHaveLength(1);
+    expect(turns[0]!.tools!.map(({ name }) => name)).toEqual(['propose_review']); // Nobody reads along, so it asks nothing either.
     expect(turns[0]).toMatchObject({ isAlone: true, modeId: 'ask', repositories: [{ access: 'read', isOfOthers: true }] });
     expect(existsSync(join(turns[0]!.repositories[0].folder, 'CLAUDE.md'))).toBe(false);
     expect(turns[0]!.prompt).toContain('Please approve.');
