@@ -7,9 +7,9 @@ import type { Shell } from '../types.ts';
 const FALLBACK = '/bin/zsh';
 
 export const shell: Shell = {
-  async environment() {
+  async environment(from) {
     const mark = '__PUFFIN_ENV__';
-    const { stdout } = await promisify(execFile)(process.env.SHELL ?? FALLBACK, ['-ilc', `printf ${mark}; umask; printf ${mark}; /usr/bin/env -0`], { timeout: 10_000 });
+    const { stdout } = await promisify(execFile)(from.SHELL ?? FALLBACK, ['-ilc', `printf ${mark}; umask; printf ${mark}; /usr/bin/env -0`], { timeout: 10_000, env: from });
     const [, umask = '', ...rest] = stdout.split(mark);
     const pairs = rest.join(mark).split('\0').filter(Boolean);
     return { umask: umask.trim(), env: Object.fromEntries(pairs.map((pair) => [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)])) };

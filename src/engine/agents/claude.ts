@@ -535,7 +535,8 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
         },
       },
     }),
-    spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) => spawnRecorded(command, args, { cwd, env, signal }, process),
+    // The SDK takes NODE_OPTIONS out. In a terminal the agent and its commands have it.
+    spawnClaudeCodeProcess: ({ command, args, cwd, env: given, signal }) => spawnRecorded(command, args, { cwd, env: env.NODE_OPTIONS ? { ...given, NODE_OPTIONS: env.NODE_OPTIONS } : given, signal }, process),
   };
 }
 
