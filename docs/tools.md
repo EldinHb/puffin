@@ -227,6 +227,16 @@ With agents on for a repository (`setPulls`), the same machine works on each ope
 - **At most two** pull requests at a time, rounds and reviews together (`AtOnce`). At 80% of the week of the subscription, agents leave the rest to the user, unless they turned that off (`checkPart`).
 - **Which agent:** that of the user's chat, or for a pull request from outside Puffin that of their newest chat. The chat says which one it became. The user can choose another for one pull request (`setPull` with `agent`), which counts from the next round. Antigravity cannot do this safely, so another agent goes on with it, and the chat says so.
 
+### Pull requests of others
+`others.ts` decides when; `review.ts` is the review, the same as one that the user starts.
+- **Which:** those that ask for the user, whenever they came, or all that were opened since the user chose "all". Not a draft, and not one of which the user reviewed the newest commit already.
+- **Nothing of it runs.** The chat is closed (`byItself`), has only the right to read, and is of others (`isOfOthers`). In it every command that does more than read would ask, and nobody is there, so the answer is no. There is no setup, no tests, and `CLAUDE.md` and its like are out of the copy.
+- **New commits** are read again in a new chat, and the review of the old ones is put away. After three times that stops, and the user asks for the next one (`reviewPull`), which also works while everything is paused.
+- **What goes out:** nothing, unless the user chose that comments are posted. Then only as a comment, never as an approval or a request for changes, and only while the newest commit is the one that was read. It waits for the user when it found nothing, or when its text has a link, HTML, a name with an @, words that close an issue, or something that looks like a key. That a review still has to go is written down, so a pause or a crash does not lose it.
+- **An approval is for one commit.** Right before it goes, Puffin asks GitHub for the newest one. When that is another, nothing is approved, and the agent looks again. GitHub has no way to refuse an approval by commit, so one that is pushed in that very second is not seen.
+- **Kept for later rules** (`read-facts.ts`): the commit that was read, and of each file both names, its kind, its lines and whether it is in LFS, as git on this computer says it; and what GitHub said at that moment. No rule uses it yet.
+- The review and its chat are removed when the pull request is merged or closed; the chat stays in the list of removed ones as every other.
+
 ## 8. Subscription and prompts
 
 - **Subscription.** `agent.subscription` has each limit with its percentage and when it starts again. Claude Code and Codex report it. It is asked with the models, and follows while an agent works. In Claude Code's SDK the call is marked experimental; when it goes, nothing is shown. Antigravity reports nothing that we found; then nothing is shown. The Agent menu says it in words beside the bar, such as “62% used, starts again at 18:00”.

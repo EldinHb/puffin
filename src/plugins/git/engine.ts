@@ -14,6 +14,7 @@ import { isSame, GitHub, type Address } from './github.ts';
 import { isOfGitHub, placesOf } from './address.ts';
 import { AllPulls, LIST_PACES, type ListPaces } from './all-pulls.ts';
 import { ByHand } from './by-hand.ts';
+import { Others } from './others.ts';
 import { Outward } from './outward.ts';
 import { Pulls } from './pulls.ts';
 import { askAccount, askIssues, askOne, askPulls, asText, readLink } from './questions.ts';
@@ -83,11 +84,14 @@ export const gitWith = (paces: Paces) => ({
       }),
     };
     const pullRequests = new Pulls(tools);
-    const reviews = new Reviews(tools);
+    const reviews = new Reviews(tools, () => pulls.forAll().signature ?? '', (url) => {
+      if (pulls.find(url)?.facts.isMine === false) others.now(url);
+    });
     const atOnce = new AtOnce(MOST_AT_ONCE);
     const watching = new Watching(tools, paces.watch ?? WATCH_PACES, () => pulls, atOnce);
+    const others = new Others(tools, reviews, () => pulls, atOnce, paces.again);
 
-    const pulls: AllPulls = new AllPulls(tools, paces.list ?? LIST_PACES, [watching], (url) => pullRequests.madeBy(url));
+    const pulls: AllPulls = new AllPulls(tools, paces.list ?? LIST_PACES, [watching, others], (url) => pullRequests.madeBy(url));
     const byHand = new ByHand(tools, (url) => {
       const known = pulls.find(url);
       return known ? { at: known.place.at, number: known.facts.number } : readLink(url, null);
@@ -373,8 +377,9 @@ export const gitWith = (paces: Paces) => ({
           watching.takeBefore(given);
           return {};
         },
-        reviewPull: () => {
-          throw new ProblemError('invalid', 'This is not built yet.');
+        reviewPull: ({ url }) => {
+          others.now(url);
+          return {};
         },
         reply: (given) => during('a reply on GitHub', () => byHand.reply(given)),
         solve: async (given) => {
@@ -408,6 +413,7 @@ export const gitWith = (paces: Paces) => ({
       stop: () => {
         hasStopped = true;
         watching.stop();
+        others.stop();
         pulls.stop();
         github.stop();
         own.stop();

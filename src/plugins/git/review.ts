@@ -3,13 +3,15 @@ import { z } from 'zod';
 import type { AgentTool } from '../../plugin-api/index.ts';
 import { ProblemError, toProblem, visible, type ReviewItem, type Source } from '../../protocol/index.ts';
 import { placesOf } from './address.ts';
-import { SIGNATURE } from './contract.ts';
+import { NOT_WITH } from './contract.ts';
 import { linesIn, type Line } from './diff-lines.ts';
 import { named, NotDone, type Address } from './github.ts';
 import { notSure } from './outward.ts';
 import { askOne, asText, noRepository } from './questions.ts';
+import { filesRead } from './read-facts.ts';
 import { OnePerItem, openItem, signed, type ItemId, type Tools } from './shared.ts';
 import { ask, type Git } from './state.ts';
+import { askShort } from './watch-questions.ts';
 
 const MOST_COMMENTS = 50;
 const LONGEST = 10_000;
@@ -20,6 +22,17 @@ export const REVIEW_QUERIES = {
   reviews: `query Reviews($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) {
     reviews(last: 100) { nodes { url body viewerDidAuthor } } } } }`,
 };
+
+interface Asked {
+  repositoryId: string;
+  number: number;
+  projectId: string;
+  agentId: string;
+  modelId: string;
+  effortId: string | null;
+}
+
+const ALONE = 'Review this pull request for the user, who decides about it. Read all that it changes, and what that touches. Nothing of its code runs here, so go by reading and by its checks. Then call propose_review, once, also when you find nothing wrong: say so in the text then.';
 
 interface Record {
   repositoryId: string;
@@ -41,8 +54,13 @@ export class Reviews {
   /** The chats of which the end of the turn is awaited. */
   private readonly waiting = new Set<string>();
   private readonly tools: Tools;
-  constructor(tools: Tools) {
+  private readonly signature: () => string;
+  /** An approval was refused because of a newer commit. */
+  private readonly lookAgain: (url: string) => void;
+  constructor(tools: Tools, signature: () => string, lookAgain: (url: string) => void) {
     this.tools = tools;
+    this.signature = signature;
+    this.lookAgain = lookAgain;
     for (const { key, value } of tools.host.store.list('review:')) {
       const chatId = key.slice('review:'.length);
       if (!tools.host.chats.get(chatId)) tools.host.store.write({ [key]: undefined });
@@ -53,7 +71,31 @@ export class Reviews {
   private of = (chatId: string) => this.tools.host.store.get(`review:${chatId}`) as Record | undefined;
   private put = (chatId: string, record: Record) => this.tools.host.store.write({ [`review:${chatId}`]: record });
 
-  async start({ repositoryId, number, ...chat }: { repositoryId: string; number: number; projectId: string; agentId: string; modelId: string; effortId: string | null }) {
+  async start(asked: Asked) {
+    const { chatId } = await this.begin(asked, false);
+    return { chatId };
+  }
+
+  /** Whether this agent can read without anything that others wrote being able to run, and with nobody to ask. */
+  canAlone = (agentId: string) => !NOT_WITH.some((one) => one.agentId === agentId);
+
+  /** Nobody reads along: the agent gets no tool but reading, and what would ask is refused. */
+  startAlone(asked: Asked) {
+    const not = NOT_WITH.find(({ agentId }) => agentId === asked.agentId);
+    if (not) throw new ProblemError('invalid', not.reason, 'Choose another agent for reviews in Settings, Pull requests.');
+    return this.begin(asked, true);
+  }
+
+  /** The chats of those, as far as they are there. */
+  alone(): string[] {
+    const { store, chats } = this.tools.host;
+    return store.list('review:').map(({ key }) => key.slice('review:'.length)).filter((chatId) => {
+      const chat = chats.get(chatId);
+      return chat?.removedAt === null && chat.forPull?.does === 'review';
+    });
+  }
+
+  private begin({ repositoryId, number, ...chat }: Asked, isAlone: boolean) {
     const { host, github, own, topOf, during } = this.tools;
     return during('fetching a pull request', async () => {
       const top = await topOf(repositoryId);
@@ -70,13 +112,19 @@ export class Reviews {
       });
       const base = await ask(git, 'merge-base', tip!, commit!);
       if (!base) throw new ProblemError('invalid', `This pull request has no history in common with ${pull.base}, or this repository has only a part of it.`, 'Run `git fetch --unshallow` in a terminal when it was cloned in part.');
-      const chatId = await host.chats.start({ ...chat, repositories: [{ repositoryId, access: 'read' }], text: `Review pull request ${number}`, source }, { said: asText(read), ofOthers: { commit: commit!, base } });
+      const params = { ...chat, repositories: [{ repositoryId, access: 'read' as const }], text: `Review pull request ${number}`, source };
+      const ofOthers = { commit: commit!, base };
+      const files = isAlone ? await filesRead(host, top, base, commit!) : null;
+      const chatId = isAlone
+        ? host.chats.open(params, { alone: { withLeftOut: false }, ofOthers, forPull: { url: source.url, does: 'review', chatId: null } })
+        : await host.chats.start(params, { said: asText(read), ofOthers });
       this.put(chatId, { repositoryId, at, source, commit: commit!, base, proposed: null, itemId: null });
+      if (isAlone) host.chats.goOn(chatId, { text: asText(read), source, instructions: ALONE });
       // The chat keeps the commit itself once it has its copy.
       this.tools.goOn(host.chats.afterTurn(chatId).then(async () => {
         if (host.chats.get(chatId)?.repositories[0]?.worktree) for (const [index, ref] of refs.entries()) await ask(git, 'update-ref', '-d', ref, [commit, tip][index]!);
       }));
-      return { chatId };
+      return { chatId, commit: commit!, base, files };
     });
   }
 
@@ -116,11 +164,20 @@ export class Reviews {
     this.tools.goOn(this.show(chatId).finally(() => this.waiting.delete(chatId)));
   }
 
+  /** What the agent said there, once its turn is over. Null when it said nothing. */
+  async saidIn(chatId: string): Promise<ReviewItem | null> {
+    const { host } = this.tools;
+    await host.chats.afterTurn(chatId);
+    if (this.of(chatId)?.proposed) await this.show(chatId);
+    const item = host.chats.item(this.of(chatId)?.itemId ?? '');
+    return item?.kind === 'review' ? item : null;
+  }
+
   /** After the turn, so that a review that the agent proposed again is there once. */
   private async show(chatId: string) {
     const { host } = this.tools;
     await host.chats.afterTurn(chatId);
-    const { proposed, itemId, source } = this.of(chatId)!;
+    const { proposed, itemId, source, commit } = this.of(chatId)!;
     if (!proposed) return;
     const { itemId: next, text, comments } = proposed;
     const before = itemId && itemId !== next ? itemId : null;
@@ -130,14 +187,15 @@ export class Reviews {
       if (item?.kind === 'review' && item.state === 'open') host.chats.changeItem(before, { state: 'dropped' });
       return Promise.resolve();
     });
-    host.chats.addItem(chatId, { kind: 'review', source, text: signed(text, SIGNATURE), comments, problem: null, posted: null, state: 'open' }, next);
+    host.chats.addItem(chatId, { kind: 'review', source, text: signed(text, this.signature()), comments, commit, problem: null, posted: null, state: 'open' }, next);
     const now = this.of(chatId)!;
     const isNewer = now.proposed?.itemId !== next; // Another one came meanwhile.
     this.put(chatId, { ...now, proposed: isNewer ? now.proposed : null, itemId: next });
     if (isNewer) await this.show(chatId);
   }
 
-  post({ says, text, comments, ...id }: ItemId & { says: keyof typeof EVENTS; text: string; comments: { id: string; text: string }[] }): Promise<{ url: string }> {
+  /** `may` is there when nobody asked for it: it is asked at the last moment. */
+  post({ says, text, comments, ...id }: ItemId & { says: keyof typeof EVENTS; text: string; comments: { id: string; text: string }[] }, may?: () => boolean): Promise<{ url: string }> {
     const { host, github, during, out } = this.tools;
     return this.turns.run(id.itemId, () => during('posting a review', async () => {
       const item = openItem(host, id, 'review');
@@ -161,8 +219,16 @@ export class Reviews {
         return repository.pullRequest.reviews.nodes.find((one) => one?.viewerDidAuthor && one.body.includes(mark))?.url ?? null;
       };
       try {
+        // An approval counts for exactly what was read.
+        if (says === 'approve' && before === undefined) {
+          const [now] = await askShort(github, [{ at, number }]);
+          if (now?.headRefOid !== commit) {
+            this.lookAgain(record.source.url);
+            throw new ProblemError('outdated', 'This changed while you looked, so nothing was approved. The agent looks again.');
+          }
+        }
         const url = await out.send({
-          id: `review:${id.itemId}`, what: 'review', url: record.source.url, isByHand: true, find, mayBeThere: before !== undefined,
+          id: `review:${id.itemId}`, what: 'review', url: record.source.url, isByHand: may === undefined, may, find, mayBeThere: before !== undefined,
           go: async (ticket) => (await github.send<{ html_url: string }>(ticket, at, 'POST', `repos/${named(at)}/pulls/${number}/reviews`, {
             commit_id: commit, event: EVENTS[says], body: signed(text, mark),
             comments: chosen.map((one) => ({ path: one.path, line: one.line, side: one.side === 'new' ? 'RIGHT' : 'LEFT', body: one.text })),

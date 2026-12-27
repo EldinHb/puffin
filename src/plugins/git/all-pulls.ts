@@ -110,7 +110,8 @@ export class AllPulls {
     const before = this.settingsOf(repositoryId);
     const now = { ...before, ...change };
     const doesOwn = ({ isOn, own }: PullSettings) => isOn && own !== 'nothing';
-    this.tools.host.store.write({ [`pulls:${repositoryId}`]: now, ...(doesOwn(now) && !doesOwn(before) && { [`pulls-on:${repositoryId}`]: Date.now() }) });
+    const readsAll = ({ isOn, reviews }: PullSettings) => isOn && reviews === 'all';
+    this.tools.host.store.write({ [`pulls:${repositoryId}`]: now, ...(doesOwn(now) && !doesOwn(before) && { [`pulls-on:${repositoryId}`]: Date.now() }), ...(readsAll(now) && !readsAll(before) && { [`reviews-on:${repositoryId}`]: Date.now() }) });
     this.judge();
   }
 
@@ -138,6 +139,7 @@ export class AllPulls {
 
   /** When agents were turned on for this one of the user. */
   since = (repositoryId: string, url: string) => Math.max(...[`pulls-on:${repositoryId}`, `pull-on:${url}`].map((key) => (this.tools.host.store.get(key) as number | undefined) ?? 0));
+  sinceReviews = (repositoryId: string) => (this.tools.host.store.get(`reviews-on:${repositoryId}`) as number | undefined) ?? 0;
   letCount = (repositoryId: string, names: string[]) => this.tools.host.store.write({ [`pulls-from:${repositoryId}`]: [...new Set([...this.alsoFrom(repositoryId), ...names.map((name) => name.toLowerCase())])] });
 
   private judge() {
