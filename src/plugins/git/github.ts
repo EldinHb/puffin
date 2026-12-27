@@ -31,17 +31,17 @@ export class NotDone extends ProblemError {
   }
 }
 
+/** What changes something at GitHub wants one of these, and only outward.ts gives them. So nothing goes out around it. */
+export class Ticket {
+  private constructor() {}
+  static forOutward = () => new Ticket();
+}
+
 /** Only the user can do something about it: sign in, or get `gh`. */
 export class SignInNeeded extends NotDone {
   constructor(message: string, fix: string, status: number | null = null) {
     super('github-unavailable', message, fix, true, status);
   }
-}
-
-/** What changes something at GitHub wants one of these, and only outward.ts gives them. So nothing goes out around it. */
-export class Ticket {
-  private constructor() {}
-  static forOutward = () => new Ticket();
 }
 
 interface Ended {

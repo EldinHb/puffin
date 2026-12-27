@@ -4,11 +4,12 @@ import type { PullSettings, PullsForAll } from './contract.ts';
 import type { Address } from './github.ts';
 import { IsPaused, Unsure } from './outward.ts';
 import type { Facts } from './pull-facts.ts';
-import { askAccounts, type Accounts, type ReadFile } from './read-facts.ts';
+import { askAccounts } from './read-facts.ts';
 import type { Reviews } from './review.ts';
 import { notPlain } from './rounds.ts';
 import { keyIn } from './sensitive.ts';
 import { checkPart, projectOf, type AtOnce, type Tools } from './shared.ts';
+import type { Trial } from './trial.ts';
 import { askShort } from './watch-questions.ts';
 
 // Pull requests of others: an agent reads each new one, and again when its commits change. It works closed off
@@ -40,8 +41,6 @@ export interface Read {
   toPost: boolean;
   /** The user asked for this look, so it counts whatever the settings say. */
   isByHand: boolean;
-  /** For the rules of what is safe to approve, and to try others on the past: what was read, and what GitHub said then. */
-  facts: { base: string; readAt: number; files: ReadFile[] | null; accounts: Accounts | null; facts: Facts } | null;
   problem: Problem | null;
   troubles: number;
   nextAt: number;
@@ -63,15 +62,17 @@ export class Others implements Worker {
   private readonly reviews: Reviews;
   private readonly list: () => Lists;
   private readonly atOnce: AtOnce;
+  private readonly trial: Trial;
   /** After something went wrong, in milliseconds. It doubles each time. */
   private readonly pause: number;
   private hasStopped = false;
 
-  constructor(tools: Tools, reviews: Reviews, list: () => Lists, atOnce: AtOnce, pause: number) {
+  constructor(tools: Tools, reviews: Reviews, list: () => Lists, atOnce: AtOnce, trial: Trial, pause: number) {
     this.tools = tools;
     this.reviews = reviews;
     this.list = list;
     this.atOnce = atOnce;
+    this.trial = trial;
     this.pause = pause;
     for (const { value } of tools.host.store.list(KEY)) this.all.set((value as Read).url, value as Read);
     atOnce.onFree(() => this.goOn());
@@ -117,7 +118,7 @@ export class Others implements Worker {
       const { url, number, head } = facts;
       const known = this.all.get(url);
       if (!known) {
-        if (this.isWanted(facts, settings, repositoryId)) this.put({ url, repositoryId, at, number, chatId: null, commit: null, looks: 0, cuts: 0, state: 'begin', itemId: null, toPost: false, isByHand: false, facts: null, problem: null, troubles: 0, nextAt: 0 });
+        if (this.isWanted(facts, settings, repositoryId)) this.put({ url, repositoryId, at, number, chatId: null, commit: null, looks: 0, cuts: 0, state: 'begin', itemId: null, toPost: false, isByHand: false, problem: null, troubles: 0, nextAt: 0 });
         continue;
       }
       if (known.repositoryId !== repositoryId || known.commit === head || known.commit === null) continue;
@@ -146,8 +147,8 @@ export class Others implements Worker {
     const { facts, place: { repositoryId, at } } = found;
     if (facts.isMine) throw new ProblemError('invalid', 'This is your own pull request.', 'Start a review of it from its tab.');
     const known = this.all.get(url);
-    if (known?.state === 'reading') return;
-    this.put({ facts: null, chatId: null, commit: null, itemId: null, toPost: false, repositoryId, at, number: facts.number, ...known, url, looks: 0, cuts: 0, state: 'begin', isByHand: true, problem: null, troubles: 0, nextAt: 0 });
+    if (known?.state === 'reading' && this.busy.has(url)) return;
+    this.put({ chatId: null, commit: null, itemId: null, toPost: false, repositoryId, at, number: facts.number, ...known, url, looks: 0, cuts: 0, state: 'begin', isByHand: true, problem: null, troubles: 0, nextAt: 0 });
     this.goOn();
   }
 
@@ -180,7 +181,8 @@ export class Others implements Worker {
     for (const one of this.all.values()) {
       if (one.nextAt > Date.now() || this.busy.has(one.url)) continue;
       const isPaused = this.tools.out.isPaused();
-      if (one.state === 'begin' ? isPaused && !one.isByHand : isPaused || !(one.state === 'read' && one.toPost)) continue;
+      // One that is read and that nobody follows had a fault. What the agent said is still there.
+      if (one.state === 'begin' ? isPaused && !one.isByHand : one.state !== 'reading' && (isPaused || !(one.state === 'read' && one.toPost))) continue;
       if (this.atOnce.take(one.url)) this.kick(one);
     }
   }
@@ -223,12 +225,14 @@ export class Others implements Worker {
     const signedOut = await host.chats.signedOut(agent.agentId);
     if (signedOut) throw new ProblemError(signedOut.code, signedOut.message, signedOut.fix);
     const known = this.list().find(one.url);
-    const { chatId, commit, base, files } = await this.reviews.startAlone({ repositoryId: one.repositoryId, number: one.number, projectId: project.id, ...agent });
+    const { chatId, commit, files } = await this.reviews.startAlone({ repositoryId: one.repositoryId, number: one.number, projectId: project.id, ...agent });
     if (this.all.get(one.url) !== one) return host.chats.remove(chatId); // Turned off, or closed, in the meantime.
-    this.put({ ...one, chatId, commit, state: 'reading', problem: null, facts: known ? { base, readAt: Date.now(), files, accounts: null, facts: known.facts } : null });
-    const accounts = await askAccounts(this.tools.github, one.at, one.number);
-    const now = this.all.get(one.url);
-    if (now?.chatId === chatId && now.facts) this.put({ ...now, facts: { ...now.facts, accounts } });
+    this.put({ ...one, chatId, commit, state: 'reading', problem: null });
+    if (known && this.list().settingsOf(one.repositoryId).isOn) {
+      // The list can be of a moment before or after this commit. The next look at it tells.
+      this.trial.began({ url: one.url, repositoryId: one.repositoryId, commit, files, facts: known.facts });
+      this.trial.accounts(one.url, commit, await askAccounts(this.tools.github, one.at, one.number));
+    }
     if (!one.chatId || host.chats.get(one.chatId)?.removedAt !== null) return;
     // What the agent said of the commits before is not true any more.
     if (one.itemId && isOpen(host.chats.item(one.itemId))) host.chats.changeItem(one.itemId, { state: 'dropped' });
@@ -238,10 +242,11 @@ export class Others implements Worker {
   private async finish({ url, chatId }: Read) {
     const { host } = this.tools;
     const turn = await host.chats.afterTurn(chatId!);
-    const item = await this.reviews.saidIn(chatId!);
+    const { item, isClean } = await this.reviews.saidIn(chatId!);
     const one = this.all.get(url);
     if (this.hasStopped || one?.chatId !== chatId || one?.state !== 'reading') return;
     if (item) {
+      this.trial.said(url, one.commit!, { isClean, comments: item.comments.length });
       return this.put({ ...one, state: 'read', itemId: item.id, toPost: item.comments.length > 0 && this.mayPost(one), problem: null, troubles: 0 });
     }
     if (turn.state === 'stopped' && turn.stoppedBy === 'user') return this.put({ ...one, state: 'stopped', problem: null });

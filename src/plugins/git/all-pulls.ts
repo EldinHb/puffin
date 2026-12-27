@@ -1,8 +1,8 @@
 import type { TopicValue } from '../../plugin-api/index.ts';
-import { ProblemError, toProblem } from '../../protocol/index.ts';
+import { ProblemError, toProblem, type PluginWait } from '../../protocol/index.ts';
 import { isOfGitHub, placesOf } from './address.ts';
-import { NOT_WITH, PullSettings, PullsForAll, type AnyPull, type Chosen, type git as contract, type Own, type PullPlace } from './contract.ts';
-import { named, NotDone, type Address } from './github.ts';
+import { NOT_WITH, PullSettings, PullsForAll, type AnyPull, type Chosen, type git as contract, type Own, type PullPlace, type Stop } from './contract.ts';
+import { named, NotDone, SignInNeeded, type Address } from './github.ts';
 import { askOpen, type Facts } from './pull-facts.ts';
 import type { PullStatus } from './pull-status.ts';
 import type { Tools } from './shared.ts';
@@ -40,8 +40,12 @@ export interface Worker {
   doing(facts: Facts, settings: PullSettings): Doing | null;
   /** After each look at a repository, whether agents are on there or not. */
   seen?(place: Place, pulls: Facts[]): void;
+  /** It was open a moment ago. */
+  gone?(place: Place, facts: Facts, state: 'merged' | 'closed'): void;
   /** The user chose something else, or let everything go on. */
   judge?(): void;
+  /** The user paused everything. */
+  paused?(): void;
 }
 
 export interface Place {
@@ -51,6 +55,8 @@ export interface Place {
   login: string | null;
   lookedAt: number | null;
   wrong: PullPlace['wrong'];
+  /** Since when what is wrong is that nobody is signed in to GitHub. */
+  signedOutAt?: number;
   nextAt: number;
 }
 /** What the user chose for one of their own. */
@@ -69,6 +75,7 @@ export class AllPulls {
   private readonly workers: Worker[];
   /** The chat in which this pull request was made, when Puffin made it. */
   readonly homeOf: (url: string) => string | null;
+  private readonly stopsOf: (facts: Facts, repositoryId: string) => Stop[] | null;
   /** By the id of the repository. Only what is on GitHub. */
   private readonly places = new Map<string, Place>();
   private readonly addresses = new Map<string, { at: Address | null; until: number }>();
@@ -82,11 +89,12 @@ export class AllPulls {
   private looksAgain = false;
   private hasStopped = false;
 
-  constructor(tools: Tools, paces: ListPaces, workers: Worker[], homeOf: (url: string) => string | null) {
+  constructor(tools: Tools, paces: ListPaces, workers: Worker[], homeOf: (url: string) => string | null, stopsOf: (facts: Facts, repositoryId: string) => Stop[] | null) {
     this.tools = tools;
     this.paces = paces;
     this.workers = workers;
     this.homeOf = homeOf;
+    this.stopsOf = stopsOf;
     this.later(0);
   }
 
@@ -159,6 +167,14 @@ export class AllPulls {
 
   inProject = (projectId: string): string[] => (this.onlyIn(projectId).length ? ['Agents work on its pull requests. That stops. On GitHub they stay as they are.'] : []);
 
+  /** One for all repositories in which agents are on, because one sign-in is enough. */
+  waiting(): PluginWait[] {
+    const [first] = [...this.places.values()].filter(({ repositoryId, signedOutAt }) => signedOutAt !== undefined && this.settingsOf(repositoryId).isOn).sort((a, b) => a.signedOutAt! - b.signedOutAt!);
+    const { problem } = first?.wrong ?? {};
+    if (!first || !problem) return [];
+    return [{ id: 'sign-in', version: problem.message, since: first.signedOutAt!, projectId: null, title: 'Sign in to GitHub again', about: 'Pull requests wait until then', problem, note: 'The agents that work on pull requests wait until then. Nothing that came in is lost.', opens: null }];
+  }
+
   /** It stays off when the project comes back: nothing begins to speak in the user's name by that. */
   onProject(projectId: string, change: 'removed' | 'restored') {
     if (change === 'removed') for (const id of this.onlyIn(projectId)) this.set(id, { isOn: false });
@@ -167,7 +183,10 @@ export class AllPulls {
   pause(isPaused: boolean) {
     this.tools.out.setPaused(isPaused);
     if (!isPaused) this.judge(); // What was true before the pause may not be so any more.
-    else this.changed();
+    else {
+      for (const worker of this.workers) worker.paused?.();
+      this.changed();
+    }
   }
 
   // ---- Looking ----
@@ -238,6 +257,9 @@ export class AllPulls {
   /** All on one computer. */
   private async lookAt(places: Place[]) {
     const { github } = this.tools;
+    // Who asks for a look meanwhile puts 0 there, and gets one more: this answer can be from before.
+    for (const one of places) one.nextAt = Date.now() + this.paces.again;
+    const next = (one: Place, time: number) => (one.nextAt === 0 ? 0 : time);
     // Two folders can be of the same repository.
     const byName = [...Map.groupBy(places, ({ at }) => named(at).toLowerCase()).values()];
     const found = await askOpen(github, byName.map(([one]) => one!.at)).catch((error: unknown) => error as Error);
@@ -246,19 +268,20 @@ export class AllPulls {
     if (found instanceof Error) {
       if (!(found instanceof ProblemError)) this.tools.host.fault('looking at pull requests', found);
       const wrong = await this.wrongOf(found, places[0]!.at);
-      for (const one of places) Object.assign(one, { wrong, nextAt: wrong.is === 'limit' ? (wrong.until ?? now + LIMITED) : now + this.paces.again });
+      for (const one of places) Object.assign(one, { signedOutAt: wrong.is !== 'signed-out' ? undefined : one.wrong?.is === 'signed-out' ? one.signedOutAt : now, wrong, nextAt: wrong.is === 'limit' ? (wrong.until ?? now + LIMITED) : next(one, now + this.paces.again) });
       return;
     }
     for (const [index, same] of byName.entries()) {
       const answer = found.repositories[index];
       for (const one of same) {
-        Object.assign(one, { login: found.login, lookedAt: now, nextAt: now + (this.settingsOf(one.repositoryId).isOn ? this.paces.on : this.paces.seen) });
+        const before = one.lookedAt;
+        Object.assign(one, { login: found.login, lookedAt: now, signedOutAt: undefined, nextAt: next(one, now + (this.settingsOf(one.repositoryId).isOn ? this.paces.on : this.paces.seen)) });
         if (!answer) {
           one.wrong = { is: 'other', until: null, problem: { code: 'not-found', message: `GitHub has no repository ${named(one.at)}, or does not show it to your account.`, fix: 'Look at the address with `git remote -v`, and with `gh auth status` which account is signed in.' } };
           continue;
         }
         Object.assign(one, { wrong: null, repository: answer.repository });
-        const pulls = [...answer.pulls, ...(await this.goneFrom(one, answer.pulls))];
+        const pulls = [...answer.pulls, ...(await this.goneFrom(one, answer.pulls, before))];
         this.facts.set(one.repositoryId, pulls);
         for (const worker of this.workers) worker.seen?.(one, pulls);
       }
@@ -266,16 +289,20 @@ export class AllPulls {
   }
 
   /** Those that were open a moment ago: merged, closed, or only further down than Puffin reads. */
-  private async goneFrom(place: Place, pulls: Facts[]): Promise<Facts[]> {
+  private async goneFrom(place: Place, pulls: Facts[], before: number | null): Promise<Facts[]> {
     const gone = (this.facts.get(place.repositoryId) ?? []).filter(({ url }) => !pulls.some((one) => one.url === url));
     if (!gone.length) return [];
     const now = await askShort(this.tools.github, gone.map(({ number }) => ({ at: place.at, number }))).catch(() => null);
-    if (!now) return gone; // The next look tells.
+    const asOf = (one: Facts): Facts => ({ ...one, asOf: one.asOf ?? before ?? Date.now() });
+    if (!now) return gone.map(asOf); // The next look tells.
     for (const [index, one] of gone.entries()) {
       const state = now[index]?.state;
-      if (state === 'MERGED' || state === 'CLOSED') this.finish({ ...this.shown(place, one), status: { is: state === 'MERGED' ? 'merged' : 'closed' }, state: state === 'MERGED' ? 'merged' : 'closed', since: Date.now() });
+      if (state !== 'MERGED' && state !== 'CLOSED') continue;
+      const is = state === 'MERGED' ? 'merged' : 'closed';
+      this.finish({ ...this.shown(place, one), status: { is }, state: is, since: Date.now() });
+      for (const worker of this.workers) worker.gone?.(place, one, is);
     }
-    return gone.filter((_, index) => now[index]?.state === 'OPEN');
+    return gone.filter((_, index) => now[index]?.state === 'OPEN').map(asOf);
   }
 
   private finish(pull: AnyPull) {
@@ -290,7 +317,7 @@ export class AllPulls {
   private async wrongOf(error: Error, at: Address): Promise<NonNullable<PullPlace['wrong']>> {
     const problem = toProblem(error);
     if (error instanceof NotDone && error.status === 429) return { is: 'limit', until: await this.tools.github.limitedUntil(at), problem };
-    if (problem.fix?.includes('gh auth')) return { is: 'signed-out', until: null, problem };
+    if (error instanceof SignInNeeded) return { is: 'signed-out', until: null, problem };
     return { is: problem.code === 'github-unavailable' ? 'offline' : 'other', until: null, problem };
   }
 
@@ -315,6 +342,7 @@ export class AllPulls {
 
   /** A worker has something else to show. */
   changed() {
+    this.tools.host.changed(); // For the Inbox.
     for (const one of this.followers) this.tell(one);
   }
 
@@ -339,17 +367,18 @@ export class AllPulls {
   alsoFrom = (repositoryId: string) => (this.tools.host.store.get(`pulls-from:${repositoryId}`) ?? []) as string[];
 
   private shown({ repositoryId }: Place, facts: Facts): AnyPull {
-    const { url, repository, number, title, author, isMine, isDraft, updatedAt, branch, base, head, lines, files, review, checks, openThreads, asksYou } = facts;
+    const { url, repository, number, title, author, isMine, isDraft, updatedAt, branch, base, head, lines, files, review, checks, openThreads, asksYou, asOf } = facts;
     const settings = this.settingsOf(repositoryId);
     const doing = this.workers.map((worker) => worker.doing(facts, settings)).find((one) => one !== null) ?? { status: byGitHub(facts), problem: null, chat: null, workId: null };
     const home = doing.chat ? null : this.homeOf(url);
     const chat = doing.chat ?? (home ? { chatId: home, turnId: null, itemId: null } : null);
     const known = this.changedAt.get(url);
+    const stops = isMine ? null : this.stopsOf(facts, repositoryId);
     const since = known?.is === doing.status.is ? known.at : known ? Date.now() : updatedAt;
     this.changedAt.set(url, { is: doing.status.is, at: since });
     return {
       source: { kind: 'pull-request', url, repository, number, title }, repositoryId, author, isMine, isDraft, state: 'open', branch, base, updatedAt, head, lines, files, review, checks, openComments: openThreads, asksYou,
-      ...doing, chat, since, own: isMine ? this.ownOf(url, settings) : null,
+      ...doing, chat, since, own: isMine ? this.ownOf(url, settings) : null, ...(asOf && { asOf }), ...(stops && { stops }),
     };
   }
 }

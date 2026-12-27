@@ -1,4 +1,5 @@
 import { app, safeStorage } from 'electron';
+import { desktop } from '../platform/index.ts';
 import { ProblemError } from '../protocol/index.ts';
 
 /** Where the system keeps what only Puffin may read. Only the app has it: the engine is plain Node. */
@@ -32,5 +33,6 @@ export const safe: Safe = {
 
 async function ready() {
   // Elsewhere it can fall back to a password that everybody knows.
-  if (process.platform !== 'darwin' || !(await safeStorage.isAsyncEncryptionAvailable())) throw new ProblemError('no-access', 'The keychain of this Mac did not open.', 'Unlock it, then try again.');
+  const { isReal, closed } = desktop.safe;
+  if (!isReal || !(await safeStorage.isAsyncEncryptionAvailable())) throw new ProblemError('no-access', closed.message, closed.fix);
 }

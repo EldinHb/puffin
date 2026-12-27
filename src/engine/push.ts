@@ -6,7 +6,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { disk } from '../platform/index.ts';
-import { fileSize, ProblemError } from '../protocol/index.ts';
+import { fileSize, ProblemError, withoutKeys } from '../protocol/index.ts';
 import { isAncestor } from './commits.ts';
 import { git, GitError } from './git.ts';
 import { runsOwnHook } from './folder.ts';
@@ -42,6 +42,8 @@ export interface PushPlan {
   removes: Commits;
   /** Go along to the same address, before the commits. */
   largeFiles: LargeFile[];
+  /** A message of these commits has something that looks like a key. */
+  hasKey: boolean;
   /** The project checks a push with a hook, which does not run here. */
   skipsHook: boolean;
 }
@@ -88,13 +90,14 @@ export async function planPush(repository: string, request: PushRequest): Promis
   }
   const range = [commit, ...(base ? [`^${base}`] : ['--not', `--remotes=${remote}`])];
   const adds = await commits(repository, ...range);
+  const messages = await git(repository, ['log', '--format=%B', ...range]);
   const largeFiles = await largeFilesIn(repository, range);
   if (largeFiles.length) await checkUpload(repository, commit, url, largeFiles);
   const skipsHook = await runsOwnHook(repository, 'pre-push');
-  return { repository, remote, url, address: withoutPassword(url), branch, commit, base, adds, removes, largeFiles, skipsHook };
+  return { repository, remote, url, address: withoutPassword(url), branch, commit, base, adds, removes, largeFiles, hasKey: withoutKeys(messages) !== messages, skipsHook };
 }
 
-export function describePush({ address, branch, commit, base, adds, removes, largeFiles, skipsHook }: PushPlan) {
+export function describePush({ address, branch, commit, base, adds, removes, largeFiles, hasKey, skipsHook }: PushPlan) {
   const list = (title: string, { count, titles }: Commits) =>
     count ? ['', `${title} (${count}):`, ...titles.map((one) => `  ${one}`), ...rest(count - titles.length, 'older')] : [];
   const bytes = largeFiles.reduce((sum, { size }) => sum + size, 0);
@@ -108,6 +111,7 @@ export function describePush({ address, branch, commit, base, adds, removes, lar
       ? ['', `Large files (LFS) that go along (${largeFiles.length}, together ${fileSize(bytes)}):`, ...largeFiles.slice(0, MOST_SHOWN).map(({ path, size }) => `  ${path} (${fileSize(size)})`), ...rest(largeFiles.length - MOST_SHOWN, 'other')]
       : []),
     '',
+    ...(hasKey ? ['A commit message has something that looks like a key or a password. Everybody who can read the repository can read it.', ''] : []),
     'Only this branch is sent: no tags and no other branches.',
     ...(skipsHook ? ['The pre-push hook of this project does NOT run. What it checks is not checked now.'] : []),
   ].join('\n');
@@ -198,7 +202,7 @@ export async function pushCommit(repository: string, { remote, branch }: RemoteB
   const range = [commit, `^${base}`];
   const largeFiles = await largeFilesIn(repository, range);
   if (largeFiles.length) await checkUpload(repository, commit, url, largeFiles);
-  await send({ repository, remote, url, address: withoutPassword(url), branch, commit, base, adds: NONE, removes: NONE, largeFiles, skipsHook: false }, signal);
+  await send({ repository, remote, url, address: withoutPassword(url), branch, commit, base, adds: NONE, removes: NONE, largeFiles, hasKey: false, skipsHook: false }, signal);
 }
 
 /**

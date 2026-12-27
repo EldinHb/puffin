@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { ProblemError, type AgentModel, type Usage } from '../../protocol/index.ts';
 import { shellEnv } from '../shell-env.ts';
-import { compareVersions, findProgram, versionOf, type AgentProgram } from './program.ts';
+import { compareVersions, findProgram, versionOf, withoutDebugger, type AgentProgram } from './program.ts';
 
 const run = promisify(execFile);
 
@@ -18,7 +18,7 @@ export async function findAntigravity(): Promise<AgentProgram> {
   // Set when Puffin was started from inside a session of Antigravity.
   const own = Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined && !entry[0].startsWith('ANTIGRAVITY_'));
   // Or it replaces itself while it works.
-  return { path, env: { ...Object.fromEntries(own), AGY_CLI_DISABLE_AUTO_UPDATE: '1' } };
+  return { path, env: { ...withoutDebugger(Object.fromEntries(own)), AGY_CLI_DISABLE_AUTO_UPDATE: '1' } };
 }
 
 /** Gives a warning for a version that we did not try. */

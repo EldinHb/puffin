@@ -15,7 +15,7 @@ import { Starts } from './starts.ts';
 import { fileOf, NONE as NO_STILLS, stillsOf } from './stills.ts';
 import { filesFolder } from '../system/data-folder.ts';
 import { nameSafe, safe } from './safe.ts';
-import { noDebugger } from '../system/no-debugger.ts';
+import { noDebugger } from '../system/node-settings.ts';
 import { explained } from '../system/problems.ts';
 import { findHome, type Home } from './home.ts';
 
@@ -33,7 +33,7 @@ function homeOrQuit(): Home {
 const home = homeOrQuit();
 app.setPath('userData', home.folder);
 nameSafe(process.env.PUFFIN_HIDDEN === '1');
-noDebugger();
+noDebugger(['inspect', 'inspect-brk'].some((name) => app.commandLine.hasSwitch(name))); // Asked for by whoever starts it, such as our tests. `process.argv` may not have it.
 app.commandLine.appendSwitch('host-resolver-rules', lookupRule(desktop.proxySettings()));
 registerPanels();
 

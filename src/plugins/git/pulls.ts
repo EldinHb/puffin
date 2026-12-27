@@ -5,7 +5,8 @@ import { ProblemError, toProblem, visible, type PullRequestItem } from '../../pr
 import { placesOf } from './address.ts';
 import { SIGNATURE, WRITE_PULLS } from './contract.ts';
 import { isSame, named, NotDone, type Address } from './github.ts';
-import { doPush } from './push.ts';
+import { doPush, messagesOf } from './push.ts';
+import { askAboutKeys } from './sensitive.ts';
 import { noRepository } from './questions.ts';
 import { findItem, OnePerItem, openItem, signed, type ItemId, type Tools } from './shared.ts';
 import { ask, type Git } from './state.ts';
@@ -164,7 +165,7 @@ export class Pulls {
     this.put({ ...job, isShown: true });
   }
 
-  open({ drafts, ...id }: ItemId & { drafts: { repositoryId: string; title: string; text: string; isDraft: boolean }[] }) {
+  open({ drafts, isMeant, ...id }: ItemId & { drafts: { repositoryId: string; title: string; text: string; isDraft: boolean }[]; isMeant?: boolean }) {
     const { host, during } = this.tools;
     return this.turns.run(id.itemId, () => during('opening a pull request', async () => {
       openItem(host, id, 'pull-request');
@@ -174,6 +175,9 @@ export class Pulls {
       // What the user wrote stays, also when it cannot go now.
       change((all) => all.map((one) => ({ ...one, ...(!one.opened && pick(drafts.find(({ repositoryId }) => repositoryId === one.repositoryId))) })));
       try {
+        // Of all of them, before the first one goes.
+        const messages = await Promise.all(job.parts.filter((part) => drafts.some(({ repositoryId }) => repositoryId === part.repositoryId)).map((part) => this.messagesOf(part)));
+        await askAboutKeys(host, [...drafts.flatMap(({ title, text }) => [title, text]), ...messages], isMeant);
         for (const { repositoryId, title, text, isDraft } of drafts) {
           const part = job.parts.find((one) => one.repositoryId === repositoryId);
           const now = openItem(host, id, 'pull-request').drafts.find((one) => one.repositoryId === repositoryId);
@@ -191,6 +195,13 @@ export class Pulls {
       }
       return {};
     }));
+  }
+
+  /** Of the commits that go along. One that is gone cannot go: the push says so. */
+  private async messagesOf(part: Part) {
+    const { host, topOf } = this.tools;
+    const top = await topOf(part.repositoryId);
+    return (await ask((...args) => host.git(top, args), 'cat-file', '-e', `${part.commit}^{commit}`)) === null ? '' : messagesOf(host, top, { ...part, known: null });
   }
 
   /** What is there already, also from before a break, is not made again. */

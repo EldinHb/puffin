@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import type { Agent, AgentMode, ChangedFile, Chat, ChatRepository, Item, KeptCommit, Manifest, Params, Place, PluginWait, Problem, Project, Source, StepItem, TestRun, Turn } from '../protocol/index.ts';
+import type { Agent, AgentMode, ChangedFile, Chat, ChatRepository, Done, Item, KeptCommit, Manifest, Params, Place, PluginWait, Problem, Project, Source, StepItem, TestRun, Turn } from '../protocol/index.ts';
 import type { CallParams, CallResult, Contract, TopicParams, TopicValue } from './contract.ts';
 
 /** The part of a plugin that runs in the engine. */
@@ -132,6 +132,11 @@ export interface Host {
     /** Undefined takes it away. */
     write(changes: Record<string, unknown>): void;
   };
+  /**
+   * Writes down that something was done, for "For your information". All that others can see has to be in there, and what an agent did
+   * that began by itself. The same thing has the same `id`, and is there once. `changes` go in the store with it: both or neither.
+   */
+  did(one: DidOne, changes?: Record<string, unknown>): void;
   /** Notes a fault of work that nobody waits for, without its message: that can hold a secret. */
   fault(during: string, error: unknown): void;
   /** Something was done that can have changed files, such as a command in a terminal. Not needed after `inTurn` and `moves`. */
@@ -177,7 +182,7 @@ export interface Host {
     /** Why a new chat in this project would work in the user's own folder. Null when each repository can have a copy. */
     cannotCopy(projectId: string): Promise<Problem | null>;
     /** A chat that begins without its agent, with this as its first message. For what the user follows and may never need an agent. */
-    open(params: Params<'startChat'>, more?: { /** Only `goOn` lets the agent work in it, always in the sandbox and with nobody to ask. Refused for an agent that cannot. */ alone?: Chat['byItself']; forPull?: Chat['forPull']; /** As with `start`. With `alone` the agent then only reads: whatever could run something is refused. */ ofOthers?: NonNullable<ChatRepository['ofOthers']> }): string;
+    open(params: Params<'startChat'>, more?: { /** Only `goOn` lets the agent work in it, always in the sandbox and with nobody to ask. Refused for an agent that cannot. */ alone?: Chat['byItself']; forPull?: Chat['forPull']; /** As with `start`. With `alone` the agent then only reads: whatever could run something is refused. */ ofOthers?: NonNullable<ChatRepository['ofOthers']>; /** For a pull request of the user: its copy begins on what that branch has when the user first writes. */ onPull?: Omit<NonNullable<ChatRepository['onPull']>, 'isPlaced'> }): string;
     /** As when the user does it: its agent stops, and for 14 days it can come back. Only for one that `open` made. */
     remove(chatId: string): void;
     /** What the user writes in this chat waits until the function that this returns is called, or the engine stops. A turn that is going on ends as it would. */
@@ -213,6 +218,9 @@ export interface Host {
     item(itemId: string): Item | undefined;
   };
 }
+
+/** Its `facts` say in sentences of Puffin why it was allowed and what came of it. Words of others are only in `source`. */
+export type DidOne = Pick<Done, 'id' | 'what' | 'by'> & Partial<Pick<Done, 'chatId' | 'source' | 'about' | 'url' | 'commit' | 'facts'>> & { projectId: string | null };
 
 export interface RemoteBranch {
   remote: string;

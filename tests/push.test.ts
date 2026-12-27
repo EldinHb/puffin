@@ -57,6 +57,13 @@ test('it shows the real address, branch and commits, and pushes only that branch
   expect(refs()).toEqual([`refs/heads/main ${third}`]);
 });
 
+test('it says that a message of a commit has something like a key', async () => {
+  expect(describePush(await plan()).detail).not.toContain('looks like a key');
+  commit(`Use ghp_${'q7Zr'.repeat(9)}`);
+  commit('last');
+  expect(describePush(await plan()).detail).toContain('A commit message has something that looks like a key');
+});
+
 test('what changed after it was shown is not pushed', async () => {
   const shown = await plan();
   const elsewhere = join(base, 'elsewhere.git');

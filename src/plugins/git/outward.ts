@@ -55,6 +55,8 @@ export class Outward {
   onSent: (one: { what: What; url: string | null; isByHand: boolean }) => void = () => {};
   private readonly host: Host;
   private readonly pause: number;
+  /** By id. */
+  private readonly going = new Map<string, Promise<unknown>>();
 
   constructor(host: Host, pause: number) {
     this.host = host;
@@ -73,7 +75,20 @@ export class Outward {
     if (known?.state === 'sending') this.put(id, { ...known, tries: 0 });
   }
 
+  /** The same one at the same time goes one after the other, so that the second finds what the first did. */
   async send<T>(errand: Errand<T>): Promise<T> {
+    const { id } = errand;
+    if (id === undefined) return this.sendNow(errand);
+    const now = (this.going.get(id) ?? Promise.resolve()).then(() => this.sendNow(errand), () => this.sendNow(errand));
+    this.going.set(id, now);
+    try {
+      return await now;
+    } finally {
+      if (this.going.get(id) === now) this.going.delete(id);
+    }
+  }
+
+  private async sendNow<T>(errand: Errand<T>): Promise<T> {
     const { id = randomUUID(), what, url, isByHand, find, go, may = () => true, mayBeThere = false } = errand;
     const known = this.get(id);
     if (known?.state === 'done') return known.result as T;

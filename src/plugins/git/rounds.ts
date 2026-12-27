@@ -184,6 +184,8 @@ export function notOfAgent({ asks, files }: Work): string | null {
 export const someOf = (paths: string[]) => `${paths.slice(0, MOST_NAMED).join(', ')}${paths.length > MOST_NAMED ? ` and ${paths.length - MOST_NAMED} more` : ''}`;
 /** Nothing of it is on GitHub, and nothing can be on its way. */
 export const isUnsent = ({ push, sent }: Round) => push === 'before' && Object.values(sent).every(({ state }) => state === 'before');
+/** Something of it is certainly there. What is on its way may be. */
+export const isBegun = ({ push, sent }: Round) => push === 'done' || Object.values(sent).some(({ state }) => state === 'done');
 /** A part of the round is on GitHub, and the rest goes without the user. */
 export const isHalf = ({ round, card }: Kept) => round?.phase === 'sending' && !isUnsent(round) && !card;
 export const commentsOf = (units: Pick<Unit, 'parts' | 'kind'>[]) => units.flatMap(({ kind, parts }) => (kind === 'check' ? [] : parts).map(({ id, author, text, url }) => ({ id, author, text, url })));

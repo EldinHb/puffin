@@ -18,8 +18,8 @@ const URL = `https://github.com/${AT}/pull/`;
 const thread = (id: string, resolved = false) => ({ id, resolved, path: 'a.txt', line: 1, comments: [{ id: `r${id.replace(/\D/g, '')}`, author: 'noor', body: 'Why?' }] });
 
 const facts: Facts = {
-  repository: AT, number: 1, url: '', title: '', author: { login: 'sam', isBot: false }, isMine: true, isDraft: false, createdAt: 0, updatedAt: 0, branch: 'b', base: 'main', head: 'c', from: AT, lines: { added: 1, removed: 1 }, files: 1,
-  review: 'none', checks: 'none', openThreads: 0, asked: [], asksYou: false, yours: null, verdicts: [], mergesItself: false,
+  repository: AT, number: 1, url: '', title: '', author: { login: 'sam', isBot: false }, isMine: true, isDraft: false, createdAt: 0, updatedAt: 0, branch: 'b', base: 'main', trunk: 'main', head: 'c', from: AT, lines: { added: 1, removed: 1 }, files: 1,
+  review: 'none', checks: 'none', hasRun: false, failedChecks: '', openThreads: 0, hasMoreThreads: false, asked: [], asksYou: false, yours: null, verdicts: [], mergesItself: false,
 };
 test.each<[string, Partial<Facts>, string]>([
   ['a draft', { isDraft: true, openThreads: 2 }, 'draft'],
@@ -90,6 +90,23 @@ test.each([
   await eventually(() => expect(now().places[0]!.wrong).toBeNull());
 });
 
+test('more than one page of them stays current, and one that is too far down says since when', async () => {
+  const all = Array.from({ length: 53 }, (_, index) => pull(index + 1));
+  const { of, now } = await listed();
+  expect(now().pulls).toHaveLength(53);
+  Object.assign(all[52]!, { title: 'Another title', checks: 'FAILURE' });
+  await eventually(() => expect(of(53)).toMatchObject({ source: { title: 'Another title' }, checks: 'failed' }));
+  expect(of(53)!.asOf).toBeUndefined();
+  repo.tooFar = [53];
+  await eventually(() => expect(of(53)!.asOf).toBeGreaterThan(Date.now() - 60_000));
+  const { asOf } = of(53)!;
+  const at = now().places[0]!.lookedAt!;
+  await eventually(() => expect(now().places[0]!.lookedAt).toBeGreaterThan(at));
+  expect(of(53)!.asOf).toBe(asOf);
+  repo.tooFar = [];
+  await eventually(() => expect(of(53)!.asOf).toBeUndefined());
+}, 120_000);
+
 test('it asks nothing while nobody looks and agents are off, and goes on when they are on', async () => {
   pull(1);
   const { client, repositoryId } = await opened();
@@ -108,7 +125,7 @@ test('settings are kept, and one pull request can differ', async () => {
   pull(2);
   const { client, repositoryId, now, of } = await listed();
   await eventually(() => expect(now().pulls).toHaveLength(2));
-  expect(now().places[0]!.settings).toEqual({ isOn: false, own: 'prepare', reviews: 'asked', comments: 'ask' });
+  expect(now().places[0]!.settings).toEqual({ isOn: false, own: 'prepare', reviews: 'asked', comments: 'ask', approve: 'try' });
   await client.call(plugin, 'setPulls', { repositoryId, own: 'by-itself' });
   await client.call(plugin, 'setPull', { url: `${URL}1`, own: 'nothing' });
   await client.call(plugin, 'setPullsForAll', { signature: null });
@@ -135,6 +152,27 @@ describe('by hand', () => {
     expect(one.threads![0]!.comments).toHaveLength(2);
     expect(one.threads![0]!.comments[1]!.body).toBe(`Because.\n\n<!-- puffin-user:${sendId} -->`);
     expect((await read(client)).said[1]).toMatchObject({ isMine: true, isByAgent: false });
+  });
+
+  test('a reply that is asked twice while GitHub is slow is there once', async () => {
+    const one = pull(1, { threads: [thread('T1')] });
+    const { client } = await listed();
+    github.holds = (name) => (/replies/.test(name) ? new Promise((go) => setTimeout(go, 400)) : undefined);
+    const reply = () => client.call(plugin, 'reply', { url: `${URL}1`, threadId: 'T1', sendId, text: 'Because.' });
+    const [first, second] = await Promise.all([reply(), reply()]);
+    expect(second).toEqual(first);
+    expect(one.threads![0]!.comments).toHaveLength(2);
+    github.holds = () => undefined;
+  });
+
+  test('a reply with something like a key goes only when the user means it', async () => {
+    const one = pull(1, { threads: [thread('T1')] });
+    const { client } = await listed();
+    const given = { url: `${URL}1`, threadId: 'T1', sendId, text: `Use ghp_${'q7Zr'.repeat(9)}` };
+    expect(await refusal(client.call(plugin, 'reply', given))).toContain('looks like a key');
+    expect(one.threads![0]!.comments).toHaveLength(1);
+    await client.call(plugin, 'reply', { ...given, isMeant: true });
+    expect(one.threads![0]!.comments).toHaveLength(2);
   });
 
   test('a reply that was on its way when the engine ended is not sent again', async () => {

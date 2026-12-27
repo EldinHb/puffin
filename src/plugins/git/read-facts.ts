@@ -1,6 +1,8 @@
 import type { Host } from '../../plugin-api/index.ts';
 import { ProblemError } from '../../protocol/index.ts';
 import type { Address, GitHub } from './github.ts';
+import { hiddenIn, kindOf } from './rules.ts';
+import { keyInCode } from './sensitive.ts';
 import { ask, type Git } from './state.ts';
 
 // What is in a pull request, as git here says it of the exact commit that the agent read. The rules for what
@@ -8,6 +10,9 @@ import { ask, type Git } from './state.ts';
 
 /** With more than this, nobody approves it by a rule. */
 const MOST_FILES = 3000;
+/** So many changed lines, or characters of them, Puffin looks through. No rule allows more. */
+const MOST_LINES = 1000;
+const MOST_TEXT = 2_000_000;
 const LFS = '^version https://git-lfs';
 
 export const ACCOUNTS_QUESTIONS = {
@@ -63,6 +68,8 @@ export interface ReadFile {
   removed: number | null;
   /** The file itself is somewhere else, and only its name for it is here. */
   isInLfs: boolean;
+  /** Something in the lines that came in. "unread": Puffin did not look through them. */
+  sign: 'unseen' | 'mixed' | 'key' | 'unread' | null;
 }
 
 /** Null when there are more files than anybody would judge by a rule. */
@@ -70,11 +77,13 @@ export async function filesRead(host: Host, top: string, base: string, commit: s
   const git: Git = (...args) => host.git(top, args);
   const raw = (await git('diff-tree', '-r', '-z', '-M', '--no-commit-id', '--raw', base, commit)).split('\0');
   const files: ReadFile[] = [];
+  const states: string[] = [];
   for (let at = 0; raw[at]?.startsWith(':'); ) {
     const [oldMode, mode, , , state] = raw[at++]!.slice(1).split(' ') as [string, string, string, string, string];
     const oldPath = raw[at++]!;
     const path = /^[RC]/.test(state) ? raw[at++]! : oldPath;
-    files.push({ path, oldPath, mode, oldMode, added: null, removed: null, isInLfs: false });
+    files.push({ path, oldPath, mode, oldMode, added: null, removed: null, isInLfs: false, sign: null });
+    states.push(state[0]!);
     if (files.length > MOST_FILES) return null;
   }
   const byPath = new Map(files.map((one) => [one.path, one]));
@@ -88,5 +97,33 @@ export async function filesRead(host: Host, top: string, base: string, commit: s
   // `git grep` ends with 1 when it finds nothing.
   const inLfs = ((await ask(git, 'grep', '-z', '-l', '-I', '-e', LFS, commit, '--')) ?? '').split('\0').filter(Boolean).map((one) => one.slice(commit.length + 1));
   for (const path of inLfs) if (byPath.has(path)) byPath.get(path)!.isInLfs = true;
+  const added = await addedIn(git, files, states, base, commit);
+  const env = await host.env();
+  for (const [index, file] of files.entries()) {
+    const lines = added?.[index];
+    file.sign = !lines ? 'unread' : keyInCode(lines.join('\n'), env) !== null ? 'key' : (lines.map((line) => hiddenIn(line, kindOf(file.path))).find((one) => one !== null) ?? null);
+  }
   return files;
 }
+
+/** The lines that came in, for each file. Null when that is too much, or when it is not sure which file they are of. */
+async function addedIn(git: Git, files: ReadFile[], states: string[], base: string, commit: string): Promise<string[][] | null> {
+  if (files.reduce((sum, { added, removed }) => sum + (added ?? 0) + (removed ?? 0), 0) > MOST_LINES) return null;
+  // What a setting of the repository calls no text is here as text too. The files have the order of before.
+  const diff = await git('diff-tree', '-r', '-p', '-M', '--text', '--no-commit-id', '--no-ext-diff', '--no-textconv', '--unified=0', base, commit);
+  if (diff.length > MOST_TEXT) return null;
+  const parts: string[][] = [];
+  let isHeader = true;
+  for (const line of diff.split('\n')) {
+    // A line of a file never begins like one of these two.
+    if (line.startsWith('diff --git ')) {
+      parts.push([]);
+      isHeader = true;
+    } else if (line.startsWith('@@ ')) isHeader = false;
+    else if (!isHeader && line.startsWith('+')) parts.at(-1)!.push(line.slice(1));
+  }
+  // A file that becomes a link is there twice: once gone, once new.
+  if (parts.length !== states.reduce((sum, state) => sum + partsOf(state), 0)) return null;
+  return states.map((state) => parts.splice(0, partsOf(state)).flat());
+}
+const partsOf = (state: string) => (state === 'T' ? 2 : 1);

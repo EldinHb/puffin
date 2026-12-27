@@ -134,10 +134,10 @@ The agent proposes with `propose_review`. Puffin checks each line against the di
 - A hidden mark (`<!-- … -->`) is in the text of a comment that GitHub gives back.
 - Looking for the pull request of a branch also finds those of forks with the same branch name. Only one from the same repository counts.
 
-**All pull requests** (`all-pulls.ts`, `pull-facts.ts`). One question asks for the open ones of up to five repositories, with everything that says who has the ball. It is asked every minute for repositories where agents are on, every two minutes for the others while the list is on the screen, and otherwise never. When GitHub takes no more questions, Puffin waits until the time that GitHub names. After any other fault the list stays as it was, says since when, and is asked for again every half a minute. A pull request that is no longer among the open ones is asked for once more, so that a list that is cut off never says “merged”.
+**All pull requests** (`all-pulls.ts`, `pull-facts.ts`). One question asks for the open ones of up to five repositories, with everything that says who has the ball. It is asked every minute for repositories where agents are on, every two minutes for the others while the list is on the screen, and otherwise never. When GitHub takes no more questions, Puffin waits until the time that GitHub names. After any other fault the list stays as it was, says since when, and is asked for again every half a minute. A pull request that is no longer among the open ones is asked for once more, so that a list that is cut off never says “merged”. Puffin reads 50 at a time, and at most 300 of one repository. One that is further down stays as it was, with `asOf`: since when. While nobody is signed in to GitHub, the Inbox has one row for it, for the list and the watches together, and only when agents are on or something is watched.
 
 **The one way out** (`outward.ts`). Whatever others can see goes through `Outward.send`: a push, a new pull request, a reply, an answer, a review, solving a thread, asking for a review. `GitHub` only sends with a ticket, and only that file gives tickets. It does three things:
-- **It writes down before, and checks after.** What has an id is noted as “sending” before it goes. When that note is there already, after a crash or a lost answer, Puffin looks at GitHub twice before it sends again. What nobody asked for by hand goes at most twice; then the user is asked.
+- **It writes down before, and checks after.** What has an id is noted as “sending” before it goes. When that note is there already, after a crash or a lost answer, Puffin looks at GitHub twice before it sends again. What nobody asked for by hand goes at most twice; then the user is asked. The same one, asked for again while the first is on its way, waits for that and has its answer.
 - **It knows Pause.** Nothing begins while pull requests are paused, whoever asks, unless the user did it by hand. Nothing waits between that look and the note, so only what is on its way is finished. Pause stays after a restart.
 - **It tells what went out**, for the record.
 
@@ -152,6 +152,7 @@ Switched on per pull request, and only for the user's own. The engine does every
 - **How often:** every minute while something happened in the last hour, every five minutes otherwise. That is at most 60 questions an hour, of the 5,000 points that GitHub gives.
 - **Slower after an error:** the pause doubles each time, up to 30 minutes. `gh` does not pass on `Retry-After`, so we cannot follow that.
 - **A full look** every 15 minutes, at the start of the engine and after sleep, in case the short question misses something.
+- **Nothing should have to wait for that full look.** GitHub gives the time of a change in whole seconds, so what comes in right after a look can have the same time as what Puffin saw. A look within ten seconds of the last change is therefore followed by another one. A check that fails does not change that time at all, so in the list Puffin compares how many checks are in each state while one has failed. What the user or the list asks for while an answer of GitHub is on its way is asked once more after it. Only one thing does wait for the full look: a check that failed on the target branch too and no longer does. The tests for this put the full look out of reach (`rare` in `tests/watch-client.ts`), because with the fast paces of the others it would hide such a fault.
 - **Two minutes of quiet** after the last comment before the agent starts, so that a review of ten comments is one round. A review that is not sent yet cannot be seen, which is right.
 
 ### Never twice
@@ -208,7 +209,9 @@ We assume that a comment can talk the agent into anything, so what it *can do* i
 - The setup of the project runs outside the sandbox, on the user's own commit from when the watch began. Never on what others or the agent pushed, also when the user has that in their branch by now.
 - Comments go along as data, each with its author and a limit in length. That helps; we do not rely on it.
 - **Answers** go through a tool that only takes the ids of this round. They are short and plain: no links, HTML, pictures, names with an @, or words that close an issue.
-- Before the push, Puffin itself checks the answers, the commit message and the changes for keys, and the changes for places that start something, such as workflows, hooks and install scripts (`src/plugins/git/sensitive.ts`). Then it stops, and the user can send it as it is.
+- Before the push, Puffin itself checks the answers, the commit message and the changes for keys, and the changes for places that start something, such as workflows, hooks and install scripts (`src/plugins/git/sensitive.ts`). Then it stops, and the user can send it as it is. In words, also `password=…` and the like count; in code only the shape of a known key, because code uses such names all the time.
+- **Keys in the log of a check** are taken out before the agent gets it (`withoutKeys`).
+- **What the user sends by hand** is checked in the same way: a reply, a review, the title and text of a pull request, the answers that they changed, and the messages of the commits that go along. It is refused with "has-key", and goes when they say that they mean it (`isMeant`). When an agent asks to push, the question says it.
 - The push starts no hook of the project.
 - Merging, force, another branch and another pull request do not exist in the code.
 
@@ -218,12 +221,18 @@ It works while the engine runs, and a watch keeps the engine running. What came 
 
 ### The user's own, from the list of all
 With agents on for a repository (`setPulls`), the same machine works on each open pull request of the user, without a chat that they start for it. `watch.ts` has it under "In the list of all pull requests"; `rounds.ts` has the shapes, `checks.ts` the checks. All rules above hold. What differs:
-- **The user's own chat stays the place.** The rounds, the cards and Needs you are in the chat that made the pull request, or in one that Puffin makes for it at the first round. The work itself is in a closed chat (`forPull`), which is removed with that one. A chat for a pull request that was not made in Puffin begins on the user's own commit, not on the branch of the pull request.
+- **The user's own chat stays the place.** The rounds, the cards and Needs you are in the chat that made the pull request, or in one that Puffin makes for it at the first round. The work itself is in a closed chat (`forPull`), which is removed with that one.
+- **A chat for a pull request that was not made in Puffin** (`onPull`) begins on the newest commit that its branch has when the user first writes there, and Accept brings the work into the user's branch of that name.
+  - Others can have pushed there. So the setup runs on the user's own commit, and the newer ones come in after it. The hooks, allow rules and MCP servers of the project stay off in that chat and its team; what the project forbids counts. What the agent itself runs asks as in every chat.
+  - When the user does not have that branch, Accept makes it. When theirs lacks commits on which the work was made, Accept refuses and says to pull first, so commits of others never come along unseen.
+  - A round and the chat cannot overwrite each other. A round pushes only on top of what GitHub has, and never touches a branch of the user. A push of the user is refused while GitHub has commits that they lack. After a round the copy of the chat stays where it was, and its agent hears which commit was pushed.
+  - When the branch is gone, it begins on the user's own commit, as every chat.
 - **"Prepare, then ask me"** is how it begins: the round stops with everything ready, and nothing is sent before the yes. "By itself" sends at once. A comment that comes before the push joins the round; one that was solved or answered in the meantime leaves it.
 - **Three rounds**, and then the one point that is left, with three choices: as it was asked, leave it as it is, or the user does it. The answer gives three new rounds. "Leave it" is about that point only, and it comes back only when something changes in it. The agent stops for the whole pull request with "Nothing" in its menu.
 - **What was there before** agents were turned on waits for a yes (`takeBefore`).
 - **A check that fails** starts a round like a comment. The agent gets the end of its log, up to the last error. When the same check fails on the target branch too, the user hears that, and no round starts.
-- **The user's message waits** while a round changes the files that their chat works on, and goes when it is over.
+- **The user's message waits** while a round changes the files that their chat works on, and goes when it is over. It does not wait for a round that waits itself, because of a pause or because GitHub is away, while nothing of that is sent. The card of the round has `holdsChat`, and `problem` or `isPaused` with the reason.
+- **Another choice of the user counts until the last moment** (`mayStill`). "Prepare, then ask me" or "Nothing", chosen while a round is about to go out, still holds it back, as long as nothing of it is there.
 - **At most two** pull requests at a time, rounds and reviews together (`AtOnce`). At 80% of the week of the subscription, agents leave the rest to the user, unless they turned that off (`checkPart`).
 - **Which agent:** that of the user's chat, or for a pull request from outside Puffin that of their newest chat. The chat says which one it became. The user can choose another for one pull request (`setPull` with `agent`), which counts from the next round. Antigravity cannot do this safely, so another agent goes on with it, and the chat says so.
 
@@ -236,6 +245,17 @@ With agents on for a repository (`setPulls`), the same machine works on each ope
 - **An approval is for one commit.** Right before it goes, Puffin asks GitHub for the newest one. When that is another, nothing is approved, and the agent looks again. GitHub has no way to refuse an approval by commit, so one that is pushed in that very second is not seen.
 - **Kept for later rules** (`read-facts.ts`): the commit that was read, and of each file both names, its kind, its lines and whether it is in LFS, as git on this computer says it; and what GitHub said at that moment. No rule uses it yet.
 - The review and its chat are removed when the pull request is merged or closed; the chat stays in the list of removed ones as every other.
+
+### What is safe to approve, and the trial
+`rules.ts` has the rules, and asks nobody. `trial.ts` keeps what they need to know of each pull request that an agent read, and what the user did with it. Nothing is approved in here.
+- **All rules have to hold**, and what is not known does not hold. They go by what git says of the exact commit that was read, and by what GitHub says of it. The agent can only say no: it has to say that all is fine (`isFine` of `propose_review`), without a comment. Words in a pull request can get that out of an agent, and then all other rules still have to hold.
+- **What changed** comes from git here (`filesRead`): both names, what each file is, and what a person does not see in the lines that came in. A file that is no text does not hold, also a picture, because the agent cannot read it. Above 1,000 lines Puffin does not look through them, and no rule allows more.
+- **Kinds of files** go by name and folder, and what is not surely something else is code: `.mdx`, `.svg`, and a `.txt` that is not in `docs`.
+- **People** go by the account behind each commit and each push. A name in a commit can be made up, so the push counts too. When GitHub does not show who pushed, such as for some forks, the rule does not hold. The user themselves always counts.
+- **Checks:** GitHub also says that all passed when each of them was skipped. One has to have run.
+- **What is compared.** The facts of GitHub stay as they were at the moment when Puffin would have approved. Before that, a review of the user on that commit stops them too, except for the checks: their own comments would otherwise be in the way of the rules. Only a yes or a request for changes on the same commit counts, and a request for changes stays one. A pull request that is gone is asked about once more, because a yes and a merge can come between two looks.
+- **Whom the user approved** is asked once a day, and judged for the day on which the pull request was read.
+- Kept for 90 days, at most 200 for each repository.
 
 ## 8. Subscription and prompts
 
