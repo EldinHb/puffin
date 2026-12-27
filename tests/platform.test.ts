@@ -9,7 +9,8 @@ const OF_A_SYSTEM = /process\.platform|\bplatform\(\)|navigator\.platform|getuid
 
 /**
  * What is still outside of it, by file. A number may only go down: move it to src/platform, and lower the number here.
- * A few stay for good, such as `/dev/null` in the guard, because that is about the text of a command.
+ * A few stay for good, such as `/dev/null` in the guard, because that is about the text of a command, and the address
+ * that a browser comes back to after signing in, because every system has it.
  */
 const STILL: Record<string, number> = {
   'src/app/browser/door.ts': 2,
@@ -17,6 +18,7 @@ const STILL: Record<string, number> = {
   'src/app/browser/profile.ts': 2,
   'src/app/browser/test-names.ts': 1,
   'src/app/engine-link.ts': 1,
+  'src/app/loopback.ts': 2,
   'src/app/main.ts': 3,
   'src/app/panels/panel.ts': 1,
   'src/app/panels/panels.ts': 1,
@@ -44,6 +46,7 @@ const STILL: Record<string, number> = {
   'src/plugins/files/engine.ts': 4,
   'src/plugins/git/own.ts': 1,
   'src/plugins/terminal/engine.ts': 2,
+  'src/protocol/accounts.ts': 1,
   'src/ui/commands/prefix.ts': 1,
 };
 

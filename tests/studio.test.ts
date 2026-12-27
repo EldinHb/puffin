@@ -209,7 +209,19 @@ describe('a plugin that is made in Puffin', () => {
     writeFileSync(join(repository.folder, 'plugin.json'), text);
     await eventually(() => expect(seen.at(-1)!.findings.filter(({ level }) => level === 'error')).toEqual([]));
 
-    const from = { pluginId: seen.at(-1)!.pluginId, hash: good!, projectId: null, chatId: null };
+    // No key or account goes along here, and what would be refused later is refused here too.
+    edit(repository.folder, {
+      needs: '1.2', permissions: ['chats:read', { right: 'network', hosts: ['api.example.com', 'b.example.com'] }], keys: [{ id: 'main', host: 'api.example.com', header: 'X-Key' }],
+      accounts: [{ id: 'notes', name: 'Notes', authorize: 'https://login.example.com/a', token: 'https://login.example.com/t', client: 'my-app', scopes: ['notes.read'], hosts: ['api.example.com'] }],
+    });
+    writeFileSync(join(repository.folder, 'example.json'), JSON.stringify({ answers: [{ ask: 'puffin.fetch', gives: { status: 200, headers: {}, body: 'made up' } }] }));
+    await eventually(async () => expect(await ask('puffin', 'fetch', { key: 'main', url: '/x' })).toMatchObject({ body: 'made up' }));
+    expect(await ask('puffin', 'fetch', { account: 'notes', url: 'https://api.example.com/x' })).toMatchObject({ body: 'made up' });
+    await expect(ask('puffin', 'fetch', { key: 'other', url: '/x' })).rejects.toThrow('There is no key “other” in plugin.json.');
+    await expect(ask('puffin', 'fetch', { account: 'other', url: 'https://api.example.com/x' })).rejects.toThrow('There is no account “other” in plugin.json.');
+    await expect(ask('puffin', 'fetch', { account: 'notes', url: 'https://b.example.com/x' })).rejects.toThrow('The account “notes” is not for b.example.com.');
+
+    const from = { pluginId: seen.at(-1)!.pluginId, hash: seen.at(-1)!.hash!, projectId: null, chatId: null };
     await client.ask('unwatchPlugin', { watchId: 'preview' });
     await expect(client.ask('callPlugin', { pluginId: 'puffin', name: 'about', params: {}, from })).rejects.toThrow('not there any more');
   });

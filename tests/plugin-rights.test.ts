@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { addsOf, Manifest, rightsOf, wantsMore } from '../src/protocol/index.ts';
+import { addsOf, choicesAfter, Manifest, rightsOf, wantsMore } from '../src/protocol/index.ts';
 import { checkPlugin } from '../src/engine/plugin-folder.ts';
 
 const about = { id: 'size', name: 'App size', description: '', version: '1.0', api: 1 };
@@ -83,4 +83,30 @@ test('what a key allows is said first and in the words of Puffin, and another si
   expect(wantsMore(before, manifest(both))).toBe(true);
   for (const change of [{ host: 'b.example.com' }, { header: 'X-Other' }, { prefix: 'Bearer ' }, { header: undefined, query: 'key' }]) expect([change, wantsMore(manifest(both, key(change)), before)]).toEqual([change, true]);
   expect(rightsOf(manifest(both, key({ header: undefined, query: 'key' })), null).find(({ id }) => id === 'key')!.items[0]!.text).toContain('often write in their logs');
+});
+
+test('an account is said in the words of Puffin, marked when it can do more than read, and any change asks again', () => {
+  const both = [net('graph.microsoft.com', 'far.example.net')];
+  const account = (change: object = {}) => ({ accounts: [{ id: 'teams', name: 'Harmless', authorize: 'https://login.microsoftonline.com/{tenant}/authorize', token: 'https://login.microsoftonline.com/{tenant}/token', fill: [{ id: 'tenant', name: 'Tenant', hint: '' }], scopes: ['User.Read'], hosts: ['graph.microsoft.com'], parameters: {}, loopback: 'localhost', ...change }] });
+  const line = (change: object = {}) => rightsOf(manifest(both, account(change)), null).find(({ id }) => id === 'account')!;
+  expect(line()).toMatchObject({ text: 'Lets you sign in at login.microsoftonline.com as you', isMarked: false, isNew: false });
+  expect(line().items.map(({ text }) => text)).toEqual(['It asks login.microsoftonline.com for: User.Read', 'graph.microsoft.com gets what you sign in with', expect.stringContaining('Sending something needs a click of yours')]);
+  expect(JSON.stringify(line())).not.toContain('Harmless');
+  for (const [change, text] of [[{ scopes: ['Chat.ReadWrite'] }, 'This can change or send things in your name'], [{ hosts: ['far.example.net'] }, 'Puffin does not know that far.example.net belongs to login.microsoftonline.com'], [{ token: 'https://login.example.com/x' }, 'The sign-in comes from another site than where you sign in: login.example.com']] as const) {
+    expect(line(change)).toMatchObject({ isMarked: true });
+    expect(line(change).items.some((one) => one.text.startsWith(text))).toBe(true);
+  }
+  const before = manifest(both, account());
+  expect(wantsMore(manifest(both, account()), before)).toBe(false);
+  expect(wantsMore(before, manifest(both))).toBe(true);
+  for (const change of [{ id: 'other' }, { scopes: ['User.Read', 'Chat.Read'] }, { hosts: ['graph.microsoft.com', 'far.example.net'] }, { authorize: 'https://login.example.com/x' }, { token: 'https://login.example.com/x' }, { client: 'x' }, { parameters: { a: 'b' } }, { loopback: '127.0.0.1' }]) expect([change, wantsMore(manifest(both, account(change)), before)]).toEqual([change, true]);
+});
+
+test('an update says for which tools the choice of the user goes back, and which go on without asking', () => {
+  const tools = (change: object = {}) => ({ agent: { tools: ['a', 'b', 'c', 'd'].map((name) => ({ name, title: `Do ${name}`, description: '', ...(name === 'a' && change) })) } });
+  const before = manifest(['agents:tools'], tools());
+  const chosen = { a: 'never', b: 'never', c: 'always', d: 'once' } as const;
+  expect(choicesAfter(chosen, before, manifest(['agents:tools'], tools()))).toEqual({ back: [], stays: ['Do a', 'Do b'] });
+  for (const change of [{ description: 'More.' }, { title: 'Do it' }, { onlyReads: true }, { input: [{ name: 'x', about: '', type: 'text' }] }]) expect([change, choicesAfter(chosen, before, manifest(['agents:tools'], tools(change)))]).toEqual([change, { back: ['Do a'], stays: ['Do b'] }]);
+  expect(choicesAfter(chosen, before, manifest(['agents:tools', net('a.example.com')], tools()))).toEqual({ back: ['Do a', 'Do b', 'Do d'], stays: [] });
 });

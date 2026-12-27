@@ -7,6 +7,7 @@ import {
   type Bridge,
   type BridgeEvent,
   type Change,
+  type Done,
   type ClientState,
   type Item,
   type Method,
@@ -34,6 +35,10 @@ let tellNotice: (notice: PluginNotice) => void = () => {};
 /** For plugins/outside. A notification is told once, so it is not in the state either. */
 export const onPluginNotice = (listener: typeof tellNotice) => (tellNotice = listener);
 
+let tellDone: (done: Done) => void = () => {};
+/** For the Inbox. What was done can be a long list, so it is not in the state. */
+export const onDone = (listener: typeof tellDone) => (tellDone = listener);
+
 window.puffin.listen((event) => {
   if (event.type === 'plugin' || event.type === 'plugin-ended') return tellPlugins(event);
   const before = state;
@@ -41,6 +46,7 @@ window.puffin.listen((event) => {
   if (event.type === 'welcome' && event.snapshot) keepOpenChats(before);
   for (const listener of [...listeners]) listener();
   if (event.type === 'change' && event.change.type === 'plugin-notice') tellNotice(event.change);
+  if (event.type === 'change' && event.change.type === 'done') tellDone(event.change.done);
   if (before.connection !== 'online' && state.connection === 'online') for (const listener of [...backListeners]) listener();
 });
 

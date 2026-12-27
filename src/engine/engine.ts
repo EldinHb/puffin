@@ -15,7 +15,9 @@ import { forgetAddress, forgetAllowed, openRepository, refreshUntrusted, trustRe
 import { Moves } from './moves.ts';
 import { OutsidePlugins } from './outside-plugins.ts';
 import { fetchPlugin as fetchWithGit, type FetchPlugin } from './plugin-git.ts';
+import { PluginAccounts, type AskToken } from './plugin-accounts.ts';
 import { PluginKeys } from './plugin-keys.ts';
+import { askToken } from './plugin-net.ts';
 import { Plugins } from './plugins.ts';
 import { Previews } from './previews.ts';
 import { Queue } from './queue.ts';
@@ -34,6 +36,9 @@ const PURGE_CHECK = 60 * 60 * 1000;
 /** How often it looks whether the disk is nearly full, in milliseconds. */
 const ROOM_CHECK = 60 * 1000;
 
+/** Not a name that a window gives. */
+const SIGN_IN = '!sign-in';
+
 export interface EngineOptions {
   /** Holds the database. */
   folder: string;
@@ -49,6 +54,8 @@ export interface EngineOptions {
   copies?: Copies | ((store: Store, queue: Queue, kept: string) => Copies);
   /** By which it is time for a summary. */
   clock?: Pick<Clock, 'now' | 'zone'>;
+  /** Asks where the tokens of an account come from. */
+  askToken?: AskToken;
   /** How long it stays when no window is open and nothing runs, in milliseconds. */
   idleTime?: number;
   /** The database turned out to be damaged. The next engine tells the user. */
@@ -57,7 +64,7 @@ export interface EngineOptions {
   onDone: () => void;
 }
 
-export async function startEngine({ folder, socketPath, key, build, agents, plugins: builtIn = [], fetchPlugin = (source, place) => fetchWithGit(source, place), copies, clock: wall = systemClock, idleTime = 10_000, onDamaged = () => {}, onDone }: EngineOptions) {
+export async function startEngine({ folder, socketPath, key, build, agents, plugins: builtIn = [], fetchPlugin = (source, place) => fetchWithGit(source, place), askToken: askTokens = askToken, copies, clock: wall = systemClock, idleTime = 10_000, onDamaged = () => {}, onDone }: EngineOptions) {
   const store = new Store(folder);
   const queue = new Queue();
   const kept = join(folder, 'kept');
@@ -67,7 +74,8 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
   await moves.start();
   await chats.start(agents);
   const keys = new PluginKeys(join(folder, 'plugin-keys.json'));
-  const plugins = new Plugins(store, chats, moves, builtIn, kept, keys);
+  const accounts = new PluginAccounts(join(folder, 'plugin-accounts.json'), askTokens);
+  const plugins = new Plugins(store, chats, moves, builtIn, kept, keys, accounts);
   queue.onDone = plugins.acted;
   chats.onSignedIn = plugins.signedIn;
   chats.onOther = plugins.withOther;
@@ -83,7 +91,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
   chats.toolsFor = (chatId, turn) => [...plugins.tools(chatId, turn), ...studio.toolsFor(chatId, turn)];
   chats.notesFor = (chat) => studio.notesFor(chat);
   await outside.start();
-  keys.keepOnly(plugins.list().map(({ id }) => id));
+  for (const all of [keys, accounts]) all.keepOnly(plugins.list().map(({ id }) => id));
 
   const summaries = new Summaries(store, wall);
 
@@ -332,6 +340,37 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
         plugins.openKeys(given);
         return {};
       },
+      setPluginTool: ({ pluginId, hash, tool, choice }) => {
+        plugins.setTool(pluginId, tool, choice, hash);
+        return {};
+      },
+      setPluginAccount: ({ pluginId, accountId, hash, filled, isPlain }) => {
+        plugins.setAccount(pluginId, accountId, filled, isPlain, hash);
+        return {};
+      },
+      signOutPlugin: ({ pluginId, accountId }) => {
+        plugins.signOut(pluginId, accountId);
+        return {};
+      },
+      beginPluginSignIn: ({ pluginId, accountId, hash, port }, { watches }) => {
+        const begun = plugins.beginSignIn(pluginId, accountId, port, hash);
+        // The app that listens for the browser is gone with its connection.
+        watches.set(SIGN_IN, () => {
+          watches.delete(SIGN_IN);
+          accounts.cancel(begun.signInId);
+        });
+        return begun;
+      },
+      answerPluginSignIn: ({ signInId, address, sealed }) => ({ isIt: accounts.answer(signInId, address, sealed) }),
+      cancelPluginSignIn: ({ signInId }) => {
+        accounts.cancel(signInId);
+        return {};
+      },
+      closedPluginAccounts: () => ({ accounts: accounts.closed() }),
+      openPluginAccounts: ({ accounts: given }) => {
+        accounts.open(given);
+        return {};
+      },
       runPluginCommand: async ({ pluginId, commandId, projectId, chatId }) => {
         plugins.userActed();
         await plugins.runCommand({ pluginId, commandId, projectId, chatId });
@@ -364,7 +403,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
         return {};
       },
       loadPluginFont: async ({ pluginId, hash, file }) => ({ data: isPreview(pluginId) ? previews.font(pluginId, hash, file) : await outside.font(pluginId, hash, file) }),
-      callPlugin: async ({ pluginId, name, params, from }) => {
+      callPlugin: async ({ pluginId, name, params, from, byUser }) => {
         // A preview never gets to what is real.
         if (from && isPreview(from.pluginId)) return { value: await previews.call(pluginId, name, params, from) };
         if (pluginId === STUDIO && name === 'did' && !from) {
@@ -372,7 +411,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
           previews.did(id, did);
           return { value: {} };
         }
-        return { value: await plugins.call(pluginId, name, params, from) };
+        return { value: await plugins.call(pluginId, name, params, from, byUser) };
       },
       watchPlugin: async ({ watchId, ...what }, { send, watches }) => {
         const { from } = what;

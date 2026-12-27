@@ -216,7 +216,9 @@
 .asks.needed:not(.open) { background: var(--tertiary-container); color: var(--on-tertiary-container); }
 .askline { width: 100%; min-height: 38px; display: flex; align-items: center; gap: 10px; padding: 6px 12px 6px 16px; border-radius: inherit; color: inherit; font-size: var(--t-small); text-align: left; }
 .askline:hover { background: color-mix(in srgb, currentColor 6%, transparent); }
-:is(.askline, .askcard):focus-visible { outline-offset: -2px; }
+.askline:focus-visible { outline-offset: -2px; }
+.askcard:focus-visible { outline: none; }
+.asks:has(> .askcard:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
 .askline .ic { width: 18px; height: 18px; flex: none; }
 .askline .up { transform: rotate(180deg); }
 .askline .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import { askedBy, fitsField, KB, Manifest, MB, NEED_WHICH, PLUGIN_API, plainOf, PRODUCT, fileSize, surfacesLeft, surfacesOfOther, unreadable, visible, type Finding } from '../protocol/index.ts';
+import { accountFaults, askedBy, goesWith, MICROSOFT, signInHost, fitsField, KB, Manifest, MB, NEED_WHICH, PLUGIN_API, plainOf, PRODUCT, fileSize, surfacesLeft, surfacesOfOther, unreadable, visible, type Finding } from '../protocol/index.ts';
 import { toolName } from './plugin-agents.ts';
 import { hashOf, isPlain, readFolder, shown, type PluginFiles } from '../system/plugin-files.ts';
 
@@ -42,6 +42,7 @@ export function checkPlugin({ files, fault }: PluginFiles, reserved: { id: strin
     checkAdds(manifest, files, say);
     checkAgent(manifest, files, say);
     checkKeys(manifest, say);
+    checkAccounts(manifest, say);
     checkRights(manifest, (where, message) => say('error', where, message));
   }
   return { manifest, findings, files, hash };
@@ -250,6 +251,29 @@ function checkKeys({ keys, permissions, settings, needs }: Manifest, say: (level
   }
   if (keys.length && needs === undefined) say('warning', 'plugin.json: needs', `Say "needs": "1.1", because keys came with that. An older ${PRODUCT} then says so.`);
   for (const [index, { type, name, about }] of settings.entries()) if (type === 'text' && ASKS_KEY.test(`${name} ${about ?? ''}`)) say('warning', `plugin.json: settings.${index}`, 'When this is for a key or password: name it in “keys”. The plugin reads all settings, and what it reads can end up anywhere.');
+}
+
+function checkAccounts({ accounts, keys, permissions, agent, needs }: Manifest, say: (level: Finding['level'], where: string, message: string) => void) {
+  const fault = (where: string, message: string) => say('error', `plugin.json: ${where}`, message);
+  const sites = askedBy(permissions).get('network') ?? new Set();
+  for (const [index, account] of accounts.entries()) {
+    const at = `accounts.${index}`;
+    const { id, name, hosts, fill, scopes } = account;
+    if (accounts.findIndex((one) => one.id === id) !== index || keys.some((one) => one.id === id)) fault(`${at}.id`, `There are two accounts or keys with the name “${shown(id)}”.`);
+    for (const [where, text] of [['name', name], ...fill.flatMap((one, part) => [[`fill.${part}.name`, one.name], [`fill.${part}.hint`, one.hint]])] as [string, string][]) if (!isPlain(text) || text.trim() !== text) fault(`${at}.${where}`, 'This has to be one line, without characters that cannot be seen.');
+    for (const [where, message] of accountFaults(account)) fault(`${at}.${where}`, message);
+    for (const [part, host] of hosts.entries()) {
+      if (!sites.has(host)) fault(`${at}.hosts.${part}`, `Ask for this site too: { "right": "network", "hosts": ["${host}"] } in permissions.`);
+      if (!goesWith(account, host)) say('warning', `plugin.json: ${at}.hosts.${part}`, `${PRODUCT} does not know that ${host} belongs to ${signInHost(account)}. The user sees that too, marked, before installing.`);
+    }
+    if (signInHost(account) === MICROSOFT && !scopes.includes('offline_access')) say('warning', `plugin.json: ${at}.scopes`, 'Without “offline_access” the user has to sign in again about every hour.');
+  }
+  if (accounts.length && !/^1\.([2-9]|\d\d)/.test(needs ?? '')) say('warning', 'plugin.json: needs', `Say "needs": "1.2", because accounts came with that. An older ${PRODUCT} then says so.`);
+  for (const [index, { fetches, onlyReads }] of (agent?.tools ?? []).entries()) {
+    if (fetches === undefined) continue;
+    if (![...accounts, ...keys].some(({ id }) => id === fetches)) fault(`agent.tools.${index}.fetches`, `There is no account or key “${shown(fetches)}” in this plugin.`);
+    if (onlyReads) fault(`agent.tools.${index}`, 'Say “fetches” or “onlyReads”. A tool that only reads has no network at all.');
+  }
 }
 
 function checkTheme({ theme }: Manifest, files: Map<string, Buffer>, say: (level: Finding['level'], where: string, message: string) => void) {

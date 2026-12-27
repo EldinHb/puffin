@@ -6,8 +6,10 @@ import { createStore, useStore } from '../lib/store.ts';
 import { useNow } from '../lib/useNow.ts';
 import { cx } from '../lib/text.ts';
 import { SideScroll, useIsShown } from '../shell/Sidebar.tsx';
-import { chosen, enterCard, holdInbox, inbox, isOverCard, openRow } from './inbox.ts';
+import { allDone, filled, isSameStretch, shownStretch, wantDone } from './done.ts';
+import { chosen, enterCard, holdInbox, inbox, isOverCard, openRow, openStretch } from './inbox.ts';
 import { timeBack } from './later.ts';
+import { doneIn, nameOfStretch, wereDone, type Stretch } from './stretches.ts';
 import { iconOf, placeOf, shortWait, titleOf } from './words.ts';
 
 const isLaterOpen = createStore(false);
@@ -55,9 +57,59 @@ export function InboxList() {
               {isOpen && later.map((row) => <Row key={row.id} row={row} rows={later} isLater />)}
             </section>
           )}
+          <Information />
         </div>
       </SideScroll>
     </>
+  );
+}
+
+/** What was done, one row for each stretch between two summaries. It has no number, because nothing in it waits. */
+function Information() {
+  const now = useNow();
+  const { done, problem } = useStore(allDone);
+  useEngine((state) => state.summary); // It says where the stretches begin.
+  useEffect(wantDone, []);
+  const all = filled(done ?? [], now);
+  if (!all.length && !problem) return null;
+  return (
+    <section aria-label="For your information">
+      <h3>For your information</h3>
+      {all.map((stretch) => (
+        <StretchRow key={`${stretch.since} ${stretch.until}`} stretch={stretch} count={doneIn(done!, stretch).length} now={now} />
+      ))}
+      {problem && (
+        <p className="dim pad">
+          What was done cannot be read now.{' '}
+          <button type="button" className="link" onClick={wantDone}>
+            Try again
+          </button>
+        </p>
+      )}
+    </section>
+  );
+}
+
+function StretchRow({ stretch, count, now }: { stretch: Stretch; count: number; now: number }) {
+  const isInTab = useIsShown('inbox', null);
+  const isChosen = useStore(shownStretch, (shown) => isSameStretch(stretch, shown));
+  const isShown = isInTab && isChosen;
+  return (
+    <button
+      type="button"
+      className={cx('item inrow', isShown && 'cur')}
+      aria-current={isShown || undefined}
+      onClick={({ detail }) => {
+        openStretch(stretch);
+        if (!detail || isOverCard()) enterCard();
+      }}
+    >
+      <Icon name="history" />
+      <span className="t">
+        <b>{nameOfStretch(stretch, now)}</b>
+        <small className="sub">{wereDone(count)}</small>
+      </span>
+    </button>
   );
 }
 

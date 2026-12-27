@@ -7,6 +7,7 @@ import { Boundary } from '../components/Boundary.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { isDragging } from '../panes/drag.ts';
 import { openTab } from '../panes/workspace.ts';
+import { arrived } from '../lib/arrivals.ts';
 import { focusInside, focusTab } from '../lib/focus.ts';
 import { enter } from '../lib/motion.ts';
 import { useStore } from '../lib/store.ts';
@@ -68,7 +69,7 @@ const NEARLY_ALL = 90;
 
 function Menu() {
   const element = useRef<HTMLDivElement>(null);
-  const [{ anchor, at, label, items: given }] = useState(() => menu.get()!);
+  const [{ anchor, at, isAnswer, label, items: given }] = useState(() => menu.get()!);
   useEngine(({ agents }) => agents);
   const items = typeof given === 'function' ? given() : given;
 
@@ -79,6 +80,7 @@ function Menu() {
     own.style.left = `${Math.max(8, Math.min(from.left, innerWidth - own.offsetWidth - 8))}px`;
     own.style.top = `${Math.max(8, fitsBelow ? from.bottom + 6 : from.top - own.offsetHeight - 6)}px`;
     own.style.transformOrigin = fitsBelow ? 'top left' : 'bottom left';
+    arrived(own);
     enter(own, 'menu');
     anchor.setAttribute('aria-expanded', 'true');
     (own.querySelector<HTMLElement>('[aria-checked=true]') ?? own.querySelector('button'))?.focus();
@@ -100,6 +102,7 @@ function Menu() {
   }, [items.length]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.repeat && event.key === 'Enter') return event.preventDefault(); // Held down since it opened this.
     const buttons = [...event.currentTarget.querySelectorAll('button')];
     const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
     const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: -1 }[event.key];
@@ -114,7 +117,7 @@ function Menu() {
 
   const hasChecks = items.some((item) => 'checked' in item);
   return (
-    <div ref={element} className="menu" role="menu" aria-label={label} onKeyDown={onKeyDown}>
+    <div ref={element} className="menu" data-answers={isAnswer} role="menu" aria-label={label} onKeyDown={onKeyDown}>
       {items.map((item, index) => {
         if ('head' in item) {
           return (

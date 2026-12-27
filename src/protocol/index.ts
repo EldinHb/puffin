@@ -1,3 +1,4 @@
+export * from './accounts.ts';
 export * from './bridge.ts';
 export * from './inbox.ts';
 export * from './keys.ts';

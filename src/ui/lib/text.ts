@@ -54,13 +54,16 @@ export function when(time: number): string {
 }
 
 /** Something to come: "at 18:00" for today, "on Mon at 18:00" within a week, and else with the date. */
-export function moment(time: number): string {
+export function moment(time: number, weekday: 'short' | 'long' = 'short'): string {
   const at = new Date(time);
   const clock = at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   if (at.toDateString() === new Date().toDateString()) return `at ${clock}`;
   const isSoon = time - Date.now() < 6 * 24 * 60 * 60 * 1000;
-  return `on ${isSoon ? at.toLocaleDateString('en-GB', { weekday: 'short' }) : day(time)} at ${clock}`;
+  return `on ${isSoon ? at.toLocaleDateString('en-GB', { weekday }) : day(time)} at ${clock}`;
 }
+
+/** "Goes on at 21:22", or "Goes on Mon at 09:00". */
+export const goesOnAt = (time: number, goes: string) => `${goes} on ${moment(time).replace(/^on /, '')}`;
 
 export const dollars = (amount: number) => (amount > 0 && amount < 0.01 ? 'under $0.01' : `about $${amount.toFixed(2)}`);
 

@@ -346,11 +346,12 @@ test('what is typed at an answer and not sent is the draft of that chat, keeps i
 
 test('what Puffin itself cut off is there, and several are one line', async ({ garden }) => {
   await chats(garden, 'approval one', 'approval two', 'approval three');
-  await count(garden, 1);
+  await garden.palette('inbox');
+  await expect(rows(garden)).toHaveText([/^3 /]);
   await garden.newChat();
   const engine = garden.enginePid;
   process.kill(engine, 'SIGKILL');
-  await expect.poll(() => garden.enginePid).not.toBe(engine);
+  await expect(rows(garden)).toHaveText([/^3 chats were cut off/], { timeout: 20_000 }); // Before that the Inbox opens at what waited until then.
   await garden.palette('inbox');
   await expect(garden.view).toContainText('3 chats were cut off');
   await readIt(garden);

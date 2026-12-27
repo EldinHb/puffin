@@ -41,7 +41,8 @@ export const core = contract({
     /** At most five in an hour. The name of the plugin comes first. */
     notify: { permission: 'notify', params: z.strictObject({ text: z.string().trim().min(1).max(200) }), result: nothing },
     /**
-     * Asks one of the sites that it named, over https and without any sign-in of the user. A redirect is only followed on the
+     * Asks one of the sites that it named, over https. A sign-in of the user only goes along when it names an `account` or `key`; then
+     * anything but GET and HEAD also needs that the user just did something: a click in the panel, or a tool or command that they allowed. A redirect is only followed on the
      * same site, and only when nothing was sent. What the site says comes back also when that is an error, such as 404.
      */
     fetch: {
@@ -51,6 +52,8 @@ export const core = contract({
         url: z.string().max(8000),
         /** One of `keys` in plugin.json, by its id. Puffin fills in its site and the key, which is never in the answer. */
         key: id.nullable().default(null),
+        /** Or one of `accounts`, by its id, with a whole address on one of its `hosts`. Puffin adds the sign-in of the user, which is never in the answer. */
+        account: id.nullable().default(null),
         method: z.enum(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']).default('GET'),
         /** Only `accept`, `accept-language`, `content-type` and those that begin with `if-` or `x-`. */
         headers: z.record(z.string().max(100), z.string().max(4000)).default({}),

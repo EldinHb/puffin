@@ -869,8 +869,9 @@ export class Store {
     return Number(this.db.prepare('select coalesce(max(number), 0) + 1 as next from turn where chatId = ?').get(chatId)!.next);
   }
 
+  /** The oldest first. */
   workingTurns(): Turn[] {
-    return this.read(Turn, `from turn where body ->> 'state' = 'working'`);
+    return this.read(Turn, `from turn where body ->> 'state' = 'working' order by rowid`);
   }
 
   items(chatId: string): Item[] {
