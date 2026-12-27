@@ -26,11 +26,11 @@ export const placeKept = (about: string): Place | null => {
 
 const SIZE = { columns: 80, rows: 24 }; // Until its tab knows better.
 
-export async function newTerminal(place: Place) {
+export async function newTerminal(place: Place, isBeside = false) {
   try {
     const { id } = await link.call('open', { place, ...SIZE });
     keepFor(TERMINAL, id, placeKey(place));
-    focusInside(openTab(TERMINAL, id).id);
+    focusInside(openTab(TERMINAL, id, { isBeside }).id);
   } catch (error) {
     const { message, fix } = toProblem(error);
     showSnack([message, fix].filter(Boolean).join(' '));
@@ -59,6 +59,14 @@ export function newTerminalNearby() {
   const here = kind === TERMINAL ? placeKept(about!) : null;
   const place = here && isPlaceThere(here) ? here : placesNearby()[0];
   if (place) void newTerminal(place);
+  else showSnack(NO_PLACE);
+}
+
+/** Beside what is in view, in the folder of this project, or else of any. */
+export function openTerminalFor(projectId: string | null) {
+  const { projects } = engineState();
+  const repositoryId = (projects.find(({ id }) => id === projectId) ?? projects[0])?.repositories[0]?.repositoryId;
+  if (repositoryId) void newTerminal({ kind: 'own', repositoryId }, true);
   else showSnack(NO_PLACE);
 }
 

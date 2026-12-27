@@ -1,0 +1,188 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { Waiting, WaitingRow } from '../../protocol/index.ts';
+import { AnsweringContext, type Answering } from '../chat/answering.ts';
+import { Notice } from '../chat/Notice.tsx';
+import { useEngine } from '../client.ts';
+import { Icon } from '../components/Icon.tsx';
+import { useStore } from '../lib/store.ts';
+import { useNow } from '../lib/useNow.ts';
+import { cx, plural } from '../lib/text.ts';
+import { isTabInView, workspace, type Tab } from '../panes/workspace.ts';
+import { Card } from './Card.tsx';
+import { backInList, choose, chosen, deal, dealing, go, inbox, openLater } from './inbox.ts';
+import { openPlace, placeButton } from './open.ts';
+import { choiceOf, find, type Found } from './places.ts';
+import { aboutOf, iconOf, isLine, longWait, nameOf, projectName, shortWait, titleOf } from './words.ts';
+
+const answering: Answering = { isInbox: true, give: async (_, work, said) => void (await deal(work, said)) };
+
+/** One thing at a time, with the same card as in its chat. The list is in the sidebar. */
+export function InboxTab({ tab }: { tab: Tab }) {
+  const all = useStore(inbox);
+  const choice = useStore(chosen);
+  const isInView = useStore(workspace, () => isTabInView(tab.id));
+  const found = choice && find(all, all.there, choice);
+  // Something is chosen as soon as there is something, and then stays it: what comes before it in the list does not take its place.
+  const isEmpty = !choice || (!isInView && found!.isGone);
+  useEffect(() => {
+    if (isEmpty) choose(choiceOf(all.now, 0));
+  }, [isEmpty, all.now]);
+
+  const scroller = useRef<HTMLDivElement>(null);
+  const id = found && (found.one?.id ?? found.row.id);
+  useLayoutEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = 0;
+  }, [id]);
+
+  return (
+    <div className="inbox">
+      {found && <Bar found={found} />}
+      <div ref={scroller} className={cx('scroll', !found && 'empty')} tabIndex={0} role="region" aria-label="What waits for you" data-first>
+        {found ? (
+          <AnsweringContext value={answering}>
+            <div className="col page" key={id}>
+              {found.one ? <One one={found.one} row={found.row} isInView={isInView} /> : <Line row={found.row} />}
+              <End id={id!} isGone={found.isGone} />
+            </div>
+          </AnsweringContext>
+        ) : (
+          <>
+            <Icon name="inbox" />
+            <h2>Nothing waits for you</h2>
+            <p>Questions of agents, approvals and finished work come here, from every chat. You can answer most of them here.</p>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** It never moves, so that Later and Open are always in one place. */
+function Bar({ found }: { found: Found }) {
+  const { one, place, rows, isLater, isGone } = found;
+  const button = one && placeButton(one);
+  return (
+    <div className="inbar" role="toolbar" aria-label="What is shown">
+      <span>{isLater ? 'Later' : isGone ? 'Settled' : `${place + 1} of ${rows.length}`}</span>
+      <button type="button" className="icon" aria-label="Previous" data-tip="Previous (K)" onClick={() => go(-1)}>
+        <Icon name="arrow_upward" />
+      </button>
+      <button type="button" className="icon" aria-label="Next" data-tip="Next (J)" onClick={() => go(1)}>
+        <Icon name="arrow_downward" />
+      </button>
+      <span className="grow" />
+      {isLater ? (
+        <button type="button" className="text" onClick={() => void backInList()}>
+          Back in the list
+        </button>
+      ) : (
+        !isGone && (
+          <button type="button" className="text" data-letter="L" aria-keyshortcuts="L" aria-haspopup="menu" onClick={(event) => openLater(event.currentTarget)}>
+            Later <kbd aria-hidden="true">L</kbd>
+          </button>
+        )
+      )}
+      {button && (
+        <button type="button" className="text" data-letter="O" aria-keyshortcuts="O" onClick={() => openPlace(one)}>
+          {button} <kbd aria-hidden="true">O</kbd>
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** What it is about, since when, and the thing itself. */
+function One({ one, row, isInView }: { one: Waiting; row: WaitingRow; isInView: boolean }) {
+  const now = useNow();
+  const title = useEngine(() => aboutOf(one)) || nameOf(one);
+  const project = useEngine(() => projectName(one.projectId));
+  const what = one.chatId ? 'Chat' : one.kind === 'plugin' && one.wait?.opens ? 'Schedule' : 'GitHub';
+  const at = row.all.findIndex(({ id }) => id === one.id);
+  return (
+    <>
+      <div className="where-from">
+        <h2>
+          <bdi>{one.wait && !one.wait.opens ? one.wait.title : title}</bdi>
+        </h2>
+        <p className="dim">{[what, project, longWait(one.since, now), isLine(row) && `${at + 1} of ${row.all.length} in this line`].filter(Boolean).join(' · ')}</p>
+      </div>
+      <Card one={one} isInView={isInView} />
+      {isLine(row) && (
+        <div className="row">
+          <button type="button" className="text" onClick={() => choose({ rowId: row.id, one: null, row, place: 0 })}>
+            Back to the line
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Three or more of a kind. There is no yes to all of them. */
+function Line({ row }: { row: WaitingRow }) {
+  const now = useNow();
+  const project = useEngine(() => projectName(row.projectId));
+  const open = (one: Waiting) => choose({ rowId: row.id, one, row, place: 0 });
+  return (
+    <>
+      <div className="where-from">
+        <h2>{titleOf(row)}</h2>
+        <p className="dim">{[project, `the oldest ${longWait(row.since, now)}`].filter(Boolean).join(' · ')}</p>
+      </div>
+      {row.all[0] && (
+        <div className="row">
+          <button type="button" className="filled" onClick={() => open(row.all[0]!)}>
+            Start with the first
+          </button>
+        </div>
+      )}
+      <div className="bundle">
+        {row.all.map((one) => (
+          <button key={one.id} type="button" className="rowbtn" onClick={() => open(one)}>
+            <Icon name={iconOf(one)} />
+            <span className="t">
+              <b>
+                <bdi>{nameOf(one)}</bdi>
+              </b>
+              <small>
+                <bdi>{aboutOf(one)}</bdi>
+              </small>
+            </span>
+            <time>{shortWait(one.since, now)}</time>
+          </button>
+        ))}
+      </div>
+      <p className="dim">{plural(row.all.length, 'thing')} of one kind in one project are one line in the Inbox, and count as one.</p>
+    </>
+  );
+}
+
+const SOON = 300;
+
+/** Below the card: what went wrong with the answer, or that there is nothing to answer any more. */
+function End({ id, isGone }: { id: string; isGone: boolean }) {
+  const problem = useStore(dealing, (now) => (now?.id === id ? now.problem : null));
+  if (isGone) return <Settled />;
+  return problem && <Notice problem={problem} />;
+}
+
+/** In a moment, because an answer from here takes the next one in view. */
+function Settled() {
+  const [isShown, setShown] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setShown(true), SOON);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <div className="row settled" role="status">
+      {isShown && (
+        <>
+          <span>This is settled already.</span>
+          <button type="button" className="tonal" onClick={() => go(1)}>
+            Next
+          </button>
+        </>
+      )}
+    </div>
+  );
+}

@@ -1,4 +1,4 @@
-import { Chat, Project, Repository, Turn } from '../src/protocol/index.ts';
+import { Chat, needsOf, Project, Repository, Turn, type ClientState } from '../src/protocol/index.ts';
 
 // Records with everything in them. A test gives what it is about.
 
@@ -15,3 +15,7 @@ export const aChat = (id: string, projectId: string, more: Partial<Chat> = {}): 
 
 export const aTurn = (id: string, chatId: string, more: Partial<Turn> = {}): Turn =>
   Turn.parse({ id, chatId, number: 1, state: 'done', stoppedBy: null, problem: null, startedAt: 1, endedAt: 2, checkpointId: null, ...more });
+
+/** What all chats ask the user, oldest first. */
+export const needsYou = ({ chats }: Pick<ClientState, 'chats'>) =>
+  [...chats.values()].flatMap((chat) => needsOf(chat).map((item) => ({ chat: chat.chat, item }))).sort((a, b) => a.item.createdAt - b.item.createdAt);

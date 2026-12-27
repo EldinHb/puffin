@@ -17,7 +17,7 @@ const finding = { text: 'x', round: 1, isSolved: false };
 interface Scene { tasks: Task[]; state?: Team['state']; turn?: Turn['state']; reviewing?: Turn['state']; items?: (ApprovalItem | ResultItem)[] }
 function chatWith({ tasks, state, turn, reviewing, items = [] }: Scene) {
   const now = nextState(emptyState, { type: 'welcome', seq: 0, snapshot: {
-    projects: [], repositories: [], agents: [], plugins: [], prompts: [], lowRoom: null, programs: [], tasks, items,
+    projects: [], repositories: [], agents: [], plugins: [], prompts: [], lowRoom: null, programs: [], later: [], tasks, items,
     chats: [aChat('lead', 'p', { team: team(state) })],
     workers: [worker('w', 'one'), worker('r', 'review')],
     turns: [aTurn('tl', 'lead'), ...(turn ? [aTurn('tw', 'w', { state: turn })] : []), ...(reviewing ? [aTurn('tr', 'r', { state: reviewing })] : [])],

@@ -1,0 +1,252 @@
+import { inboxOf, toProblem, type Inbox, type Problem, type Waiting, type WaitingRow } from '../../protocol/index.ts';
+import { engineState, request, subscribe } from '../client.ts';
+import { drawNow, focusInside, panelElement } from '../lib/focus.ts';
+import { isFront } from '../lib/front.ts';
+import { createStore } from '../lib/store.ts';
+import { moment } from '../lib/text.ts';
+import { activeTab, findTab, isInView, isTabInView, openTab, workspace } from '../panes/workspace.ts';
+import { openMenu, say, showSide, showSnack, side } from '../shell/state.ts';
+import { laterTimes } from './later.ts';
+import { after, choiceOf, find, inPlace, step, type Choice, type Found } from './places.ts';
+import { isLine, nameOf, titleOf } from './words.ts';
+
+// What waits for the user, as the window shows it, and what the user does with it here.
+
+interface Shown extends Inbox {
+  /** How many rows wait, for the number in the rail. */
+  count: number;
+  /** What waits or was put away, by id. A row can stand there for a moment longer than that. */
+  there: ReadonlySet<string>;
+}
+
+export const inbox = createStore<Shown>({ now: [], later: [], count: 0, there: new Set() });
+export const chosen = createStore<Choice | null>(null);
+/** When another thing came in view. A letter that was meant for the one before does nothing to it. */
+let shownAt = 0;
+export const isJustShown = () => Date.now() - shownAt < 400;
+
+const keyOf = ({ id, version }: Waiting) => `${id} ${version}`;
+
+// ---- What waits ----
+
+/** The user is in the list, so nothing in it moves. */
+let isHeld = false;
+export function holdInbox(held: boolean) {
+  isHeld = held;
+  refresh();
+}
+
+/** What the user dealt with here. It goes from the list, also when that is held. */
+const done = new Set<string>();
+
+/** They have the chat in front of them, so it is no news that it answered. */
+const isSeen = ({ kind, chatId }: Waiting) => (kind === 'answer' || kind === 'failed') && isFront.get() && isInView('chat', chatId!);
+
+const isSameOne = (one: Waiting, other: Waiting | undefined) =>
+  one === other || (one.id === other?.id && one.version === other.version && one.since === other.since && one.item === other.item && JSON.stringify(one.wait) === JSON.stringify(other.wait));
+const isSameRow = (row: WaitingRow, other: WaitingRow) => row.id === other.id && row.all.length === other.all.length && row.all.every((one, index) => isSameOne(one, other.all[index]));
+/** While an agent streams nothing changes here, and nothing is drawn again. */
+const isSame = (rows: WaitingRow[], others: WaitingRow[]) => rows.length === others.length && rows.every((row, index) => isSameRow(row, others[index]!));
+
+let timer: ReturnType<typeof setTimeout> | undefined;
+const LONGEST = 24 * 60 * 60_000; // A timer cannot be much longer than some weeks, and one a day costs nothing.
+
+function refresh() {
+  const state = engineState();
+  const time = Date.now();
+  const next = inboxOf(state, time, isSeen);
+  const before = inbox.get();
+  const now = isHeld ? inPlace(before.now, next.now, (one) => done.has(keyOf(one))) : next.now;
+  const there = new Set([...next.now, ...next.later].flatMap(({ all }) => all.map(({ id }) => id)));
+  if (!isSame(before.now, now) || !isSame(before.later, next.later) || before.count !== next.now.length || there.size !== before.there.size || [...there].some((id) => !before.there.has(id)))
+    inbox.set({ now, later: next.later, count: next.now.length, there });
+  clearTimeout(timer);
+  const [soonest] = state.later.map(({ until }) => until).filter((until) => until > time).sort((a, b) => a - b);
+  if (soonest) timer = setTimeout(refresh, Math.min(soonest - time + 50, LONGEST));
+}
+
+/** The answers that the engine was told about. */
+const told = new Set<string>();
+
+export function seeChat(chatId: string, turnId: string) {
+  if (told.has(turnId) || engineState().connection !== 'online') return;
+  told.add(turnId);
+  request('seeChat', { chatId, turnId }).catch(() => told.delete(turnId));
+}
+
+/** Who has a chat in front of them has seen how it ended. */
+function seeWhatIsShown() {
+  if (!isFront.get()) return;
+  for (const { chat, turns } of engineState().chats.values()) if (chat.unread && chat.unread === turns.at(-1)?.id && isInView('chat', chat.id)) seeChat(chat.id, chat.unread);
+}
+
+export function followInbox() {
+  const follow = () => {
+    refresh();
+    seeWhatIsShown();
+  };
+  subscribe(follow);
+  workspace.subscribe(follow);
+  isFront.subscribe(follow);
+  follow();
+}
+
+// ---- What is shown ----
+
+export function choose(next: Choice | null) {
+  shownAt = Date.now();
+  chosen.set(next);
+}
+
+/** What is chosen, as it is now. */
+export function foundNow(): Found | null {
+  const choice = chosen.get();
+  return choice && find(inbox.get(), inbox.get().there, choice);
+}
+
+export const openRow = (rows: WaitingRow[], row: WaitingRow) => {
+  choose(choiceOf(rows, rows.indexOf(row)));
+  openTab('inbox', null);
+};
+
+type Place = 'list' | 'card' | null;
+const list = () => document.querySelector<HTMLElement>('#side .inboxlist');
+export const card = () => {
+  const tab = findTab('inbox', null);
+  return tab && isTabInView(tab.id) ? panelElement(tab.id) : null;
+};
+
+/** Where in the Inbox the focus is. Null when the user is somewhere else. */
+export function placeNow(): Place {
+  const now = document.activeElement;
+  if (list()?.contains(now)) return 'list';
+  return card()?.contains(now) || (now === document.body && activeTab().kind === 'inbox') ? 'card' : null;
+}
+
+/** The focus stays where it was: in the list or on the card. */
+function focusPlace(place: Place) {
+  if (!place) return;
+  drawNow();
+  const row = place === 'list' && (list()?.querySelector<HTMLElement>('[aria-current]') ?? list());
+  if (row) row.focus();
+  else card()?.querySelector<HTMLElement>('[data-first]')?.focus({ preventScroll: true });
+}
+
+export const focusList = () => {
+  if (side.get().category !== 'inbox' || !side.get().isOpen) showSide('inbox');
+  focusPlace('list');
+};
+
+/** From the list into the card. In a narrow window the list lies over it. */
+export function enterCard() {
+  if (matchMedia('(max-width: 580px)').matches) side.set((now) => ({ ...now, isOpen: false }));
+  focusPlace('card');
+}
+
+/** From anywhere, at the first row. */
+export function openInbox() {
+  showSide('inbox');
+  choose(choiceOf(inbox.get().now, 0));
+  const { id } = openTab('inbox', null);
+  drawNow();
+  const first = list()?.querySelector<HTMLElement>('.item');
+  if (first) first.focus();
+  else focusInside(id);
+}
+
+const saysWhere = ({ one, place, row }: Choice, count: number) => {
+  const line = one && isLine(row) ? `${row.all.indexOf(one) + 1} of ${row.all.length} in this line` : `${place + 1} of ${count}`;
+  return `${one ? nameOf(one) : titleOf(row)}, ${line}`;
+};
+
+export function go(by: 1 | -1) {
+  const found = foundNow();
+  const next = found ? step(found, by) : choiceOf(inbox.get().now, 0);
+  if (!next) return;
+  const place = placeNow();
+  choose(next);
+  focusPlace(place);
+  say(saysWhere(next, found?.rows.length ?? inbox.get().now.length));
+}
+
+// ---- What the user does with it ----
+
+interface Dealing {
+  /** What it is about. */
+  id: string;
+  isBusy: boolean;
+  problem: Problem | null;
+}
+export const dealing = createStore<Dealing | null>(null);
+
+/**
+ * Does something with what is shown, and then the next one is there. `said` is for a screen reader. When it goes
+ * wrong, that stands below the card. Who went to something else meanwhile stays there.
+ */
+export async function deal(work: () => Promise<unknown>, said: string, place: Place = placeNow()): Promise<boolean> {
+  const was = foundNow();
+  if (!was || dealing.get()?.isBusy) return false;
+  const id = was.one?.id ?? was.row.id;
+  const choice = chosen.get();
+  dealing.set({ id, isBusy: true, problem: null });
+  try {
+    await work();
+  } catch (error) {
+    dealing.set({ id, isBusy: false, problem: toProblem(error) });
+    return false;
+  }
+  dealing.set(null);
+  for (const one of was.one ? [was.one] : was.row.all) done.add(keyOf(one));
+  refresh();
+  if (chosen.get() !== choice) return true;
+  const { now } = inbox.get();
+  const next = after(was, now);
+  choose(next);
+  focusPlace(place);
+  say(`${said}. ${next ? `Next: ${saysWhere(next, now.length)}` : 'Nothing waits for you any more'}`);
+  return true;
+}
+
+const putLater = (all: Waiting[], until: number | null) => request('putLater', { all: all.map(({ id, version }) => ({ id, version })), until });
+
+/** The choices of Later, at the button. */
+export function openLater(anchor: HTMLElement) {
+  const found = foundNow();
+  if (!found || found.isGone || found.isLater) return;
+  const place = placeNow();
+  const all = found.one ? [found.one] : found.row.all;
+  const name = found.one ? nameOf(found.one) : titleOf(found.row);
+  const { summary, tomorrow, week } = laterTimes(Date.now());
+  const choice = (text: string, until: number) => ({
+    text,
+    sub: moment(until).replace(/^./, (first) => first.toUpperCase()),
+    run: () =>
+      void deal(() => putLater(all, until), `Comes back ${moment(until)}`, place).then((isDone) => {
+        if (!isDone) return;
+        showSnack(`Comes back ${moment(until)}`, {
+          name: `Bring back “${name}” in the Inbox`,
+          run: () => void putLater(all, null).catch((error: unknown) => showSnack(toProblem(error).message)),
+        });
+      }),
+  });
+  openMenu(anchor, 'Later', [
+    ...(all.some(({ agentWaits }) => agentWaits) ? [{ head: 'The agent waits until you answer' }] : []),
+    // In the afternoon the next summary is tomorrow, and on a Sunday the next week is. One moment has one name.
+    ...(summary < tomorrow ? [choice('Later today', summary)] : []),
+    choice('Tomorrow', tomorrow),
+    ...(week > tomorrow ? [choice('Next week', week)] : []),
+  ]);
+}
+
+/** It counts again, and stays in view. */
+export async function backInList() {
+  const found = foundNow();
+  if (!found) return;
+  try {
+    await putLater(found.one ? [found.one] : found.row.all, null);
+    say('Back in the list');
+    focusPlace('card');
+  } catch (error) {
+    dealing.set({ id: found.one?.id ?? found.row.id, isBusy: false, problem: toProblem(error) });
+  }
+}

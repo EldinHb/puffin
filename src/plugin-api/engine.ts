@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import type { Agent, AgentMode, ChangedFile, Chat, ChatRepository, Item, KeptCommit, Manifest, Params, Place, Problem, Project, Source, StepItem, TestRun, Turn } from '../protocol/index.ts';
+import type { Agent, AgentMode, ChangedFile, Chat, ChatRepository, Item, KeptCommit, Manifest, Params, Place, PluginWait, Problem, Project, Source, StepItem, TestRun, Turn } from '../protocol/index.ts';
 import type { CallParams, CallResult, Contract, TopicParams, TopicValue } from './contract.ts';
 
 /** The part of a plugin that runs in the engine. */
@@ -16,6 +16,8 @@ export interface EngineHalf<C extends Contract> {
   topics: { [K in keyof C['topics']]: (params: TopicParams<C, K>, send: (value: TopicValue<C, K>) => void, refuse: (error: unknown) => void) => (() => void) | Promise<() => void> };
   /** What would stop now that the user would miss, in words. While there is any, the engine stays when all windows are closed. */
   running?(): string[];
+  /** What cannot go on without the user and is in no chat, for the Inbox. Only of what comes with Puffin. After `changed` it is asked again. */
+  waits?(): PluginWait[];
   /** What of it goes on in this project and stops when the user removes that, in sentences: "1 schedule is on. It stops." */
   inProject?(projectId: string): string[];
   /** The user removed this project, or brought it back. Then what `inProject` named is there again, but off. It is one step with the project itself, so it only stores and does not wait. */
@@ -142,7 +144,7 @@ export interface Host {
   onSignedIn(tell: (agentId: string) => void): () => void;
   /** False while every window that follows something is hidden. `onActed` tells when that ends. */
   isInView(): boolean;
-  /** `running` says something else now. After a call it is asked by itself. */
+  /** `running` or `waits` says something else now. After a call it is asked by itself. */
   changed(): void;
   /** The program that listens on this port of this computer, and whose code it runs, by the folder that it works in. */
   listener(port: number): Promise<{ program: string; place: Place | null } | null>;

@@ -211,6 +211,34 @@ export class Puffin {
     }
   }
 
+  /** The window of a test never really has the focus. What is in view in front of the user is seen. */
+  async inFront(isFront = true) {
+    await this.app.evaluate(({ BrowserWindow }, name) => void BrowserWindow.getAllWindows()[0]!.emit(name), isFront ? 'focus' : 'blur');
+  }
+
+  /** What waits for the user, in the list of the Inbox. */
+  get waiting(): Locator {
+    return this.page.locator('#side').getByRole('region', { name: 'Needs you' });
+  }
+
+  category(name: string | RegExp): Locator {
+    return this.page.locator('#rail').getByRole('button', { name });
+  }
+
+  /** Looks in the Inbox whether this waits for the user. Then the sidebar and the focus are as they were. */
+  async waits(text: string, does = true, look?: () => Promise<void>) {
+    const focused = await this.page.evaluateHandle(() => document.activeElement);
+    const before = this.page.locator('#rail button[aria-expanded=true]');
+    const name = (await before.count()) ? (await before.getAttribute('data-tip'))! : 'Inbox';
+    await this.category(/^Inbox/).click();
+    await expect(this.waiting).toBeVisible();
+    if (does) await expect(this.waiting).toContainText(text);
+    else await expect(this.waiting).not.toContainText(text);
+    await look?.();
+    await this.category(new RegExp(`^${name}`)).click(); // The open one closes the sidebar.
+    await focused.evaluate((one) => one instanceof HTMLElement && one.focus({ preventScroll: true }));
+  }
+
   tab(name: string): Locator {
     return this.page.getByRole('tab', { name });
   }

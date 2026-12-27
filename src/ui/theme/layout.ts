@@ -11,7 +11,9 @@ const isNamed = (id: string) => (name: string) => name === id || name === id.spl
 export function inOrder<C extends { id: string; isLast?: boolean }>(all: C[], { rail, hidden }: Pick<Arrangement, 'rail' | 'hidden'>): (C & { isHidden: boolean })[] {
   const placeOf = ({ id, isLast }: C) => {
     const at = rail.findIndex(isNamed(id));
-    return isLast ? rail.length + 1 : at < 0 ? rail.length : at;
+    if (isLast) return rail.length + 1;
+    if (at >= 0) return at;
+    return id === 'inbox' ? -1 : rail.length; // What waits comes first.
   };
   return all
     .map((one) => ({ ...one, isHidden: !ALWAYS_SHOWN.includes(one.id) && hidden.some(isNamed(one.id)) }))

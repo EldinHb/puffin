@@ -24,13 +24,13 @@ test('a result says what changed and what is not covered, and Accept makes one l
   await expect(card(view)).toHaveCount(1);
   await expect(view.getByText('1 changed file, also in the newer result below.')).toBeVisible();
   await expect(card(view).locator('.gaps li')).toHaveText(['The agent worked without your 2 uncommitted changes.']); // The rest was said.
-  await expect(garden.page.getByRole('region', { name: 'Needs you' })).toContainText('Ready to accept');
+  await garden.waits('Ready to accept');
 
   await card(view).getByRole('button', { name: 'Accept into main' }).click();
   await expect(card(view)).toHaveCount(0);
   await expect(view.getByText('Accepted into main on this computer. c0ffee1')).toBeVisible();
   await expect(garden.box).toBeFocused();
-  await expect(garden.page.getByRole('region', { name: 'Needs you' })).toHaveCount(0);
+  await garden.waits('Ready to accept', false);
 });
 
 test('the tests of the project are told: running, passed, and failed with what they said', async ({ puffin: garden }) => {
@@ -84,15 +84,14 @@ test('what was thrown away can come back until work goes on', async ({ garden })
   await expect(page.locator('.snack.on')).toHaveCount(0);
 });
 
-/** The card, Needs you, the sidebar and the tab have the same words, and nowhere a check. */
-async function saysEverywhere({ page, view }: Puffin, text: string) {
+/** The card, the Inbox, the sidebar and the tab have the same words, and nowhere a check. */
+async function saysEverywhere(puffin: Puffin, text: string) {
+  const { page, view } = puffin;
   await expect(card(view).getByRole('heading', { name: text })).toBeVisible();
   await expect(card(view).locator('h3 .good')).toHaveCount(0);
-  const needs = page.getByRole('region', { name: 'Needs you' });
-  await expect(needs).toContainText(text);
   const shape = (icon: Locator) => icon.locator('path').getAttribute('d');
   const mark = await shape(card(view).locator('h3 .bad'));
-  expect(await shape(needs.locator('.item .ic'))).toBe(mark);
+  await puffin.waits(text, true, async () => expect(await shape(puffin.waiting.locator('.item', { hasText: text }).first().locator('.ic'))).toBe(mark));
   const row = page.locator('.chatrow .item');
   await expect(row).toHaveAccessibleDescription(text);
   expect(await shape(row.locator('.ic'))).toBe(mark);
@@ -740,7 +739,7 @@ test('a result that does not have the newest work says so, and Accept waits unti
   await expect(card(view).getByRole('heading', { name: 'Ready to accept' })).toBeVisible();
   await expect(card(view).locator('.files li')).toHaveCount(2);
   await expect(view).toContainText('Puffin has looked since then. The result has all of the work.');
-  await expect(page.getByRole('region', { name: 'Needs you' })).toContainText('Ready to accept');
+  await garden.waits('Ready to accept');
   await expect(page.locator('#side')).not.toContainText('Failed');
   await garden.settled();
   if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/unseen-solved.png` });

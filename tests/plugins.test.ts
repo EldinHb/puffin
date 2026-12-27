@@ -230,7 +230,7 @@ test('a watch works on comments without a question and ends when the pull reques
   expect(states[0]).toMatchObject({ notWith: [{ agentId: 'antigravity' }], means: [expect.any(String), expect.stringContaining('sandbox'), expect.any(String), expect.stringContaining('never merges')] });
 });
 
-test.each([[42, 'disagrees'], [43, 'stranger']])('pull request %i stops because of “%s”, waits in Needs you over a restart, and goes on when the user says so', async (number, why) => {
+test.each([[42, 'disagrees'], [43, 'stranger']])('pull request %i stops because of “%s”, waits for the user over a restart, and goes on when the user says so', async (number, why) => {
   const work = await atWork();
   let { client } = work;
   const { chatId } = await work.watch(number);

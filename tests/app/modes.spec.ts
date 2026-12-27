@@ -97,7 +97,7 @@ test('a plan waits, also over a restart, can be changed, and goes on in a chosen
   await pick(garden, 'Plan');
   await garden.send('Fix the warning');
   await expect(plan(garden)).toContainText('Use the time zone of the garden');
-  await expect(garden.page.getByRole('region', { name: 'Needs you' })).toContainText('A plan is ready');
+  await garden.waits('A plan is ready');
   await plan(garden).getByRole('textbox').fill('Leave the tests out');
   await plan(garden).getByRole('button', { name: 'Change the plan' }).press('Enter');
   await expect(garden.view.getByRole('button', { name: /^Go on in/ })).toHaveCount(1);

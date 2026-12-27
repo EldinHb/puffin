@@ -23,9 +23,6 @@ export interface PluginInUse extends Plugin {
   half: WindowPlugin;
 }
 
-/** All that come with Puffin and that this window can draw, also those that are off. */
-export const drawable = () => [...halves.values()];
-
 /** Whether this window has screens for it. */
 export const canDraw = ({ id }: Plugin) => halves.has(id);
 
@@ -46,10 +43,4 @@ export function tabTypeOf(kind: string, state: Pick<ClientState, 'plugins'> = en
   const about = plugin?.manifest.tabs.find((tab) => tab.id === id);
   const type = id && plugin && halfOf(plugin)?.tabs[id];
   return about && type ? { type, icon: iconNamed(about.icon) } : null;
-}
-
-/** The hook that counts what waits for the user in a category. */
-export function countOf(category: string): (() => number | null) | undefined {
-  const [pluginId, id] = category.split('.') as [string, string | undefined];
-  return id === undefined ? undefined : halves.get(pluginId)?.useCount?.[id];
 }

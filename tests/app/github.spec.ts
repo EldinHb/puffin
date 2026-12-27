@@ -266,7 +266,7 @@ test('a review is proposed by the agent, and only what the user leaves in is pos
   await expect(card(garden)).toContainText('Review to post');
   await expect(card(garden)).toContainText('Pull request 38 in garden/greenhouse, 2 comments');
   await page.locator('#rail').getByRole('button', { name: 'Chats' }).click();
-  await expect(side(garden).getByRole('region', { name: 'Needs you' })).toContainText('Review to post');
+  await garden.waits('Review to post');
   await card(garden).getByRole('button', { name: 'Look at it' }).press('Enter');
   await expect(garden.view).toContainText('It goes to garden/greenhouse as sam.');
   await garden.view.getByRole('checkbox', { name: 'Post the comment on src/forecast.ts:14' }).press(' ');
@@ -275,7 +275,7 @@ test('a review is proposed by the agent, and only what the user leaves in is pos
   await garden.view.getByRole('button', { name: 'Post with 1 comment' }).click();
   await expect(garden.view).toContainText('The review is posted');
   await expect(page.locator('.chat')).toContainText('You posted a review of pull request 38, with 1 comment.');
-  await expect(side(garden).getByRole('region', { name: 'Needs you' })).toHaveCount(0);
+  await garden.waits('Review to post', false);
 });
 
 test('all of it can be read, and nothing is cut off: light, dark and Ledger, both sizes, and at 200%', async ({ garden }) => {

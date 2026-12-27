@@ -3,6 +3,7 @@ import { focusBack, focusTab, isEditingText, isWritingInTab, moveThroughPanes, t
 import { focusedPane, push, resizePane, type Edge } from '../panes/tree.ts';
 import { activeTab, area, currentLayout, focusNeighbour, setLayout } from '../panes/workspace.ts';
 import { closeMenu, openPalette, paletteOpen, paneKeys, say, showSnack, side, undo, undos } from '../shell/state.ts';
+import { onInboxKey } from '../inbox/keys.ts';
 import { pluginsOn } from '../plugins/registry.ts';
 import { titleOf } from '../tabs/kinds.tsx';
 import { cancelDrag, isDragging } from '../panes/drag.ts';
@@ -28,6 +29,7 @@ const PANE_KEYS: KeyHelp[] = [
   { keys: '=', does: 'Make panes equal', short: 'Equal' },
   { keys: '[ ]', does: 'Previous or next tab', short: 'Tabs' },
   { keys: 'X', does: 'Close the tab', short: 'Close' },
+  { keys: 'I', does: 'Inbox', short: 'Inbox' },
   { keys: 'C', does: 'New chat', short: 'New chat' },
   { keys: 'S', does: 'Show or hide the sidebar', short: 'Sidebar' },
   { keys: 'Esc', does: 'Leave pane keys', short: 'Done' },
@@ -54,6 +56,18 @@ export const WINDOW_KEYS: KeyHelp[] = [
   { keys: 'Shift + Tab', does: 'In a message: the next mode, but never full access' },
   { keys: 'F2', does: 'Rename a chat in the sidebar' },
   { keys: 'Delete', does: 'Close a tab, or remove a chat in the sidebar' },
+];
+
+/** They work while the list or a card of the Inbox has the focus, and never while typing. */
+export const INBOX_KEYS: KeyHelp[] = [
+  { keys: 'J K', does: 'Next or previous' },
+  { keys: 'A', does: 'Allow once' },
+  { keys: 'D', does: 'Do not allow' },
+  { keys: '1 – 9', does: 'Choose that answer' },
+  { keys: 'R', does: 'Reply, or write your own answer' },
+  { keys: 'L', does: 'Later' },
+  { keys: 'O', does: 'Open its chat' },
+  { keys: 'Esc', does: 'Back to the list' },
 ];
 
 export const EDGE_KEYS: Record<string, Edge> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'top', ArrowDown: 'bottom' };
@@ -195,6 +209,8 @@ function onKeyDown(event: KeyboardEvent) {
   }
   if (paneKeys.get()) return onPaneKey(event);
   if (own === 'all') return;
+  // A menu and a dialog have keys of their own.
+  if (!document.querySelector('dialog[open], [role=menu]') && onInboxKey(event)) return take(event);
   if (event.key === 'F6') {
     event.preventDefault();
     nextPart(event);

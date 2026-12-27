@@ -77,7 +77,7 @@ test('a full disk that is found out before Accept looks does not leave the title
   await result.getByRole('button', { name: 'Accept into main' }).click();
   await expect(result.getByRole('alert')).toContainText('The disk is full. Make some room, then try again.');
   await expect(result.getByRole('heading', { level: 3 })).toHaveText('Cannot be accepted yet');
-  await expect(window.getByRole('region', { name: 'Needs you' })).toContainText('Cannot be accepted yet');
+  await garden.waits('Cannot be accepted yet');
   await expect(window.locator('.chatrow .item')).toHaveAccessibleDescription('Cannot be accepted yet');
   await expect(window.getByRole('tab', { selected: true })).toHaveAccessibleDescription('Cannot be accepted yet');
   await garden.app.close();

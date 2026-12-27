@@ -34,22 +34,23 @@ test('first launch: a folder, an agent, a model and an effort, and the first ans
   await expect(view.locator('.use')).toHaveText(/^(about \$0\.\d\d|under \$0\.01)$/);
 });
 
-test('an approval and a question are answered in place, and wait in the sidebar until then', async ({ garden }) => {
+test('an approval and a question are answered in place, and wait in the Inbox until then', async ({ garden }) => {
   const { page, view } = garden;
-  const needs = page.getByRole('region', { name: 'Needs you' });
   await garden.send('This needs approval');
   const card = view.getByRole('region', { name: 'Approval' });
   await expect(card).toContainText('npm install date-fns');
-  await expect(needs).toContainText('Approve: Run a command');
-  await expect(page.getByRole('button', { name: 'Projects and chats, 1 waiting for you' })).toBeVisible();
+  await expect(page.locator('.chatrow .needed')).toHaveText('Needs you');
+  await expect(garden.category('Inbox, 1 waiting for you')).toBeVisible();
+  await garden.waits('Approve: Run a command');
   await garden.newChat();
-  await needs.getByRole('button').click();
+  await garden.palette('inbox');
+  await garden.view.getByRole('button', { name: 'Open the chat' }).click();
   // An Enter too many must not say yes.
   await expect(card.getByRole('button', { name: 'Don’t allow' })).toBeFocused();
   await page.keyboard.press('Tab');
   await page.keyboard.press('Enter');
-  await expect(needs).toHaveCount(0);
   await expect(garden.box).toBeFocused();
+  await garden.waits('Approve: Run a command', false);
   await garden.finished();
   await expect(view).toContainText('You allowed this: Run a command · npm install date-fns');
   await expect(view).toContainText('Installed. You can use it now.');

@@ -7,8 +7,9 @@ import { expect, test, vi } from 'vitest';
 import type { TurnInput } from '../src/engine/agents/agent.ts';
 import { rescue } from '../src/engine/rescue.ts';
 import { Store } from '../src/engine/store.ts';
-import { needsYou, repositoriesOf, type Params, type RepositoryItem, type ResultItem } from '../src/protocol/index.ts';
+import { repositoriesOf, type Params, type RepositoryItem, type ResultItem } from '../src/protocol/index.ts';
 import { agentThat, eventually, firstOf, folder, naming, online, start, stop, type TestClient, until } from './engine-client.ts';
+import { needsYou } from './records.ts';
 
 // Projects and chats with several repositories, and what older versions stored.
 
