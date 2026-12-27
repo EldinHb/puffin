@@ -339,6 +339,8 @@ export const gitWith = (paces: Paces) => ({
           await watching.answer(given);
           return {};
         },
+        // The engine's side of these comes in the next commits of this branch.
+        setPulls: notYet, setPullsForAll: notYet, setPull: notYet, pausePulls: notYet, takeBefore: notYet, reviewPull: notYet, reply: notYet, solve: notYet,
       },
       topics: {
         state: ({ repositoryId }, send, refuse) => follow(repositoryId, send, refuse),
@@ -354,6 +356,7 @@ export const gitWith = (paces: Paces) => ({
         issues: ({ repositoryId, text }, send, refuse) => repeated<TopicValue<typeof contract, 'issues'>>({ issues: [], problem: null }, async () => ({ issues: await askIssues(github, await baseOf(repositoryId), text) }))(send, refuse),
         pulls: ({ repositoryId }, send, refuse) => repeated<TopicValue<typeof contract, 'pulls'>>({ pulls: [], problem: null }, async () => ({ pulls: await askPulls(github, await baseOf(repositoryId), repositoryId) }))(send, refuse),
         watches: (_, send) => watching.follow(send),
+        allPulls: notYet,
       },
       running: () => [...new Set([...busy].map(({ what }) => what)), ...watching.running()],
       inProject: (projectId) => watching.inProject(projectId),
@@ -369,6 +372,10 @@ export const gitWith = (paces: Paces) => ({
 });
 
 export const gitPlugin = gitWith({ look: 2 * 60_000, again: 15_000, pause: 3000 });
+
+const notYet = (): never => {
+  throw new ProblemError('invalid', 'This is not built yet.');
+};
 
 /** `origin/feature/x` is `feature/x` here. */
 const withoutRemote = (name: string) => name.slice(name.indexOf('/') + 1);

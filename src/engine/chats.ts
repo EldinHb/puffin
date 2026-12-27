@@ -561,6 +561,18 @@ export class Chats {
     return chat.id;
   }
 
+  /** Of the newest chat that the user began, or else what an agent has by itself. */
+  usual(can: (agentId: string) => boolean = () => true): Pick<Chat, 'agentId' | 'modelId' | 'effortId'> | null {
+    const agents = this.agentList().filter(({ id, models }) => can(id) && models.length);
+    const newest = this.store.chats().filter((one) => !one.byItself && !one.lead && !one.schedule && !one.forPull && agents.some(({ id }) => id === one.agentId)).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    if (newest) {
+      const { agentId, modelId, effortId } = newest;
+      return { agentId, modelId, effortId };
+    }
+    const agent = agents.find(({ problem }) => !problem) ?? agents[0];
+    return agent ? { agentId: agent.id, modelId: agent.defaultModelId ?? agent.models[0]!.id, effortId: null } : null;
+  }
+
   private listFor({ projectId, repositories }: Params<'startChat'>): ProjectRepository[] {
     const project = this.store.project(projectId);
     if (!project) throw new ProblemError('not-found', 'This project does not exist any more.');

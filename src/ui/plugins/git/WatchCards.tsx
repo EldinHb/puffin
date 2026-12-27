@@ -120,6 +120,9 @@ const TITLES: Record<WatchItem['why'], string> = {
   limit: 'Stopped at the limit',
   'signed-out': 'Nobody is signed in to the agent',
   'unknown-send': 'It is not sure that this was sent',
+  ready: 'Ready to push and answer',
+  left: 'One point is left',
+  check: 'This check fails without your change too',
 };
 /** On these words for the agent would go nowhere, or solve nothing. */
 const WITHOUT_WORDS: WatchItem['why'][] = ['stranger', 'unknown-send', 'signed-out'];

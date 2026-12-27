@@ -1,0 +1,114 @@
+import { z } from 'zod';
+import { WatchItem } from '../../protocol/index.ts';
+
+// Who has the ball in a pull request, and the words for it. The list, its tab and the chats all read this.
+
+const count = z.number().int();
+const who = z.array(z.string());
+
+/** Names in here are logins of GitHub. Nothing else that others wrote is in it. */
+export const PullStatus = z.discriminatedUnion('is', [
+  // Waits for you
+  /** After the last round one point is left. `who` does not agree with the agent. */
+  z.object({ is: z.literal('left'), who }),
+  /** The change and the answers are there, and go after a yes. */
+  z.object({ is: z.literal('ready') }),
+  z.object({ is: z.literal('to-merge') }),
+  /** A review of the agent waits. */
+  z.object({ is: z.literal('reviewed'), comments: count }),
+  /** New commits came three times since the first review, so the agent does not look again by itself. */
+  z.object({ is: z.literal('changed-often') }),
+  /** The agent needs the user, for this reason. */
+  z.object({ is: z.literal('stopped'), why: WatchItem.shape.why }),
+  /** From before the user turned it on. `takeBefore` answers it. */
+  z.object({ is: z.literal('before'), comments: count, checks: count }),
+  /** Nobody works on these by itself. */
+  z.object({ is: z.literal('comments'), comments: count }),
+  z.object({ is: z.literal('check-failed') }),
+  z.object({ is: z.literal('asks-review') }),
+  // An agent is at it
+  z.object({ is: z.literal('works'), comments: count, who, checks: count, round: count, of: count }),
+  z.object({ is: z.literal('sends') }),
+  z.object({ is: z.literal('reviews') }),
+  z.object({ is: z.literal('turn') }),
+  z.object({ is: z.literal('paused') }),
+  /** It tries again by itself. `problem` of the pull request says what is wrong. */
+  z.object({ is: z.literal('trouble') }),
+  // Waits for others
+  z.object({ is: z.literal('waits-review'), who }),
+  z.object({ is: z.literal('checks') }),
+  z.object({ is: z.literal('draft') }),
+  z.object({ is: z.literal('others') }),
+  // Done today
+  z.object({ is: z.literal('posted') }),
+  z.object({ is: z.literal('merged') }),
+  z.object({ is: z.literal('closed') }),
+]);
+export type PullStatus = z.infer<typeof PullStatus>;
+
+export const BALLS = ['you', 'agent', 'others', 'done'] as const;
+export type Ball = (typeof BALLS)[number];
+
+const BALL: Record<PullStatus['is'], Ball> = {
+  left: 'you', ready: 'you', 'to-merge': 'you', reviewed: 'you', 'changed-often': 'you', stopped: 'you', before: 'you', comments: 'you', 'check-failed': 'you', 'asks-review': 'you',
+  works: 'agent', sends: 'agent', reviews: 'agent', turn: 'agent', paused: 'agent', trouble: 'agent',
+  'waits-review': 'others', checks: 'others', draft: 'others', others: 'others',
+  posted: 'done', merged: 'done', closed: 'done',
+};
+export const ballOf = ({ is }: PullStatus): Ball => BALL[is];
+
+const plural = (number: number, one: string) => `${number} ${one}${number === 1 ? '' : 's'}`;
+const listed = (names: string[]) => new Intl.ListFormat('en-GB').format(names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} others`] : names);
+
+const STOPPED: Record<WatchItem['why'], string> = {
+  ready: 'Ready to push and answer',
+  left: 'One point is left',
+  check: 'A check fails without your change too',
+  disagrees: 'The agent does not agree',
+  unclear: 'The agent does not know how to go on',
+  'too-much': 'A comment asks for more than this',
+  stranger: 'Somebody new wrote a comment',
+  'tests-fail': 'The tests fail',
+  clash: 'The branch changed meanwhile',
+  sensitive: 'Look at this before it is sent',
+  rounds: 'There are new comments',
+  limit: 'Stopped at the limit',
+  'signed-out': 'Nobody is signed in to the agent',
+  'unknown-send': 'It is not sure that this was sent',
+};
+
+export function inWords(status: PullStatus): string {
+  switch (status.is) {
+    case 'left': return status.who.length ? `${listed(status.who)} and the agent do not agree` : STOPPED.left;
+    case 'ready': return STOPPED.ready;
+    case 'to-merge': return 'Ready to merge';
+    case 'reviewed': return `Reviewed. ${status.comments ? plural(status.comments, 'comment') : 'Nothing found'}`;
+    case 'changed-often': return 'This changed 3 times since the first review';
+    case 'stopped': return STOPPED[status.why];
+    case 'before': {
+      const { comments, checks } = status;
+      return comments ? `${plural(comments, 'comment')} ${comments === 1 ? 'was' : 'were'} there before` : checks === 1 ? 'A check had failed before' : `${checks} checks had failed before`;
+    }
+    case 'comments': return plural(status.comments, 'open comment');
+    case 'check-failed': return 'A check failed';
+    case 'asks-review': return 'Asks for your review';
+    case 'works': {
+      const { comments, who, checks, round, of } = status;
+      const fixes = checks === 1 ? 'a failed check' : `${checks} failed checks`;
+      const what = comments ? `Works on ${plural(comments, 'comment')}${who.length ? ` of ${listed(who)}` : ''}${checks ? ` and ${fixes}` : ''}` : `Fixes ${fixes}`;
+      return `${what}, round ${round} of ${of}`;
+    }
+    case 'sends': return 'Pushes and answers';
+    case 'reviews': return 'Reviews it now';
+    case 'turn': return 'Waits for its turn';
+    case 'paused': return 'Paused';
+    case 'trouble': return 'Tries again by itself';
+    case 'waits-review': return status.who.length ? `Waits for a review of ${listed(status.who)}` : 'Waits for a review';
+    case 'checks': return 'Checks run now';
+    case 'draft': return 'Still a draft';
+    case 'others': return 'Waits for others';
+    case 'posted': return 'You reviewed it';
+    case 'merged': return 'Merged';
+    case 'closed': return 'Closed';
+  }
+}

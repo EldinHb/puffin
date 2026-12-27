@@ -139,6 +139,8 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   '',
   // Nothing is different in the tables. The changes that are kept can tell what is known of a key of a plugin.
   '',
+  // Nothing is different in the tables. A round on a pull request can wait for a yes, and has a chat of its own.
+  '',
 ];
 
 /** An app with a lower one does not open the database. See "What an older version can read" in docs/development.md. */

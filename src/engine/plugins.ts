@@ -559,9 +559,11 @@ export class Plugins {
       },
       repositories: () => store.repositories().flatMap(({ id, folder, trustedAt }) => (trustedAt === null ? [] : [{ id, folder }])),
       project: (id) => store.project(id),
+      projects: () => store.projects(),
       agents: {
         get: (id) => this.chats.agentList().find((agent) => agent.id === id),
         lookAgain: () => this.chats.findAgents('inTrouble'),
+        usual: (can) => this.chats.usual(can),
       },
       chats: {
         get: (chatId) => store.chat(chatId),

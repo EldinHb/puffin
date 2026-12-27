@@ -1,0 +1,32 @@
+import { beforeEach, expect, test } from 'vitest';
+import { fakeGit } from '../src/plugins/git/fake.ts';
+import { eventually, firstOf, online, openTrusted, folder, start, stop } from './engine-client.ts';
+
+// What the window is built with: the list of all pull requests as the fake plays it.
+
+const plugin = fakeGit(0);
+beforeEach(async () => {
+  stop();
+  await start(0, undefined, undefined, undefined, [plugin]);
+});
+
+test('the played list has everybody with the ball, and what the calls change', async () => {
+  const client = await online();
+  const repositoryId = firstOf(client, await openTrusted(client, folder)).id;
+  const values = await client.watch(plugin, 'allPulls', {});
+  const now = () => values.at(-1)!;
+  const is = (number: number) => now().pulls.find(({ source }) => source.number === number)!.status.is;
+  await eventually(() => expect(now().pulls.length).toBeGreaterThan(10));
+  expect([now().places[0]!.settings.isOn, is(42), is(39)]).toEqual([false, 'comments', 'asks-review']);
+  await client.call(plugin, 'setPulls', { repositoryId, isOn: true });
+  expect([is(42), is(43), is(39)]).toEqual(['works', 'before', 'reviewed']);
+  await client.call(plugin, 'pausePulls', { isPaused: true });
+  expect([now().isPaused, is(42), is(39)]).toEqual([true, 'paused', 'reviewed']);
+  const { url } = now().pulls.find(({ source }) => source.number === 45)!.source;
+  const read = () => client.call(plugin, 'read', { repositoryId, link: url });
+  const [first] = (await read()).threads;
+  for (const text of ['Yes, it waits.', 'Yes, it waits.']) await client.call(plugin, 'reply', { url, threadId: first!.id, sendId: 'one', text });
+  await client.call(plugin, 'solve', { url, threadId: first!.id, isSolved: true });
+  const [after] = (await read()).threads;
+  expect([after!.said.length - first!.said.length, after!.isSolved]).toEqual([1, true]);
+});

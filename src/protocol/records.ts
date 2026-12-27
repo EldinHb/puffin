@@ -368,6 +368,11 @@ export const Chat = z.object({
       open: z.array(z.string()).optional(),
     })
     .optional(),
+  /**
+   * An agent works or reads here for a pull request, and Puffin began it. Never in the list of chats: it opens from the
+   * pull request. "round": it works on what came in, for the chat that `chatId` names. "review": it read one of someone else.
+   */
+  forPull: z.object({ url: z.string(), does: z.enum(['round', 'review']), chatId: id.nullable() }).optional(),
   /** The schedule that started it, as it was called then. The chat stays when the schedule is removed. */
   schedule: z.object({ id, name: z.string() }).optional(),
   /** Where the agent stops and the user is asked, in dollars. Null is no limit. Only counts for models with a price. */
@@ -758,6 +763,8 @@ export const ReviewItem = z.object({
   problem: Problem.nullable(),
   /** The ids of the comments that were posted, and where. */
   posted: z.object({ url: z.string(), comments: z.array(id) }).nullable(),
+  /** Exactly what the agent read. An approval is for this commit, and refused when there is a newer one. */
+  commit: z.string().optional(),
   state: waitState,
 });
 export type ReviewItem = z.infer<typeof ReviewItem>;
@@ -777,6 +784,9 @@ const OnCode = z.object({
   more: z.number().int(),
 });
 export type OnCode = z.infer<typeof OnCode>;
+/** A check that failed. Its name and what it said are words of others too. */
+const FailedCheck = z.object({ id, name: z.string(), url: z.string().nullable(), said: z.string().nullable(), /** It fails on the target branch too. */ isOlder: z.boolean() });
+export type FailedCheck = z.infer<typeof FailedCheck>;
 
 /** Puffin stopped working on the comments of a pull request, and says why. */
 export const WatchItem = z.object({
@@ -795,6 +805,9 @@ export const WatchItem = z.object({
     'limit',
     'signed-out', // nobody is signed in to the agent
     'unknown-send', // Puffin cannot find out whether something was sent
+    'ready', // the change and the answers are there, and nothing goes before a yes
+    'left', // after the last round one point is left: `comments` has their last words, `note` those of the agent
+    'check', // a check fails without the change too
   ]),
   /** For the user, in the words of Puffin. */
   text: z.string(),
@@ -803,6 +816,9 @@ export const WatchItem = z.object({
   /** What this is about, as others wrote it. */
   comments: z.array(FromOthers),
   threads: z.array(OnCode).optional(),
+  checks: z.array(FailedCheck).optional(),
+  /** The item of the round that this is about, with its change, tests and answers. */
+  roundId: id.optional(),
   /** With "tests-fail": what the tests asked for and is closed. The user can open each, in `answerWatch`. The agent can read those too then. `text` says which of these the sandbox refused, which only the tests name, and what listens on a port. */
   asksFor: z.array(z.string()).optional(),
   state: waitState,
@@ -817,8 +833,13 @@ export const RoundItem = z.object({
   ...itemBase,
   kind: z.literal('round'),
   source: Source,
-  /** Counts from 1. */
+  /** Counts from 1, and again from 1 after the user answered a "watch" item. */
   round: z.number().int(),
+  /** After how many the agent stops and asks. */
+  mostRounds: z.number().int().optional(),
+  /** The chat with what the agent did in it, closed off from this one. */
+  workId: id.optional(),
+  checks: z.array(FailedCheck).optional(),
   /** What came in, as others wrote it. */
   comments: z.array(FromOthers),
   threads: z.array(OnCode).optional(),
@@ -831,8 +852,8 @@ export const RoundItem = z.object({
   answers: z.array(z.object({ commentId: id, text: z.string(), url: z.string().nullable(), isResolved: z.boolean() })),
   /** Who was asked to look again. */
   askedAgain: z.array(z.string()),
-  /** "stopped": a "watch" item says why. What was sent until then is in here. */
-  state: z.enum(['working', 'sending', 'done', 'stopped']),
+  /** "ready": it waits for a yes. "stopped": a "watch" item says why. What was sent until then is in here. */
+  state: z.enum(['working', 'ready', 'sending', 'done', 'stopped']),
 });
 export type RoundItem = z.infer<typeof RoundItem>;
 
