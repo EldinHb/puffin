@@ -19,6 +19,7 @@ import { say } from '../shell/state.ts';
 import { AddPlugin } from './AddPlugin.tsx';
 import { AddsList } from './AddsList.tsx';
 import { Found } from './Found.tsx';
+import { KeyOf } from './KeyOf.tsx';
 import { ADD, iconOf, turn } from './manage.ts';
 import { lookAgain, Repair, sayTaken } from './Repair.tsx';
 
@@ -90,6 +91,7 @@ function About({ plugin }: { plugin: Plugin }) {
         </>
       )}
       {outside && isOn && !outside.problem && !isRemoved && <InPlaceOf plugin={plugin} />}
+      {outside && !outside.problem && !isRemoved && manifest.keys.map((one) => <KeyOf key={one.id} plugin={plugin} wanted={one} />)}
       {outside ? <FromOutside plugin={plugin} outside={outside} isMade={isMade} /> : <p className="dim">Comes with Puffin.</p>}
       {isAsked && (
         <Confirm

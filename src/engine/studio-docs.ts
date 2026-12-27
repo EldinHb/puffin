@@ -18,7 +18,7 @@ export const WORDS: Record<string, string> = {
   'puffin.draft': 'Adds text to the reply box of the user. They send it. Only from a panel in which the user is.',
   'puffin.copy': 'Puts text on the clipboard, right after a click of the user. navigator.clipboard does not work.',
   'puffin.notify': 'Sends the user a notification. Five in an hour at most.',
-  'puffin.fetch': 'Asks a site that plugin.json names. The fetch of the browser does not work.',
+  'puffin.fetch': 'Asks a site that plugin.json names. The fetch of the browser does not work. For a service that wants a key, read this one by its name.',
   'puffin.run': 'Runs a command that plugin.json names, in the copy of a chat whose agent is not at work.',
   'puffin.show': 'Fills one of the slots of plugin.json. Only from code.',
   'puffin.settings': 'What the user chose in the settings that plugin.json names. Again at every change.',
@@ -40,6 +40,21 @@ export const WORDS: Record<string, string> = {
   'git.issues': 'Issues of the project on GitHub.',
   'git.pulls': 'Pull requests of the project on GitHub.',
   'git.read': 'One issue or pull request, by its number.',
+};
+
+/** What is too long for the list. */
+const MORE: Record<string, string> = {
+  'puffin.fetch': `When the service wants a key, name that in plugin.json, and do nothing else for it:
+
+"needs": "1.1",
+"permissions": [{ "right": "network", "hosts": ["api.example.com"] }],
+"keys": [{ "id": "weather", "host": "api.example.com", "header": "Authorization", "prefix": "Bearer " }]
+
+const reply = await puffin.call('puffin', 'fetch', { key: 'weather', url: '/v1/forecast?days=3' });
+
+With "key", "url" is only what comes after the site: ${PRODUCT} fills in the site and the key. Or "header": "X-Api-Key" without a prefix. Only when the service takes no header at all: "query": "appid" in the place of "header". The user enters the key on the page of the plugin after installing it. The plugin never gets it, and it is taken out of the answer. While it is not there, the call gives a problem with the code "no-key": show its message and fix.
+
+Never ask for a key: not in the chat, not in a panel, not in "settings", and never write one in a file. When the user gives you one anyway, do not use it, and say that they enter it on the page of the plugin.`,
 };
 
 interface Offered {
@@ -71,6 +86,7 @@ export function docsOf(topic: Topic, name: string | null, contracts: Record<stri
   const [id, call] = one.key.split('.') as [string, string];
   return [
     `${one.key}: ${WORDS[one.key] ?? ''}`,
+    ...(MORE[one.key] ? [MORE[one.key]!] : []),
     one.permission ? `It needs the right “${one.permission}” in "permissions" of plugin.json.` : 'It needs no right.',
     one.way === 'call' ? `const reply = await puffin.call('${id}', '${call}', params); // { ok: true, value } or { ok: false, problem: { message, fix } }` : `const stop = puffin.watch('${id}', '${call}', params, (value) => { … }, (problem) => { … });`,
     `params: ${typeOf(shapeOf(one.params, 'input'))}`,
@@ -141,7 +157,7 @@ export const THEME_EXAMPLE = `{
   "name": "Autumn Forest",
   "description": "Moss green, with the orange of leaves for what you can click.",
   "version": "1.0",
-  "api": ${PLUGIN_API},
+  "api": 1,
   "theme": {
     "light": { "background": "#dbe8d3", "accent": "#a8480f" },
     "dark": { "background": "#14261a", "accent": "#ff9d5c" },
@@ -153,6 +169,7 @@ const TEXTS: Record<Exclude<Topic, 'calls'>, () => string> = {
   start: () => `A plugin is a folder with plugin.json, which says what it is, and what that names: panels (.html), code (.js), skills (.md), fonts (.woff2). It is plain JavaScript and CSS. There is no build step and no npm install: a library has to be a file in this folder.
 
 What the user asks says which parts it needs. Often it is more than one:
+- Something from a service that wants a key: "keys". Read “calls” with the name “puffin.fetch”. Never ask the user for the key.
 - How ${PRODUCT} looks: a "theme". Read “theme”.
 - Something to see or to do on a screen: a tab with a panel. Read “panels”, “calls” and “preview”.
 - Something that their agents do, write down or look up: "agent.tools" and code. Read “agents” and “code”. A panel gives agents nothing, whatever it says.
@@ -177,6 +194,7 @@ ${typeOf(withoutTheme(shapeOf(Manifest, 'input')))}
 - "tabs": a screen beside the chat, with the .html file as "panel". "categories": an icon at the side, whose "panel" is the list there.
 - "commands": in the palette. Each has "opens" (the id of a tab), or "runs": true, and then the code does it.
 - "replaces": a panel that the user can put in the place of a screen of ${PRODUCT}. "blocks": a button on code blocks of these kinds, which opens a tab with the text of the block.
+- "keys": for a service that wants a key. Read “calls” with the name “puffin.fetch”.
 - "settings": fields that ${PRODUCT} draws. Follow puffin.settings to know what was chosen.
 - "slots": small places that the code fills with puffin.show.
 - "icon" is a name of Material Symbols, such as "bar_chart".

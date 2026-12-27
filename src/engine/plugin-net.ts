@@ -4,6 +4,7 @@ import type { IncomingMessage } from 'node:http';
 import type { LookupFunction } from 'node:net';
 import type { CallParams, CallResult, core } from '../plugin-api/index.ts';
 import { PRODUCT, ProblemError, visible } from '../protocol/index.ts';
+import { withoutKeysOf } from './key-echo.ts';
 import { reachOfAddress } from '../system/reach.ts';
 
 // What a plugin from outside asks of a site. The engine asks it, so that the plugin itself never has a
@@ -29,23 +30,36 @@ const HEADER = /^(accept|accept-language|content-type|if-[a-z-]+|x-[a-z0-9-]+)$/
 /** Those that a proxy or server takes for something else than a word of the plugin. */
 const NOT_HEADER = /^x-(forwarded|real|original|http-method|rewrite|host)/;
 
+/** What goes along to a site. */
+export interface Keys {
+  /** The one that the plugin named. */
+  sent: SentKey | null;
+  /** All that this plugin has. A service can say one back later, also when it was not asked with it. */
+  all: string[];
+}
+export type SentKey = { host: string; value: string } & ({ header: string; prefix: string; query?: undefined } | { query: string; header?: undefined });
+
 const no = (message: string, fix: string | null = 'Its author has to repair this.') => new ProblemError('no-access', message, fix);
 
 /** `hosts` are the exact names that the user agreed to. */
-export async function askSite(asked: Asked, hosts: ReadonlySet<string>, name: string, stopped: AbortSignal, way = REAL): Promise<Answer> {
+export async function askSite(asked: Asked, hosts: ReadonlySet<string>, name: string, stopped: AbortSignal, { sent, all }: Keys, way = REAL): Promise<Answer> {
   const headers = Object.entries(asked.headers).map(([key, value]) => [key.toLowerCase(), value] as const);
   for (const [key, value] of headers) {
     if (!HEADER.test(key) || NOT_HEADER.test(key)) throw no(`A plugin cannot send the header “${visible(key).slice(0, 60)}”.`);
     if (!/^[\t\x20-\x7e]*$/.test(value)) throw no(`The header “${key}” can only have plain letters.`);
   }
+  // With a key the plugin has no say in where it goes.
+  if (sent && !/^\/(?![/\\])/.test(asked.url)) throw no('With a key, “url” is only what comes after the site, such as /v1/forecast.');
+  let url = checked(sent ? `https://${sent.host}${asked.url}` : asked.url, hosts, name);
+  const without = withoutKeysOf(all);
+  if (sent?.header !== undefined && headers.some(([key]) => key === sent.header)) throw no(`Puffin itself fills in the header “${sent.header}”, with the key of the user.`);
   const mayFollow = asked.method === 'GET' || asked.method === 'HEAD';
   if (mayFollow && asked.body !== null) throw no(`Nothing can be sent along with ${asked.method}.`);
   const late = AbortSignal.timeout(LONGEST);
   const signal = AbortSignal.any([stopped, late]);
-  let url = checked(asked.url, hosts, name);
   try {
     for (let count = 0; ; count++) {
-      const answer = await ask(url, asked, Object.fromEntries(headers), signal, way);
+      const answer = await ask(url, asked, Object.fromEntries(headers), signal, way, sent, without);
       const { location } = answer.headers;
       if (!mayFollow || location === undefined || ![301, 302, 303, 307, 308].includes(answer.status)) return answer;
       if (count === MOST_REDIRECTS) throw new ProblemError('command-failed', `${url.host} leads from one address to the next without end.`);
@@ -71,9 +85,20 @@ function checked(address: string, hosts: ReadonlySet<string>, name: string): URL
   return url;
 }
 
+/** Only now, after all that could refuse this address or lead it elsewhere. Also after each redirect. */
+function withKey(url: URL, sent: SentKey | null): { path: string; headers: Record<string, string> } {
+  if (!sent) return { path: url.pathname + url.search, headers: {} };
+  if (url.origin !== `https://${sent.host}`) throw no(`The key of the user is not for ${url.host}.`);
+  if (sent.query === undefined) return { path: url.pathname + url.search, headers: { [sent.header]: sent.prefix + sent.value } };
+  const to = new URL(url);
+  for (const name of [...to.searchParams.keys()]) if (name.toLowerCase() === sent.query.toLowerCase()) to.searchParams.delete(name);
+  to.searchParams.append(sent.query, sent.value);
+  return { path: to.pathname + to.search, headers: {} };
+}
+
 const notPublic = (host: string) => no(`${host} leads into your own network or computer, so a plugin cannot use it.`, null);
 
-function ask(url: URL, { method, body, as }: Asked, headers: Record<string, string>, signal: AbortSignal, way: Way): Promise<Answer> {
+function ask(url: URL, { method, body, as }: Asked, headers: Record<string, string>, signal: AbortSignal, way: Way, sent: SentKey | null, without: (bytes: Buffer) => Buffer): Promise<Answer> {
   // The name is looked up once, and the connection goes to what was looked at.
   const lookup: LookupFunction = (host, options, done) =>
     way.lookup(host, { ...options, all: true }, (error, all) => {
@@ -82,10 +107,11 @@ function ask(url: URL, { method, body, as }: Asked, headers: Record<string, stri
       if (options.all) return done(null, all);
       done(null, all[0]!.address, all[0]!.family);
     });
+  const added = withKey(url, sent);
   return new Promise((resolve, reject) => {
     // Without an agent: nothing is shared with another plugin, not even a connection.
-    const going = request({ host: url.hostname, port: way.port, ca: way.ca, path: url.pathname + url.search, method, agent: false, lookup, signal, headers: { ...headers, 'user-agent': PRODUCT, 'accept-encoding': 'identity', ...(body !== null && { 'content-length': Buffer.byteLength(body) }) } }, (response) => {
-      read(response, url, as).then(resolve, (error: Error) => {
+    const going = request({ host: url.hostname, port: way.port, ca: way.ca, rejectUnauthorized: true, path: added.path, method, agent: false, lookup, signal, headers: { ...headers, ...added.headers, 'user-agent': PRODUCT, 'accept-encoding': 'identity', ...(body !== null && { 'content-length': Buffer.byteLength(body) }) } }, (response) => {
+      read(response, url, as, without).then(resolve, (error: Error) => {
         going.destroy();
         reject(error);
       });
@@ -98,15 +124,16 @@ function ask(url: URL, { method, body, as }: Asked, headers: Record<string, stri
   });
 }
 
-async function read(response: IncomingMessage, { host }: URL, as: Asked['as']): Promise<Answer> {
+async function read(response: IncomingMessage, { host }: URL, as: Asked['as'], without: (bytes: Buffer) => Buffer): Promise<Answer> {
   const how = response.headers['content-encoding'];
   if (how && how !== 'identity') throw new ProblemError('command-failed', `${host} answered in a form that Puffin did not ask for.`);
+  const hidden = (text: string) => without(Buffer.from(text, 'latin1')).toString('latin1'); // As Node gives headers.
   const parts: Buffer[] = [];
   let size = 0;
   for await (const part of response as AsyncIterable<Buffer>) {
     if ((size += part.length) > MOST_BYTES) throw new ProblemError('command-failed', `${host} answered with more than ${MOST_BYTES / 1_000_000} MB, and that is the most for a plugin.`);
     parts.push(part);
   }
-  const headers = Object.entries(response.headers).flatMap(([key, value]) => (key === 'set-cookie' || value === undefined ? [] : [[key, String(value)] as const]));
-  return { status: response.statusCode!, headers: Object.fromEntries(headers), body: Buffer.concat(parts).toString(as === 'text' ? 'utf8' : 'base64') };
+  const headers = Object.entries(response.headers).flatMap(([key, value]) => (key === 'set-cookie' || value === undefined ? [] : [[hidden(key), hidden(String(value))] as const]));
+  return { status: response.statusCode!, headers: Object.fromEntries(headers), body: without(Buffer.concat(parts)).toString(as === 'text' ? 'utf8' : 'base64') };
 }

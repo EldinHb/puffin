@@ -13,6 +13,8 @@ import { recoverPage } from './recover.ts';
 import { isShiftHeld, Starts } from './starts.ts';
 import { fileOf, NONE as NO_STILLS, stillsOf } from './stills.ts';
 import { filesFolder } from '../system/data-folder.ts';
+import { nameSafe, safe } from '../platform/safe.ts';
+import { noDebugger } from '../system/no-debugger.ts';
 import { explained } from '../system/problems.ts';
 import { findHome, type Home } from './home.ts';
 
@@ -29,7 +31,8 @@ function homeOrQuit(): Home {
 
 const home = homeOrQuit();
 app.setPath('userData', home.folder);
-app.setName(PRODUCT);
+nameSafe(process.env.PUFFIN_HIDDEN === '1');
+noDebugger();
 app.commandLine.appendSwitch('host-resolver-rules', lookupRule(proxySettings()));
 registerPanels();
 
@@ -181,7 +184,7 @@ ipcMain.on('engine:connect', (event, connection: number) => {
     onWork: (work, tell) => browser?.work(work, tell),
     onLeft: () => browser?.engineLeft(),
     onGone: (chatId) => browser?.hide(chatId),
-  }, (id, hash) => panels?.keepOnly(id, hash), starts.bare, (job, tell) => panels?.try(job, tell));
+  }, (id, hash) => panels?.keepOnly(id, hash), starts.bare, safe, (job, tell) => panels?.try(job, tell));
 });
 
 ipcMain.on('engine:send', (event, connection: number, message: ClientMessage) => {
@@ -209,6 +212,16 @@ ipcMain.handle('panel', async (event, method: PanelMethod, params: PanelParams<P
   try {
     if (!isOurPage(event) || !panels) throw new Error('Not from here.');
     return { ok: true, value: await panels.ask(method, params) };
+  } catch (error) {
+    return { ok: false, problem: toProblem(error) };
+  }
+});
+
+ipcMain.handle('set-plugin-key', async (event, given: Parameters<EngineLink['putKey']>[0]) => {
+  try {
+    if (!isOurPage(event) || !link) throw new Error('Not from here.');
+    await link.putKey(given);
+    return { ok: true };
   } catch (error) {
     return { ok: false, problem: toProblem(error) };
   }
@@ -306,6 +319,7 @@ if (app.requestSingleInstanceLock()) {
   });
   app.on('window-all-closed', () => app.quit());
   void app.whenReady().then(async () => {
+    app.setName(PRODUCT);
     // Copying text is the only thing the page may do. It cannot read the clipboard.
     const mayUse = (permission: string) => permission === 'clipboard-sanitized-write';
     session.defaultSession.setPermissionRequestHandler((_, permission, allow) => allow(mayUse(permission)));

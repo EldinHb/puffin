@@ -12,6 +12,7 @@ import type { Chats } from './chats.ts';
 import type { Moves } from './moves.ts';
 import { PluginCodes } from './plugin-code.ts';
 import { PluginCore } from './plugin-core.ts';
+import { bindingOf, PluginKeys } from './plugin-keys.ts';
 import { Gate } from './plugin-gate.ts';
 import { isInside, realPath } from './paths.ts';
 import { listeners, workingFolder } from './ports.ts';
@@ -77,11 +78,15 @@ export class Plugins {
     builtIn: EnginePlugin[],
     /** Where files stay that a plugin took away. */
     private readonly kept: string,
+    /** Those that the user gave for plugins. */
+    private readonly keys: PluginKeys,
   ) {
     this.plugins = [...builtIn];
+    keys.onUsed = (id) => this.tell(this.find(id));
     this.core = new PluginCore(store, ownKey, {
       run: (plugin, chatId, repositoryId, command, stopped) => this.chats.runIn(plugin, chatId, repositoryId, command, stopped),
       show: (from, given) => this.codes.show(from, given),
+      keys,
       notice: (pluginId, text) => this.store.announce({ type: 'plugin-notice', pluginId, text }),
     });
     this.codes = new PluginCodes(store, {
@@ -245,6 +250,30 @@ export class Plugins {
     this.tell(one);
   }
 
+  /** What a key that the user gives now would be for. Only for the version that they have in view. */
+  bindKey(id: string, keyId: string, hash: string): string {
+    const outside = this.outside.get(id);
+    const key = this.find(id).manifest.keys.find((one) => one.id === keyId);
+    if (!outside || outside.removed || !key) throw new ProblemError('invalid', 'This plugin has no such key.');
+    if (outside.hash !== hash) throw new ProblemError('too-late', 'Another version of this plugin came in use meanwhile. Your key was not kept.', 'Look where it goes now, and enter it again.');
+    return bindingOf(id, outside.origin, key);
+  }
+
+  putKey(id: string, keyId: string, binding: string, given: { key: string; sealed: string }) {
+    if (this.bindKey(id, keyId, this.outside.get(id)?.hash ?? '') !== binding) throw new ProblemError('too-late', 'This plugin changed meanwhile. Your key was not kept.', 'Look where it goes now, and enter it again.');
+    this.keys.put(id, keyId, binding, given);
+    this.tell(this.find(id));
+  }
+
+  removeKey(id: string, keyId: string) {
+    this.keys.remove(id, keyId);
+    this.tell(this.find(id));
+  }
+
+  openKeys(given: Parameters<PluginKeys['open']>[0]) {
+    for (const id of this.keys.open(given)) this.tell(this.find(id));
+  }
+
   private fieldsOf = (id: string) => (json(this.store.setting(ownKey(id, FIELDS))) ?? {}) as Record<string, unknown>;
 
   private stopped = () => (json(this.store.setting(STOPPED)) ?? {}) as Record<string, { hash: string; message: string }>;
@@ -261,6 +290,7 @@ export class Plugins {
   async putOutside(manifest: Manifest, outside: Outside, files: () => Promise<Map<string, Buffer>>) {
     const { id } = manifest;
     await this.turnOff(id);
+    this.keys.settle(id, outside.removed ? [] : manifest.keys.map((key) => bindingOf(id, outside.origin, key)));
     const one: EnginePlugin = { manifest, contract: { calls: {}, topics: {} }, start: () => ({ calls: {}, topics: {}, stop: () => {} }) };
     const index = this.plugins.findIndex((other) => other.manifest.id === id);
     this.plugins.splice(index === -1 ? this.plugins.length : index, 1, one);
@@ -273,6 +303,7 @@ export class Plugins {
   /** `work` takes it out of the database, together with the news of it. */
   async dropOutside(id: string, work: () => void) {
     await this.turnOff(id);
+    this.keys.settle(id, []);
     this.store.write(() => {
       work();
       this.store.announce({ type: 'plugin-removed', pluginId: id });
@@ -591,7 +622,7 @@ export class Plugins {
     if (!known) return null;
     const { settings: fields } = this.find(id).manifest;
     const chosen = this.fieldsOf(id);
-    const outside = { ...known, shown: this.codes.shownBy(id), settings: Object.fromEntries(Object.entries(chosen).filter(([name, value]) => fields.some((field) => field.id === name && fitsField(field, value)))) as Record<string, FieldValue> };
+    const outside = { ...known, shown: this.codes.shownBy(id), keys: this.keys.states(id), settings: Object.fromEntries(Object.entries(chosen).filter(([name, value]) => fields.some((field) => field.id === name && fitsField(field, value)))) as Record<string, FieldValue> };
     const why = this.stopped()[id];
     if (why?.hash !== outside.hash) return outside; // Another version has a new chance.
     return { ...outside, stopped: { code: 'command-failed', message: `Puffin turned this plugin off, because it went wrong three times in ten minutes. The last time: ${why.message}`, fix: 'Turn it on to try it again, or look for an update.' } };

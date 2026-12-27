@@ -14,6 +14,7 @@ import { forgetAddress, forgetAllowed, openRepository, refreshUntrusted, trustRe
 import { Moves } from './moves.ts';
 import { OutsidePlugins } from './outside-plugins.ts';
 import { fetchPlugin as fetchWithGit, type FetchPlugin } from './plugin-git.ts';
+import { PluginKeys } from './plugin-keys.ts';
 import { Plugins } from './plugins.ts';
 import { Previews } from './previews.ts';
 import { Queue } from './queue.ts';
@@ -59,7 +60,8 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
   const moves = new Moves(store, queue, kept);
   await moves.start();
   await chats.start(agents);
-  const plugins = new Plugins(store, chats, moves, builtIn, kept);
+  const keys = new PluginKeys(join(folder, 'plugin-keys.json'));
+  const plugins = new Plugins(store, chats, moves, builtIn, kept, keys);
   queue.onDone = plugins.acted;
   chats.onSignedIn = plugins.signedIn;
   plugins.start();
@@ -73,6 +75,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
   chats.toolsFor = (chatId, turn) => [...plugins.tools(chatId, turn), ...studio.toolsFor(chatId, turn)];
   chats.notesFor = (chat) => studio.notesFor(chat);
   await outside.start();
+  keys.keepOnly(plugins.list().map(({ id }) => id));
 
   let isReplaced = false;
   let idleSince = Date.now();
@@ -251,6 +254,20 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
       },
       setPluginField: ({ pluginId, field, value }) => {
         plugins.setField(pluginId, field, value);
+        return {};
+      },
+      removePluginKey: ({ pluginId, keyId }) => {
+        plugins.removeKey(pluginId, keyId);
+        return {};
+      },
+      bindPluginKey: ({ pluginId, keyId, hash }) => ({ binding: plugins.bindKey(pluginId, keyId, hash) }),
+      putPluginKey: ({ pluginId, keyId, binding, ...given }) => {
+        plugins.putKey(pluginId, keyId, binding, given);
+        return {};
+      },
+      closedPluginKeys: () => ({ keys: keys.closed() }),
+      openPluginKeys: ({ keys: given }) => {
+        plugins.openKeys(given);
         return {};
       },
       runPluginCommand: async ({ pluginId, commandId, projectId, chatId }) => {

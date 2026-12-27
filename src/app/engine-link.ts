@@ -6,7 +6,8 @@ import { closeSync, openSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { EngineMessage, FreshStart, PageWork, ProblemError, readLines, STUDIO, StudioJob, toProblem, type Bare, type FreshStartReply, type ClientMessage, type Did, type Params, type Problem, type Result, type StudioDid } from '../protocol/index.ts';
+import { EngineMessage, FreshStart, PageWork, PluginKey, ProblemError, readLines, STUDIO, StudioJob, toProblem, type Bare, type FreshStartReply, type ClientMessage, type Did, type Params, type Problem, type Result, type StudioDid } from '../protocol/index.ts';
+import type { Safe } from '../platform/safe.ts';
 import { startProblem } from '../system/problems.ts';
 import { endEngine, watch } from './engine-process.ts';
 import type { Home } from './home.ts';
@@ -16,7 +17,7 @@ import { withoutOutside } from './starts.ts';
 export type LinkEvent = EngineMessage | { type: 'open' } | { type: 'offline' | 'stuck'; problem: Problem | null };
 
 /** What the app itself asks of the engine. */
-type Asked = 'callPlugin' | 'watchPlugin' | 'unwatchPlugin' | 'pluginFailed' | 'leaveOutPlugins';
+type Asked = 'callPlugin' | 'watchPlugin' | 'unwatchPlugin' | 'pluginFailed' | 'leaveOutPlugins' | 'bindPluginKey' | 'putPluginKey' | 'closedPluginKeys' | 'openPluginKeys';
 
 const WORK = 'app:work';
 const START_TIME = 10_000;
@@ -57,6 +58,7 @@ export class EngineLink {
     /** Each plugin that changed or came. `hash` is null when it is off, gone, or not from outside. */
     private readonly onPlugin: (id: string, hash: string | null) => void,
     private readonly bare: Bare | null,
+    private readonly safe: Safe,
     /** What an agent wants to try in a preview. */
     private readonly onTry: (job: StudioJob, tell: (id: string, did: StudioDid) => void) => void = () => {},
   ) {
@@ -192,6 +194,7 @@ export class EngineLink {
     if (message.type === 'welcome') {
       this.isKnown = true;
       this.request('leaveOutPlugins', { isOut: this.bare !== null }); // Agents get nothing of them either.
+      void this.openKeys().catch(() => {}); // The next connection tries again.
       void this.watch({ pluginId: STUDIO, topic: 'work', params: {} }, (value) => {
         const job = StudioJob.safeParse(value).data;
         if (job && !this.stopped.signal.aborted) this.onTry(job, (id, did) => void this.ask('callPlugin', { pluginId: STUDIO, name: 'did', params: { id, did } }).catch(() => {}));
@@ -232,6 +235,25 @@ export class EngineLink {
     }
     if (message.id === this.watching && !message.reply.ok) this.isWorking = false; // The plugin is off.
     return true;
+  }
+
+  /** Encrypts it together with what it is for. The engine keeps that, and has the key itself in memory. */
+  async putKey({ pluginId, keyId, hash, key }: { pluginId: string; keyId: string; hash: string; key: string }) {
+    const good = PluginKey.safeParse(key);
+    if (!good.success) throw new ProblemError('invalid', good.error.issues[0]!.message);
+    const { binding } = await this.ask('bindPluginKey', { pluginId, keyId, hash });
+    const sealed = await this.safe.seal(JSON.stringify({ binding, key })).catch(() => {
+      throw new ProblemError('no-access', 'The keychain of this Mac did not open. Nothing was saved.', 'Unlock it, then try again.');
+    });
+    await this.ask('putPluginKey', { pluginId, keyId, binding, key, sealed });
+  }
+
+  /** An engine that just started cannot open them itself. Without a key nothing asks the system for anything. */
+  private async openKeys() {
+    const { keys } = await this.ask('closedPluginKeys', {});
+    if (!keys.length) return;
+    const opened = await Promise.all(keys.map(async (one) => ({ ...one, text: await this.safe.open(one.sealed).catch(() => null) })));
+    await this.ask('openPluginKeys', { keys: opened });
   }
 
   private watching = 0;
@@ -308,7 +330,8 @@ function startEngine({ folder, socketPath, agent }: Home, task?: 'start-fresh') 
     cwd: folder,
     detached: true,
     stdio: ['ignore', task ? 'pipe' : log, log],
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+    // Node would write the headers of each request in engine.log, also those with a key.
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', NODE_DEBUG: undefined },
   });
   closeSync(log);
   engine.on('error', (error) => console.error(error));
