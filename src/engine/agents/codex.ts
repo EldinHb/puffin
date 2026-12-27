@@ -1,13 +1,14 @@
 import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { disk, processes } from '../../platform/index.ts';
 import { ProblemError, toProblem, type Agent, type AgentMode, type AgentModel } from '../../protocol/index.ts';
 import { settleBranches } from '../git-tool.ts';
 import { killAfterLook, spawnRecorded } from '../leftovers.ts';
 import { logFault } from '../log.ts';
 import { otherKeptPlaces } from '../kept.ts';
 import { isInside, realPath } from '../paths.ts';
-import { inRoom, systemPlaces, type Alone } from '../private.ts';
+import { inRoom, type Alone } from '../private.ts';
 import { MODES, type AgentAdapter, type TurnEvents, type TurnInput } from './agent.ts';
 import { hookScripts } from './claude-hooks.ts';
 import { withoutPushKeys } from './claude-program.ts';
@@ -162,7 +163,7 @@ export class CodexAgent implements AgentAdapter {
   private async ask<T>(program: AgentProgram, process: (pid: number) => void, question: (peer: LinePeer) => Promise<T>): Promise<T> {
     const child = spawnRecorded(program.path, ['app-server'], { cwd: this.dataFolder, env: program.env }, process);
     const peer = new LinePeer(child, () => {}, () => Promise.resolve(undefined));
-    const timer = setTimeout(() => child.kill('SIGKILL'), 20_000);
+    const timer = setTimeout(() => processes.endNow(child), 20_000);
     try {
       await greet(peer);
       return await question(peer);
@@ -170,7 +171,7 @@ export class CodexAgent implements AgentAdapter {
       clearTimeout(timer);
       peer.end();
       await Promise.race([peer.closed, new Promise((resolve) => setTimeout(resolve, STOP_TIME).unref())]);
-      child.kill('SIGKILL');
+      processes.endNow(child);
     }
   }
 
@@ -227,7 +228,7 @@ export const codexSubject = ({ path, env }: AgentProgram, model: string, process
       await peer.call('turn/start', { threadId: thread.id, input: [{ type: 'text', text: 'Go.' }] });
       await Promise.race([done, peer.closed]);
     } finally {
-      child.kill('SIGKILL');
+      processes.endNow(child);
     }
   },
 });
@@ -459,7 +460,7 @@ class CodexTurn {
     const { gitFolders, closed } = this.places;
     // Codex closes the folder that belongs to a worktree by itself, unless it is named.
     const ofWorktrees = gitFolders.map((one) => join(one, 'worktrees')).filter((one) => existsSync(one)).flatMap((one) => readdirSync(one).map((name) => join(one, name)));
-    const system = systemPlaces();
+    const system = disk.systemPlaces();
     const folders = this.turn.repositories.map(({ folder }) => folder);
     const writable = this.turn.repositories.flatMap(({ folder, access }) => (access === 'change' ? [folder] : []));
     const all = (paths: string[], access: 'read' | 'write' | 'deny') => paths.map((path) => [path, access] as const);

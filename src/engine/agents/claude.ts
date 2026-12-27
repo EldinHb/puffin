@@ -19,6 +19,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { disk, shell } from '../../platform/index.ts';
 import { ProblemError, toProblem, type Agent, type AgentModel, type Usage } from '../../protocol/index.ts';
 import { settleBranches } from '../git-tool.ts';
 import { sendsSomething } from '../guard.ts';
@@ -379,8 +380,8 @@ function serversOf([main, ...others]: TurnRepository[]): Record<string, unknown>
     const inFolder = JSON.stringify(folder).slice(1, -1);
     const placed = JSON.parse(JSON.stringify(serversIn(servers)).replaceAll(/\$\{CLAUDE_PROJECT_DIR(:-[^}]*)?\}/g, () => inFolder)) as ReturnType<typeof serversIn>;
     for (const [key, server] of Object.entries(placed)) {
-      const args = ['-c', 'cd "$0" && exec "$@"', folder, server.command, ...(Array.isArray(server.args) ? (server.args as unknown[]) : [])];
-      all[key in all ? `${key}-${name}` : key] = typeof server.command === 'string' ? { ...server, command: '/bin/sh', args } : server;
+      const [command, args] = shell.script('cd "$0" && exec "$@"', folder, server.command as string, ...(Array.isArray(server.args) ? (server.args as string[]) : []));
+      all[key in all ? `${key}-${name}` : key] = typeof server.command === 'string' ? { ...server, command, args } : server;
     }
   }
   return all;
@@ -523,7 +524,7 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
 }
 
 /** After each command `claude` has it write there in which folder it ended, wherever its other files are. */
-const CWD_FILES = `/private/tmp/claude-${process.getuid?.() ?? 0}/cwd-*`;
+const CWD_FILES = `${disk.temporary[0]}/claude-${disk.userId}/cwd-*`;
 
 /** A script that `claude` runs before each command. */
 function roomFile({ room }: Alone): string {

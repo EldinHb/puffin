@@ -5,6 +5,7 @@ import { access, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, 
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { disk } from '../platform/index.ts';
 import { MB, ProblemError, visible, type ChangedFile, type Turn } from '../protocol/index.ts';
 import { cloneFiles } from './clone.ts';
 import { isInside, realPath } from './paths.ts';
@@ -604,7 +605,7 @@ export async function readFiles(repository: string, inCopy: InCopy): Promise<{ t
 /** Judged by the disk itself, because the setting of git can come from another one. */
 function ignoresCapitals(repository: string): boolean {
   const [own, other] = ['.git', '.GIT'].map((name) => lstatSync(join(repository, name), { throwIfNoEntry: false }));
-  return own !== undefined && own.ino === other?.ino;
+  return own !== undefined && other !== undefined && disk.idOf(own) === disk.idOf(other);
 }
 
 /** The same for two names that can be of one file, where capitals and accents do not count. */
@@ -668,7 +669,7 @@ async function putNamesBack(top: string, inCopy: InCopy) {
       done.add(place);
       const from = join(dirname(place), others[index]!);
       const [one, other] = [from, place].map((at) => lstatSync(at, { throwIfNoEntry: false }));
-      if (one && one.ino === other?.ino) await rename(from, place);
+      if (one && other && disk.idOf(one) === disk.idOf(other)) await rename(from, place);
     }
   }
 }

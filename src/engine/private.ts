@@ -2,32 +2,15 @@ import { existsSync, readdirSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative } from 'node:path';
+import { disk, type Listener } from '../platform/index.ts';
 import { KEY_PLACES } from './agents/claude-tools.ts';
 import { isInside, realPath } from './paths.ts';
-import { cannotOpenPort, portOf, type Listener } from './ports.ts';
+import { cannotOpenPort, portOf } from './ports.ts';
 import type { Refused } from './refusals.ts';
 
 // What a chat that Puffin runs by itself can read. It works on texts of others, and what it reads
 // could end in a commit or an answer that nobody saw before. So everything of the user is closed, and
 // what is open is named here: nobody can list all the places where programs keep keys.
-
-/** At the top of the disk, what belongs to the system and to programs. Everything else there is closed. */
-const OF_SYSTEM = new Set(['.file', '.nofollow', '.resolve', '.vol', 'Applications', 'Library', 'System', 'bin', 'boot', 'cores', 'dev', 'etc', 'lib', 'lib64', 'nix', 'opt', 'private', 'proc', 'run', 'sbin', 'sys', 'usr', 'var']);
-/** The same for a sandbox in which everything is closed that nobody names. */
-export const systemPlaces = () => ['/Applications', '/Library', '/System', '/bin', '/dev', '/nix', '/opt', '/private/etc', '/private/var/db', '/private/var/select', '/sbin', '/usr'].filter((path) => existsSync(path));
-/** In those, where data of the user can be. */
-const OF_USER = ['/Users', '/Volumes', '/private/tmp', '/private/var/tmp', '/private/var/folders', '/opt/homebrew/var', '/usr/local/var'];
-
-/**
- * In the home folder: versions of languages, and packages that were downloaded. Only to read. Not the
- * folders around them, because those hold keys too, such as `.cargo/credentials.toml`.
- */
-const TOOLS = [
-  '.volta', '.nvm', '.fnm', '.local/share/fnm', '.nodenv', '.bun/bin', '.bun/install/cache', '.deno/bin', 'Library/Caches/deno', '.yarn/berry/cache', '.asdf/installs', '.asdf/shims', '.local/share/mise/installs', '.local/share/mise/shims',
-  '.pyenv', '.local/share/uv/python', '.rbenv', '.rvm/rubies', '.rvm/gems', '.rvm/bin', '.rvm/scripts', '.rustup', '.cargo/bin', '.cargo/registry', '.cargo/git', 'go/bin', 'go/pkg/mod', '.sdkman/candidates', '.m2/repository', '.m2/wrapper', '.gradle/wrapper',
-  '.dotnet/sdk', '.dotnet/shared', '.dotnet/host', '.dotnet/packs', '.dotnet/dotnet', '.dotnet/sdk-manifests', '.dotnet/templates', '.nuget/packages', '.pub-cache/hosted',
-  '.cache/ms-playwright', '.cache/puppeteer', 'Library/Caches/ms-playwright', 'Library/Caches/Cypress',
-];
 
 type Env = Record<string, string | undefined>;
 export interface Sight {
@@ -38,12 +21,12 @@ export interface Sight {
 
 /** What programs may see that Puffin starts by itself, beside their copy. With `opened`, what the user added for it. */
 export function sightOf(env: Env, opened: string[] = [], home = realPath(homedir())): Sight {
-  const closed = [...new Set([home, ...OF_USER, realPath(tmpdir()), ...readdirSync('/').filter((name) => !OF_SYSTEM.has(name)).map((name) => realPath(`/${name}`)).filter((path) => existsSync(path))])];
+  const closed = [...new Set([home, ...disk.ofUser, realPath(tmpdir()), ...readdirSync('/').filter((name) => !disk.ofSystem.has(name)).map((name) => realPath(`/${name}`)).filter((path) => existsSync(path))])];
   const isClosed = (path: string) => closed.some((one) => isInside(one, path));
   const paths = (env.PATH ?? '').split(delimiter).filter((one) => isAbsolute(one) && existsSync(one)).map(realPath);
   // A folder on the path can hold everything, such as the home folder itself.
   const programs = paths.filter((one) => isClosed(one) && !closed.some((place) => isInside(one, place)));
-  const tools = TOOLS.map((path) => realPath(join(home, path))).filter((path) => existsSync(path));
+  const tools = disk.tools.map((path) => realPath(join(home, path))).filter((path) => existsSync(path));
   const found = [...new Set([...tools, ...programs, ...opened.filter((one) => isAbsolute(one)).map(realPath)])];
   return { closed, open: found.filter((one) => !found.some((other) => other !== one && isInside(other, one))) };
 }
@@ -52,7 +35,7 @@ export function sightOf(env: Env, opened: string[] = [], home = realPath(homedir
 export function cannotOpen(path: string, hidden: string[], home = realPath(homedir())): string | null {
   if (!isAbsolute(path) || !existsSync(path)) return 'It is not there.';
   const real = realPath(path);
-  if ([home, ...OF_USER].some((one) => isInside(real, one))) return 'It holds everything you have. Choose a folder in it.';
+  if ([home, ...disk.ofUser].some((one) => isInside(real, one))) return 'It holds everything you have. Choose a folder in it.';
   if (KEY_PLACES.some((one) => isInside(realPath(one), real) || isInside(real, realPath(one)))) return 'Your keys are in it.';
   if (hidden.some((one) => isInside(realPath(one), real) || isInside(real, realPath(one)))) return 'It is Puffin’s own data.';
   return null;
@@ -103,22 +86,7 @@ export async function makeRoom(env: Env, { open }: Sight, home = realPath(homedi
   // Watching files goes through a service that also tells what changes elsewhere, so it is closed.
   // Without its own variable, the `node` of Volta starts itself again and again in another home.
   const volta = !env.VOLTA_HOME && existsSync(join(room.home, '.volta')) && { VOLTA_HOME: join(home, '.volta') };
-  return { ...room, env: { ...changed, ...developerTools(env), ...volta, HOME: room.home, TMPDIR: join(folder, 'tmp'), CHOKIDAR_USEPOLLING: '1' } };
-}
-
-/**
- * On macOS `git`, `python3` and `clang` in /usr/bin only look for the real ones, with a cache outside the
- * room, and complain on each call that they cannot write it. So the real ones come before them.
- */
-function developerTools(env: Env): Record<string, string> {
-  const root = realPath('/var/db/xcode_select_link');
-  const there = (...names: string[]) => names.map((name) => join(root, name)).filter((path) => existsSync(path));
-  const folders = there('Toolchains/XcodeDefault.xctoolchain/usr/bin', 'usr/bin');
-  const [sdk] = there('Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk', 'SDKs/MacOSX.sdk');
-  if (!folders.length) return {};
-  const all = (env.PATH ?? '').split(delimiter);
-  const at = all.indexOf('/usr/bin');
-  return at < 0 ? {} : { PATH: [...all.slice(0, at), ...folders, ...all.slice(at)].join(delimiter), ...(sdk && !env.SDKROOT && { SDKROOT: sdk }) };
+  return { ...room, env: { ...changed, ...disk.forRoom(env), ...volta, HOME: room.home, TMPDIR: join(folder, 'tmp'), CHOKIDAR_USEPOLLING: '1' } };
 }
 
 export interface Wanted {

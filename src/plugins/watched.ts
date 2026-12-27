@@ -1,6 +1,7 @@
 import { watch } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { sep } from 'node:path';
+import { disk } from '../platform/index.ts';
 
 /** How long it stays quiet before it tells, and the longest that it waits for that, in milliseconds. */
 const QUIET = 50;
@@ -52,7 +53,7 @@ export function watched(folder: string, changed: (paths: string[]) => void): () 
   const visit = async () => {
     if (isLooking) return;
     isLooking = true;
-    const now = await stat(folder).then(({ ino }) => ino, () => null);
+    const now = await stat(folder).then((on) => disk.idOf(on), () => null);
     isLooking = false;
     if (hasEnded) return;
     if (was !== undefined && now !== was) saw(null);

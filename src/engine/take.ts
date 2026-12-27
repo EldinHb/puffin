@@ -5,12 +5,13 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setImmediate as nextMoment } from 'node:timers/promises';
 import { DatabaseSync } from 'node:sqlite';
+import { disk, processes } from '../platform/index.ts';
 import { ProblemError } from '../protocol/index.ts';
 import { cloneExactly, namedElsewhere } from './clone.ts';
 import { commitAt, isAncestor } from './commits.ts';
 import { asInput, git, GitError, gitFoldersOf, inOneCase, LOCKED, nullIfNone, seeAllFiles, withOwnSettings, type InCopy } from './git.ts';
-import { digestOf, flush, identityOf, ifMissing, isWithin, keptIn, keptInGit, linkNew, moveAside, retell, statOf, writeWhole, type KeptThing } from './kept.ts';
-import { identify, localStartOf, startOf, type AgentProcess } from './leftovers.ts';
+import { digestOf, flush, identityOf, idAt, ifMissing, isWithin, keptIn, keptInGit, linkNew, moveAside, retell, statOf, writeWhole, type KeptThing } from './kept.ts';
+import { identify, startOf, type AgentProcess } from './leftovers.ts';
 import { logFault } from './log.ts';
 import { realPath } from './paths.ts';
 
@@ -475,7 +476,7 @@ function checkPlaced(folder: string, changes: { path: string; comes: boolean }[]
   ].map(({ path }) => path);
   if (wrong.length) throw inTheirWay(wrong, new Set(wrong));
 }
-const idOf = ({ dev, ino }: Stats) => `${dev} ${ino}`;
+const idOf = (stat: Stats) => `${stat.dev} ${disk.idOf(stat)}`;
 
 /** Where files of the user stay when there is no better place on that disk. Not in a part of git's folder that belongs to one worktree, because that goes with it. */
 export const keptPlacesIn = async (repository: string) => [keptInGit(await commonOf(repository))];
@@ -892,8 +893,8 @@ function wayOut({ folder, isLocked }: Listed): string {
 
 /** Of a folder that is not there: how it can come back, and then it would be behind. Null when it was just deleted. */
 async function wayBack({ folder, isLocked }: Listed): Promise<string | null> {
-  const [disk] = /^\/Volumes\/[^/]+/.exec(folder) ?? [];
-  if (disk && !(await isThere(disk))) return 'Connect its disk';
+  const top = disk.diskOf(folder);
+  if (top && !(await isThere(top))) return 'Connect its disk';
   return isLocked ? 'Put that folder back' : null;
 }
 
@@ -1007,7 +1008,7 @@ const held = new Set<string>();
 let self: AgentProcess | null = null;
 function ourselves(): Holder | null {
   self ??= identify(process.pid);
-  return self && { ...self, started: localStartOf(self.pid), startedUtc: self.started };
+  return self && { ...self, started: processes.localStartOf(self.pid), startedUtc: self.started };
 }
 
 export interface Lock {
@@ -1046,7 +1047,7 @@ function holdGuard(place: string, wait: number): (() => void) | null {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
     }
-    const before = statOf(place)?.ino;
+    const before = idAt(place);
     const guard = new DatabaseSync(place);
     try {
       guard.exec(`pragma busy_timeout = ${wait}; begin exclusive`);
@@ -1055,7 +1056,7 @@ function holdGuard(place: string, wait: number): (() => void) | null {
       return null;
     }
     // The one that had it before deletes it. Then this is not the one that others find there.
-    if (before === undefined || statOf(place)?.ino !== before) {
+    if (before === undefined || idAt(place) !== before) {
       guard.close();
       continue;
     }
@@ -1079,7 +1080,7 @@ export async function tidyGuards(folder = realPath(tmpdir())) {
   for (const name of await readdir(folder)) {
     const place = join(folder, name);
     const stat = GUARD.test(name) ? statOf(place) : null;
-    if (stat?.isFile() && stat.uid === process.getuid!()) {
+    if (stat?.isFile() && disk.isMine(stat)) {
       // A journal goes with its guard, unless an engine died in between.
       if (name.endsWith(JOURNAL)) {
         if (!statOf(place.slice(0, -JOURNAL.length))) await unlink(place).catch(ifMissing);
@@ -1117,8 +1118,8 @@ export async function lockIndex(own: string): Promise<Lock> {
     if (!isDone) held.delete(mark);
     await unlink(mine).catch(() => {});
   }
-  const id = statOf(lock)?.ino;
-  const isOurs = () => statOf(lock)?.ino === id;
+  const id = idAt(lock);
+  const isOurs = () => idAt(lock) === id;
   // Left behind by engines that died. One that is trying now finds the lock.
   for (const name of await readdir(own).catch(() => [])) if (LOCK_NAME.test(name)) await unlink(join(own, name)).catch(() => {});
   const open = async () => {
@@ -1478,7 +1479,7 @@ async function giveBack(folder: string, path: string, from: string, rights: Righ
   } catch (error) {
     if (!IN_THE_WAY.has((error as NodeJS.ErrnoException).code ?? '')) throw error;
     const [mine, theirs] = await Promise.all([join(from, path), place].map((one) => lstat(one).catch(() => null)));
-    if (!mine || mine.ino !== theirs?.ino) return; // The user has another one there. This one stays with us.
+    if (!mine || !theirs || disk.idOf(mine) !== disk.idOf(theirs)) return; // The user has another one there. This one stays with us.
   }
   await unlink(join(from, path)); // It has its first name again.
 }

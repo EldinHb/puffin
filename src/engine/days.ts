@@ -1,6 +1,6 @@
-import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { uptime } from 'node:os';
+import { processes } from '../platform/index.ts';
 import type { Store } from './store.ts';
 
 // Counts the days on which Puffin ran. What it keeps for the user stays that many days, and not days of
@@ -25,17 +25,10 @@ interface Counted extends Omit<Days, 'passed'> {
 export const A_DAY = 24 * 60 * 60 * 1000;
 
 /** Changes with every start of the computer. */
-function bootId(): string {
-  try {
-    return execFileSync('/usr/sbin/sysctl', ['-n', 'kern.bootsessionuuid'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-  } catch {
-    return '';
-  }
-}
 let boot: string | null = null;
 
 /** Call it now and then. One call never counts more than one day. */
-export function countDays(store: Pick<Store, 'setting' | 'setSetting'>, now = { at: Date.now(), up: uptime() * 1000, boot: (boot ??= bootId()) }): Days {
+export function countDays(store: Pick<Store, 'setting' | 'setSetting'>, now = { at: Date.now(), up: uptime() * 1000, boot: (boot ??= processes.bootId()) }): Days {
   const text = store.setting('days');
   const last: Counted = text ? (JSON.parse(text) as Counted) : { id: randomUUID(), count: 0, ...now };
   // How long the computer is on does not jump, so the clock only counts when it was off in between.

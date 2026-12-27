@@ -43,14 +43,17 @@ The engine is a process of its own. After the app quits it finishes its turns, a
 | Folder | Holds | May import |
 | --- | --- | --- |
 | `src/protocol` | Records, messages, the window's state, the status function | zod |
-| `src/system` | The data folder and its key, and errors of the system in words | protocol, Node |
+| `src/platform` | What belongs to one system: its programs, folders and rules | protocol, Node |
+| `src/system` | The data folder and its key, and errors of the system in words | protocol, platform, Node |
 | `src/plugin-api` | What a plugin offers and gets | protocol, zod, types of React |
-| `src/plugins` | The built-in plugins: a contract, and what plays it, for each | protocol, plugin-api, Node, zod |
-| `src/engine` | Store, chats, git, socket, agents | protocol, system, plugin-api, plugins, Node, zod |
-| `src/app` | Electron main, preload, link to the engine | protocol, system, Node, Electron |
+| `src/plugins` | The built-in plugins: a contract, and what plays it, for each | protocol, platform, plugin-api, Node, zod |
+| `src/engine` | Store, chats, git, socket, agents | protocol, platform, system, plugin-api, plugins, Node, zod |
+| `src/app` | Electron main, preload, link to the engine | protocol, platform, system, Node, Electron |
 | `src/ui` | The page | protocol, plugin-api, the contracts in plugins, React, CodeMirror, xterm (only in `plugins/terminal/screen.ts`) |
 
 `tests/imports.test.ts` guards the last column. One exception: the app also uses `colour.ts` and `tokens.ts` of `src/ui/theme`, for the picture of a theme that an agent makes, so those files may know nothing of the window. A new folder or package needs a line there. The product name is `PRODUCT` in `src/protocol/product.ts`.
+
+**Something of one system**, such as `/usr/bin/xattr`, `ps` or a signal, goes in `src/platform/mac`, behind a name in `src/platform/types.ts` that says what Puffin wants and not how. Then `import { disk } from '../platform/index.ts'`. `tests/platform.test.ts` counts by file what is still outside of it. It fails when a number goes up, and also when it goes down and the list was not changed, so the list only gets shorter. The page gets what it needs through the app. `elsewhere.ts` stands in for systems that have no folder yet.
 
 ## Copies and Accept
 
