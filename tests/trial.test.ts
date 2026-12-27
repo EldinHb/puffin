@@ -1,59 +1,10 @@
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import type { TopicValue } from '../src/plugin-api/index.ts';
-import type { AnyPull, git, PullSettings } from '../src/plugins/git/contract.ts';
-import { eventually, online, stop, type TestClient } from './engine-client.ts';
-import { agentIds, AT, callTool, last, opened, refusal } from './github-client.ts';
-import type { Pull } from './github.ts';
-import { github, plugin, repo, run, works } from './watch-client.ts';
-import { gitIn, home, write } from './worktree-client.ts';
+import { eventually, online, stop } from './engine-client.ts';
+import { refusal } from './github-client.ts';
+import { commits, follow, is, reads, review, theirs, turnedOn } from './theirs.ts';
+import { github, plugin, run } from './watch-client.ts';
 
 // The trial, from a pull request at GitHub to what Puffin would have done with it. It approves nothing.
-
-type Trial = TopicValue<typeof git, 'trial'>;
-const other = () => join(home, 'theirs');
-/** Of noor, whom the user approved before, with only documentation and a check that passed. */
-function theirs(number: number, more: Partial<Pull> = {}, path = `docs/setup/${number}.md`): Pull {
-  if (!existsSync(other())) gitIn(home, 'clone', '-q', repo.git, other());
-  gitIn(other(), 'switch', '-qC', `work-${number}`, 'origin/main');
-  const made: Pull = { number, title: `Work ${number}`, body: '', state: 'OPEN', head: `work-${number}`, headOid: '', base: 'main', from: AT, draft: false, author: 'noor', asked: ['sam'], checks: 'SUCCESS', reviews: [], ...more };
-  commits(made, 'one\n', path);
-  repo.pulls.push(made);
-  return made;
-}
-function commits(to: Pull, text: string, path = `docs/setup/${to.number}.md`) {
-  gitIn(other(), 'switch', '-q', to.head);
-  write(path, text, other());
-  gitIn(other(), 'add', '.');
-  gitIn(other(), 'commit', '-qm', 'Work');
-  gitIn(other(), 'push', '-q', 'origin', `${to.head}:refs/pull/${to.number}/head`);
-  to.headOid = gitIn(other(), 'rev-parse', 'HEAD');
-}
-const review = (to: Pull, event: string, author = 'sam') => to.reviews.push({ url: `r${to.reviews.length}`, body: '', author, event, commit: to.headOid, comments: [] });
-const reads = (isFine = true) => works((input) => callTool(input, 'propose_review', { text: 'I read it.', comments: [], isFine }));
-
-interface On {
-  client: TestClient;
-  repositoryId: string;
-  trial: () => Trial;
-  one: (number: number) => Trial['pulls'][number] | undefined;
-  row: (number: number) => AnyPull | undefined;
-}
-async function follow(client: TestClient, repositoryId: string): Promise<On> {
-  const [values, all] = [await client.watch(plugin, 'trial', { repositoryId }), await client.watch(plugin, 'allPulls', {})];
-  const trial = () => last(values)!;
-  return { client, repositoryId, trial, one: (number) => trial().pulls.find(({ source }) => source.number === number), row: (number) => last(all)?.pulls.find(({ source }) => source.number === number) };
-}
-async function turnedOn(more: Partial<PullSettings> = {}): Promise<On> {
-  // Long ago, and merged.
-  repo.pulls.push({ number: 1, title: 'Old', body: '', state: 'MERGED', head: 'old', headOid: 'a'.repeat(40), base: 'main', from: AT, draft: false, author: 'noor', at: new Date(Date.now() - 30 * 24 * 60 * 60_000).toISOString(), reviews: [{ url: 'x', body: '', author: 'sam', event: 'APPROVE', commit: 'a'.repeat(40), comments: [] }] });
-  const { client, repositoryId } = await opened();
-  await client.call(plugin, 'setPullsForAll', { leavesPart: false, reviewer: agentIds });
-  await client.call(plugin, 'setPulls', { repositoryId, isOn: true, own: 'nothing', ...more });
-  return follow(client, repositoryId);
-}
-const is = (on: On, number: number, what: string) => eventually(() => expect(on.one(number)?.stops[0]?.rule ?? on.one(number)?.is).toBe(what));
 
 test('it notes what Puffin would have approved, and compares that with what the user did at GitHub', async () => {
   const [yes, no, quick, code] = [theirs(38), theirs(39), theirs(40), theirs(41, {}, 'src/a.ts')];

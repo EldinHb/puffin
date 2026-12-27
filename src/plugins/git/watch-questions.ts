@@ -30,7 +30,7 @@ export const WATCH_QUESTIONS = {
 /** One question for all. */
 const shortFor = (count: number) => {
   const each = Array.from({ length: count }, (_, index) => index);
-  return `query Short(${each.map((n) => `$owner${n}: String!, $name${n}: String!, $number${n}: Int!`).join(', ')}) { ${each.map((n) => `p${n}: repository(owner: $owner${n}, name: $name${n}) { pullRequest(number: $number${n}) { updatedAt state headRefOid } }`).join(' ')} }`;
+  return `query Short(${each.map((n) => `$owner${n}: String!, $name${n}: String!, $number${n}: Int!`).join(', ')}) { ${each.map((n) => `p${n}: repository(owner: $owner${n}, name: $name${n}) { pullRequest(number: $number${n}) { updatedAt state headRefOid baseRefName } }`).join(' ')} }`;
 };
 
 interface Person {
@@ -132,7 +132,7 @@ export interface Pull {
   /** With which account this was asked. */
   login: string;
 }
-export type Short = Pick<PullNode, 'updatedAt' | 'state' | 'headRefOid'>;
+export type Short = Pick<PullNode, 'updatedAt' | 'state' | 'headRefOid'> & Partial<Pick<PullNode, 'baseRefName'>>;
 
 /** A bot can have the name of a person. */
 export const nameOf = ({ login, isBot }: Said['author']) => (isBot && !login.endsWith('[bot]') ? `${login}[bot]` : login);

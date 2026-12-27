@@ -3,14 +3,16 @@ import { ProblemError } from '../../protocol/index.ts';
 import type { Place, Worker } from './all-pulls.ts';
 import { SafeRules, type git as contract, type PullSettings, type Stop } from './contract.ts';
 import { named } from './github.ts';
-import type { Facts } from './pull-facts.ts';
+import type { Outward } from './outward.ts';
+import { isByItself, type Facts } from './pull-facts.ts';
 import { askAccounts, type Accounts, type ReadFile } from './read-facts.ts';
-import { isKnown, isSettled, kindsOf, linesOf, repairOf, tryOut, type Known, type Look, type Tried, type Verdict } from './rules.ts';
+import { dayIsFull, isKnown, isSettled, judge, kindsOf, linesOf, repairOf, tryOut, type Known, type Look, type Tried, type Verdict } from './rules.ts';
 import type { Tools } from './shared.ts';
 
 // The trial: which pull requests of others Puffin would have approved, next to what the user did with them on
 // GitHub. It keeps what the rules need to know of each and not what came out, so that another rule counts for
-// the past at once. Nothing is approved in here.
+// the past at once. Nothing is approved in here: that is approvals.ts. What Puffin approved by itself is no word
+// of the user, so it proves nothing here and makes nobody known.
 
 const KEY = 'trial:';
 const KEEP = 90 * 24 * 60 * 60_000;
@@ -24,8 +26,8 @@ const ONCE_MORE = 60 * 60_000;
 const PROVEN = 10;
 
 export const TRIAL_QUESTIONS = {
-  approved: `query Approved($text: String!, $me: String!) { search(first: 100, type: ISSUE, query: $text) { nodes { ... on PullRequest { url author { login } reviews(last: 5, author: $me, states: [APPROVED]) { nodes { submittedAt } } } } } }`,
-  yours: `query Yours($owner: String!, $name: String!, $number: Int!, $me: String!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviews(last: 50, author: $me) { nodes { state commit { oid } } } } } }`,
+  approved: `query Approved($text: String!, $me: String!) { search(first: 100, type: ISSUE, query: $text) { nodes { ... on PullRequest { url author { login } reviews(last: 5, author: $me, states: [APPROVED]) { nodes { submittedAt body } } } } } }`,
+  yours: `query Yours($owner: String!, $name: String!, $number: Int!, $me: String!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviews(last: 50, author: $me) { nodes { state body commit { oid } } } } } }`,
 };
 
 interface Approved {
@@ -63,6 +65,9 @@ export class Trial implements Worker {
   // ---- The rules ----
 
   rulesOf = (repositoryId: string) => SafeRules.parse(this.tools.host.store.get(`rules:${repositoryId}`) ?? {});
+
+  /** Whether these are other rules than those of now. */
+  isOther = (repositoryId: string, change: Partial<SafeRules>) => JSON.stringify({ ...this.rulesOf(repositoryId), ...change }) !== JSON.stringify(this.rulesOf(repositoryId));
 
   setRules(repositoryId: string, change: Partial<SafeRules>) {
     if (!this.tools.host.repositories().some(({ id }) => id === repositoryId)) throw new ProblemError('not-trusted', 'You do not trust this folder.', 'Look at what it brings, and trust it first.');
@@ -112,7 +117,7 @@ export class Trial implements Worker {
       const one = this.all.get(facts.url);
       if (one?.repositoryId !== repositoryId || facts.asOf) continue;
       const { yours } = facts;
-      const you = yours && yours.is !== 'comment' ? yours.is : null;
+      const you = yours && yours.is !== 'comment' && !yours.isByItself ? yours.is : null;
       if (you === 'approved') this.approves(repositoryId, { login: facts.author.login, at: yours!.at, url: facts.url });
       this.put({ ...one, state: 'open', isAsked: false, title: facts.title, looks: one.looks.map((look) => {
         const isOfThis = yours?.commit === look.commit;
@@ -141,12 +146,12 @@ export class Trial implements Worker {
   /** The user can have said yes and merged it between two looks at the list. */
   private askYours({ at }: Place, login: string, { url, number }: Tried) {
     this.once(url, async () => {
-      const answer = await this.tools.github.ask<{ repository: { pullRequest: { reviews: { nodes: ({ state: string; commit: { oid: string } | null } | null)[] } } | null } | null }>(at, TRIAL_QUESTIONS.yours, { owner: at.owner, name: at.name, number, me: login });
+      const answer = await this.tools.github.ask<{ repository: { pullRequest: { reviews: { nodes: ({ state: string; body: string; commit: { oid: string } | null } | null)[] } } | null } | null }>(at, TRIAL_QUESTIONS.yours, { owner: at.owner, name: at.name, number, me: login });
       const reviews = answer.repository?.pullRequest?.reviews.nodes ?? [];
       const now = this.all.get(url);
       if (!now?.isAsked) return;
       this.put({ ...now, isAsked: false, looks: now.looks.map((look) => {
-        const of = reviews.filter((one) => one?.commit?.oid === look.commit).map((one) => one!.state);
+        const of = reviews.filter((one) => one?.commit?.oid === look.commit && !isByItself(one.body)).map((one) => one!.state);
         return { ...look, you: of.includes('CHANGES_REQUESTED') ? 'changes-asked' : of.includes('APPROVED') ? later(look.you, 'approved') : look.you };
       }) });
     });
@@ -166,14 +171,20 @@ export class Trial implements Worker {
     const key = `approved:${repositoryId}`;
     const before = store.get(key) as Approved | undefined;
     if (before?.login === login && before.at > Date.now() - SAME_PEOPLE) return;
-    this.once(key, async () => {
-      const since = new Date(Date.now() - 2 * KEEP).toISOString().slice(0, 10); // One that the user approved long ago can have been judged a while ago.
-      const { search } = await this.tools.github.ask<{ search: { nodes: ({ url?: string; author?: { login: string } | null; reviews?: { nodes: ({ submittedAt: string | null } | null)[] } } | null)[] } }>(at, TRIAL_QUESTIONS.approved, { text: `repo:${named(at)} is:pr -author:@me reviewed-by:@me updated:>=${since} sort:updated-desc`, me: login });
-      const found = search.nodes.flatMap((one) => (one?.url && one.author ? (one.reviews?.nodes ?? []).flatMap((it) => (it?.submittedAt ? [{ login: one.author!.login, at: Date.parse(it.submittedAt), url: one.url! }] : [])) : []));
-      const now = store.get(key) as Approved | undefined;
-      store.write({ [key]: { at: Date.now(), login, all: found.concat(now?.login === login ? now.all.filter(({ url, at: when }) => when > Date.now() - 2 * KEEP && !found.some((one) => one.url === url)) : []) } satisfies Approved });
-      this.tell(repositoryId);
-    });
+    this.once(key, () => this.peopleNow({ repositoryId, at }, login).then(() => undefined));
+  }
+
+  /** Asks GitHub whose pull requests the user approved. */
+  async peopleNow({ repositoryId, at }: Pick<Place, 'repositoryId' | 'at'>, login: string): Promise<Known> {
+    const { store } = this.tools.host;
+    const key = `approved:${repositoryId}`;
+    const since = new Date(Date.now() - 2 * KEEP).toISOString().slice(0, 10); // One that the user approved long ago can have been judged a while ago.
+    const { search } = await this.tools.github.ask<{ search: { nodes: ({ url?: string; author?: { login: string } | null; reviews?: { nodes: ({ submittedAt: string | null; body: string } | null)[] } } | null)[] } }>(at, TRIAL_QUESTIONS.approved, { text: `repo:${named(at)} is:pr -author:@me reviewed-by:@me updated:>=${since} sort:updated-desc`, me: login });
+    const found = search.nodes.flatMap((one) => (one?.url && one.author ? (one.reviews?.nodes ?? []).flatMap((it) => (it?.submittedAt && !isByItself(it.body) ? [{ login: one.author!.login, at: Date.parse(it.submittedAt), url: one.url! }] : [])) : []));
+    const now = store.get(key) as Approved | undefined;
+    store.write({ [key]: { at: Date.now(), login, all: found.concat(now?.login === login ? now.all.filter(({ url, at: when }) => when > Date.now() - 2 * KEEP && !found.some((one) => one.url === url)) : []) } satisfies Approved });
+    this.tell(repositoryId);
+    return this.knownOf(repositoryId);
   }
 
   private approves(repositoryId: string, one: Known['approved'][number]) {
@@ -209,12 +220,24 @@ export class Trial implements Worker {
   }
 
   /** What is in the way of approving the commit that is there now. Null when no agent is done with it, or the user does not want to hear it. */
-  stopsOf = ({ url, head }: Facts, repositoryId: string): Stop[] | null => {
+  stopsOf = (facts: Facts, repositoryId: string): Stop[] | null => {
+    const { url, head, yours } = facts;
     const settings = this.settingsOf(repositoryId);
     if (!settings.isOn || settings.approve === 'never') return null;
-    const isRead = this.all.get(url)?.looks.some(({ commit, said }) => commit === head && said !== null);
-    return (isRead && this.verdicts(repositoryId).get(url)?.each.get(head)) || null;
+    const look = this.lookAt(url, head);
+    if (!look?.said) return null;
+    if (settings.approve === 'try') return this.verdicts(repositoryId).get(url)?.each.get(head) ?? null;
+    // Here it is no trial any more: what counts is how it is now, and how many Puffin really approved.
+    const rules = this.rulesOf(repositoryId);
+    const stops = judge({ ...look, facts, at: Date.now() }, rules, this.knownOf(repositoryId));
+    return stops.length || (yours?.isByItself && yours.commit === head) || approvedToday(this.tools.out, url) < rules.perDay ? stops : [dayIsFull(rules)];
   };
+
+  /** What an agent said of this commit, and what the rules need to know of it. */
+  lookAt = (url: string, commit: string) => this.all.get(url)?.looks.find((look) => look.commit === commit);
+
+  /** Asked again right before an approval, so that the list says the same as what stopped it. */
+  renewed = (url: string, commit: string, { files, accounts }: Pick<Look, 'files' | 'accounts'>) => this.change(url, commit, (look) => ({ ...look, files, accounts }));
 
   follow(repositoryId: string, send: (value: Value) => void) {
     const one = { repositoryId, told: '', send };
@@ -231,12 +254,20 @@ export class Trial implements Worker {
 
   private tellOne(one: { repositoryId: string; told: string; send: (value: Value) => void }) {
     const rules = this.rulesOf(one.repositoryId);
-    const value = summed(this.of(one.repositoryId), rules, this.knownOf(one.repositoryId), this.verdicts(one.repositoryId));
+    const all = this.of(one.repositoryId);
+    const value = { ...summed(all, rules, this.knownOf(one.repositoryId), this.verdicts(one.repositoryId)), today: all[0] ? approvedToday(this.tools.out, all[0].url) : 0 };
     const text = JSON.stringify(value);
     if (text === one.told) return;
     one.told = text;
     one.send(value);
   }
+}
+
+/** How many Puffin approved by itself in this repository on the user's own day. Those that are on their way count. */
+export function approvedToday(out: Outward, url: string): number {
+  const repository = url.slice(0, url.lastIndexOf('/') + 1).toLowerCase();
+  const today = new Date().toDateString();
+  return out.sent('approve', (one) => one.toLowerCase().startsWith(repository)).filter(({ at, isByHand }) => !isByHand && new Date(at).toDateString() === today).length;
 }
 
 const lastOf = ({ looks }: Tried) => looks.at(-1)!.at;

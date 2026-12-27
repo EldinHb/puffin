@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { inWords } from '../../../plugins/git/pull-status.ts';
+import { inWords } from '../../../plugins/git/contract.ts';
 import { ProblemError, toProblem, type ClientState, type FailedCheck, type Item, type Problem, type ResultItem, type RoundItem, type WatchItem } from '../../../protocol/index.ts';
 import { openChanges } from '../../changes/open.ts';
 import { useAnswering, useTyped } from '../../chat/answering.ts';

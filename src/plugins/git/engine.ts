@@ -13,7 +13,9 @@ import { OwnGit } from './own.ts';
 import { isSame, GitHub, type Address } from './github.ts';
 import { isOfGitHub, placesOf } from './address.ts';
 import { AllPulls, LIST_PACES, type ListPaces } from './all-pulls.ts';
+import { Approvals } from './approvals.ts';
 import { ByHand } from './by-hand.ts';
+import { Merges } from './merges.ts';
 import { Others } from './others.ts';
 import { Outward } from './outward.ts';
 import { Pulls } from './pulls.ts';
@@ -88,13 +90,15 @@ export const gitWith = (paces: Paces) => ({
     const pullRequests = new Pulls(tools);
     const reviews = new Reviews(tools, () => pulls.forAll().signature ?? '', (url) => {
       if (pulls.find(url)?.facts.isMine === false) others.now(url);
-    });
+    }, (url) => pulls.find(url)?.facts);
     const atOnce = new AtOnce(MOST_AT_ONCE);
     const watching = new Watching(tools, paces.watch ?? WATCH_PACES, () => pulls, atOnce);
     const trial: Trial = new Trial(tools, (repositoryId) => pulls.settingsOf(repositoryId), () => pulls.changed());
-    const others = new Others(tools, reviews, () => pulls, atOnce, trial, paces.again);
+    const others: Others = new Others(tools, reviews, () => pulls, atOnce, trial, paces.again, (url) => approvals.look(url));
+    const approvals: Approvals = new Approvals(tools, reviews, () => others, trial, () => pulls);
+    const merges: Merges = new Merges(tools, () => pulls);
 
-    const pulls: AllPulls = new AllPulls(tools, paces.list ?? LIST_PACES, [watching, others, trial], (url) => pullRequests.madeBy(url), trial.stopsOf);
+    const pulls: AllPulls = new AllPulls(tools, paces.list ?? LIST_PACES, [watching, others, trial, approvals, merges], (url) => pullRequests.madeBy(url), { stopsOf: trial.stopsOf, mergeOf: merges.mergeOf, blockedOf: merges.blockedOf, mergedAt: merges.mergedAt });
     const byHand = new ByHand(tools, (url) => {
       const known = pulls.find(url);
       return known ? { at: known.place.at, number: known.facts.number, repositoryId: known.place.repositoryId } : { ...readLink(url, null), repositoryId: null };
@@ -357,6 +361,7 @@ export const gitWith = (paces: Paces) => ({
         openPulls: (given) => pullRequests.open(given),
         startReview: (given) => reviews.start(given),
         postReview: (given) => reviews.post(given),
+        readChange: (id) => reviews.change(id),
         drop: (id) => (host.chats.item(id.itemId)?.kind === 'review' ? reviews : pullRequests).drop(id),
         watch: (given) => during('starting to watch a pull request', () => watching.start(given)),
         endWatch: ({ url }) => {
@@ -368,7 +373,6 @@ export const gitWith = (paces: Paces) => ({
           return {};
         },
         setPulls: ({ repositoryId, ...change }) => {
-          if (change.approve === 'by-itself' || (change.merge ?? 'never') !== 'never') throw notYet();
           pulls.set(repositoryId, change);
           return {};
         },
@@ -389,14 +393,15 @@ export const gitWith = (paces: Paces) => ({
           return {};
         },
         setRules: ({ repositoryId, ...change }) => {
+          // First, so that Puffin never approves by rules to which nobody said yes.
+          if (trial.isOther(repositoryId, change)) approvals.rulesChanged(repositoryId);
           trial.setRules(repositoryId, change);
           return {};
         },
-        mergePull: () => {
-          throw notYet();
-        },
-        leaveMerge: () => {
-          throw notYet();
+        mergePull: (given) => merges.merge(given).then(() => ({})),
+        leaveMerge: ({ url, commit }) => {
+          merges.leave(url, commit);
+          return {};
         },
         reviewPull: ({ url }) => {
           others.now(url);
@@ -442,6 +447,8 @@ export const gitWith = (paces: Paces) => ({
         tools.out.stop();
         watching.stop();
         others.stop();
+        approvals.stop();
+        merges.stop();
         pulls.stop();
         github.stop();
         own.stop();
@@ -497,5 +504,3 @@ function diffOf(before: Side, after: Side): FileDiff {
   const [plainA, plainB] = [a, b].map((text) => text && withPlainEnds(text));
   return a !== null && b !== null && plainA === plainB ? { before: a, after: b, omitted: null } : { before: plainA!, after: plainB!, omitted: null };
 }
-
-const notYet = () => new ProblemError('invalid', 'Puffin cannot approve or merge by itself yet.');

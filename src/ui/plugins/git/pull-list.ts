@@ -1,5 +1,4 @@
-import type { AnyPull, PullPlace, PullSettings } from '../../../plugins/git/contract.ts';
-import { ballOf, BALLS, inWords, type Ball, type PullStatus } from '../../../plugins/git/pull-status.ts';
+import { ballOf, BALLS, inWords, type AnyPull, type Ball, type PullPlace, type PullSettings, type PullStatus } from '../../../plugins/git/contract.ts';
 import type { IconName } from '../../icons/icons.ts';
 
 // What the list of all pull requests says, from what the engine knows.

@@ -49,6 +49,23 @@ export class OnePerItem {
   }
 }
 
+/** What goes out by a rule goes one after the other, so that each sees what the one before did. */
+export class OneByOne {
+  private readonly waiting = new Set<string>();
+  private last: Promise<void> = Promise.resolve();
+  constructor(private readonly tools: Pick<Tools, 'goOn'>) {}
+
+  add(url: string, work: () => Promise<void>) {
+    if (this.waiting.has(url)) return;
+    this.waiting.add(url);
+    const next = this.last.then(work).finally(() => void this.waiting.delete(url));
+    this.last = next.catch(() => {});
+    this.tools.goOn(next);
+  }
+}
+
+export const listed = (names: string[]) => new Intl.ListFormat('en-GB').format(names);
+
 /** So many agents work or read for pull requests at the same time. The others wait for their turn. */
 export class AtOnce {
   /** By address of the pull request. */

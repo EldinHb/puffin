@@ -49,7 +49,8 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
     if (existsSync(LIMIT)) return { is: 'limit', until: Date.now() + 40 * 60_000, problem: { code: 'github-unavailable', message: 'GitHub wants fewer questions from your account for now.', fix: 'Wait a few minutes, then try again.' } };
     return null;
   };
-  const mergeOf = ({ number }: { number: number }) => ({ commit: `${number}c0ffee`, base: 'main', way: 'squash' as const, approvedBy: ['noor'], ...(number === 36 && existsSync(MOVED) && (JSON.parse(readFileSync(MOVED, 'utf8')) as Partial<Merge>)), stops: existsSync(PROTECTED) ? [{ rule: 'allowed' as const, why: 'The rules of the repository do not allow it yet.', about: null }] : [] });
+  const BLOCKED = 'The rules of the repository do not allow it yet.';
+  const mergeOf = ({ number }: { number: number }) => ({ commit: `${number}c0ffee`, base: 'main', way: 'squash' as const, approvedBy: ['noor'], ...(number === 36 && existsSync(MOVED) && (JSON.parse(readFileSync(MOVED, 'utf8')) as Partial<Merge>)), stops: existsSync(PROTECTED) ? [{ rule: 'allowed' as const, why: BLOCKED, about: null }] : [] });
   /** What an agent does by itself needs it to be on. */
   const statusOf = ({ source: { url }, isMine, status }: Given, { isOn, approve, merge }: PullSettings): PullStatus => {
     const watch = watchOf(url);
@@ -89,7 +90,7 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
           source, author, isMine, isDraft, checks, review, repositoryId: id, status: statusOf(one, settings), state: statusOf(one, settings).is === 'merged' ? 'merged' : 'open', branch: `work-${number}`, base: 'main', updatedAt: began - number * 60_000 + (existsSync(REPLIED) ? 1 : 0), head: isMine ? mergeOf(source).commit : `${number}c0ffee`,
           openComments: ['to-merge', 'left-ready', 'merged'].includes(statusOf(one, settings).is) ? 0 : 1, lines: { added: number, removed: number % 7 }, files: 1 + (number % 4), asksYou: !isMine && one.status.is !== 'posted', since: began - number * 60_000, problem: watch?.problem ?? null,
           chat: watch ? { chatId: watch.chatId, turnId: card?.turnId ?? null, itemId: card?.id ?? null } : null, workId: null, own: isMine ? { does: own.get(url)?.does ?? settings.own, isChosen: own.get(url)?.does !== undefined, agent: own.get(url)?.agent ?? null } : null, ...(stops && { stops }), ...(asOf && { asOf }),
-          ...(isMine && settings.isOn && settings.merge !== 'never' && ['to-merge', 'left-ready'].includes(statusOf(one, settings).is) && { merge: Merge.parse(mergeOf(one.source)) }),
+          ...(isMine && settings.isOn && settings.merge !== 'never' && ['to-merge', 'left-ready'].includes(statusOf(one, settings).is) && { merge: Merge.parse(mergeOf(one.source)) }), ...(statusOf(one, settings).is === 'to-merge' && settings.isOn && existsSync(PROTECTED) && { blocked: BLOCKED }),
         };
       })),
     };

@@ -1,10 +1,10 @@
 import type { TopicValue } from '../../plugin-api/index.ts';
 import { ProblemError, toProblem, type PluginWait } from '../../protocol/index.ts';
 import { isOfGitHub, placesOf } from './address.ts';
-import { NOT_WITH, PullSettings, PullsForAll, type AnyPull, type Chosen, type git as contract, type Own, type PullPlace, type Stop } from './contract.ts';
+import { NOT_WITH, PullSettings, PullsForAll, type AnyPull, type Chosen, type git as contract, type Merge, type Own, type PullPlace, type Stop, type WentBack } from './contract.ts';
 import { named, NotDone, SignInNeeded, type Address } from './github.ts';
 import { askOpen, type Facts } from './pull-facts.ts';
-import { waitOf, type PullStatus } from './pull-status.ts';
+import { backOf, waitOf, type PullStatus } from './pull-status.ts';
 import { projectOf, type Tools } from './shared.ts';
 import { askShort } from './watch-questions.ts';
 
@@ -69,13 +69,25 @@ interface Done {
   at: number;
 }
 
+/** What the rules say, for the list. */
+export interface ByRules {
+  /** Of others: what is in the way of approving it. Null when nobody knows. */
+  stopsOf(facts: Facts, repositoryId: string): Stop[] | null;
+  /** Of one of the user's own that is ready. Null when the user does not want to hear it. */
+  mergeOf(facts: Facts): { merge?: Merge; /** "Not this one". */ isLeft: boolean; /** Puffin does it now, so it does not wait for the user. */ isGoing: boolean; problem: AnyPull['problem'] } | null;
+  /** Why one that is ready cannot be merged now. Null when nothing is known, and undefined while GitHub is asked for the first time. */
+  blockedOf(facts: Facts): string | null | undefined;
+  /** When Puffin merged it by itself. */
+  mergedAt(url: string): number | null;
+}
+
 export class AllPulls {
   private readonly tools: Tools;
   private readonly paces: ListPaces;
   private readonly workers: Worker[];
   /** The chat in which this pull request was made, when Puffin made it. */
   readonly homeOf: (url: string) => string | null;
-  private readonly stopsOf: (facts: Facts, repositoryId: string) => Stop[] | null;
+  private readonly byRules: ByRules;
   /** By the id of the repository. Only what is on GitHub. */
   private readonly places = new Map<string, Place>();
   private readonly addresses = new Map<string, { at: Address | null; until: number }>();
@@ -89,12 +101,12 @@ export class AllPulls {
   private looksAgain = false;
   private hasStopped = false;
 
-  constructor(tools: Tools, paces: ListPaces, workers: Worker[], homeOf: (url: string) => string | null, stopsOf: (facts: Facts, repositoryId: string) => Stop[] | null) {
+  constructor(tools: Tools, paces: ListPaces, workers: Worker[], homeOf: (url: string) => string | null, byRules: ByRules) {
     this.tools = tools;
     this.paces = paces;
     this.workers = workers;
     this.homeOf = homeOf;
-    this.stopsOf = stopsOf;
+    this.byRules = byRules;
     this.later(0);
   }
 
@@ -119,8 +131,16 @@ export class AllPulls {
     const now = { ...before, ...change };
     const doesOwn = ({ isOn, own }: PullSettings) => isOn && own !== 'nothing';
     const readsAll = ({ isOn, reviews }: PullSettings) => isOn && reviews === 'all';
-    this.tools.host.store.write({ [`pulls:${repositoryId}`]: now, ...(doesOwn(now) && !doesOwn(before) && { [`pulls-on:${repositoryId}`]: Date.now() }), ...(readsAll(now) && !readsAll(before) && { [`reviews-on:${repositoryId}`]: Date.now() }) });
+    this.tools.host.store.write({ [`pulls:${repositoryId}`]: now, ...(change.approve && { [`back:${repositoryId}`]: undefined }), ...(doesOwn(now) && !doesOwn(before) && { [`pulls-on:${repositoryId}`]: Date.now() }), ...(readsAll(now) && !readsAll(before) && { [`reviews-on:${repositoryId}`]: Date.now() }) });
     this.judge();
+  }
+
+  wentBack = (repositoryId: string) => (this.tools.host.store.get(`back:${repositoryId}`) as WentBack | undefined) ?? null;
+
+  /** Approving by itself stops there, until the user turns it on again. */
+  goBack(repositoryId: string, why: WentBack) {
+    this.tools.host.store.write({ [`pulls:${repositoryId}`]: { ...this.settingsOf(repositoryId), approve: 'try' }, [`back:${repositoryId}`]: why });
+    this.changed();
   }
 
   setForAll(change: Partial<PullsForAll>) {
@@ -170,11 +190,18 @@ export class AllPulls {
   /** Those that wait for the user, of what agents look after. */
   forUser(): PluginWait[] {
     const projects = this.tools.host.projects();
-    return this.value().pulls.flatMap((one) => {
-      const { isOn, reviews } = this.settingsOf(one.repositoryId);
-      if (!isOn || (one.isMine ? one.own?.does : reviews) === 'nothing') return [];
-      return waitOf(one, projectOf(projects, one.repositoryId)?.id ?? null) ?? [];
+    const backs = [...this.places.values()].flatMap(({ repositoryId }) => {
+      const back = this.wentBack(repositoryId);
+      return (back && this.settingsOf(repositoryId).isOn && backOf(repositoryId, back, projectOf(projects, repositoryId)?.id ?? null)) || [];
     });
+    return backs.concat(this.value().pulls.flatMap((one) => {
+      const { isOn, reviews } = this.settingsOf(one.repositoryId);
+      // Merging is a choice of its own: with "Nothing" for all of their own they can still be asked about it.
+      if (!isOn || ((one.isMine ? one.own?.does : reviews) === 'nothing' && !one.merge)) return [];
+      const facts = one.isMine ? this.find(one.source.url)?.facts : undefined;
+      if (facts && one.status.is === 'to-merge' && (this.byRules.mergeOf(facts)?.isGoing || this.byRules.blockedOf(facts) === undefined)) return []; // Not ready before GitHub says so.
+      return waitOf(one, projectOf(projects, one.repositoryId)?.id ?? null) ?? [];
+    }));
   }
 
   /** One for all repositories in which agents are on, because one sign-in is enough. */
@@ -309,7 +336,8 @@ export class AllPulls {
       const state = now[index]?.state;
       if (state !== 'MERGED' && state !== 'CLOSED') continue;
       const is = state === 'MERGED' ? 'merged' : 'closed';
-      this.finish({ ...this.shown(place, one), status: { is }, state: is, since: Date.now() });
+      const at = is === 'merged' ? this.byRules.mergedAt(one.url) : null;
+      this.finish({ ...this.shown(place, one), status: at === null ? { is } : { is: 'merged', at }, state: is, merge: undefined, problem: null, since: Date.now() });
       for (const worker of this.workers) worker.gone?.(place, one, is);
     }
     return gone.filter((_, index) => now[index]?.state === 'OPEN').map(asOf);
@@ -341,6 +369,12 @@ export class AllPulls {
     return undefined;
   }
 
+  /** What the list says of one that is open. */
+  statusOf(url: string): PullStatus | null {
+    const found = this.find(url);
+    return found ? this.shown(found.place, found.facts).status : null;
+  }
+
   follow(send: (value: TopicValue<typeof contract, 'allPulls'>) => void) {
     const one = { told: '', send };
     const isFirst = this.followers.size === 0;
@@ -365,7 +399,7 @@ export class AllPulls {
   }
 
   private value(): TopicValue<typeof contract, 'allPulls'> {
-    const places = [...this.places.values()].map(({ repositoryId, repository, login, lookedAt, wrong }) => ({ repositoryId, repository, login, settings: this.settingsOf(repositoryId), alsoFrom: this.alsoFrom(repositoryId), lookedAt, wrong }));
+    const places = [...this.places.values()].map(({ repositoryId, repository, login, lookedAt, wrong }) => ({ repositoryId, repository, login, settings: this.settingsOf(repositoryId), alsoFrom: this.alsoFrom(repositoryId), wentBack: this.wentBack(repositoryId), lookedAt, wrong }));
     // Of a repository that is there in two folders once: where agents are on, or else in the first.
     const all = new Map<string, AnyPull>();
     const order = [...this.places.values()].sort((a, b) => Number(this.settingsOf(b.repositoryId).isOn) - Number(this.settingsOf(a.repositoryId).isOn));
@@ -379,26 +413,34 @@ export class AllPulls {
   private shown({ repositoryId }: Place, facts: Facts): AnyPull {
     const { url, repository, number, title, author, isMine, isDraft, updatedAt, branch, base, head, lines, files, review, checks, openThreads, asksYou, asOf } = facts;
     const settings = this.settingsOf(repositoryId);
-    const doing = this.workers.map((worker) => worker.doing(facts, settings)).find((one) => one !== null) ?? { status: byGitHub(facts), problem: null, chat: null, workId: null };
+    const work = this.workers.map((worker) => worker.doing(facts, settings)).find((one) => one !== null) ?? { status: byGitHub(facts), problem: null, chat: null, workId: null };
+    const ready = isMine && work.status.is === 'to-merge' ? this.byRules.mergeOf(facts) : null;
+    const blocked = isMine && work.status.is === 'to-merge' && !ready?.isLeft ? this.byRules.blockedOf(facts) : null;
+    const doing = ready ? { ...work, status: ready.isLeft ? { is: 'left-ready' as const } : work.status, problem: ready.problem ?? work.problem } : work;
     const home = doing.chat ? null : this.homeOf(url);
     const chat = doing.chat ?? (home ? { chatId: home, turnId: null, itemId: null } : null);
     const known = this.changedAt.get(url);
-    const stops = isMine ? null : this.stopsOf(facts, repositoryId);
+    const stops = isMine ? null : this.byRules.stopsOf(facts, repositoryId);
     const since = known?.is === doing.status.is ? known.at : known ? Date.now() : updatedAt;
     this.changedAt.set(url, { is: doing.status.is, at: since });
     return {
       source: { kind: 'pull-request', url, repository, number, title }, repositoryId, author, isMine, isDraft, state: 'open', branch, base, updatedAt, head, lines, files, review, checks, openComments: openThreads, asksYou,
-      ...doing, chat, since, own: isMine ? this.ownOf(url, settings) : null, ...(asOf && { asOf }), ...(stops && { stops }),
+      ...doing, chat, since, own: isMine ? this.ownOf(url, settings) : null, ...(asOf && { asOf }), ...(stops && { stops }), ...(ready?.merge && { merge: ready.merge }), ...(blocked && { blocked }),
     };
   }
 }
 
+/** Puffin approved an earlier commit by itself, and said nothing of this one. */
+export const isChangedAfter = ({ yours, head }: Facts) => yours !== null && yours.isByItself && yours.commit !== head;
+
 /** Who has the ball when no agent has anything to do with it. */
-export function byGitHub({ isMine, isDraft, checks, review, openThreads, asked, asksYou, yours, verdicts, author }: Facts): PullStatus {
+export function byGitHub(facts: Facts): PullStatus {
+  const { isMine, isDraft, checks, review, openThreads, asked, asksYou, yours, verdicts, author } = facts;
   if (isDraft) return { is: 'draft' };
   if (!isMine) {
+    if (isChangedAfter(facts)) return { is: 'changed-after' };
     if (asksYou) return { is: 'asks-review' };
-    return yours && new Date(yours.at).toDateString() === new Date().toDateString() ? { is: 'posted' } : { is: 'others' };
+    return yours && new Date(yours.at).toDateString() === new Date().toDateString() ? (yours.isByItself ? { is: 'approved', at: yours.at } : { is: 'posted' }) : { is: 'others' };
   }
   if (openThreads) return { is: 'comments', comments: openThreads };
   if (review === 'changes-asked' && !asked.length) return { is: 'changes-asked', who: verdicts.filter(({ isYes, login }) => !isYes && login !== author.login).map(({ login }) => login) };

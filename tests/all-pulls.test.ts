@@ -20,12 +20,12 @@ const thread = (id: string, resolved = false) => ({ id, resolved, path: 'a.txt',
 
 const facts: Facts = {
   repository: AT, number: 1, url: '', title: '', author: { login: 'sam', isBot: false }, isMine: true, isDraft: false, createdAt: 0, updatedAt: 0, branch: 'b', base: 'main', trunk: 'main', head: 'c', from: AT, lines: { added: 1, removed: 1 }, files: 1,
-  review: 'none', checks: 'none', hasRun: false, failedChecks: '', openThreads: 0, hasMoreThreads: false, asked: [], asksYou: false, yours: null, verdicts: [], mergesItself: false,
+  review: 'none', checks: 'none', hasRun: false, failedChecks: '', openThreads: 0, hasMoreThreads: false, asked: [], asksYou: false, yours: null, verdicts: [], hasMoreVerdicts: false, mergesItself: false,
 };
 test.each<[string, Partial<Facts>, string]>([
   ['a draft', { isDraft: true, openThreads: 2 }, 'draft'],
   ['open threads', { openThreads: 2, checks: 'failed' }, 'comments'],
-  ['changes asked', { review: 'changes-asked', verdicts: [{ login: 'noor', isBot: false, isYes: false, canWrite: true, commit: 'c' }] }, 'changes-asked'],
+  ['changes asked', { review: 'changes-asked', verdicts: [{ login: 'noor', isBot: false, isYes: false, canWrite: true, commit: 'c', at: 0 }] }, 'changes-asked'],
   ['changes asked, and a new look too', { review: 'changes-asked', asked: ['noor'] }, 'waits-review'],
   ['a failed check', { checks: 'failed', review: 'approved' }, 'check-failed'],
   ['checks that run', { checks: 'running', review: 'approved' }, 'checks'],
@@ -33,8 +33,10 @@ test.each<[string, Partial<Facts>, string]>([
   ['nothing yet', {}, 'waits-review'],
   ['of someone else, who asks you', { isMine: false, asksYou: true }, 'asks-review'],
   ['of someone else', { isMine: false, openThreads: 3, checks: 'failed' }, 'others'],
-  ['you reviewed it today', { isMine: false, yours: { is: 'comment', commit: 'c', at: Date.now() } }, 'posted'],
-  ['you reviewed it long ago', { isMine: false, yours: { is: 'comment', commit: 'c', at: 0 } }, 'others'],
+  ['you reviewed it today', { isMine: false, yours: { is: 'comment', commit: 'c', at: Date.now(), url: '', isByItself: false } }, 'posted'],
+  ['Puffin approved it today', { isMine: false, yours: { is: 'approved', commit: 'c', at: Date.now(), url: '', isByItself: true } }, 'approved'],
+  ['new commits after Puffin approved it', { isMine: false, asksYou: true, yours: { is: 'approved', commit: 'b', at: 0, url: '', isByItself: true } }, 'changed-after'],
+  ['you reviewed it long ago', { isMine: false, yours: { is: 'comment', commit: 'c', at: 0, url: '', isByItself: false } }, 'others'],
 ])('without an agent the ball is by what GitHub says: %s', (_, more, is) => {
   expect(byGitHub({ ...facts, ...more }).is).toBe(is);
 });
@@ -126,7 +128,7 @@ test('settings are kept, and one pull request can differ', async () => {
   pull(2);
   const { client, repositoryId, now, of } = await listed();
   await eventually(() => expect(now().pulls).toHaveLength(2));
-  expect(now().places[0]!.settings).toEqual({ isOn: false, own: 'prepare', reviews: 'asked', comments: 'ask', approve: 'try' });
+  expect(now().places[0]!.settings).toEqual({ isOn: false, own: 'prepare', reviews: 'asked', comments: 'ask', approve: 'try', merge: 'never' });
   await client.call(plugin, 'setPulls', { repositoryId, own: 'by-itself' });
   await client.call(plugin, 'setPull', { url: `${URL}1`, own: 'nothing' });
   await client.call(plugin, 'setPullsForAll', { signature: null });

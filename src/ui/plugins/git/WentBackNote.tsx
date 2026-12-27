@@ -1,5 +1,5 @@
 import type { PullPlace } from '../../../plugins/git/contract.ts';
-import { backInWords } from '../../../plugins/git/pull-status.ts';
+import { backInWords } from '../../../plugins/git/contract.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { drawNow, focusInside } from '../../lib/focus.ts';
 import { setPlace } from './all-pulls.ts';

@@ -3,6 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { EngineHalf, Host } from '../../plugin-api/index.ts';
 import { ProblemError, type Problem, type PullRequestItem, type ReviewItem, type RoundItem, type Source, type WatchItem } from '../../protocol/index.ts';
 import { Followers } from '../followers.ts';
+import { fakeChange } from './fake-change.ts';
 import { fakePulls, REPLIED } from './fake-pulls.ts';
 import { git as contract, manifest, type Commit, type GitFile, type GitState, type PullRequest, type Thread, MEANS, NOT_WITH, type Watch, SIGNATURE } from './contract.ts';
 import { Otherwise } from './outward.ts';
@@ -466,7 +467,7 @@ export const fakeGit = (pace = 15) => ({
           goOn(async () => {
             if ((await host.chats.afterTurn(chatId)).state !== 'done') return;
             host.chats.addItem(chatId, {
-              kind: 'review', source, text: 'Two things before this can go in.', problem: null, posted: null, state: 'open',
+              kind: 'review', source, commit: `${number}c0ffee`, text: 'Two things before this can go in.', problem: null, posted: null, state: 'open',
               comments: [
                 { id: 'r1', path: 'src/forecast.ts', line: 14, side: 'new', code: 'for (const part of parts) await read(part);', text: 'This reads one part after the other. Together would be faster.' },
                 { id: 'r2', path: 'src/forecast.ts', line: 31, side: 'old', code: 'if (!parts.length) return [];', text: 'Without this line an empty forecast fails.' },
@@ -484,6 +485,11 @@ export const fakeGit = (pace = 15) => ({
           const url = `${source.url}#review-1`;
           host.chats.changeItem(itemId, { posted: { url, comments: comments.flatMap(({ id, text }) => (text === null ? [] : [id])) }, state: 'done' });
           return { url };
+        },
+        readChange: ({ itemId }) => {
+          const item = host.chats.item(itemId);
+          if (item?.kind !== 'review') throw new ProblemError('not-found', 'This does not exist any more.');
+          return fakeChange(item);
         },
         drop: ({ itemId }) => {
           openItem(itemId, host.chats.item(itemId)?.kind === 'review' ? 'review' : 'pull-request');

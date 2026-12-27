@@ -30,7 +30,7 @@ export function fakeTrial(host: Host, me: string) {
     const commit = `${number}c0ffee`;
     const facts: Facts = {
       repository: 'garden/greenhouse', number, url, title, author: { login: by, isBot: false }, isMine: false, isDraft: false, createdAt: at, updatedAt: at, branch: `work-${number}`, base: 'main', trunk: 'main', head: commit, from: 'garden/greenhouse', lines: { added: lines, removed: 0 }, files: 1,
-      review: 'asked', checks: 'passed', hasRun: true, failedChecks: '', openThreads: 0, hasMoreThreads: false, asked: [me], asksYou: true, yours: null, verdicts: [], mergesItself: false,
+      review: 'asked', checks: 'passed', hasRun: true, failedChecks: '', openThreads: 0, hasMoreThreads: false, asked: [me], asksYou: true, yours: null, verdicts: [], hasMoreVerdicts: false, mergesItself: false,
     };
     return {
       url, repositoryId, number, title, author: facts.author, state: you === 'approved' ? 'merged' : 'open', isAsked: false,

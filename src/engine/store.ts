@@ -673,14 +673,17 @@ export class Store {
     });
   }
 
-  /** Writes down that something was done. A second time with the same id changes nothing, so it can be told again after a crash. */
-  did({ id, what, by, projectId, chatId = null, source = null, about = null, url = null, commit = null, facts = [] }: DidOne) {
+  /** Writes down that something was done. A second time with the same id changes nothing unless it corrects the first, so it can be told again after a crash. */
+  did({ id, what, by, projectId, chatId = null, source = null, about = null, url = null, commit = null, facts = [], corrects = false }: DidOne) {
     const project = projectId === null ? undefined : this.project(projectId);
-    this.putDone({ id, at: Date.now(), what, by, project: project ? { id: project.id, name: project.name } : null, chatId, source, about, url, commit, facts });
+    this.putDone({ id, at: Date.now(), what, by, project: project ? { id: project.id, name: project.name } : null, chatId, source, about, url, commit, facts }, corrects);
   }
 
-  putDone(done: Done) {
+  putDone(one: Done, corrects = false) {
     this.write(() => {
+      const before = corrects ? this.read(Done, 'from done where id = ?', one.id)[0] : undefined;
+      const done = before ? { ...one, at: before.at, project: before.project } : one;
+      if (before) this.db.prepare('delete from done where id = ?').run(done.id);
       const { changes } = this.db.prepare('insert or ignore into done (id, at, body) values (?, ?, ?)').run(done.id, done.at, JSON.stringify(done));
       if (changes) this.announce({ type: 'done', done });
     });

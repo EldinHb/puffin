@@ -2,6 +2,7 @@ import { KINDS, type Kind, type SafeRules, type Stop } from './contract.ts';
 import { globOf } from './globs.ts';
 import type { Facts } from './pull-facts.ts';
 import type { Accounts, ReadFile } from './read-facts.ts';
+import { listed } from './shared.ts';
 import { startsWhat } from './sensitive.ts';
 
 // What is safe to approve without a look of the user. All rules have to hold. They go by what git and GitHub
@@ -130,19 +131,18 @@ function hides({ path, oldPath, mode, oldMode, added, isInLfs, sign }: ReadFile)
   return sign && sign !== 'runs' ? SIGNS[sign] : null;
 }
 
-const NAMES: Record<Kind, string> = { docs: 'documentation', texts: 'texts and translations', tests: 'tests', styles: 'styles', code: 'code' };
-const listed = (names: string[]) => new Intl.ListFormat('en-GB').format(names);
+export const NAMES: Record<Kind, string> = { docs: 'documentation', texts: 'texts and translations', tests: 'tests', styles: 'styles', code: 'code' };
 const lower = (text: string) => text.toLowerCase();
 const stop = (rule: Stop['rule'], why: string, about: string | null = null): Stop => ({ rule, why, about });
 
 function ofGitHub({ commit, facts }: Pick<Look, 'commit' | 'facts'>): Stop[] {
-  const { isDraft, openThreads, hasMoreThreads, review, verdicts, checks: all, hasRun, base, trunk, head, mergesItself } = facts;
+  const { isDraft, openThreads, hasMoreThreads, hasMoreVerdicts, review, verdicts, checks: all, hasRun, base, trunk, head, mergesItself } = facts;
   // What GitHub says of another commit says nothing of this one.
   if (head !== commit) return [stop('open', 'Another commit came before GitHub said how this one is.')];
   const no = verdicts.find(({ isYes }) => !isYes);
   const checks = all === 'passed' && !hasRun ? 'none' : all;
   return [
-    ...(isDraft ? [stop('open', 'It is still a draft.')] : openThreads || hasMoreThreads ? [stop('open', 'A comment is still open.')] : no || review === 'changes-asked' ? [stop('open', 'Somebody asked for changes.', no?.login)] : []),
+    ...(isDraft ? [stop('open', 'It is still a draft.')] : openThreads || hasMoreThreads ? [stop('open', 'A comment is still open.')] : no || review === 'changes-asked' ? [stop('open', 'Somebody asked for changes.', no?.login)] : hasMoreVerdicts ? [stop('open', 'It has more reviews than Puffin looks through.')] : []),
     ...(checks === 'passed' ? [] : [stop('checks', { none: 'No check ran, so nothing says that it works.', running: 'Its checks are not done.', failed: 'A check failed.' }[checks])]),
     ...(trunk === null || base !== trunk ? [stop('target', 'It does not go into the default branch.')] : mergesItself ? [stop('target', 'GitHub merges it by itself after an approval.')] : []),
   ];
@@ -196,6 +196,8 @@ export function judge(look: Look, rules: SafeRules, known: Known): Stop[] {
   ];
 }
 
+export const dayIsFull = ({ perDay }: SafeRules): Stop => stop('day', `Your rules allow ${perDay} in a day, and they were used up.`);
+
 // ---- The trial ----
 
 /** One pull request of somebody else that an agent read, with what the user did with it. */
@@ -228,7 +230,7 @@ export function tryOut(all: Tried[], rules: SafeRules, known: Known): Map<string
     if (one.stops.length) continue;
     const day = new Date(one.look.settledAt ?? one.look.at).toDateString();
     const count = onDay.get(day) ?? 0;
-    if (count >= rules.perDay) one.stops.push(stop('day', `Your rules allow ${rules.perDay} in a day, and they were used up.`));
+    if (count >= rules.perDay) one.stops.push(dayIsFull(rules));
     else onDay.set(day, count + 1);
   }
   const verdict = (some: typeof looks): Verdict => {

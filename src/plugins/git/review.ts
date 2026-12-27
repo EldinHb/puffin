@@ -3,16 +3,18 @@ import { z } from 'zod';
 import type { AgentTool } from '../../plugin-api/index.ts';
 import { ProblemError, toProblem, visible, type ReviewItem, type Source } from '../../protocol/index.ts';
 import { placesOf } from './address.ts';
-import { NOT_WITH } from './contract.ts';
+import { NOT_WITH, type WholeChange } from './contract.ts';
 import { linesIn, type Line } from './diff-lines.ts';
 import { named, NotDone, type Address } from './github.ts';
 import { isAsSent, NoRoom, notSure, Otherwise, sourceOf } from './outward.ts';
 import { askAboutKeys } from './sensitive.ts';
 import { askOne, asText, noRepository } from './questions.ts';
+import { byItselfMark } from './pull-facts.ts';
 import { filesRead, onlyBase } from './read-facts.ts';
-import { mustName, OnePerItem, openItem, signed, type ItemId, type Tools } from './shared.ts';
+import { findItem, mustName, OnePerItem, openItem, signed, type ItemId, type Tools } from './shared.ts';
 import { ask, type Git } from './state.ts';
 import { askShort } from './watch-questions.ts';
+import { wholeChange } from './whole-change.ts';
 
 const MOST_COMMENTS = 50;
 const LONGEST = 10_000;
@@ -24,6 +26,9 @@ export const REVIEW_QUERIES = {
     reviews(last: 100) { nodes { url body state viewerDidAuthor comments(first: ${MOST_COMMENTS}) { nodes { path body } } } } } } }`,
 };
 
+interface ReviewsThere {
+  repository: { pullRequest: { reviews: { nodes: ({ url: string; body: string; state: string; viewerDidAuthor: boolean; comments: { nodes: ({ path: string; body: string } | null)[] } } | null)[] } } | null } | null;
+}
 interface Asked {
   repositoryId: string;
   number: number;
@@ -41,6 +46,10 @@ interface Record {
   source: Source;
   commit: string;
   base: string;
+  /** The branch that it went into then. Absent, as the next one, for a review of an earlier version. */
+  into?: string;
+  /** `base` is the only place where the commit left that branch, so what differs from it is all that a merge brings. */
+  isWhole?: boolean;
   /** What the agent said last, until the user sees it. */
   proposed: { itemId: string; text: string; comments: ReviewItem['comments']; isClean?: boolean } | null;
   /** The item that the user has now. */
@@ -62,7 +71,10 @@ export class Reviews {
   private readonly signature: () => string;
   /** An approval was refused because of a newer commit. */
   private readonly lookAgain: (url: string) => void;
-  constructor(tools: Tools, signature: () => string, lookAgain: (url: string) => void) {
+  /** What the list knows of it. */
+  private readonly nowOf: (url: string) => { head: string; base: string } | undefined;
+  constructor(tools: Tools, signature: () => string, lookAgain: (url: string) => void, nowOf: (url: string) => { head: string; base: string } | undefined) {
+    this.nowOf = nowOf;
     this.tools = tools;
     this.signature = signature;
     this.lookAgain = lookAgain;
@@ -120,12 +132,12 @@ export class Reviews {
       if (isAlone && !host.chats.hasRoom(chat.agentId)) throw new NoRoom();
       const params = { ...chat, repositories: [{ repositoryId, access: 'read' as const }], text: `Review pull request ${number}`, source };
       const ofOthers = { commit: commit!, base };
-      const only = isAlone ? await onlyBase(git, tip!, commit!) : null;
-      const files = only === null ? null : (await filesRead(host, top, only, commit!));
+      const only = await onlyBase(git, tip!, commit!);
+      const files = !isAlone || only === null ? null : (await filesRead(host, top, only, commit!));
       const chatId = isAlone
         ? host.chats.open(params, { alone: { withLeftOut: false }, ofOthers, forPull: { url: source.url, does: 'review', chatId: null } })
         : await host.chats.start(params, { said: asText(read), ofOthers });
-      this.put(chatId, { repositoryId, at, source, commit: commit!, base, proposed: null, itemId: null });
+      this.put(chatId, { repositoryId, at, source, commit: commit!, base, into: pull.base, isWhole: only === base, proposed: null, itemId: null });
       if (isAlone) host.chats.goOn(chatId, { text: asText(read), source, instructions: ALONE });
       // The chat keeps the commit itself once it has its copy.
       this.tools.goOn(host.chats.afterTurn(chatId).then(async () => {
@@ -202,6 +214,66 @@ export class Reviews {
     if (isNewer) await this.show(chatId);
   }
 
+  /** For the card on which the user says yes. From what is here, so a newer commit that nobody knows of yet is found at the yes. */
+  async change(id: ItemId): Promise<WholeChange> {
+    const { host, topOf } = this.tools;
+    const { commit = null, source } = findItem(host, id, 'review');
+    const record = this.of(id.chatId);
+    const not = (why: NonNullable<WholeChange['not']>): WholeChange => ({ commit, files: null, not: why });
+    if (!commit || !record?.isWhole) return not('not-read');
+    const now = this.nowOf(source.url);
+    if (record.commit !== commit || (now && (now.head !== commit || now.base !== record.into))) return not('moved');
+    try {
+      return { commit, ...(await wholeChange(host, await topOf(record.repositoryId), record.base, commit)) };
+    } catch (error) {
+      if (error instanceof ProblemError) return not('not-read'); // Such as when git does not have the commit any more.
+      throw error;
+    }
+  }
+
+  /** What a merge of this commit brings as the trunk is now, and null when that is too much or not sure. */
+  filesNow({ repositoryId, number, base, commit }: { repositoryId: string; number: number; base: string; commit: string }) {
+    const { host, own, topOf } = this.tools;
+    return this.tools.during('looking at a pull request again', async () => {
+      const top = await topOf(repositoryId);
+      const git: Git = (...args) => host.git(top, args);
+      const { base: { remote } } = await placesOf(host, top);
+      const refs = ['head-now', 'base-now'].map((name) => `refs/puffin/pulls/${number}/${name}`);
+      const [head, tip] = await host.inTurn(repositoryId, async () => {
+        await own.run(top, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', remote, `+refs/pull/${number}/head:${refs[0]!}`, `+refs/heads/${base}:${refs[1]!}`]);
+        return (await git('rev-parse', ...refs.map((ref) => `${ref}^{commit}`))).trim().split('\n');
+      });
+      try {
+        const left = head === commit ? await onlyBase(git, tip!, commit) : null;
+        return left === null ? null : await filesRead(host, top, left, commit);
+      } finally {
+        for (const ref of refs) await ask(git, 'update-ref', '-d', ref);
+      }
+    });
+  }
+
+  /** The rules let Puffin approve exactly this commit: approvals.ts. No word of the agent goes along, and its card is done after it. */
+  approveByItself({ url, number, commit, at, facts, may, ...id }: ItemId & { url: string; number: number; commit: string; at: Address; facts: string[]; may: () => boolean }): Promise<string> {
+    const { host, github, during, out } = this.tools;
+    return this.turns.run(id.itemId, () => during('approving a pull request', async () => {
+      const { source, comments } = openItem(host, id, 'review');
+      const mark = byItselfMark(commit);
+      const sent = await out.send({
+        id: `approve:${url}:${commit}`, what: 'approve', url, by: 'itself',
+        may: () => may() && host.chats.item(id.itemId)?.kind === 'review',
+        about: { projectId: host.chats.get(id.chatId)?.projectId ?? null, chatId: id.chatId, source: sourceOf(source), url, commit, facts }, shown: (there) => ({ url: there }),
+        find: async () => {
+          const { repository } = await github.ask<ReviewsThere>(at, REVIEW_QUERIES.reviews, { owner: at.owner, name: at.name, number });
+          if (!repository?.pullRequest) throw noRepository(at);
+          return repository.pullRequest.reviews.nodes.find((one) => one?.viewerDidAuthor && one.body.includes(mark))?.url ?? null;
+        },
+        go: async (ticket) => (await github.send<{ html_url: string }>(ticket, at, 'POST', `repos/${named(at)}/pulls/${number}/reviews`, { commit_id: commit, event: EVENTS.approve, body: signed(this.signature(), mark) })).html_url,
+      });
+      host.chats.changeItem(id.itemId, { posted: { url: sent, comments: [] }, comments, problem: null, state: 'done' });
+      return sent;
+    }));
+  }
+
   /** `may` is there when nobody asked for it: it is asked at the last moment. */
   post({ says, commit: seen, text, comments, isMeant, ...id }: ItemId & { says: keyof typeof EVENTS; commit: string | null; text: string; comments: { id: string; text: string | null }[]; isMeant?: boolean }, may?: () => boolean): Promise<{ url: string }> {
     const { host, github, during, out } = this.tools;
@@ -223,7 +295,7 @@ export class Reviews {
       const mark = before ?? `<!-- puffin: review ${id.itemId} -->`;
       const body = signed(text, mark);
       const find = async () => {
-        const { repository } = await github.ask<{ repository: { pullRequest: { reviews: { nodes: ({ url: string; body: string; state: string; viewerDidAuthor: boolean; comments: { nodes: ({ path: string; body: string } | null)[] } } | null)[] } } | null } | null }>(at, REVIEW_QUERIES.reviews, { owner: at.owner, name: at.name, number });
+        const { repository } = await github.ask<ReviewsThere>(at, REVIEW_QUERIES.reviews, { owner: at.owner, name: at.name, number });
         if (!repository?.pullRequest) throw noRepository(at);
         const there = repository.pullRequest.reviews.nodes.find((one) => one?.viewerDidAuthor && one.body.includes(mark));
         if (!there) return null;
@@ -235,7 +307,7 @@ export class Reviews {
         // An approval counts for exactly what was read.
         if (says === 'approve' && before === undefined) {
           const [now] = await askShort(github, [{ at, number }]);
-          if (now?.headRefOid !== commit) {
+          if (now?.headRefOid !== commit || (record.into !== undefined && now.baseRefName !== record.into)) {
             this.lookAgain(record.source.url);
             throw new ProblemError('outdated', 'This changed while you looked, so nothing was approved. The agent looks again.');
           }

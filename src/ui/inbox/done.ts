@@ -38,7 +38,7 @@ export function wantDone() {
 }
 
 onBack(() => isWanted && void load());
-onDone((one) => allDone.set((now) => (now.done ? { ...now, done: [one, ...now.done.filter(({ id }) => id !== one.id)] } : now)));
+onDone((one) => allDone.set((now) => (now.done ? { ...now, done: [one, ...now.done.filter(({ id }) => id !== one.id)].sort((a, b) => b.at - a.at) } : now)));
 
 /** Those in which something was done. */
 export const filled = (done: Done[], now: number): Stretch[] => {

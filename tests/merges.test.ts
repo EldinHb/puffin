@@ -1,0 +1,265 @@
+import { setTimeout as sleep } from 'node:timers/promises';
+import { expect, test } from 'vitest';
+import type { AnyPull, PullSettings } from '../src/plugins/git/contract.ts';
+import { judgeMerge } from '../src/plugins/git/merges.ts';
+import type { Now } from '../src/plugins/git/pull-facts.ts';
+import { eventually, online, stop, type TestClient } from './engine-client.ts';
+import { AT, last, opened, refusal } from './github-client.ts';
+import type { Pull } from './github.ts';
+import { github, held, plugin, pull, pushByOther, repo, run, tip } from './watch-client.ts';
+import { doneOf, wentOut } from './went-out.ts';
+
+// Merging the user's own: only what somebody else approved, exactly that commit, once, and never around a rule of the repository.
+
+const PUT = /^PUT .*\/merge$/;
+const sent = () => github.calls.filter((name) => PUT.test(name)).length;
+const review = (event: string, author = 'noor', commit = tip(), to: Pull = pull) => to.reviews.push({ url: `r${to.reviews.length}`, body: '', author, event, commit, comments: [] });
+const URL = `https://github.com/${AT}/pull/7`;
+
+interface On {
+  client: TestClient;
+  repositoryId: string;
+  one: () => AnyPull | undefined;
+}
+async function follow(client: TestClient, repositoryId: string): Promise<On> {
+  const all = await client.watch(plugin, 'allPulls', {});
+  return { client, repositoryId, one: () => last(all)?.pulls.find(({ source }) => source.number === 7) };
+}
+async function turnedOn(more: Partial<PullSettings>): Promise<On> {
+  const { client, repositoryId } = await opened();
+  await client.call(plugin, 'setPulls', { repositoryId, isOn: true, ...more });
+  return follow(client, repositoryId);
+}
+const ready = () => {
+  pull.checks = 'SUCCESS';
+  review('APPROVE');
+};
+const set = (on: On, more: Partial<PullSettings>) => on.client.call(plugin, 'setPulls', { repositoryId: on.repositoryId, ...more });
+const click = (on: On, more: object = {}) => refusal(on.client.call(plugin, 'mergePull', { url: URL, commit: tip(), base: 'main', way: 'squash', ...more }));
+/** The next looks at the list bring nothing. */
+async function nothing() {
+  const looks = () => github.calls.filter((name) => name === 'Open').length;
+  const before = looks();
+  await eventually(() => expect(looks()).toBeGreaterThan(before + 3));
+  expect([sent(), pull.state]).toEqual([0, 'OPEN']);
+}
+
+test('it asks, and merges exactly what the user saw', async () => {
+  ready();
+  const on = await turnedOn({ merge: 'ask' });
+  await eventually(() => expect(on.one()).toMatchObject({ status: { is: 'to-merge' }, merge: { commit: tip(), base: 'main', way: 'squash', approvedBy: ['noor'], stops: [] } }));
+  await nothing();
+  for (const other of [{ commit: 'a'.repeat(40) }, { base: 'release' }, { way: 'merge' }]) expect(await click(on, other)).toBe('Look at it again, it changed.');
+  expect([sent(), await wentOut(on.client)]).toEqual([0, []]);
+  // Also while everything is paused, because this is the user.
+  await on.client.call(plugin, 'pausePulls', { isPaused: true });
+  expect(await click(on)).toBe('It was done.');
+  expect(pull).toMatchObject({ state: 'MERGED', merged: { way: 'squash' } });
+  await eventually(() => expect(on.one()?.status).toEqual({ is: 'merged' }));
+  expect(await wentOut(on.client, 'Keep it warm')).toEqual(['yes: merge']);
+  expect(await doneOf(on.client)).toMatchObject([{ commit: tip(), source: { number: 7 }, facts: ['noor approved exactly this commit.', 'All checks passed on it, and no comment was open.', 'It went into main, as one commit.', 'It went out as sam.'] }]);
+});
+
+test('by itself it merges once, and says when', async () => {
+  ready();
+  const on = await turnedOn({ merge: 'by-itself' });
+  await eventually(() => expect(on.one()?.status).toEqual({ is: 'merged', at: expect.any(Number) as number }));
+  expect(sent()).toBe(1);
+  expect(await wentOut(on.client)).toEqual(['itself: merge']);
+});
+
+test.each<[string, () => void]>([
+  ['another commit', () => pushByOther()],
+  ['an approval that was taken back', () => review('REQUEST_CHANGES')],
+  ['a failed check', () => (pull.checks = 'FAILURE')],
+  ['an open comment', () => pull.threads!.push({ id: 'T1', resolved: false, path: 'a.txt', line: 1, comments: [{ id: 'r1', author: 'kim', body: 'Wait.' }] })],
+  ['another target', () => Object.assign(pull, { base: 'release', baseChangedAt: new Date().toISOString() })],
+  ['a rule of the repository', () => (pull.mergeState = 'BLOCKED')],
+  ['a merge queue', () => (repo.hasQueue = true)],
+  ['a merge by GitHub itself', () => (pull.mergesItself = true)],
+  ['less rights', () => (repo.permission = 'READ')],
+])('everything is asked again right before: with %s nothing is merged, by itself and by a click', async (_, change) => {
+  ready();
+  const on = await turnedOn({ merge: 'ask' });
+  await eventually(() => expect(on.one()?.merge?.stops).toEqual([]));
+  const commit = tip();
+  // In between the last look at the list and the merge.
+  let isChanged = false;
+  github.holds = (name) => {
+    if (name === 'Open' && !isChanged) {
+      isChanged = true;
+      change();
+    }
+    return undefined;
+  };
+  await eventually(() => expect(isChanged).toBe(true));
+  expect(await click(on, { commit })).toBe('Look at it again, it changed.');
+  await set(on, { merge: 'by-itself' });
+  await nothing();
+  expect(await wentOut(on.client)).toEqual([]);
+});
+
+test.each<[string, () => void]>([
+  ['only a bot approved it', () => review('APPROVE', 'robot[bot]')],
+  ['only the user approved it', () => review('APPROVE', 'sam')],
+  ['somebody approved it who cannot write there', () => {
+    repo.strangers = ['tom'];
+    review('APPROVE', 'tom');
+  }],
+  ['an earlier commit was approved', () => review('APPROVE', 'noor', 'a'.repeat(40))],
+])('%s: that does not count, and it waits for the user with the reason', async (_, change) => {
+  pull.checks = 'SUCCESS';
+  pull.decision = 'APPROVED';
+  change();
+  const on = await turnedOn({ merge: 'by-itself' });
+  await eventually(() => expect(on.one()).toMatchObject({ status: { is: 'to-merge' }, merge: { approvedBy: [], stops: [{ rule: 'approval' }] } }));
+  await nothing();
+  expect(await click(on)).toBe('Look at it again, it changed.');
+});
+
+test('“Not this one” is quiet until something changes in it', async () => {
+  ready();
+  const on = await turnedOn({ merge: 'ask' });
+  await eventually(() => expect(on.one()?.merge).toBeDefined());
+  expect(await refusal(on.client.call(plugin, 'leaveMerge', { url: URL, commit: 'a'.repeat(40) }))).toBe('Look at it again, it changed.');
+  await on.client.call(plugin, 'leaveMerge', { url: URL, commit: tip() });
+  await eventually(() => expect(on.one()?.status.is).toBe('left-ready'));
+  // Also not by itself.
+  await set(on, { merge: 'by-itself' });
+  await nothing();
+  expect(on.one()?.status.is).toBe('left-ready');
+  await set(on, { merge: 'ask' });
+  review('APPROVE', 'kim');
+  await eventually(() => expect(on.one()?.status.is).toBe('to-merge'));
+});
+
+test('“Nothing” for this one, “Never” and paused: nothing is merged by itself', async () => {
+  ready();
+  const on = await turnedOn({ merge: 'never' });
+  await eventually(() => expect(on.one()?.status.is).toBe('to-merge'));
+  expect(on.one()?.merge).toBeUndefined();
+  expect(await click(on)).toBe('Look at it again, it changed.');
+  await on.client.call(plugin, 'pausePulls', { isPaused: true });
+  await set(on, { merge: 'by-itself' });
+  await nothing();
+  await on.client.call(plugin, 'setPull', { url: URL, own: 'nothing' });
+  await on.client.call(plugin, 'pausePulls', { isPaused: false });
+  await nothing();
+  await on.client.call(plugin, 'setPull', { url: URL, own: null });
+  await eventually(() => expect(pull.state).toBe('MERGED'));
+});
+
+test.each(['nobody hears it', 'the engine ends'])('GitHub merged it and %s: it is not sent again, and it is in the record once', async (how) => {
+  ready();
+  const on = await turnedOn({ merge: 'ask' });
+  await eventually(() => expect(on.one()?.merge?.stops).toEqual([]));
+  if (how === 'nobody hears it') github.fail(PUT, 'lost');
+  else github.after = (name) => {
+    if (!PUT.test(name)) return;
+    github.after = () => {};
+    stop();
+  };
+  await set(on, { merge: 'by-itself' }).catch(() => {});
+  await eventually(() => expect(pull.state).toBe('MERGED'));
+  let { client } = on;
+  if (how === 'the engine ends') {
+    await sleep(100);
+    await run();
+    client = await online();
+  }
+  await eventually(async () => expect(await wentOut(client)).toEqual(['itself: merge']));
+  await sleep(200);
+  expect(sent()).toBe(1);
+});
+
+test('when GitHub refuses, it comes to the user with the reason and is not tried again and again', async () => {
+  ready();
+  const on = await turnedOn({ merge: 'ask' });
+  await eventually(() => expect(on.one()?.merge?.stops).toEqual([]));
+  github.fail(PUT, { status: 405, body: { message: 'Merging is blocked.' } }, 99);
+  await set(on, { merge: 'by-itself' });
+  await eventually(() => expect(on.one()).toMatchObject({ status: { is: 'to-merge' }, problem: { message: 'GitHub says: Merging is blocked.' } }));
+  await sleep(500);
+  expect(sent()).toBe(1);
+  expect(await wentOut(on.client)).toEqual([]);
+});
+
+test.each<PullSettings['merge']>(['never', 'ask', 'by-itself'])('with “%s” the Inbox says why it cannot be merged, and says it again when it can', async (merge) => {
+  ready();
+  pull.mergeState = 'BLOCKED';
+  const on = await turnedOn({ merge });
+  const wait = () => on.client.state.plugins.flatMap(({ waits = [] }) => waits).find(({ group }) => group === 'to-merge');
+  const why = 'The rules of the repository do not allow it yet.';
+  // Not once it says that it is ready.
+  const titles = () => on.client.messages.flatMap((one) => (one.type === 'change' && one.change.type === 'plugin' ? (one.change.plugin.waits ?? []) : [])).filter(({ group }) => group === 'to-merge').map(({ title }) => title);
+  await eventually(() => expect(wait()).toMatchObject({ title: 'Cannot be merged yet', blocked: why }));
+  expect(on.one()).toMatchObject({ status: { is: 'to-merge' }, blocked: why });
+  expect(new Set(titles())).toEqual(new Set(['Cannot be merged yet']));
+  if (merge === 'by-itself') return;
+  const { version } = wait()!;
+  pull.mergeState = 'CLEAN';
+  review('APPROVE', 'kim'); // Something is different, so it is asked again.
+  await eventually(() => expect(wait()).toMatchObject({ title: 'Ready to merge' }));
+  expect(wait()).not.toHaveProperty('blocked');
+  expect(wait()!.version).not.toBe(version);
+});
+
+test('with “Never” only what GitHub does not allow is in the way, and not what Puffin wants for a merge', async () => {
+  pull.checks = 'SUCCESS';
+  pull.decision = 'APPROVED';
+  review('APPROVE', 'robot[bot]');
+  const on = await turnedOn({ merge: 'never' });
+  await eventually(() => expect(github.calls).toContain('Now'));
+  await nothing();
+  expect(on.one()).toMatchObject({ status: { is: 'to-merge' } });
+  expect(on.one()).not.toHaveProperty('blocked');
+  await set(on, { merge: 'ask' });
+  await eventually(() => expect(on.one()).toMatchObject({ blocked: expect.stringContaining('Nobody else who can write there') as string }));
+});
+
+test.each<[string, (on: On) => Promise<unknown>]>([
+  ['“Never”', (on) => set(on, { merge: 'never' })],
+  ['Pause', (on) => on.client.call(plugin, 'pausePulls', { isPaused: true })],
+  ['“Nothing” for this one', (on) => on.client.call(plugin, 'setPull', { url: URL, own: 'nothing' })],
+  ['“Not this one”', (on) => on.client.call(plugin, 'leaveMerge', { url: URL, commit: tip() })],
+])('%s while it is asked right before: nothing is merged', async (_, stops) => {
+  ready();
+  const on = await turnedOn({ merge: 'ask' });
+  await eventually(() => expect(on.one()?.merge?.stops).toEqual([]));
+  const holds = held('Now');
+  await set(on, { merge: 'by-itself' });
+  await holds.isThere;
+  await stops(on);
+  holds.go();
+  await nothing();
+});
+
+const now: Now = {
+  login: 'sam', state: 'OPEN', mergedBy: null, merged: null, canWrite: true, way: 'squash', mergeState: 'CLEAN', hasQueue: false, baseChangedAt: null,
+  facts: {
+    repository: AT, number: 7, url: URL, title: '', author: { login: 'sam', isBot: false }, isMine: true, isDraft: false, createdAt: 0, updatedAt: 0, branch: 'b', base: 'main', trunk: 'main', head: 'c', from: AT, lines: { added: 1, removed: 1 }, files: 1,
+    review: 'approved', checks: 'passed', hasRun: true, failedChecks: '', openThreads: 0, hasMoreThreads: false, asked: [], asksYou: false, yours: null, verdicts: [{ login: 'noor', isBot: false, isYes: true, canWrite: true, commit: 'c', at: 10 }], hasMoreVerdicts: false, mergesItself: false,
+  },
+};
+const facts = (more: Partial<Now['facts']>): Partial<Now> => ({ facts: { ...now.facts, ...more } });
+const [yes] = now.facts.verdicts;
+test.each<[string, Partial<Now>, string[]]>([
+  ['all is fine', {}, []],
+  ['with hooks on their server', { mergeState: 'HAS_HOOKS' }, []],
+  ['an approval of the author by another name', facts({ verdicts: [{ ...yes!, login: 'SAM' }] }), ['approval']],
+  ['more reviews than Puffin reads', facts({ hasMoreVerdicts: true }), ['approval']],
+  ['a no beside the yes', facts({ verdicts: [yes!, { ...yes!, login: 'kim', isYes: false }] }), ['approval']],
+  ['more threads than Puffin reads', facts({ hasMoreThreads: true }), ['comments']],
+  ['no check', facts({ checks: 'none', hasRun: false }), ['checks']],
+  ['checks that were all skipped', facts({ hasRun: false }), ['checks']],
+  ['another target since the approval', { baseChangedAt: 20 }, ['target']],
+  ['another target before the approval', { baseChangedAt: 5 }, []],
+  ['a draft', facts({ isDraft: true }), ['allowed']],
+  ['of somebody else', facts({ isMine: false }), ['allowed']],
+  ['no way to merge', { way: null }, ['allowed']],
+  ['not known yet', { mergeState: 'UNKNOWN' }, ['allowed']],
+  ['a state that nobody knew', { mergeState: 'NEW' }, ['allowed']],
+  ['behind', { mergeState: 'BEHIND' }, ['allowed']],
+])('the rules of a merge: %s', (_, more, rules) => {
+  expect(judgeMerge({ ...now, ...more }).stops.map(({ rule }) => rule)).toEqual(rules);
+});
