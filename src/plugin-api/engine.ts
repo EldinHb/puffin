@@ -175,7 +175,13 @@ export interface Host {
     /** Why a new chat in this project would work in the user's own folder. Null when each repository can have a copy. */
     cannotCopy(projectId: string): Promise<Problem | null>;
     /** A chat that begins without its agent, with this as its first message. For what the user follows and may never need an agent. */
-    open(params: Params<'startChat'>, more?: { /** Only `goOn` lets the agent work in it, always in the sandbox and with nobody to ask. Refused for an agent that cannot. */ alone?: Chat['byItself'] }): string;
+    open(params: Params<'startChat'>, more?: { /** Only `goOn` lets the agent work in it, always in the sandbox and with nobody to ask. Refused for an agent that cannot. */ alone?: Chat['byItself']; forPull?: Chat['forPull']; /** As with `start`. With `alone` the agent then only reads: whatever could run something is refused. */ ofOthers?: NonNullable<ChatRepository['ofOthers']> }): string;
+    /** As when the user does it: its agent stops, and for 14 days it can come back. Only for one that `open` made. */
+    remove(chatId: string): void;
+    /** What the user writes in this chat waits until the function that this returns is called, or the engine stops. A turn that is going on ends as it would. */
+    rest(chatId: string): () => void;
+    /** What another agent did on the pull request of this chat, for its own agent, which hears it with the next message of the user. Puffin makes the sentences: no word of anybody goes along. */
+    tellOfRound(chatId: string, facts: RoundFacts): void;
     /**
      * Lets the agent go on with this text of others, which is not a message of the user. Refused while it
      * works. `instructions` is what Puffin and the user say about it. With `commit`, which has to be in the
@@ -209,6 +215,17 @@ export interface Host {
 export interface RemoteBranch {
   remote: string;
   branch: string;
+}
+
+/** Only addresses on GitHub and what was done. Any other address is left out. */
+export interface RoundFacts {
+  /** Of the pull request. */
+  url: string;
+  comments: { url: string; did: 'changed' | 'answered' | 'left'; isSolved: boolean }[];
+  /** The addresses of failed checks that it worked on. */
+  checks: string[];
+  /** What it pushed. */
+  commit: string | null;
 }
 
 /** In the repository of the user, on no branch. */

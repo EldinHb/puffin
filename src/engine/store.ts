@@ -190,6 +190,8 @@ const LAST_ITEMS = `${NOT_REWOUND} and (body ->> 'state' in ('open', 'partly-acc
 
 type StoredKind = 'project' | 'repository' | 'chat' | 'turn' | 'item' | 'task' | 'agentMessage';
 const BROKEN_TEAM = 'broken-team ';
+/** By chat, what its agent still has to hear: see round-facts.ts. */
+export const OF_ROUNDS = 'round-facts ';
 /** For a mark without words. */
 const BROKEN: Problem = { code: 'agent-failed', message: 'The database was damaged, and a part of this team could not be read. So Puffin stopped it, and cannot tell what is not done. What was not handed in is still in the copies of its workers.', fix: 'This team cannot go on. Accept or throw away the result, or write to the lead what is still to do.' };
 const IS_WORKER = `body ->> '$.lead.chatId'`;
@@ -485,6 +487,7 @@ export class Store {
     this.write(() => {
       for (const { id } of old) {
         for (const table of ['task', 'agentMessage', 'item', 'turn', 'session', 'sessionBefore', 'prompt', 'received', 'picture', 'file']) this.db.prepare(`delete from ${table} where chatId = ?`).run(id!);
+        this.removeSetting(OF_ROUNDS + String(id));
         this.db.prepare('delete from chat where id = ?').run(id!);
       }
       this.db.exec('delete from change');

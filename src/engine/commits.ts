@@ -89,6 +89,6 @@ const MOST_SUBJECTS = 5;
 /** In characters. */
 const LONGEST_SUBJECT = 100;
 
-/** The first lines of the newest commits. */
-export const newestSubjects = (repository: string): Promise<string[]> =>
-  git(repository, ['log', `--max-count=${MOST_SUBJECTS}`, '--no-merges', '--no-show-signature', '--format=%s']).then((text) => text.split('\n').filter(Boolean).map((line) => line.slice(0, LONGEST_SUBJECT)), () => []);
+/** The first lines of the newest commits, without some. */
+export const newestSubjects = (repository: string, without: string[]): Promise<string[]> =>
+  git(repository, ['log', `--max-count=${MOST_SUBJECTS}`, '--no-merges', '--no-show-signature', '--format=%s']).then((text) => text.split('\n').filter((line) => line && !without.includes(line)).map((line) => line.slice(0, LONGEST_SUBJECT)), () => []);
