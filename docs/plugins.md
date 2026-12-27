@@ -225,3 +225,137 @@ A plugin names the keys of services in `keys` of `plugin.json` (API 1.1). You ty
 - **A query field** can end up in the logs of the service. The checker and the window with rights say so.
 - **What macOS really stops.** Puffin has no signature of a known maker yet, so the Keychain knows it by the exact bytes of its Electron. Another program is refused or macOS asks you. But a program that runs under your name can start that same Electron with a script of its own, or read the memory of the engine, and macOS does not stop that. Only a signed app with a hardened runtime will. After an update of Electron, macOS can ask you once whether Puffin may still open it.
 - **In a preview of the Studio** no key goes anywhere, because it reaches no real site.
+
+## 13. Accounts that you sign in to
+
+**A design, not built yet.** A plugin names in `accounts` of `plugin.json` (API 1.2) where you can sign in, and what it may do there. You sign in in your own browser. Puffin keeps the tokens, renews them and adds them to requests. The promise is that of section 12: the plugin, its panels, the agents and the window never see one.
+
+This is OAuth 2 for an app without a secret: an authorization code with PKCE (S256). Client secrets and device codes are not in it.
+
+```json
+"accounts": [{
+  "id": "teams",
+  "name": "Microsoft Teams",
+  "authorize": "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize",
+  "token": "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token",
+  "fill": [{ "id": "tenant", "name": "Tenant", "hint": "The ID or domain of your organisation" }],
+  "scopes": ["offline_access", "https://graph.microsoft.com/Chat.Read"],
+  "hosts": ["graph.microsoft.com"]
+}]
+```
+
+- **`client`** is the client ID. Without it the user fills it in on the page of the plugin, as in this example. It is no secret.
+- **`fill`** has the other parts that are the user's own, three at most. Each stands in `authorize` and `token` as `{its id}`, and only as a whole part of the path.
+- **`parameters`** adds fixed fields to `authorize`, such as `"access_type": "offline"` for Google. Never one that Puffin fills in itself.
+- **`hosts`** are the exact sites that get the token, five at most, each also in the right `network`. The sign-in sites do not have to be there, because the plugin itself never goes there.
+- **`loopback`** is `localhost`, or `127.0.0.1` for a site that wants that.
+
+The plugin asks `fetch` with `{ account: 'teams', url: 'https://graph.microsoft.com/v1.0/me/chats' }`. A request names a key or an account, not both.
+
+### Signing in
+
+1. You click **Sign in** on the page of the plugin. A plugin or an agent cannot do that: there is no call for it. One sign-in at a time, in all of Puffin.
+2. The engine makes the `state` and the PKCE verifier, 32 random bytes each. They stay in its memory.
+3. The app listens on a free port, for this one sign-in, and opens your default browser. The app does that and not the engine, because it is always on the same computer as the browser, also when the engine runs in WSL.
+4. The browser comes back with a code. The app gives the engine what came. The engine checks it and gets the tokens for it.
+5. The port closes after the right answer, after Cancel, when Puffin's window closes, or after 10 minutes.
+
+**The address to come back to** is `http://localhost/<sign-in site>`, such as `http://localhost/login.microsoftonline.com`, with the port of that moment. When the token comes from another site than the sign-in, that one is a second part of the path. The reason is in the table, under mixed-up sites.
+
+### What you register at Microsoft
+
+The page of the plugin says exactly this, with the address to copy:
+
+> In the Microsoft Entra admin center, open your app registration, then **Authentication**. Add the platform **Mobile and desktop applications** with this address: `http://localhost/login.microsoftonline.com`. No secret is needed.
+
+For another sign-in site it says: register this address for a desktop app, without a secret.
+
+What Microsoft's documentation says, read on 27 December 2026:
+
+| Question | Answer | Where |
+| --- | --- | --- |
+| Is the port free? | For `localhost` yes: it is ignored. **For `127.0.0.1` the page does not say so**, and says that the port counts in all other cases. So `localhost` | [Redirect URIs](https://learn.microsoft.com/en-us/entra/identity-platform/reply-url) |
+| `localhost` or `127.0.0.1`? | It recommends `127.0.0.1`, because of firewalls and renamed networks. But the portal refuses that one with `http`, and then you have to edit the manifest | The same |
+| IPv6, `[::1]`? | Not supported as an address to register | The same |
+| Does the path count? | Yes, also capitals. `http://localhost/MyWebApp` does not fit `http://localhost/MyNativeApp` | The same |
+| Which address for a system browser? | "Use the exact value `http://localhost`", without a path. **This is not the same as ours** | [Desktop app](https://learn.microsoft.com/en-us/entra/identity-platform/scenario-desktop-app-registration) |
+| Is "Allow public client flows" needed? | It is listed for device codes, passwords and Windows sign-in, and not for this. No page says outright that it can stay off | [Client applications](https://learn.microsoft.com/en-us/entra/identity-platform/msal-client-applications) |
+| What can the tenant be? | `common`, `organizations`, `consumers`, an ID or a domain | [Protocols](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols) |
+| Is there a token to renew with? | Only with the scope `offline_access`. It is good for 90 days for most people. The old one is not withdrawn when a new one comes | [Refresh tokens](https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens) |
+
+**Not proven until the user signs in for real:** that Entra takes a path together with a free port. The first page says so, and the other one tells everybody to register without a path. If it does not work, the path has to go, and with it the protection against mixed-up sites that it gives. That is then a new decision, and not a silent change.
+
+### Where the tokens are
+
+In `plugin-accounts.json` in Puffin's data folder, encrypted. A key of section 12 is encrypted by the app. That is not enough here, because Puffin also renews tokens while no window is open. So each sign-in gets a random key of its own (AES-256-GCM). The app encrypts that key with the Keychain when you sign in, and opens it when it connects. The engine has it in memory and writes new tokens with it.
+
+**What they are bound to:** the plugin's id, where it came from, both addresses as filled in, the client ID, the fixed fields, the scopes and the hosts. When one of these changes, the tokens are deleted and you sign in again.
+
+### Renewing
+
+- Puffin renews when a request needs a token that ends within 5 minutes. After a 401 it renews once and sends that request once more, at most once a minute.
+- **One renewal at a time** for each account. Other requests wait for it.
+- **Before it asks,** it writes down that a renewal began. **Before it uses the new token,** the new pair is on the disk. When the disk fails, the request fails too, and says so.
+- **After a crash halfway** it tries once more with the token that it has. Microsoft still takes that one. A site that withdraws the old one at once refuses, and then you sign in again. Puffin cannot prevent that.
+- **`invalid_grant`, or another refusal by the site,** means "Sign in again". Puffin then deletes the tokens and does not try again by itself. When the site cannot be reached or has a fault of its own (5xx, 429), the tokens stay, and it waits longer after each try.
+
+### The page of the plugin
+
+| It says | When | You can |
+| --- | --- | --- |
+| Fill in first | The client ID or a part of `fill` is missing | Fill in |
+| Not signed in | | Sign in |
+| Signing in | The browser is open | Cancel |
+| Signed in | With the name, only when the site gave it by itself (below) | Sign out |
+| Sign in again | The renewal was refused, or the Keychain did not open | Sign in, Sign out |
+| An admin has to approve this | The answer says so: `consent_required`, or at Microsoft AADSTS90094 or 90095 | Sign in |
+| Refused | You or the site said no | Sign in |
+
+- **As whom:** only when the plugin itself asks for `openid` and the site sends an ID token. Puffin does not add that scope. Without it the page says "Signed in", with the date.
+- **An admin's approval** can look like nothing at all: Microsoft can stop on a page of its own, and the browser never comes back. So while it waits, the page says: "Does the browser say that an admin has to approve it? Then choose Cancel and ask them."
+- **Words of the site** are never shown. Puffin shows a sentence of its own, with the code of the error when it has a known form.
+- **Sign out** deletes the tokens here. The page says that this does not take away the permission at the site, and where to do that is up to the site.
+
+**The window with rights** has for each account: "Lets you sign in at *login.microsoftonline.com* as you. It asks for *these scopes*. *graph.microsoft.com* gets what you sign in with." The scopes stand there exactly as the site knows them, as Puffin cannot know what each one means. One with a word such as write, send, manage, delete, full or `.default` is marked: "This can change or send things in your name". Without such a word it says nothing about it being safe.
+
+### Attacks
+
+| Attack | What stops it |
+| --- | --- |
+| Another program listens on the port and gets the code | Puffin listens before the browser opens, on `127.0.0.1` and on `::1` with the same port, as a browser can choose either. If one of them is taken, it takes another port. A stolen code is worth nothing without the PKCE verifier, which never leaves the engine except to the token site |
+| Another program or a web page sends an answer of its own | Only a GET with the right `Host`, path and `state` counts. The rest gets a 404 and does not end the sign-in, so that nobody can end it by being first |
+| The code is used twice, or stays in the history of the browser | It counts once, and only with the verifier. The page that you see has no script, asks for nothing, is not stored and gives no referrer |
+| **Mixed-up sites:** a plugin's own sign-in site sends you on to Microsoft, with a client that is not its own, to get that code | Each site has its own path to come back to, and Puffin only takes an answer on the path of the site where this sign-in began. When the answer names its site (`iss`), that has to fit too |
+| **A plugin uses the client ID of a known app,** such as one of Microsoft's own, that needs no new permission | Such an app did not register our path, so a site that compares the path refuses. A site that allows every path for desktop apps does not, and there only the window with rights helps |
+| `authorize` is a real site, and `token` one of the author | Both stand in the window with rights. When they differ it is marked: "*other.example* gets the code of your sign-in, and with it your account" |
+| A plugin names a host of its own for the token | Nothing technical can tell that it is wrong. Each host is in the window with rights, and marked when it is not under the same domain as the sign-in site and not one that Puffin knows to go with it (Microsoft, Google, GitHub). The checker says it too |
+| A tenant such as `../..`, `x@evil.example` or `a?b` | Only letters, digits, dots and dashes, 128 at most, no two dots in a row, and a letter or digit at both ends. After filling in, the site and the number of parts have to be the same as before |
+| The plugin sends the token elsewhere | As in section 12: scheme, host and port of this very request have to fit, no redirect to another site, a connection of its own, no address in your own network. The header `Authorization` is refused from a plugin |
+| A site says the token back | Taken out as in section 12: access, refresh and ID token, and also the ones before, as long as they can still work. The answer of the token site goes to nobody |
+| The token site sends something odd | Only JSON, 100 KB at most, no redirect. The kind has to be `Bearer`, and a token has only the characters that a header can have |
+| An update wants more scopes, another site or another host | The window with rights comes with what is new, and the tokens are deleted. Also when you go back to another version |
+| Another plugin, or a swapped file | As in section 12: what is encrypted says what it is for |
+| A plugin or an agent starts a sign-in, to surprise you | Only a click on the page of the plugin can. The browser shows the real site, with its address |
+| An agent sends something in your name through a tool | The rules of section 4 hold: a tool that `sends` asks first, except in Full access. A tool that does not say that it sends is a fault of the author. When an account has a marked scope and no tool says `sends`, the checker warns |
+| It is in a log, an error or the record | Errors have the name of the site and a known code. The address with the code or the `state` is never logged |
+
+### In the Studio
+
+Its documents and the checker know `accounts`. The checker refuses a secret in `plugin.json`, `http`, a `fill` outside the path and a host that is not in `network`. It warns when `offline_access` is missing at Microsoft, since you would have to sign in again about every hour. In a preview nobody signs in and `fetch` with an account says so, as for keys.
+
+### What is left
+
+- **The plugin can do all that the scopes allow, on the sites that you agreed to.** It never has the token, but it has the answers, and can use them in its panels and tools, and send them to its other sites. The window with rights says so.
+- **A token can do more than was asked.** A site can put rights in it that you gave the same app before. When the site says so in its answer, the page of the plugin shows it.
+- **The refresh token is worth more than a key:** with it somebody is you for weeks. What macOS does not stop (section 12) holds here too.
+- **Signing out here** does not end the sign-in in your browser, or at the site.
+- **An organisation can refuse** Puffin's way in, such as with a rule that wants a managed app. That cannot be solved here.
+
+### Tests
+
+Against a sign-in server of our own, on this computer: signing in, a wrong `state`, a wrong path, a second answer, Cancel, the time limit, a taken port on one of the two addresses, mixed-up sites, rotation, a server that withdraws the old token, two requests at the same time, expiry, refusal, a full disk and a crash at each step of a renewal, an update that changes each bound part, and tokens in answers, errors, the log and the database. The app tests use a stand-in for the browser. **Nothing goes to Microsoft.** The user tries that, and with it what is not proven above.
+
+### To decide
+
+1. **The path in the address to come back to.** *Recommended: yes.* It stops mixed-up sites and the use of a known app's client ID. It costs one address more in an app registration that exists already, and is not proven at Microsoft.
+2. **May `token` be on another site than `authorize`?** *Recommended: yes, marked,* since Google does that. Refusing it is safer, and leaves Google out.
