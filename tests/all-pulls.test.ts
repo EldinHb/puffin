@@ -128,7 +128,7 @@ test('settings are kept, and one pull request can differ', async () => {
   pull(2);
   const { client, repositoryId, now, of } = await listed();
   await eventually(() => expect(now().pulls).toHaveLength(2));
-  expect(now().places[0]!.settings).toEqual({ isOn: false, own: 'prepare', reviews: 'asked', comments: 'ask', approve: 'try' });
+  expect(now().places[0]!.settings).toEqual({ isOn: false, own: 'prepare', reviews: 'asked', comments: 'ask', approve: 'try', merge: 'never' });
   await client.call(plugin, 'setPulls', { repositoryId, own: 'by-itself' });
   await client.call(plugin, 'setPull', { url: `${URL}1`, own: 'nothing' });
   await client.call(plugin, 'setPullsForAll', { signature: null });

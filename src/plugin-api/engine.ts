@@ -226,7 +226,11 @@ export interface Host {
 }
 
 /** Its `facts` say in sentences of Puffin why it was allowed and what came of it. Words of others are only in `source`. */
-export type DidOne = Pick<Done, 'id' | 'what' | 'by'> & Partial<Pick<Done, 'chatId' | 'source' | 'about' | 'url' | 'commit' | 'facts'>> & { projectId: string | null };
+export type DidOne = Pick<Done, 'id' | 'what' | 'by'> & Partial<Pick<Done, 'chatId' | 'source' | 'about' | 'url' | 'commit' | 'facts'>> & {
+  projectId: string | null;
+  /** What was written with this id before was not certain yet. This takes its place, at the time that one had. */
+  corrects?: boolean;
+};
 
 export interface RemoteBranch {
   remote: string;

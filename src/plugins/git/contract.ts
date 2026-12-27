@@ -3,6 +3,8 @@ import { contract } from '../../plugin-api/index.ts';
 import { FileDiff, KeptCommit, Manifest, Problem, Source } from '../../protocol/index.ts';
 import { PullStatus } from './pull-status.ts';
 
+export { ballOf, BALLS, inWords, sendsRound, type Ball, type PullStatus } from './pull-status.ts';
+
 export const manifest = Manifest.parse({
   id: 'git', name: 'Git', description: 'Your own changes, commits, branches, push and pull, and GitHub through your own `gh`.', version: '1', api: 1,
   permissions: ['git:read', 'git:write', 'github:read', 'chats:draft'],

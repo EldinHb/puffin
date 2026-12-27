@@ -22,7 +22,9 @@ function made() {
     store: { get: (key: string) => structuredClone(data.get(key)), list: (start: string) => [...data].filter(([key]) => key.startsWith(start)).map(([key, value]) => ({ key, value: structuredClone(value) })), write },
     did: (one: DidOne, changes = {}) => {
       write(changes);
-      if (!all.some(({ id }) => id === one.id)) all.push(one);
+      const at = all.findIndex(({ id }) => id === one.id);
+      if (at < 0) all.push(one);
+      else if (one.corrects) all[at] = one;
     },
   } as unknown as Host;
   /** As a new engine would. */
@@ -113,8 +115,10 @@ test('when nobody knows whether it came, the record says so after a while, also 
   await eventually(() => expect(all).toHaveLength(2));
   for (const one of all) expect(one.facts).toEqual(['You said yes to it.', 'Puffin does not know whether it arrived, because GitHub did not say so.']);
   await sleep(100);
-  out.isThere('solve:T1'); // It came after all, and it is in the list already.
+  out.isThere('solve:T1', { url: `${url}#1` }); // It came after all, and that takes the place of what was not known.
   expect(all).toHaveLength(2);
+  expect(all.find(({ what }) => what === 'solve')).toMatchObject({ url: `${url}#1`, facts: ['You said yes to it.'] });
+  expect(all.find(({ what }) => what === 'push')!.facts).toHaveLength(2);
 });
 
 test('sent again after that it is a new one, because the first did not come', async () => {
@@ -131,4 +135,29 @@ test('one that an earlier version sent is there when it is found', async () => {
   isThere = true;
   await start().send(solve({ id: 'answer:1', thing: undefined, what: 'answer', mayBeThere: true }));
   expect([sent, all.map(({ what }) => what)]).toEqual([0, ['answer']]);
+});
+
+const answer = (more: object = {}) => solve({ id: 'answer:1', thing: undefined, what: 'answer', ...more });
+const refused = { go: () => Promise.reject(new NotDone('invalid', 'You may not.', null, true)) };
+
+test('an unsure try that is not there when Puffin looks leaves nothing to tell, after a certain refusal', async () => {
+  const { all, data, start } = fresh();
+  const out = start(200);
+  await expect(out.send(answer(never))).rejects.toThrow('No answer.');
+  await expect(out.send(answer(refused))).rejects.toThrow('You may not.');
+  expect([...data.keys()]).toEqual([]);
+  await sleep(400);
+  expect(all).toEqual([]);
+});
+
+test('what was told as not known says that it did not arrive, once Puffin looked and sends it again', async () => {
+  for (const next of [{}, refused]) {
+    const { all, start } = fresh();
+    const out = start(20);
+    await expect(out.send(answer(never))).rejects.toThrow('No answer.');
+    await eventually(() => expect(all).toHaveLength(1));
+    await out.send(answer(next)).catch(() => {});
+    expect(all[0]!.facts).toEqual(['You said yes to it.', 'It did not arrive: Puffin looked, and GitHub does not show it.']);
+    expect(all).toHaveLength('go' in next ? 1 : 2);
+  }
 });

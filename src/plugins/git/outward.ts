@@ -23,6 +23,7 @@ const KEEP = 30 * 24 * 60 * 60_000;
 /** After this long without an answer the record says that nobody knows. */
 const TELL_AFTER = 10 * 60_000;
 const NOT_KNOWN = 'Puffin does not know whether it arrived, because GitHub did not say so.';
+const NOT_THERE = 'It did not arrive: Puffin looked, and GitHub does not show it.';
 
 export type What = Exclude<Done['what'], 'command' | 'send' | 'run' | 'read'>;
 /** For the record. No words of others: see `sourceOf`. */
@@ -163,7 +164,8 @@ export class Outward {
   /** In one step: `changes`, the record, and that there is nothing left to write down. */
   private settle(thing: string, note: Note | undefined, more: Partial<About>, changes: Record<string, unknown> = {}) {
     const all = { ...changes, [NOTE + thing]: undefined };
-    if (note) this.host.did({ ...note.one, ...more }, all); // One that was told has the same id, so it stays as it is.
+    // One that was told is in the record as not known, and now it is.
+    if (note) this.host.did({ ...note.one, ...more, ...(note.isTold && { corrects: true }) }, all);
     else if (Object.keys(changes).length) this.host.store.write(all);
   }
 
@@ -201,7 +203,8 @@ export class Outward {
       this.settle(thing, made, shown?.(wrong.there as T) ?? {}, { [KEY + id]: { ...(now ?? entry('sending', tries)), isNoted: true } satisfies Entry });
       throw wrong;
     };
-    if (known || mayBeThere) {
+    const hasLooked = known !== undefined || mayBeThere;
+    if (hasLooked) {
       const there = await this.findTwice(find).catch((wrong: unknown) => isOtherwise(wrong, before));
       // An earlier version made no note. Of a thing without one, somebody else did it, or it is in the record.
       if (there !== null) return done(there, tries, before ?? (errand.id === undefined || known?.isNoted ? undefined : newNote()));
@@ -211,25 +214,27 @@ export class Outward {
     if ((!isByHand && this.isPaused()) || !may()) throw new IsPaused();
     // One that nobody knew of was looked for and is not there, so this is a new one.
     const note = newNote(before?.isTold ? undefined : before?.one.id);
-    this.host.store.write({ [KEY + id]: entry('sending', tries + 1), [NOTE + thing]: note });
+    const begins = { [KEY + id]: entry('sending', tries + 1), [NOTE + thing]: note };
+    if (hasLooked && before?.isTold) this.host.did({ ...before.one, facts: [...(before.one.facts ?? []), NOT_THERE], corrects: true }, begins);
+    else this.host.store.write(begins);
     let result: T;
     try {
       result = await go(Ticket.forOutward());
     } catch (error) {
       if (error instanceof NotDone && error.isCertain) {
-        // Not this time. An earlier one was looked for, and is not there.
-        this.host.store.write({ [KEY + id]: undefined, [NOTE + thing]: before });
+        // Not this time. An earlier one is not there when it was looked for. Otherwise nobody knows still.
+        this.host.store.write({ [KEY + id]: undefined, [NOTE + thing]: hasLooked ? undefined : before });
         throw error;
       }
-      let hasLooked = true;
+      let isKnown = true;
       // The branch itself tells at once whether a push is there. GitHub can show the rest later.
       const there = await (what === 'push' ? find() : this.findTwice(find)).catch((wrong: unknown) => {
         if (wrong instanceof Otherwise) isOtherwise(wrong, before ?? note);
-        hasLooked = false;
+        isKnown = false;
         return null;
       });
       if (there === null) {
-        const isRefused = what === 'push' && hasLooked && !(error instanceof ProblemError && error.problem.code === 'github-unavailable');
+        const isRefused = what === 'push' && isKnown && !(error instanceof ProblemError && error.problem.code === 'github-unavailable');
         this.host.store.write({ ...(errand.id === undefined && { [KEY + id]: undefined }), ...(isRefused && { [NOTE + thing]: undefined }) });
         throw error;
       }

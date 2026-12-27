@@ -1,4 +1,4 @@
-import { sendsRound } from '../../../plugins/git/pull-status.ts';
+import { sendsRound } from '../../../plugins/git/contract.ts';
 import type { ChatState, ResultItem, RoundItem, WatchItem } from '../../../protocol/index.ts';
 
 // No button sends without what it sends in view. This says for each card of a watch what that is.

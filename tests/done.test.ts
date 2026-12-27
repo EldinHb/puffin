@@ -140,6 +140,20 @@ test('what a plugin did goes in together with what the plugin stores, and once',
   expect((await client.ask('listDone', {})).all).toMatchObject([{ id: 'sender:push-1', project: null, chatId: null, commit: null, facts: ['Round 1.'] }]);
 });
 
+test('what was not known is corrected in its own place, as one', () => {
+  const store = new Store(dataFolder());
+  onTestFinished(() => store.close());
+  const at = Date.now() - DAY;
+  store.putDone(one('a', { at, facts: ['Not known.'] }));
+  store.putDone(one('b'));
+  const told: Done[] = [];
+  store.onChange = ({ change }) => void (change.type === 'done' && told.push(change.done));
+  store.did({ id: 'a', what: 'run', by: 'itself', projectId: null, facts: ['It is there.'], corrects: true });
+  store.did({ id: 'a', what: 'run', by: 'itself', projectId: null, facts: ['Again.'] });
+  expect(store.done()).toMatchObject([{ id: 'b' }, { id: 'a', at, facts: ['It is there.'] }]);
+  expect(told).toEqual([store.done()[1]]);
+});
+
 test('it goes after a month', () => {
   const store = new Store(dataFolder());
   onTestFinished(() => store.close());

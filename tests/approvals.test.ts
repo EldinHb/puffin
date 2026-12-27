@@ -240,6 +240,16 @@ describe('it goes back to the trial', () => {
     await eventually(() => expect(at()).toMatchObject({ settings: { approve: 'try' }, wentBack: { is: 'reverted', source: { number: 38 } } }));
   });
 
+  test('when it was merged and taken back while Puffin was off', async () => {
+    const [one, on] = await approved();
+    stop();
+    Object.assign(one, { state: 'MERGED', mergedBy: 'noor', merged: { oid: 'd'.repeat(40), way: 'squash' } });
+    repo.history = [`Undo it (#44)\n\nReverts ${AT}#38`];
+    await run();
+    const at = await place((await follow(await online(), on.repositoryId)).client);
+    await eventually(() => expect(at()).toMatchObject({ settings: { approve: 'try' }, wentBack: { is: 'reverted', source: { number: 38 } } }));
+  });
+
   test('when the rules change, and not when they stay the same', async () => {
     const [, on, at] = await approved();
     await on.client.call(plugin, 'setRules', { repositoryId: on.repositoryId, lines: 100 });

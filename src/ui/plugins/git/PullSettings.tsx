@@ -178,7 +178,7 @@ function Approve({ repositoryId, now }: { repositoryId: string; now: Settings['a
   );
 }
 
-function Choice<T extends string>({ id, name, about, all, now, onChoose, beside, children }: { id: string; name: string; about?: string; beside?: ReactNode; all: Record<T, string>; now: T; onChoose: (one: T) => void; children?: ReactNode }) {
+function Choice<T extends string>({ id, name, about, all, now, onChoose, beside, children }: { id: string; name: string; about?: string; beside?: ReactNode; all: Partial<Record<T, string>>; now: T; onChoose: (one: T) => void; children?: ReactNode }) {
   return (
     <div className="choice" data-of={id}>
       <span>

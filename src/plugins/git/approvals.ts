@@ -187,13 +187,14 @@ export class Approvals implements Worker {
 
   private after(place: Place) {
     const { repositoryId } = place;
-    const some = this.all().filter((one) => one.repositoryId === repositoryId);
-    for (const one of some) {
+    const mine = () => this.all().filter((one) => one.repositoryId === repositoryId);
+    for (const one of mine()) {
       if (one.state !== 'open') continue;
       const facts = this.list().find(one.url)?.facts;
       if (facts) this.heard(one, facts);
+      else this.put({ ...one, state: 'gone' }); // It was merged or closed while Puffin was off.
     }
-    if (!some.some(({ state }) => state === 'gone' || state === 'merged') || this.looking.has(repositoryId)) return;
+    if (!mine().some(({ state }) => state === 'gone' || state === 'merged') || this.looking.has(repositoryId)) return;
     this.looking.add(repositoryId);
     this.tools.goOn(this.lookAfter(place).catch((error: unknown) => {
       if (!(error instanceof ProblemError)) throw error; // The next look asks again.
