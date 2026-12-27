@@ -6,6 +6,7 @@ import { eventually, openTrusted, stop } from './engine-client.ts';
 import type { Pull } from './github.ts';
 import { AT, connected, github, last, opened, plugin, refusal, repo, run, second } from './github-client.ts';
 import { git, project } from './worktree-client.ts';
+import { doneOf, wentOut } from './went-out.ts';
 
 // The list of all pull requests, what the user does in a thread by hand, and the pause.
 
@@ -152,6 +153,8 @@ describe('by hand', () => {
     expect(one.threads![0]!.comments).toHaveLength(2);
     expect(one.threads![0]!.comments[1]!.body).toBe(`Because.\n\n<!-- puffin-user:${sendId} -->`);
     expect((await read(client)).said[1]).toMatchObject({ isMine: true, isByAgent: false });
+    expect(await wentOut(client, 'Because', 'Why', 'Pull 1')).toEqual(['user: reply']);
+    expect(await doneOf(client)).toMatchObject([{ chatId: null, project: { name: expect.any(String) as string }, source: { number: 1 }, url: expect.stringContaining(`${URL}1#`) as string }]);
   });
 
   test.each(['not known', 'known'])('a reply that was changed after a first try that came is not lost, and does not count as sent: %s', async (how) => {
@@ -170,8 +173,11 @@ describe('by hand', () => {
     }
     expect(await reply('Because of the cold.')).toBe('Your reply is on GitHub already, with the words of your first try. What you changed after it was not sent.');
     expect(one.threads![0]!.comments).toHaveLength(2);
+    expect(await wentOut(client, 'cold')).toEqual(['user: reply']);
     expect(await reply('Because.')).toBe('It was done.');
+    expect(await wentOut(client)).toEqual(['user: reply']);
     expect(await reply('Because of the cold.', 'window-0002')).toBe('It was done.');
+    expect(await wentOut(client, 'cold')).toEqual(['user: reply', 'user: reply']);
     expect(one.threads![0]!.comments.map(({ body }) => body.split('\n')[0]).slice(1)).toEqual(['Because.', 'Because of the cold.']);
   });
 
@@ -207,6 +213,7 @@ describe('by hand', () => {
     const next = await connected();
     expect(await next.call(plugin, 'reply', { url: `${URL}1`, threadId: 'T1', sendId, text: 'Because.' })).toEqual({ url: expect.stringContaining(`${URL}1#`) as string });
     expect(one.threads![0]!.comments).toHaveLength(2);
+    expect(await wentOut(next, 'Because')).toEqual(['user: reply']);
   });
 
   test('a thread is solved and opened again, and says what it can', async () => {
@@ -221,6 +228,7 @@ describe('by hand', () => {
     await client.call(plugin, 'solve', { url: `${URL}1`, threadId: 'T1', isSolved: true });
     expect(github.calls.slice(asked).filter((name) => name !== 'Open')).toEqual(['Full']); // It is so already.
     expect((await read(client)).can).toEqual({ reply: true, solve: false, reopen: true });
+    expect(await wentOut(client)).toEqual(['user: solve', 'user: reopen', 'user: solve']);
     expect(await refusal(client.call(plugin, 'solve', { url: `${URL}1`, threadId: 'T9', isSolved: true }))).toContain('not on GitHub any more');
   });
 

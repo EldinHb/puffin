@@ -7,6 +7,7 @@ import { gitWith } from '../src/plugins/git/engine.ts';
 import { eventually, stop, type TestClient } from './engine-client.ts';
 import { again, answerCard, asked, asks, cards, commits, ended, fixes, github, paces, plugin, pull, repo, rounds, run, says, thread, turns, watched, works, written, type Watched } from './watch-client.ts';
 import { home, write } from './worktree-client.ts';
+import { wentOut } from './went-out.ts';
 
 // Each step that others can see, and what can go wrong with it. Whatever happens: one push, one answer,
 // one request to look again.
@@ -24,6 +25,7 @@ const once = async (client: Parameters<typeof ended>[0], chatId: string) => {
   const { turns: all } = client.chat(chatId);
   for (const { turnId } of rounds(client, chatId)) expect(turnId).not.toBe(all[0]!.id); // That one began the watch.
   expect([commits(), written().length, pull.threads![0]!.comments.length, pull.requests, pull.threads![0]!.resolved]).toEqual([2, 1, 2, ['noor'], true]);
+  expect(await wentOut(client, 'Keep it warm', 'Make it better', 'I changed it')).toEqual(['itself: push', 'itself: answer', 'itself: solve', 'itself: ask-review']);
 };
 
 test.each(STEPS.flatMap(([name, at]) => hows.map((how) => [name, how, at] as const)))('at %s, when it is "%s", everything is there once', async (_, how, at) => {

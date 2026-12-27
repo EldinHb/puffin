@@ -8,8 +8,8 @@ import { isSame, named, NotDone, type Address } from './github.ts';
 import { doPush, messagesOf } from './push.ts';
 import { askAboutKeys } from './sensitive.ts';
 import { noRepository } from './questions.ts';
-import { otherwise } from './outward.ts';
-import { findItem, OnePerItem, openItem, signed, type ItemId, type Tools } from './shared.ts';
+import { commitUrl, Otherwise, sourceOf, type About } from './outward.ts';
+import { findItem, OnePerItem, openItem, projectOf, signed, type ItemId, type Tools } from './shared.ts';
 import { ask, type Git } from './state.ts';
 
 const LONGEST_TITLE = 200;
@@ -188,14 +188,14 @@ export class Pulls {
           const errand = `open:${id.itemId}:${repositoryId}`;
           // Open since an earlier try, of which nobody knew whether it came.
           const isChanged = this.tools.out.hadOthers(errand, JSON.stringify(words));
-          const { number, url, title: name, isNew } = await this.openOne(part, words, errand);
+          const { number, url, title: name, isNew } = await this.openOne(part, words, errand, id.chatId);
           if (isChanged && !isNew) isOtherwise = true;
           change((all) => all.map((one) => (one.repositoryId === repositoryId ? { ...one, opened: { kind: 'pull-request', url, repository: part.repository, number, title: oneLine(name) } } : one)));
         }
         const all = openItem(host, id, 'pull-request').drafts;
         if (!all.every(({ opened }) => opened)) return {};
-        if (all.length > 1) for (const part of job.parts) await this.link(part, all);
-        host.chats.changeItem(id.itemId, { state: 'done', ...(isOtherwise && { problem: otherwise('open').problem }) });
+        if (all.length > 1) for (const part of job.parts) await this.link(part, all, id.chatId);
+        host.chats.changeItem(id.itemId, { state: 'done', ...(isOtherwise && { problem: new Otherwise('open', null).problem }) });
       } catch (error) {
         if (!(error instanceof ProblemError)) throw error;
         host.chats.changeItem(id.itemId, { problem: toProblem(error) });
@@ -212,19 +212,24 @@ export class Pulls {
   }
 
   /** What is there already, also from before a break, is not made again. */
-  private async openOne(part: Part, texts: { title: string; body: string; draft: boolean }, id: string): Promise<Pick<Found, 'number' | 'url' | 'title'> & { isNew?: boolean }> {
+  private async openOne(part: Part, texts: { title: string; body: string; draft: boolean }, id: string, chatId: string): Promise<Pick<Found, 'number' | 'url' | 'title'> & { isNew?: boolean }> {
     const { github, host, topOf, out } = this.tools;
     const top = await topOf(part.repositoryId);
     const { own, base } = await placesOf(host, top);
     if (!isSame(own.address, part.own) || !isSame(base.address, part.at)) throw new ProblemError('too-late', `This repository belongs to another address now than when the pull request was written. Nothing was sent for ${part.repository}.`, 'Put the remote back, or open it with `gh pr create` in a terminal.');
     const before = await this.find(part);
+    const shown = ({ url, number }: Pick<Found, 'url' | 'number'>) => ({ url, source: sourceOf({ url, repository: part.repository, number }) });
+    if (before) out.isThere(id, shown(before));
     // Of exactly this work. It can be merged by now, and its branch gone, so it is not pushed again.
-    if (before?.headRefOid === part.commit) return before;
-    await this.push(top, { ...part, remote: own.remote });
+    if (before?.headRefOid === part.commit) {
+      out.isThere(pushOf(part));
+      return before;
+    }
+    await this.push(top, { ...part, remote: own.remote }, chatId);
     if (before) return before;
     const isFork = !isSame(part.own, part.at);
     return out.send<Pick<Found, 'number' | 'url' | 'title'> & { isNew?: boolean }>({
-      id, what: 'open', url: null, isByHand: true, find: () => this.find(part), words: JSON.stringify(texts),
+      id, what: 'open', url: null, by: 'yes', about: this.aboutOf(part, chatId), shown, find: () => this.find(part), words: JSON.stringify(texts),
       go: async (ticket) => {
         const { number, html_url: url, title } = await github.send<{ number: number; html_url: string; title: string }>(ticket, part.at, 'POST', `repos/${named(part.at)}/pulls`, { ...texts, head: isFork ? `${part.own.owner}:${part.branch}` : part.branch, base: part.base });
         return { number, url, title, isNew: true };
@@ -232,27 +237,36 @@ export class Pulls {
     }).catch(async (error: unknown) => {
       // GitHub refuses a second one for the same branch, so it can be there after all.
       const made = error instanceof NotDone && error.status === 422 && (await this.find(part).catch(() => null));
-      if (made) return made;
+      if (made) {
+        out.isThere(id, shown(made));
+        return made;
+      }
       throw error;
     });
   }
 
+  private aboutOf = ({ repositoryId, repository }: Part, chatId: string): About => ({
+    projectId: this.tools.host.chats.get(chatId)?.projectId ?? projectOf(this.tools.host.projects(), repositoryId)?.id ?? null, chatId, about: repository, facts: [YES],
+  });
+
   /** The commit that was accepted, and nothing that came on that branch later. */
-  private async push(top: string, { repositoryId, remote, branch, commit, repository }: Part) {
+  private async push(top: string, part: Part, chatId: string) {
+    const { repositoryId, remote, branch, commit, repository } = part;
     const { host, own, out } = this.tools;
     const git: Git = (...args) => host.git(top, args);
     const target = `refs/heads/${branch}`;
     await host.inTurn(repositoryId, async () => {
       const tip = async () => (await own.run(top, ['ls-remote', '--quiet', remote, target])).split(/\s/)[0] || null;
       const there = await tip();
-      if (there === commit) return;
+      if (there === commit) return out.isThere(pushOf(part));
       if (there) {
-        if ((await ask(git, 'merge-base', '--is-ancestor', commit, there)) !== null) return;
+        if ((await ask(git, 'merge-base', '--is-ancestor', commit, there)) !== null) return out.isThere(pushOf(part));
         throw new ProblemError('diverged', `GitHub has a branch ${branch} already, with other work. Nothing was sent for ${repository}.`, 'Rename or remove that branch on GitHub, then try again.');
       }
       if ((await ask(git, 'cat-file', '-e', `${commit}^{commit}`)) === null) throw new ProblemError('not-found', `The commit of ${branch} is not in your repository any more.`);
       await out.send({
-        what: 'push', url: null, isByHand: true, find: async () => ((await tip()) === commit ? commit : null),
+        thing: pushOf(part), what: 'push', url: null, by: 'yes',
+        about: { ...this.aboutOf(part, chatId), about: branch, commit, url: commitUrl(part.own, commit), facts: [YES, `It went to ${named(part.own)}.`] }, find: async () => ((await tip()) === commit ? commit : null),
         go: async () => {
           await doPush(own, host, top, { remote, address: '', branch, commit, target, tracking: `refs/remotes/${remote}/${branch}`, known: null });
           return commit;
@@ -272,18 +286,19 @@ export class Pulls {
   }
 
   /** Each names the others. Once: what is there says so itself. */
-  private async link(part: Part, all: Drafts) {
+  private async link(part: Part, all: Drafts, chatId: string) {
     const { github, out } = this.tools;
     const { number, url } = all.find(({ repositoryId }) => repositoryId === part.repositoryId)!.opened!;
     const bodyNow = async () => (await github.ask<{ repository: { pullRequest: { body: string } | null } | null }>(part.at, QUERIES.body, { owner: part.at.owner, name: part.at.name, number })).repository?.pullRequest?.body;
     const body = await bodyNow();
+    if (body?.includes(LINKS)) out.isThere(`link:${url}`);
     if (body === undefined || body.includes(LINKS)) return;
     const others = all.filter(({ repositoryId }) => repositoryId !== part.repositoryId).map(({ opened }) => `- ${opened!.url}`).join('\n');
     const isSigned = body.trimEnd().endsWith(SIGNATURE);
     const text = isSigned ? body.trimEnd().slice(0, -SIGNATURE.length).trimEnd() : body.trimEnd();
     const next = signed([text, `${LINKS}\nBelongs together with:\n${others}`].filter(Boolean).join('\n\n'), isSigned ? SIGNATURE : '');
     await out.send({
-      what: 'link', url, isByHand: true, find: async () => ((await bodyNow())?.includes(LINKS) ? true : null),
+      thing: `link:${url}`, what: 'link', url, by: 'yes', about: { ...this.aboutOf(part, chatId), url, source: sourceOf({ url, repository: part.repository, number }) }, find: async () => ((await bodyNow())?.includes(LINKS) ? true : null),
       go: (ticket) => github.send(ticket, part.at, 'PATCH', `repos/${named(part.at)}/pulls/${number}`, { body: next }).then(() => true),
     });
   }
@@ -297,6 +312,8 @@ export class Pulls {
   }
 }
 
+const YES = 'You opened the pull request in the chat.';
+const pushOf = ({ own, branch, commit }: Part) => `push:${own.host}/${named(own)}:${branch}:${commit}`;
 const oneLine = (text: string) => visible(text.replace(/\s+/g, ' ').trim());
 const pick = (one: { title: string; text: string } | undefined) => one && { title: one.title, text: one.text };
 
