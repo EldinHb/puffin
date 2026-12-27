@@ -3,7 +3,9 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from 'vitest';
 import { rescue } from '../src/engine/rescue.ts';
-import { progressOf, repositoriesOf, taskStatus, teamAsks, workerOf, type ResultItem, type Task, type TeamItem } from '../src/protocol/index.ts';
+import type { Store } from '../src/engine/store.ts';
+import { Teams } from '../src/engine/teams.ts';
+import { progressOf, repositoriesOf, taskStatus, teamAsks, workerOf, type AgentMessage, type Chat, type ResultItem, type Task, type TeamItem } from '../src/protocol/index.ts';
 import { eventually, firstOf, folder, naming, online, openTrusted, start, startChat, stop, TestClient, until } from './engine-client.ts';
 
 // A whole team, played by the fake agents and the scripted copies.
@@ -60,6 +62,20 @@ test('a file that the lead names in a task goes to its worker, and to who review
   const [copy] = readdirSync(join(all, backend!));
   expect(readFileSync(join(all, backend!, copy!, 'logo.txt'), 'utf8')).toBe('Logo');
   expect([frontend!, reviewer!].map((one) => (existsSync(join(all, one)) ? readdirSync(join(all, one)).length : 0))).toEqual([0, 1]);
+});
+
+test('a message during a turn waits until its file is there, and so do those after it', () => {
+  const messages = ['One', 'Two, with a file', 'Three'].map((text, number) => ({ id: text, number, text, from: null, to: ['w'], waitingFor: ['w'], kind: 'message', taskId: null, needsAnswer: false }) as unknown as AgentMessage);
+  const store = {
+    messages: () => messages,
+    putMessage: (one: AgentMessage) => void (messages[one.number] = one),
+    write: (what: () => void) => what(),
+  } as unknown as Store;
+  const teams = new Teams(store, {} as never, {} as never);
+  const chat = { id: 'w', lead: { chatId: 'lead' } } as Chat;
+  expect(teams.take(chat, (text) => !text.includes('file'))).toEqual(['Puffin says: One']);
+  expect(teams.take(chat, () => true)).toEqual(['Puffin says: Two, with a file', 'Puffin says: Three']);
+  expect(teams.take(chat, () => true)).toEqual([]);
 });
 
 test('a file that Puffin cannot copy for a worker: the user and the lead hear it once, and the team goes on', async () => {

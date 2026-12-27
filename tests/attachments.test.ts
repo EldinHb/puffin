@@ -269,7 +269,8 @@ test('what the user takes out is gone for the agent, unless something still has 
   await client.ask('removeFile', { fileId: again.id });
   await client.ask('undoRewind', { chatId });
   await goBack();
-  await client.ask('keepFiles', { fileIds: [again.id] });
+  await client.ask('keepFiles', { windowId: 'one', fileIds: [again.id] });
+  await client.ask('keepFiles', { windowId: 'two', fileIds: [] }); // Nothing of the first one.
   await client.ask('sendMessage', { chatId, text: 'It is for later' });
   await done(client, chatId, 3);
   expect(await isThere(again)).toBe(true);
@@ -282,7 +283,7 @@ test('the files in a draft stay as long as it does, and a file that is sent duri
   let files = new Files(store, join(mine, 'files'));
   const add = async (name: string) => (await files.add({ file: { from: make(name) } })).file;
   const [draft, left, late] = [await add('draft.txt'), await add('left.txt'), await add('late.txt')];
-  files.keep({ fileIds: [draft.id] });
+  files.keep({ windowId: 'one', fileIds: [draft.id] });
   store.close();
   store = new Store(mine);
   files = new Files(store, join(mine, 'files')); // The next start looks before the window is there.
@@ -293,9 +294,96 @@ test('the files in a draft stay as long as it does, and a file that is sent duri
   files.take('c', [late.id]); // While the first one goes.
   await clean;
   expect([files.pathOf(left.id), !!files.pathOf(draft.id), !!files.pathOf(late.id)]).toEqual([null, true, true]);
-  files.keep({ fileIds: [] });
+  files.keep({ windowId: 'one', fileIds: [] });
   await files.purge(Date.now() + 1000);
   expect(files.pathOf(draft.id)).toBeNull();
+  store.close();
+});
+
+test('each window has its own drafts, and those that no window sent for 30 days count no more', async () => {
+  const store = new Store(mine);
+  const files = new Files(store, join(mine, 'files'));
+  const add = async (name: string) => (await files.add({ file: { from: make(name) } })).file.id;
+  const [a, b, c] = [await add('a.txt'), await add('b.txt'), await add('c.txt')];
+  const left = () => [a, b, c].map((id) => files.pathOf(id) !== null);
+  const [now, day] = [Date.now(), 24 * 3600_000];
+  files.keep({ windowId: 'one', fileIds: [a, c] }, now);
+  files.keep({ windowId: 'two', fileIds: [b] }, now + day);
+  files.keep({ windowId: 'one', fileIds: [a] }, now); // Only its own list.
+  await files.purge(now + 29 * day, now + 29 * day);
+  expect(left()).toEqual([true, true, false]);
+  await files.purge(now + 30.5 * day, now + 30.5 * day);
+  expect(left()).toEqual([false, true, false]);
+  files.keep({ windowId: 'two', fileIds: [b] }, now + 30 * day); // It sends the same again.
+  await files.purge(now + 59 * day, now + 59 * day);
+  expect(left()).toEqual([false, true, false]);
+  store.close();
+});
+
+test.each(['gone', 'a link'])('a file for a team that is %s by the time it is copied is told, and an odd name is no option of a program', async (what) => {
+  const store = new Store(mine);
+  const files = new Files(store, join(mine, 'files'));
+  const one = { id: 'one', lead: { chatId: 'lead' } } as Chat;
+  store.chat = ((id: string) => (id === 'one' ? one : { id }) as Chat);
+  store.workers = () => [one];
+  const said: string[] = [];
+  files.onNotPassed = (_, { name }) => said.push(name);
+  const { signal } = new AbortController();
+  const [odd, other] = [(await files.add({ file: { from: make('-rf $(x).txt') } })).file, (await files.add({ file: { from: make('other.txt') } })).file];
+  files.take('lead', [odd.id, other.id]);
+  const path = files.pathOf(other.id)!;
+  const text = files.passOn(`${files.pathOf(odd.id)} and ${path}`, one);
+  rmSync(path);
+  if (what === 'a link') symlinkSync(join(mine, '-rf $(x).txt'), path);
+  const now = await files.arrive(text, one, signal);
+  expect(now).toContain('“other.txt” (Puffin could not copy this file for you, so you cannot read it)');
+  expect([said, store.filesOf('one').map(({ name }) => name), readdirSync(join(mine, 'files', 'new'))]).toEqual([['other.txt'], [odd.name], []]);
+  expect(readFileSync(now.split(' and ')[0]!, 'utf8')).toBe('Hello');
+  store.close();
+});
+
+test('a file for a team is a copy of its own, is there before its path is given, and does not hold up the engine', async () => {
+  const store = new Store(mine);
+  const files = new Files(store, join(mine, 'files'));
+  const { signal } = new AbortController();
+  const chats = ['lead', 'one', 'two'].map((id) => ({ id, ...(id !== 'lead' && { lead: { chatId: 'lead' } }) }) as Chat);
+  const [, one, two] = chats as [Chat, Chat, Chat];
+  store.chat = ((id: string) => chats.find((chat) => chat.id === id));
+  store.workers = () => [one, two];
+  const { file } = await files.add({ file: { from: make('large.txt', Buffer.alloc(300 << 20, 7)) } });
+  files.take('lead', [file.id]);
+  const from = files.pathOf(file.id)!;
+  const text = `Use ${from}`;
+
+  const named = files.passOn(text, one);
+  expect(files.isHere(text, one)).toBe(false); // So a message during a turn waits.
+  const own = named.slice('Use '.length);
+  expect([own.startsWith(files.ofChat('one')), existsSync(own)]).toEqual([true, false]);
+  let [last, longest] = [performance.now(), 0];
+  const look = () => ([last, longest] = [performance.now(), Math.max(longest, performance.now() - last)]);
+  const timer = setInterval(look, 5);
+  expect(await files.arrive(named, one, signal)).toBe(named);
+  look();
+  clearInterval(timer);
+  expect(longest).toBeLessThan(100); // Nothing else waited while it was copied.
+  expect(files.isHere(text, one)).toBe(true);
+  writeFileSync(own, 'Changed by a program of the worker');
+  expect(statSync(from).size).toBe(300 << 20);
+
+  // The engine went down during the copy: its record is there, and the next turn brings the file.
+  rmSync(files.ofChat('one'), { recursive: true });
+  expect(await files.arrive(named, one, signal)).toBe(named);
+  expect(existsSync(own)).toBe(true);
+
+  // It cannot be read: the text says so, and so does Puffin.
+  const said: string[] = [];
+  files.onNotPassed = (to, { name }) => said.push(`${to.id} ${name}`);
+  const late = files.passOn(text, two);
+  rmSync(files.ofChat('lead'), { recursive: true });
+  rmSync(files.ofChat('one'), { recursive: true });
+  expect(await files.arrive(late, two, signal)).toBe('Use “large.txt” (Puffin could not copy this file for you, so you cannot read it)');
+  expect([said, store.filesOf('two')]).toEqual([['two large.txt'], []]);
+  expect(readdirSync(join(mine, 'files', 'new'))).toEqual([]);
   store.close();
 });
 
@@ -320,30 +408,16 @@ test('a file for someone in a team that cannot be copied is told to the user and
   const said: string[] = [];
   files.onNotPassed = (to, { name }) => said.push(`${to.id} ${name}`);
   const text = `Use ${files.pathOf(file.id)} here.`;
+  const { signal } = new AbortController();
+  const none = 'Use “logo.txt” (Puffin could not copy this file for you, so you cannot read it) here.';
   writeFileSync(files.ofChat('one'), ''); // No folder can come there.
-  expect(files.passOn(text, one)).toBe('Use “logo.txt” (Puffin could not copy this file for you, so you cannot read it) here.');
-  files.passOn(text, one);
-  expect(said).toEqual(['one logo.txt']);
+  expect(await files.arrive(files.passOn(text, one), one, signal)).toBe(none);
+  expect([files.passOn(text, one), files.isHere(text, one), said]).toEqual([none, true, ['one logo.txt']]);
   rmSync(files.ofChat('one'));
-  expect(files.passOn(text, one)).toContain(files.ofChat('one'));
-  store.close();
-});
-
-test('a large file for a team does not hold up the engine', async () => {
-  const store = new Store(mine);
-  const files = new Files(store, join(mine, 'files'));
-  const one = { id: 'one', lead: { chatId: 'lead' } } as Chat;
-  store.chat = ((id: string) => (id === 'one' ? one : { id }) as Chat);
-  store.workers = () => [one];
-  const path = make('large.bin');
-  truncateSync(path, 1);
-  const { file } = await files.add({ file: { from: path } });
-  files.take('lead', [file.id]);
-  writeFileSync(files.pathOf(file.id)!, Buffer.alloc(300 << 20, 7));
-  const began = performance.now();
-  files.passOn(`Use ${files.pathOf(file.id)}`, one);
-  expect(performance.now() - began).toBeLessThan(60);
-  expect(statSync(files.pathOf(store.filesOf('one')[0]!.id)!).size).toBe(300 << 20);
+  await files.tidy('one'); // Each turn tries it again.
+  const named = await files.arrive(files.passOn(text, one), one, signal);
+  expect(named).toContain(files.ofChat('one'));
+  expect(existsSync(files.pathOf(store.filesOf('one')[0]!.id)!)).toBe(true);
   store.close();
 });
 
@@ -389,7 +463,8 @@ test('what someone in a team writes about a file is about their own copy of it, 
   files.take('lead', [file.id]);
   expect(mark(files.pathOf(file.id)!)).toBe(mark(from)); // The system still knows that it came from the internet.
   const first = `Use ${files.pathOf(file.id)}, twice: ${files.pathOf(file.id)}`;
-  const toOne = files.passOn(first, one);
+  const { signal } = new AbortController();
+  const toOne = await files.arrive(files.passOn(first, one), one, signal);
   expect(toOne).not.toContain(files.ofChat('lead'));
   expect(store.filesOf('one')).toMatchObject([{ name: 'logo.txt' }]);
   expect(readFileSync(files.pathOf(store.filesOf('one')[0]!.id)!, 'utf8')).toBe('Hello');

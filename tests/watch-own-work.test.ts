@@ -48,10 +48,11 @@ const does = (...each: string[]) => {
     await answers(input, {});
   });
 };
-const go = async (one: Watched) => {
-  const card = await asked(one.client, one.chatId, 'sensitive');
+const go = async (one: Watched, timeout?: number) => {
+  const card = await asked(one.client, one.chatId, 'sensitive', timeout);
+  expect(pushed()).not.toContain('local.cfg');
   await answerCard(one.client, card);
-  await ended(one.client, one.chatId);
+  await ended(one.client, one.chatId, 1, timeout);
   return card.text;
 };
 
@@ -228,7 +229,7 @@ test('what the user has to be asked about in the first turn of a round is asked 
   const one = await begun({ test: 'test -e good.txt' });
   does('echo more >> local.cfg', 'echo 1 > good.txt');
   thread('Do it.');
-  expect(await go(one)).toContain('local.cfg');
+  expect(await go(one, 120_000)).toContain('local.cfg'); // Two whole turns.
   expect(turns).toHaveLength(2);
 });
 

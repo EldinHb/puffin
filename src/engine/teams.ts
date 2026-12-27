@@ -622,9 +622,11 @@ export class Teams {
     return chatId ? this.open(chatId).find(({ id }) => id === taskId) : undefined;
   }
 
-  /** Messages that this agent does not have yet, in words. From here on it has them. */
-  take(chat: Chat): string[] {
-    const waiting = this.inbox(chat);
+  /** Messages that this agent does not have yet, in words. From here on it has them. In order: one that is not ready holds up the later ones. */
+  take(chat: Chat, isReady: (text: string) => boolean = () => true): string[] {
+    const all = this.inbox(chat);
+    const late = all.findIndex(({ text }) => !isReady(text));
+    const waiting = late < 0 ? all : all.slice(0, late);
     if (!waiting.length) return [];
     this.store.write(() => {
       for (const one of waiting) this.store.putMessage({ ...one, waitingFor: one.waitingFor.filter((id) => id !== chat.id) });

@@ -1,7 +1,8 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { constants, copyFileSync, createWriteStream, existsSync, linkSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync } from 'node:fs';
+import { constants, createWriteStream, existsSync, mkdirSync, realpathSync, renameSync, rmdirSync } from 'node:fs';
 import { chmod, lstat, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { platform } from 'node:os';
 import { basename, dirname, extname, join, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -19,8 +20,11 @@ const MOST_BYTES = 500 * 1024 * 1024;
 const MOST_PASTED = 20 * 1024 * 1024;
 /** How long a file waits for its message, in milliseconds. */
 const UNSENT = 2 * 24 * 3600_000;
-/** The files in the drafts of the window, and those that the user took out while an undo could still bring their message back. */
-const HELD = 'files-held';
+/** The files in the drafts of each window, by the id of that window. */
+const DRAFTS = 'files-in-drafts';
+/** How long those count after the window last sent them. */
+const DRAFTS_LAST = 30 * 24 * 3600_000;
+/** Those that the user took out while an undo could still bring their message back. */
 const OUT = 'files-out';
 /** In pixels, along the longest side. All agents take a picture of 2000. */
 const SMALL = 400;
@@ -60,6 +64,8 @@ export class Files {
   onNotPassed: (to: Chat, file: Attachment) => void = () => {};
   /** By chat and file, so that it is said once. */
   private readonly notPassed = new Set<string>();
+  /** Copies for others in a team, by chat and file. False when one did not work, until the next turn. */
+  private readonly coming = new Map<string, Promise<void> | false>();
 
   /** All of a chat, for its agent to read. */
   ofChat = (chatId: string) => join(this.folder, chatId);
@@ -144,40 +150,107 @@ export class Files {
 
   /**
    * What someone in a team writes to another. Each only reads the files of its own chat, so a file that the text
-   * names is copied to theirs, and the text names that one. Written back, it is the first one again.
+   * names is copied to theirs, and the text names that one. Written back, it is the first one again. The copy itself
+   * comes after this: `arrive` waits for it, and `isHere` tells.
    */
   passOn<T extends string | null>(text: T, to: Chat): T | string {
     if (text === null || !text.includes(this.folder)) return text;
-    const team = [to.lead?.chatId ?? to.id, ...this.store.workers(to.lead?.chatId ?? to.id).map(({ id }) => id)].filter((id) => id !== to.id);
     let now: string = text;
-    for (const from of team) {
+    for (const from of this.othersOf(to)) {
       for (const file of this.namedOf(from, text)) {
         const [first] = file.id.split('~');
-        const own = this.store.filesOf(to.id).find(({ id }) => id.split('~')[0] === first) ?? this.copyTo(to.id, from, file, `${first}~${to.id.slice(0, 8)}`);
+        const own = this.store.filesOf(to.id).find(({ id }) => id.split('~')[0] === first) ?? this.expect(file, to);
         const [there, here] = [join(this.ofChat(from), file.id) + sep, own && join(this.ofChat(to.id), own.id) + sep];
-        now = here ? now.replaceAll(there, () => here) : now.replaceAll(there + file.name, () => `“${file.name}” (Puffin could not copy this file for you, so you cannot read it)`);
-        const key = `${to.id} ${first}`;
-        if (own || this.notPassed.has(key)) continue;
-        this.notPassed.add(key);
-        this.onNotPassed(to, file);
+        now = here ? now.replaceAll(there, () => here) : now.replaceAll(there + file.name, () => notGiven(file));
+        if (!own) this.tellNotPassed(to, file);
       }
     }
     return now;
   }
 
-  private copyTo(chatId: string, from: string, file: Attachment, id: string): Attachment | null {
-    const place = join(this.ofChat(chatId), id);
-    try {
-      rmSync(place, { recursive: true, force: true }); // Of a try that broke off.
-      copyAtOnce(join(this.ofChat(from), file.id), place);
-      const own = { ...file, id };
-      this.store.putFile(own, chatId);
-      return own;
-    } catch (error) {
-      logFault('giving a file to another agent', error);
-      rmSync(place, { recursive: true, force: true });
-      return null;
+  /** Whether all files that a text names are there for this agent. Those that are not are on their way then. */
+  isHere(text: string, to: Chat): boolean {
+    const late = this.lateIn(this.passOn(text, to), to);
+    for (const file of late) void this.bring(file, to);
+    return !late.length;
+  }
+
+  /** Waits for the files that a text names, and says in it which ones did not come. A stop ends the waiting, not the copying. */
+  async arrive(text: string, to: Chat, signal: AbortSignal): Promise<string> {
+    let now = text;
+    const late = this.lateIn(text, to);
+    if (!late.length) return now;
+    const stopped = new Promise<void>((done) => signal.addEventListener('abort', () => done(), { once: true }));
+    for (const file of late) {
+      if (!signal.aborted) await Promise.race([this.bring(file, to), stopped]);
+      if (signal.aborted) return text;
+      if (!this.pathOf(file.id)) now = now.replaceAll(join(this.ofChat(to.id), file.id, file.name), () => notGiven(file));
     }
+    return now;
+  }
+
+  private lateIn = (text: string, to: Chat) => this.namedOf(to.id, text).filter(({ id }) => id.includes('~') && !this.pathOf(id));
+
+  /** Off the engine's own thread. After a crash the record is there without its file, and the next turn brings it. */
+  private bring(file: Attachment, to: Chat): Promise<void> {
+    const key = `${to.id} ${file.id.split('~')[0]}`;
+    const known = this.coming.get(key);
+    if (known) return known;
+    const copying = this.copy(file, to).then(() => void this.coming.delete(key), (error: unknown) => {
+      this.coming.set(key, false);
+      logFault('giving a file to another agent', error);
+      if (!this.store.isOpen || !this.store.file(file.id)) return; // Or the chat is gone.
+      this.store.removeFile(file.id);
+      this.tellNotPassed(to, file);
+    });
+    this.coming.set(key, copying);
+    return copying;
+  }
+
+  private async copy({ id, name }: Attachment, to: Chat) {
+    const there = this.placeOf(id, to.id);
+    if (!there) throw GONE(name);
+    const place = join(this.folder, 'new', randomUUID());
+    try {
+      await mkdir(join(this.folder, 'new'), { recursive: true, mode: 0o700 });
+      // A clone where the disk can do that, which takes no time and no room. With the mark that it came from the internet.
+      await run('/bin/cp', [platform() === 'darwin' ? '-cpR' : '-pR', there, place]);
+      // Gone during the copying, `cp` says nothing. And what a link leads to is not what the user gave.
+      if (!(await lstat(join(place, name)).catch(() => null))?.isFile()) throw GONE(name);
+      if (!this.store.isOpen || !this.store.file(id)) return;
+      mkdirSync(this.ofChat(to.id), { recursive: true, mode: 0o700 });
+      renameSync(place, join(this.ofChat(to.id), id)); // So it is there as a whole, or not at all.
+    } finally {
+      await rm(place, { recursive: true, force: true });
+    }
+  }
+
+  /** The folder of a file that someone else in the team has. */
+  private placeOf(id: string, chatId: string): string | null {
+    const [first] = id.split('~');
+    const paths = this.othersOf(this.store.chat(chatId)!).flatMap((other) => this.store.filesOf(other)).flatMap((one) => (one.id.split('~')[0] === first && this.pathOf(one.id)) || []);
+    return paths[0] ? dirname(paths[0]) : null;
+  }
+
+  private othersOf(to: Chat): string[] {
+    const leadId = to.lead?.chatId ?? to.id;
+    return [leadId, ...this.store.workers(leadId).map(({ id }) => id)].filter((id) => id !== to.id);
+  }
+
+  private tellNotPassed(to: Chat, file: Attachment) {
+    const key = `${to.id} ${file.id.split('~')[0]}`;
+    if (this.notPassed.has(key)) return;
+    this.notPassed.add(key);
+    this.onNotPassed(to, file);
+  }
+
+  /** Its own record of a file that someone else in the team has. Null when that cannot come. */
+  private expect(file: Attachment, to: Chat): Attachment | null {
+    const [first] = file.id.split('~');
+    if (this.coming.get(`${to.id} ${first}`) === false || !this.placeOf(file.id, to.id)) return null;
+    const own = { ...file, id: `${first}~${to.id.slice(0, 8)}` };
+    this.store.putFile(own, to.id);
+    return own;
   }
 
   /** For a turn of its agent. */
@@ -255,18 +328,27 @@ export class Files {
     else if (use === 'undo') this.setList(OUT, [...new Set([...this.list(OUT), fileId])]);
   }
 
-  /** The files in the drafts of the window: they stay until it says that they are not in there any more. */
-  keep({ fileIds }: Params<'keepFiles'>) {
-    this.setList(HELD, [...new Set(fileIds)]);
+  /** The files in the drafts of a window: they stay until that window says that they are not in there any more. */
+  keep({ windowId, fileIds }: Params<'keepFiles'>, at = Date.now()) {
+    const others = this.drafts(at).filter((one) => one.windowId !== windowId);
+    this.store.setSetting(DRAFTS, JSON.stringify([...others, ...(fileIds.length ? [{ windowId, fileIds, at }] : [])]));
+  }
+
+  /** Of any window. */
+  private isInDraft = (id: string, now = Date.now()) => this.drafts(now).some(({ fileIds }) => fileIds.includes(id));
+
+  private drafts(now: number) {
+    const all = JSON.parse(this.store.setting(DRAFTS) ?? '[]') as { windowId: string; fileIds: string[]; at: number }[];
+    return all.filter(({ at }) => at > now - DRAFTS_LAST);
   }
 
   /** After a new turn no undo brings back what the user went back over, so what they took out of it can go. */
   async tidy(chatId: string) {
+    for (const [key, one] of this.coming) if (!one && key.startsWith(`${chatId} `)) this.coming.delete(key);
     const all = this.list(OUT).flatMap((id) => (this.store.file(id)?.chatId === chatId ? [{ id, use: this.store.fileUse(id, chatId) }] : []));
     this.setList(OUT, this.list(OUT).filter((id) => this.store.file(id) && !all.some((one) => one.id === id && one.use !== 'undo')));
     // It can be in a draft again: after an undo they can go back over the same turn once more.
-    const held = this.list(HELD);
-    for (const { id, use } of all) if (use === null && !held.includes(id)) await this.delete(id, chatId);
+    for (const { id } of all) if (this.store.fileUse(id, chatId) === null && !this.isInDraft(id)) await this.delete(id, chatId);
   }
 
   /** At once for everyone. What the disk still has to do comes after that, and after a crash `purge` does it. */
@@ -308,12 +390,12 @@ export class Files {
   }
 
   /** Takes away what was never sent. */
-  async purge(before = Date.now() - UNSENT) {
+  async purge(before = Date.now() - UNSENT, now = Date.now()) {
     for (const { id } of this.store.unsentFiles(before)) {
       if (!this.store.isOpen) return;
       // It can be sent, or in a draft again, since the list was made.
-      const now = this.store.file(id);
-      if (now && (now.chatId === null || !this.store.chat(now.chatId)) && !this.list(HELD).includes(id)) await this.delete(id, now.chatId);
+      const known = this.store.file(id);
+      if (known && (known.chatId === null || !this.store.chat(known.chatId)) && !this.isInDraft(id, now)) await this.delete(id, known.chatId);
     }
     for (const name of await readdir(this.folder).catch(() => [])) {
       if (!this.store.isOpen) return;
@@ -443,25 +525,7 @@ async function copyIn(from: string, to: string, name: string) {
   }
 }
 
-/**
- * A folder within Puffin's own, so on one disk, with the marks on its files. It never waits for the size of a file: on a
- * disk that cannot share what is in two files, both are the same file. Nobody changes them.
- */
-function copyAtOnce(from: string, to: string) {
-  mkdirSync(to, { recursive: true, mode: 0o700 });
-  for (const one of readdirSync(from, { withFileTypes: true })) {
-    const [there, here] = [join(from, one.name), join(to, one.name)];
-    if (one.isDirectory()) copyAtOnce(there, here);
-    else {
-      try {
-        copyFileSync(there, here, constants.COPYFILE_FICLONE_FORCE);
-      } catch {
-        rmSync(here, { force: true });
-        linkSync(there, here);
-      }
-    }
-  }
-}
+const notGiven = ({ name }: Attachment) => `“${name}” (Puffin could not copy this file for you, so you cannot read it)`;
 
 /** That it came from the internet. Without it the system opens the copy with no question, for instance from a preview. */
 function keepMark(from: string, to: string) {

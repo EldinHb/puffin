@@ -144,7 +144,7 @@ const SERVICES = [
 
 const THIS_COMPUTER = '(allow network-outbound (remote ip "localhost:*") (literal "/private/var/run/mDNSResponder"))';
 /**
- * Each by itself, which takes some seconds to read. Everything on this computer with exceptions would be
+ * Each by itself, which takes about four seconds to read. See “The ports of the closed sandbox” in `docs/development.md` before changing this. Everything on this computer with exceptions would be
  * short, but macOS 27 passes over about half of the exceptions, always the same ports. A later rule that closes everything does not count after it either. And it does not take thousands in one rule.
  */
 const openPorts = (ports: number[]) =>
