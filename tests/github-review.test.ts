@@ -8,6 +8,7 @@ import type { Host } from '../src/plugin-api/index.ts';
 import { eventually, naming, stop, type TestClient } from './engine-client.ts';
 import { changesNothing, git, gitIn, home, project, read, write } from './worktree-client.ts';
 import { AT, plugin, github, repo, works, inputs, callTool, run, connected, opened, refusal, agentIds } from './github-client.ts';
+import { doneOf, wentOut } from './went-out.ts';
 
 // GitHub as Puffin uses it, with a stand-in for `gh`: a review.
 
@@ -106,6 +107,8 @@ test.each(['lost', 'away', 'the engine stops'] as const)('a review that was sent
   await post(now, item);
   expect(reviews(now, chatId)[0]).toMatchObject({ state: 'done', problem: null });
   expect(repo.pulls[0]!.reviews).toHaveLength(1);
+  expect(await wentOut(now, 'Glass', 'Nice', 'About')).toEqual(['yes: review']);
+  expect(await doneOf(now)).toMatchObject([{ chatId, url: repo.pulls[0]!.reviews[0]!.url, commit: repo.pulls[0]!.headOid, source: { number: 38 }, facts: ['You chose what went along.', '2 comments on lines.'] }]);
 });
 
 test('what GitHub refuses is said, and the user can change it', async () => {

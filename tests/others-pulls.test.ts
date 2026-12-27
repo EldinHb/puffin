@@ -13,6 +13,7 @@ import { agentIds, AT, callTool, last, opened, refusal } from './github-client.t
 import type { Pull } from './github.ts';
 import { github, plugin, repo, run, turns, works } from './watch-client.ts';
 import { changesNothing, gitIn, home, project, read, write } from './worktree-client.ts';
+import { doneOf, wentOut } from './went-out.ts';
 
 // Pull requests of others, with agents on: read once and again when they change, with nothing of them that
 // runs, and nothing that goes out without a yes or the setting for it.
@@ -224,6 +225,8 @@ describe('what goes out', () => {
     expect(pull.reviews).toMatchObject([{ event: 'COMMENT', commit: pull.headOid, comments: [{ body: 'Why glass?' }] }]);
     await aMoment();
     expect([pull.reviews.length, turns.length]).toEqual([1, 1]);
+    expect(await wentOut(on.client, 'Glass', 'glass?', 'I read it')).toEqual(['itself: review']);
+    expect((await doneOf(on.client))[0]!.facts).toEqual(['You let Puffin post comments of agents by themselves.', '1 comment on lines.']);
   });
 
   test.each([
@@ -264,6 +267,7 @@ describe('what goes out', () => {
     await is(on, 'reviewed');
     await posts(on.client, await item(on), 'approve');
     expect(pull.reviews).toMatchObject([{ event: 'APPROVE', commit: pull.headOid }]);
+    expect(await wentOut(on.client, 'Glass')).toEqual(['yes: approve']);
   });
 });
 

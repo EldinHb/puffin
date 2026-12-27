@@ -139,7 +139,7 @@ The agent proposes with `propose_review`. Puffin checks each line against the di
 **The one way out** (`outward.ts`). Whatever others can see goes through `Outward.send`: a push, a new pull request, a reply, an answer, a review, solving a thread, asking for a review. `GitHub` only sends with a ticket, and only that file gives tickets. It does three things:
 - **It writes down before, and checks after.** What has an id is noted as “sending” before it goes. When that note is there already, after a crash or a lost answer, Puffin looks at GitHub twice before it sends again. What nobody asked for by hand goes at most twice; then the user is asked. The same one, asked for again while the first is on its way, waits for that and has its answer.
 - **It knows Pause.** Nothing begins while pull requests are paused, whoever asks, unless the user did it by hand. Nothing waits between that look and the note, so only what is on its way is finished. Pause stays after a restart.
-- **It tells what went out**, for the record.
+- **It writes what went out in the record**, once for each thing: `about` of the errand, noted before it goes, and written when it is there. What a push, a solved thread or a request leaves behind can be seen, so whoever finds it there without sending it says so with `isThere`, and what was broken off comes in the record then. After ten minutes without an answer the record says that Puffin does not know.
 
 **By hand** (`by-hand.ts`). A reply carries the id that the window gave it, in a hidden mark, so trying again after a lost answer finds the first one. That mark is another one than that of agents: the reply counts as the user's own word, and agents leave the thread alone after it.
 

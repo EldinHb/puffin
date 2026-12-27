@@ -65,4 +65,4 @@ export async function doPush(own: OwnGit, host: Host, top: string, { remote, bra
 }
 
 const diverged = (name: string) => new ProblemError('diverged', `${name} has commits on the other side that you do not have here. Nothing was pushed.`, 'Pull first, then push again.');
-const withoutPassword = (address: string) => address.replace(/^([a-z+]+:\/\/)[^/@]*@/i, '$1');
+export const withoutPassword = (address: string) => address.replace(/^([a-z+]+:\/\/)[^/@]*@/i, '$1');

@@ -1,30 +1,45 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { Host } from '../../plugin-api/index.ts';
-import { ProblemError } from '../../protocol/index.ts';
-import { NotDone, Ticket } from './github.ts';
+import type { DidOne, Host } from '../../plugin-api/index.ts';
+import { ProblemError, type Done, type Source } from '../../protocol/index.ts';
+import { named, NotDone, Ticket, type Address } from './github.ts';
 
 // The one place through which something goes out to a pull request. Each errand is written down before it
 // goes and after it came, so that a crash or a lost answer never sends it twice: what may be there is
 // looked for first. See docs/tools.md, section 7.
+//
+// What went out is in the record of what was done, once for each thing. That record is made before it goes and
+// waits in the store as a note. It is written when the thing is there, in the same step in which the note goes
+// away, so a crash in between neither loses it nor writes it twice.
 
 const KEY = 'out:';
+const NOTE = 'note:';
 const PAUSED = 'pulls-paused';
 /** How often one errand goes by itself, each time after a look whether it is there. */
 const MOST_SENDS = 2;
 /** A window can ask for the same one this long. */
 const KEEP = 30 * 24 * 60 * 60_000;
 
-export type What = 'push' | 'open' | 'link' | 'reply' | 'answer' | 'solve' | 'reopen' | 'ask-review' | 'review';
+/** After this long without an answer the record says that nobody knows. */
+const TELL_AFTER = 10 * 60_000;
+const NOT_KNOWN = 'Puffin does not know whether it arrived, because GitHub did not say so.';
 
-export interface Errand<T> {
-  /** The same one has the same id, also after a restart. Without it, doing it twice changes nothing. */
-  id?: string;
+export type What = Exclude<Done['what'], 'merge' | 'command' | 'send' | 'run' | 'read'>;
+/** For the record. No words of others: see `sourceOf`. */
+export type About = Omit<DidOne, 'id' | 'what' | 'by'>;
+
+/** The same one has the same id, also after a restart. Of a thing, doing it twice changes nothing, and it can be done again later. */
+type Named = { id: string; thing?: undefined } | { id?: undefined; thing: string };
+
+export type Errand<T> = Named & {
   what: What;
   /** The pull request, when there is one. */
   url: string | null;
-  /** The user asked for exactly this, so it also goes while pull requests are paused. */
-  isByHand: boolean;
+  /** After a yes to exactly this, or by the user themselves, it also goes while pull requests are paused. */
+  by: Done['by'];
+  about: About;
+  /** What is only known when it is there. */
+  shown?: (result: T) => Partial<About>;
   /** Looks whether it is there. Null when it is not. */
   find: () => Promise<T | null>;
   /** Sends it, once. */
@@ -33,6 +48,14 @@ export interface Errand<T> {
   may?: () => boolean;
   /** An earlier version began it, and nobody knows whether it came. */
   mayBeThere?: boolean;
+};
+
+interface Note {
+  one: DidOne;
+  /** When it was sent last. */
+  at: number;
+  /** It is in the record already, with `NOT_KNOWN`. */
+  isTold?: true;
 }
 
 interface Entry {
@@ -51,19 +74,27 @@ export class IsPaused extends Error {}
 export class Unsure extends Error {}
 
 export class Outward {
-  /** Something was sent. */
-  onSent: (one: { what: What; url: string | null; isByHand: boolean }) => void = () => {};
   private readonly host: Host;
   private readonly pause: number;
-  /** By id. */
+  private readonly timer: NodeJS.Timeout;
+  /** By id, or by thing. */
   private readonly going = new Map<string, Promise<unknown>>();
 
-  constructor(host: Host, pause: number) {
+  constructor(host: Host, pause: number, tellAfter = TELL_AFTER) {
     this.host = host;
     this.pause = pause;
-    const old = host.store.list(KEY).filter(({ value }) => Date.now() - (value as Entry).at > KEEP);
+    const old = [KEY, NOTE].flatMap((start) => host.store.list(start)).filter(({ value }) => Date.now() - (value as Entry | Note).at > KEEP);
     if (old.length) host.store.write(Object.fromEntries(old.map(({ key }) => [key, undefined])));
+    this.timer = setInterval(() => {
+      try {
+        this.tell(tellAfter);
+      } catch (error) {
+        host.fault('writing down what went out', error); // Such as a full disk. The next time does it.
+      }
+    }, tellAfter / 10).unref();
   }
+
+  stop = () => clearInterval(this.timer);
 
   isPaused = () => this.host.store.get(PAUSED) === true;
   /** Counts from this moment: only what is on its way is finished. */
@@ -77,9 +108,9 @@ export class Outward {
 
   /** The same one at the same time goes one after the other, so that the second finds what the first did. */
   async send<T>(errand: Errand<T>): Promise<T> {
-    const { id } = errand;
-    if (id === undefined) return this.sendNow(errand);
-    const now = (this.going.get(id) ?? Promise.resolve()).then(() => this.sendNow(errand), () => this.sendNow(errand));
+    const id = errand.id ?? errand.thing;
+    const before = this.going.get(id);
+    const now = before ? before.catch(() => {}).then(() => this.sendNow({ ...errand, mayBeThere: true })) : this.sendNow(errand);
     this.going.set(id, now);
     try {
       return await now;
@@ -88,42 +119,70 @@ export class Outward {
     }
   }
 
+  /** Somebody who was about to send this again sees that it is there. When Puffin sent it before a break, that goes in the record now. */
+  isThere = (thing: string, more: Partial<About> = {}) => this.settle(thing, this.noteOf(thing), more);
+
+  /** In one step: `changes`, the record, and that there is nothing left to write down. */
+  private settle(thing: string, note: Note | undefined, more: Partial<About>, changes: Record<string, unknown> = {}) {
+    const all = { ...changes, [NOTE + thing]: undefined };
+    if (note) this.host.did({ ...note.one, ...more }, all); // One that was told has the same id, so it stays as it is.
+    else if (Object.keys(changes).length) this.host.store.write(all);
+  }
+
+  /** What nobody asked about again, such as after the user turned agents off. Others may see it, so it is in the record. */
+  private tell(after: number) {
+    for (const { key, value } of this.host.store.list(NOTE)) {
+      const note = value as Note;
+      if (note.isTold || Date.now() - note.at < after || this.going.has(key.slice(NOTE.length))) continue;
+      this.host.did({ ...note.one, facts: [...(note.one.facts ?? []), NOT_KNOWN] }, { [key]: { ...note, isTold: true } satisfies Note });
+    }
+  }
+
   private async sendNow<T>(errand: Errand<T>): Promise<T> {
-    const { id = randomUUID(), what, url, isByHand, find, go, may = () => true, mayBeThere = false } = errand;
+    const { id = randomUUID(), what, url, by, about, shown, find, go, may = () => true, mayBeThere = false } = errand;
+    const thing = errand.id ?? errand.thing;
+    const isByHand = by !== 'itself';
+    const newNote = (recordId: string = randomUUID()): Note => ({ one: { ...about, id: recordId, what, by }, at: Date.now() });
     const known = this.get(id);
     if (known?.state === 'done') return known.result as T;
     const entry = (state: Entry['state'], tries: number, result?: T): Entry => ({ what, url, isByHand, state, tries, at: Date.now(), ...(result !== undefined && { result }) });
-    const done = (result: T, tries: number) => {
-      this.put(id, errand.id === undefined ? undefined : entry('done', tries, result));
-      this.onSent({ what, url, isByHand });
+    const done = (result: T, tries: number, note: Note | undefined) => {
+      this.settle(thing, note, shown?.(result) ?? {}, { [KEY + id]: errand.id === undefined ? undefined : entry('done', tries, result) });
       return result;
     };
+    const before = this.noteOf(thing);
     const tries = known?.tries ?? 0;
     if (known || mayBeThere) {
       const there = await this.findTwice(find);
-      if (there !== null) return done(there, tries);
+      // An earlier version made no note. Of a thing without one, somebody else did it, or it is in the record.
+      if (there !== null) return done(there, tries, before ?? (errand.id === undefined ? undefined : newNote()));
       if (!isByHand && tries >= MOST_SENDS) throw new Unsure();
     }
     // Nothing waits between this look and the note, so a pause that came first always holds.
     if ((!isByHand && this.isPaused()) || !may()) throw new IsPaused();
-    this.put(id, entry('sending', tries + 1));
+    // One that nobody knew of was looked for and is not there, so this is a new one.
+    const note = newNote(before?.isTold ? undefined : before?.one.id);
+    this.host.store.write({ [KEY + id]: entry('sending', tries + 1), [NOTE + thing]: note });
     let result: T;
     try {
       result = await go(Ticket.forOutward());
     } catch (error) {
       if (error instanceof NotDone && error.isCertain) {
         // Not this time. An earlier one was looked for, and is not there.
-        this.put(id, undefined);
+        this.host.store.write({ [KEY + id]: undefined, [NOTE + thing]: before });
         throw error;
       }
-      const there = await this.findTwice(find).catch(() => null);
+      let hasLooked = true;
+      // The branch itself tells at once whether a push is there. GitHub can show the rest later.
+      const there = await (what === 'push' ? find() : this.findTwice(find)).catch(() => ((hasLooked = false), null));
       if (there === null) {
-        if (errand.id === undefined) this.put(id, undefined);
+        const isRefused = what === 'push' && hasLooked && !(error instanceof ProblemError && error.problem.code === 'github-unavailable');
+        this.host.store.write({ ...(errand.id === undefined && { [KEY + id]: undefined }), ...(isRefused && { [NOTE + thing]: undefined }) });
         throw error;
       }
       result = there;
     }
-    return done(result, tries + 1);
+    return done(result, tries + 1, note);
   }
 
   /** GitHub can need a moment to show what it took. */
@@ -135,8 +194,14 @@ export class Outward {
   }
 
   private get = (id: string) => this.host.store.get(KEY + id) as Entry | undefined;
+  private noteOf = (thing: string) => this.host.store.get(NOTE + thing) as Note | undefined;
   private put = (id: string, entry: Entry | undefined) => this.host.store.write({ [KEY + id]: entry });
 }
+
+/** The pull request, for the record. Its title is what somebody wrote, and the record has no words of others. */
+export const sourceOf = ({ url, repository, number }: Pick<Source, 'url' | 'repository' | 'number'>): Source => ({ kind: 'pull-request', url, repository, number, title: `Pull request ${number}` });
+/** Where a pushed commit is on the website. */
+export const commitUrl = (at: Address, commit: string) => `https://${at.host}/${named(at)}/commit/${commit}`;
 
 /** For the user, when GitHub did not say whether it took what they sent. */
 export const notSure = (what: string) => new ProblemError('github-unavailable', `GitHub did not say whether it took ${what}.`, 'Try again. Puffin first looks whether it is there, so it does not come twice.');

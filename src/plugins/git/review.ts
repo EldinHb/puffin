@@ -6,7 +6,7 @@ import { placesOf } from './address.ts';
 import { NOT_WITH } from './contract.ts';
 import { linesIn, type Line } from './diff-lines.ts';
 import { named, NotDone, type Address } from './github.ts';
-import { notSure } from './outward.ts';
+import { notSure, sourceOf } from './outward.ts';
 import { askAboutKeys } from './sensitive.ts';
 import { askOne, asText, noRepository } from './questions.ts';
 import { filesRead } from './read-facts.ts';
@@ -233,7 +233,12 @@ export class Reviews {
           }
         }
         const url = await out.send({
-          id: `review:${id.itemId}`, what: 'review', url: record.source.url, isByHand: may === undefined, may, find, mayBeThere: before !== undefined,
+          id: `review:${id.itemId}`, what: says === 'approve' ? 'approve' : 'review', url: record.source.url, by: may ? 'itself' : 'yes', may,
+          about: {
+            projectId: host.chats.get(id.chatId)?.projectId ?? null, chatId: id.chatId, source: sourceOf(record.source), url: record.source.url, commit,
+            facts: [may ? 'You let Puffin post comments of agents by themselves.' : 'You chose what went along.', ...(chosen.length ? [`${chosen.length} ${chosen.length === 1 ? 'comment' : 'comments'} on lines.`] : [])],
+          },
+          shown: (there) => ({ url: there }), find, mayBeThere: before !== undefined,
           go: async (ticket) => (await github.send<{ html_url: string }>(ticket, at, 'POST', `repos/${named(at)}/pulls/${number}/reviews`, {
             commit_id: commit, event: EVENTS[says], body: signed(text, mark),
             comments: chosen.map((one) => ({ path: one.path, line: one.line, side: one.side === 'new' ? 'RIGHT' : 'LEFT', body: one.text })),

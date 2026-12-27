@@ -6,6 +6,7 @@ import { SIGNATURE } from '../src/plugins/git/contract.ts';
 import { eventually, naming, stop } from './engine-client.ts';
 import { git, gitIn, home, project, settled, write } from './worktree-client.ts';
 import { AT, plugin, github, repo, works, inputs, callTool, run, connected, opened, refusal, accepted, pullItems, drafted, open, second, agentIds, textsOf } from './github-client.ts';
+import { doneOf, wentOut } from './went-out.ts';
 
 // GitHub as Puffin uses it, with a stand-in for `gh`: from an issue to a pull request.
 
@@ -47,6 +48,12 @@ test('the agent writes the pull request, the user changes it, and exactly the ac
   await client.call(plugin, 'openPulls', { ...naming(item!), drafts: [{ repositoryId: item!.drafts[0]!.repositoryId, title: 'Mine', text: 'My words', isDraft: true }] });
   expect(repo.pulls).toMatchObject([{ title: 'Mine', body: 'My words', draft: true, head: 'warm', base: 'main', headOid: commit }]);
   expect(pullItems(client, chatId)[0]).toMatchObject({ state: 'done', problem: null, drafts: [{ title: 'Mine', opened: { url: `https://github.com/${AT}/pull/${repo.pulls[0]!.number}`, title: 'Mine' } }] });
+  const same = { chatId, project: { name: expect.any(String) as string }, by: 'yes' };
+  expect(await wentOut(client, 'Mine', 'My words')).toEqual(['yes: push', 'yes: open']);
+  expect(await doneOf(client)).toMatchObject([
+    { ...same, commit, about: 'warm', url: `https://github.com/${AT}/commit/${commit}`, facts: ['You opened the pull request in the chat.', `It went to ${AT}.`] },
+    { ...same, source: { number: repo.pulls[0]!.number }, url: `https://github.com/${AT}/pull/${repo.pulls[0]!.number}` },
+  ]);
   expect(await refusal(open(client, item!))).toBe('This was already answered.');
   expect(await refusal(client.call(plugin, 'draftPulls', naming(result)))).toContain('open already');
   expect(repo.pulls).toHaveLength(1);
@@ -153,4 +160,25 @@ test('two that belong together name each other, once, and the last line stays la
   const [one, two] = [repo.pulls[0]!, shed.pulls[0]!];
   expect(one.body).toBe(`<!-- puffin: links -->\nBelongs together with:\n- https://github.com/garden/shed/pull/${two.number}\n\n${SIGNATURE}`);
   expect(two.body).toContain(`${AT}/pull/${one.number}`);
+  expect(await wentOut(client)).toEqual(['push', 'open', 'push', 'open', 'link', 'link'].map((what) => `yes: ${what}`));
+});
+
+test('an engine that ends right after the pull request is there writes it down once, when the user opens it again', async () => {
+  const { client, chatId, item } = await drafted();
+  let hasStopped = false;
+  github.after = (name) => {
+    if (hasStopped || !/^POST.*pulls$/.test(name)) return;
+    hasStopped = true;
+    stop();
+  };
+  void open(client, item).catch(() => {});
+  await eventually(() => expect(hasStopped).toBe(true));
+  await run();
+  const next = await connected();
+  await next.ask('loadChat', { chatId });
+  expect(await wentOut(next)).toEqual(['yes: push']);
+  await open(next, item);
+  expect(repo.pulls).toHaveLength(1);
+  expect(await wentOut(next)).toEqual(['yes: push', 'yes: open']);
+  expect((await doneOf(next))[1]).toMatchObject({ url: `https://github.com/${AT}/pull/${repo.pulls[0]!.number}`, source: { number: repo.pulls[0]!.number } });
 });

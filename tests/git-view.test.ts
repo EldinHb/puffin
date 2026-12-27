@@ -6,6 +6,7 @@ import { gitPlugin } from '../src/plugins/git/engine.ts';
 import type { GitState } from '../src/plugins/git/contract.ts';
 import { eventually, firstOf, online, openTrusted, stop, type TestClient } from './engine-client.ts';
 import { changesNothing, git, gitIn, home, project, read, startReal, write } from './worktree-client.ts';
+import { doneOf, wentOut } from './went-out.ts';
 
 // The git view with real git, and a bare repository on this computer as the other side.
 
@@ -234,6 +235,10 @@ test('a push does exactly what was shown, once, and never with force', async () 
   git('remote', 'set-url', 'origin', 'https://ada:secret@example.invalid/x.git');
   git('update-ref', '-d', 'refs/remotes/origin/main');
   expect((await client.call(g, 'planPush', one))!.address).toBe('https://example.invalid/x.git');
+
+  // Only what went is in the record.
+  expect(await wentOut(client, 'secret')).toEqual(['user: push', 'user: push']);
+  expect(await doneOf(client)).toMatchObject([{ about: 'main', facts: [`It went to ${remote}.`] }, { about: 'topic', chatId: null, commit: git('rev-parse', 'topic') }]);
 });
 
 test('a hook of another kind of push says no, and that is what the user reads', async () => {

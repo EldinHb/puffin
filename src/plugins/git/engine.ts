@@ -20,10 +20,10 @@ import { Pulls } from './pulls.ts';
 import { askAccount, askIssues, askOne, askPulls, asText, readLink } from './questions.ts';
 import { Reviews } from './review.ts';
 import { askAboutKeys } from './sensitive.ts';
-import { AtOnce } from './shared.ts';
+import { AtOnce, projectOf } from './shared.ts';
 import { Trial } from './trial.ts';
 import { Watching, WATCH_PACES, type WatchPaces } from './watch.ts';
-import { doPush, idOf, messagesOf, planOf, shownPlan } from './push.ts';
+import { doPush, idOf, messagesOf, planOf, shownPlan, withoutPassword } from './push.ts';
 import { ask, backTo, busyIn, logOf, stateOf, upstreamOf, type Git } from './state.ts';
 
 /** In bytes, of one side of a diff. */
@@ -97,7 +97,7 @@ export const gitWith = (paces: Paces) => ({
     const pulls: AllPulls = new AllPulls(tools, paces.list ?? LIST_PACES, [watching, others, trial], (url) => pullRequests.madeBy(url), trial.stopsOf);
     const byHand = new ByHand(tools, (url) => {
       const known = pulls.find(url);
-      return known ? { at: known.place.at, number: known.facts.number } : readLink(url, null);
+      return known ? { at: known.place.at, number: known.facts.number, repositoryId: known.place.repositoryId } : { ...readLink(url, null), repositoryId: null };
     });
 
     const baseOf = async (repositoryId: string) => (await placesOf(host, await topOf(repositoryId))).base.address;
@@ -339,7 +339,13 @@ export const gitWith = (paces: Paces) => ({
           const plan = await planOf(host, top);
           if (!plan || idOf(repositoryId, plan) !== planId) throw new ProblemError('too-late', 'Something changed since you saw what this push would do. Nothing was pushed.', 'Look at it again.');
           await askAboutKeys(host, [await messagesOf(host, top, plan)], isMeant);
-          await doPush(own, host, top, plan);
+          const { remote, target, branch, commit } = plan;
+          await tools.out.send({
+            thing: `push:${repositoryId}:${remote}:${target}:${commit}`, what: 'push', url: null, by: 'user',
+            about: { projectId: projectOf(host.projects(), repositoryId)?.id ?? null, about: branch, commit, facts: [`It went to ${withoutPassword(plan.address)}.`] },
+            find: async () => ((await own.run(top, ['ls-remote', '--quiet', remote, target])).split(/\s/)[0] === commit ? commit : null),
+            go: () => doPush(own, host, top, plan).then(() => commit),
+          });
           return {};
         }),
         read: async ({ repositoryId, link }) => {
@@ -425,6 +431,7 @@ export const gitWith = (paces: Paces) => ({
       },
       stop: () => {
         hasStopped = true;
+        tools.out.stop();
         watching.stop();
         others.stop();
         pulls.stop();
