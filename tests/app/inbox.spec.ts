@@ -18,7 +18,8 @@ async function chats(garden: Puffin, ...texts: string[]) {
   for (const text of texts) ids.push((await garden.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: null, text })).chatId);
   return ids;
 }
-const count = (garden: Puffin, number: number) => expect(garden.category(number ? `Inbox, ${number} waiting for you` : 'Inbox')).toHaveAccessibleName(number ? `Inbox, ${number} waiting for you` : 'Inbox');
+/** A long reply takes the played agent some eight seconds. */
+const count = (garden: Puffin, number: number) => expect(garden.category(number ? `Inbox, ${number} waiting for you` : /^Inbox$/)).toBeVisible({ timeout: 25_000 });
 
 test('one after the other is answered from the list with the keyboard, and an answer does what it does in the chat', async ({ garden }) => {
   const { page } = garden;

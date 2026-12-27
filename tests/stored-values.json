@@ -1,5 +1,5 @@
 {
-  "version": 19,
+  "version": 20,
   "values": {
     "Change(agent).agent.modes[].kind": "ask | auto | edits | full | plan",
     "Change(agent).agent.problem.code": "agent-failed | agent-not-installed | agent-not-signed-in | agent-unavailable | already-answered | already-delivered | busy | cannot-accept | command-failed | conflict | data-damaged | data-newer | disk-full | diverged | engine-hangs | engine-replaced | file-changed | folder-changed | folder-missing | github-unavailable | internal | invalid | no-access | no-commits | no-git | not-found | not-trusted | nothing-to-continue | offline | outdated | over-limit | plugin-off | setup-failed | too-late",
@@ -78,6 +78,7 @@
     "Change(chat-restored).workers[].waiting[].files[].kind": "file | image | video",
     "Change(chat-restored).workers[].waiting[].source.kind": "issue | pull-request",
     "Change(item).type": "item",
+    "Change(later).type": "later",
     "Change(low-room).type": "low-room",
     "Change(plugin).plugin.manifest.agent.tools[].input[](choice).type": "choice",
     "Change(plugin).plugin.manifest.agent.tools[].input[](number).type": "number",
@@ -336,6 +337,7 @@
     "Change(plugin).plugin.outside.problem.code": "agent-failed | agent-not-installed | agent-not-signed-in | agent-unavailable | already-answered | already-delivered | busy | cannot-accept | command-failed | conflict | data-damaged | data-newer | disk-full | diverged | engine-hangs | engine-replaced | file-changed | folder-changed | folder-missing | github-unavailable | internal | invalid | no-access | no-commits | no-git | not-found | not-trusted | nothing-to-continue | offline | outdated | over-limit | plugin-off | setup-failed | too-late",
     "Change(plugin).plugin.outside.shown[].tone": "bad | good | plain",
     "Change(plugin).plugin.outside.stopped.code": "agent-failed | agent-not-installed | agent-not-signed-in | agent-unavailable | already-answered | already-delivered | busy | cannot-accept | command-failed | conflict | data-damaged | data-newer | disk-full | diverged | engine-hangs | engine-replaced | file-changed | folder-changed | folder-missing | github-unavailable | internal | invalid | no-access | no-commits | no-git | not-found | not-trusted | nothing-to-continue | offline | outdated | over-limit | plugin-off | setup-failed | too-late",
+    "Change(plugin).plugin.waits[].problem.code": "agent-failed | agent-not-installed | agent-not-signed-in | agent-unavailable | already-answered | already-delivered | busy | cannot-accept | command-failed | conflict | data-damaged | data-newer | disk-full | diverged | engine-hangs | engine-replaced | file-changed | folder-changed | folder-missing | github-unavailable | internal | invalid | no-access | no-commits | no-git | not-found | not-trusted | nothing-to-continue | offline | outdated | over-limit | plugin-off | setup-failed | too-late",
     "Change(plugin).type": "plugin",
     "Change(plugin-notice).type": "plugin-notice",
     "Change(plugin-removed).type": "plugin-removed",

@@ -49,8 +49,8 @@ test('an approval and a question are answered in place, and wait in the Inbox un
   await expect(card.getByRole('button', { name: 'Don’t allow' })).toBeFocused();
   await page.keyboard.press('Tab');
   await page.keyboard.press('Enter');
-  await garden.waits('Approve: Run a command', false);
   await expect(garden.box).toBeFocused();
+  await garden.waits('Approve: Run a command', false);
   await garden.finished();
   await expect(view).toContainText('You allowed this: Run a command · npm install date-fns');
   await expect(view).toContainText('Installed. You can use it now.');
