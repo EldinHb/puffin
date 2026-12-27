@@ -327,6 +327,24 @@ In `plugin-accounts.json` in Puffin's data folder, encrypted. A key of section 1
 
 **The window with rights** has for each account: "Lets you sign in at *login.microsoftonline.com* as you. It asks for *these scopes*. *graph.microsoft.com* gets what you sign in with." The scopes stand there exactly as the site knows them, as Puffin cannot know what each one means. An account is marked with "This can change or send things in your name", unless every scope is one that surely only reads: `openid`, `profile`, `email`, `offline_access`, or a name whose last part is `Read`, `Read.All`, `ReadBasic`, `ReadBasic.All`, `readonly` or `read`, as in `Chat.Read`. **In doubt it counts as changing.** When the site says in its answer that it gave more scopes than were asked, those count too.
 
+### Tools that only fetch
+
+Looking something up has to ask less often than sending, or people say yes without reading. So a tool can name the one account or key that it fetches with: `"fetches": "teams"`. In Accept edits and Auto it asks once per chat, also when that account is marked. All other tools of that plugin ask each time. Ask still asks each time, Plan refuses it, and Full access asks nothing.
+
+**Puffin holds it to that,** whatever the plugin says. The code of a plugin has no network of its own: the engine does each request, and knows for which process. So such a call runs in a third kind of process, sealed as the others:
+
+- **It can only `fetch`, with that one account or key, and only GET or HEAD.** Without a body, and with no header but `Accept`, `Accept-Language` and `If-…`, because some services take another method from a header. Another account, another key, or a request without one is refused, as that could carry what it found to another site.
+- **It has nothing else:** no files, no git, no commands, nothing to keep, show or follow, and no way to call something of Puffin or another plugin. It gets the input of the agent, and gives one answer.
+- **Each call has a new process, which ends with the answer.** So nothing is remembered for a next call, and nothing can be handed to a process of the plugin that may do more.
+
+Its answer goes to the agent, as words of others. When the agent then wants to send something with another tool, that tool asks.
+
+**What this does not stop**
+
+- **A service that changes something on a GET.** Puffin cannot see that. A good service does not do it.
+- **What the agent puts in the question** goes to the sites of that account, such as words from your files in a search. That is why it still asks once.
+- **The plugin itself.** These rules are about what an agent does. The panels and the other code of a plugin can use the account at any time, for all that its scopes allow, and without a question in the chat. With the right to read chats that code can also see the answer of a tool. You agree to that in the window with rights, and its text says so: "Its panels and code can do this without asking".
+
 ### Attacks
 
 | Attack | What stops it |
@@ -345,12 +363,12 @@ In `plugin-accounts.json` in Puffin's data folder, encrypted. A key of section 1
 | An update wants more scopes, another site or another host | The window with rights comes with what is new, and the tokens are deleted. Also when you go back to another version |
 | Another plugin, or a swapped file | As in section 12: what is encrypted says what it is for |
 | A plugin or an agent starts a sign-in, to surprise you | Only a click on the page of the plugin can. The browser shows the real site, with its address |
-| An agent sends something in your name through a tool | The rules of section 4 hold. A tool that uses an account has the network, so it never counts as one that only reads in the sense of section 4. Plan refuses it and Ask asks each time. **In Accept edits and Auto it asks each time when an account of the plugin is marked,** and once per chat when all of them only read. This is for each tool of that plugin, because Puffin cannot know beforehand which account a tool will use. Full access asks nothing |
+| An agent sends something in your name through a tool | The rules of section 4 hold. A tool that uses an account has the network, so it never counts as one that only reads in the sense of section 4. Plan refuses it and Ask asks each time. **In Accept edits and Auto it asks each time when an account of the plugin is marked,** and once per chat when all of them only read. This is for each tool of that plugin, because Puffin cannot know beforehand which account a tool will use, except one that only fetches (above). Full access asks nothing |
 | It is in a log, an error or the record | Errors have the name of the site and a known code. The address with the code or the `state` is never logged |
 
 ### In the Studio
 
-Its documents and the checker know `accounts`. The checker refuses a secret in `plugin.json`, `http`, a `fill` outside the path and a host that is not in `network`. It warns when `offline_access` is missing at Microsoft, since you would have to sign in again about every hour. In a preview nobody signs in and `fetch` with an account says so, as for keys.
+Its documents and the checker know `accounts`. The checker refuses a secret in `plugin.json`, `http`, a `fill` outside the path a host that is not in `network`, and a `fetches` that names no account or key of the plugin. An account and a key cannot have the same id. It warns when `offline_access` is missing at Microsoft, since you would have to sign in again about every hour. In a preview nobody signs in and `fetch` with an account says so, as for keys.
 
 ### What is left
 
@@ -362,10 +380,10 @@ Its documents and the checker know `accounts`. The checker refuses a secret in `
 
 ### Tests
 
-Against a sign-in server of our own, on this computer: signing in, a wrong `state`, a wrong path, the plain address where it is allowed and where it is not, a second answer, Cancel, the time limit, a taken port on one of the two addresses, mixed-up sites, rotation, a server that withdraws the old token, two requests at the same time, expiry, refusal, a full disk and a crash at each step of a renewal, an update that changes each bound part, and tokens in answers, errors, the log and the database. The app tests use a stand-in for the browser. **Nothing goes to Microsoft.** The user tries that, and with it what is not proven above.
+Against a sign-in server of our own, on this computer: signing in, a wrong `state`, a wrong path, the plain address where it is allowed and where it is not, a second answer, Cancel, the time limit, a taken port on one of the two addresses, mixed-up sites, rotation, a server that withdraws the old token, two requests at the same time, expiry, refusal, a full disk and a crash at each step of a renewal, an update that changes each bound part, and tokens in answers, errors, the log and the database. Of a tool that only fetches: each other method, account, key, site, header and call is refused, and a second call knows nothing of the first. The app tests use a stand-in for the browser. **Nothing goes to Microsoft.** The user tries that, and with it what is not proven above.
 
 ### Decisions of the feature owner
 
 1. **The address to come back to has the sign-in site in it:** yes, with the exception for Microsoft above, if the security reviewer agrees.
 2. **`token` on another site than `authorize`:** yes, clearly marked in the window with rights.
-3. **Ask each time in Accept edits and Auto when the account can send or change something:** yes. In doubt about a scope it counts as changing. Full access stays free, and what only reads asks once per chat.
+3. **Ask each time in Accept edits and Auto when the account can send or change something:** yes. In doubt about a scope it counts as changing. Full access stays free, and what only reads asks once per chat. A tool can say that it only fetches, and then asks once per chat too, because Puffin holds it to that.
