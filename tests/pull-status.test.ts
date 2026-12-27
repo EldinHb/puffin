@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { ballOf, inWords, PullStatus, waitOf } from '../src/plugins/git/pull-status.ts';
 
+const at1312 = new Date().setHours(13, 12, 0, 0);
 test.each<[PullStatus, string, string]>([
   [{ is: 'left', who: ['noor'] }, 'you', 'noor and the agent do not agree'],
   [{ is: 'left', who: ['a', 'b', 'c', 'd'] }, 'you', 'a, b and 2 others and the agent do not agree'],
@@ -15,13 +16,16 @@ test.each<[PullStatus, string, string]>([
   [{ is: 'paused' }, 'agent', 'Paused'],
   [{ is: 'waits-review', who: ['ravi'] }, 'others', 'Waits for a review of ravi'],
   [{ is: 'merged' }, 'done', 'Merged'],
+  [{ is: 'merged', at: at1312 }, 'done', 'Merged by itself, 13:12'],
+  [{ is: 'approved', at: at1312 }, 'done', 'Approved by itself, 13:12'],
+  [{ is: 'changed-after' }, 'you', 'Changed after the approval'],
 ])('%o', (status, ball, words) => {
   expect([ballOf(status), inWords(status)]).toEqual([ball, words]);
 });
 
 test('everything under "Waits for you" without a card in a chat waits in the Inbox, and nothing else does', () => {
   const source = { kind: 'pull-request' as const, url: 'https://github.com/garden/greenhouse/pull/36', repository: 'garden/greenhouse', number: 36, title: 'Click here' };
-  const given = { who: ['noor'], comments: 3, checks: 1, why: 'unclear', round: 1, of: 3, agent: 'Codex', until: null };
+  const given = { who: ['noor'], comments: 3, checks: 1, why: 'unclear', round: 1, of: 3, agent: 'Codex', until: null, at: 5 };
   // The step of a review and of a round always has its card.
   const hasCard = ['left', 'ready', 'reviewed'];
   for (const { shape } of PullStatus.options) {

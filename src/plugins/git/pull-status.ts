@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { AnyPull } from './contract.ts';
+import type { AnyPull, WentBack } from './contract.ts';
 import { type PluginWait, type Problem, WatchItem } from '../../protocol/index.ts';
 
 // Who has the ball in a pull request, and the words for it. The list, its tab and the chats all read this.
@@ -15,6 +15,8 @@ export const PullStatus = z.discriminatedUnion('is', [
   /** The change and the answers are there, and go after a yes. */
   z.object({ is: z.literal('ready') }),
   z.object({ is: z.literal('to-merge') }),
+  /** Puffin approved an earlier commit by itself, and what came since is not safe by the rules. */
+  z.object({ is: z.literal('changed-after') }),
   /** A review of the agent waits. */
   z.object({ is: z.literal('reviewed'), comments: count }),
   /** New commits came three times since the first review, so the agent does not look again by itself. */
@@ -43,9 +45,14 @@ export const PullStatus = z.discriminatedUnion('is', [
   z.object({ is: z.literal('checks') }),
   z.object({ is: z.literal('draft') }),
   z.object({ is: z.literal('others') }),
+  /** Ready to merge, and the user chose "Not this one". */
+  z.object({ is: z.literal('left-ready') }),
   // Done today
   z.object({ is: z.literal('posted') }),
-  z.object({ is: z.literal('merged') }),
+  /** By Puffin itself, at this time. */
+  z.object({ is: z.literal('approved'), at: z.number() }),
+  /** `at` is there when Puffin did it by itself. */
+  z.object({ is: z.literal('merged'), at: z.number().optional() }),
   z.object({ is: z.literal('closed') }),
 ]);
 export type PullStatus = z.infer<typeof PullStatus>;
@@ -54,10 +61,10 @@ export const BALLS = ['you', 'agent', 'others', 'done'] as const;
 export type Ball = (typeof BALLS)[number];
 
 const BALL: Record<PullStatus['is'], Ball> = {
-  left: 'you', ready: 'you', 'to-merge': 'you', reviewed: 'you', 'changed-often': 'you', stopped: 'you', before: 'you', comments: 'you', 'changes-asked': 'you', 'check-failed': 'you', 'asks-review': 'you',
+  left: 'you', ready: 'you', 'to-merge': 'you', reviewed: 'you', 'changed-often': 'you', 'changed-after': 'you', stopped: 'you', before: 'you', comments: 'you', 'changes-asked': 'you', 'check-failed': 'you', 'asks-review': 'you',
   works: 'agent', sends: 'agent', reviews: 'agent', turn: 'agent', paused: 'agent', 'agent-limit': 'agent', trouble: 'agent',
-  'waits-review': 'others', checks: 'others', draft: 'others', others: 'others',
-  posted: 'done', merged: 'done', closed: 'done',
+  'waits-review': 'others', checks: 'others', draft: 'others', others: 'others', 'left-ready': 'others',
+  posted: 'done', approved: 'done', merged: 'done', closed: 'done',
 };
 export const ballOf = ({ is }: PullStatus): Ball => BALL[is];
 
@@ -99,6 +106,7 @@ export function inWords(status: PullStatus): string {
     case 'to-merge': return 'Ready to merge';
     case 'reviewed': return `Reviewed. ${status.comments ? plural(status.comments, 'comment') : 'Nothing found'}`;
     case 'changed-often': return 'This changed 3 times since the first review';
+    case 'changed-after': return 'Changed after the approval';
     case 'stopped': return STOPPED[status.why];
     case 'before': {
       const { comments, checks } = status;
@@ -125,15 +133,26 @@ export function inWords(status: PullStatus): string {
     case 'draft': return 'Still a draft';
     case 'others': return 'Waits for others';
     case 'posted': return 'You reviewed it';
-    case 'merged': return 'Merged';
+    case 'left-ready': return 'Ready, and left by you';
+    case 'approved': return `Approved by itself, ${clock(status.at)}`;
+    case 'merged': return status.at === undefined ? 'Merged' : `Merged by itself, ${clock(status.at)}`;
     case 'closed': return 'Closed';
   }
+}
+
+export const backInWords = ({ is, who }: WentBack): string =>
+  is === 'rules' ? 'You changed the rules, so Puffin approves nothing by itself here until you turn it on again.' : `Puffin approved this, and ${is === 'reverted' ? 'it was taken back' : `${who ?? 'somebody'} asked for changes`}. It approves nothing here until you look.`;
+
+/** For the Inbox, when that was because of a pull request. */
+export function backOf(repositoryId: string, { source, at, ...back }: WentBack, projectId: string | null): PluginWait | null {
+  if (!source) return null;
+  return { id: `back:${repositoryId}`, version: `${source.url} ${at}`, since: at, projectId, title: 'Puffin stopped approving', about: `Pull request ${source.number}`, problem: null, note: backInWords({ source, at, ...back }), opens: { tabId: 'pull-request', about: source.url }, group: 'went-back', source };
 }
 
 /** With these a yes without words sends the round of `roundId`, so it names what goes: its `commit`, and each of its answers. */
 export const sendsRound = (why: WatchItem['why']) => why === 'ready' || why === 'sensitive' || why === 'unknown-send';
 
-const isGroup = (is: PullStatus['is']): is is NonNullable<PluginWait['group']> => is !== 'left' && is !== 'ready' && is !== 'reviewed' && BALL[is] === 'you';
+const isGroup = (is: PullStatus['is']): is is Exclude<NonNullable<PluginWait['group']>, 'went-back'> => is !== 'left' && is !== 'ready' && is !== 'reviewed' && BALL[is] === 'you';
 
 /** For the Inbox: what is under "Waits for you" where agents are on. What has a card in a chat is there with that. */
 export function waitOf({ source, status, chat, since, head, problem }: Pick<AnyPull, 'source' | 'status' | 'chat' | 'since' | 'head' | 'problem'>, projectId: string | null): PluginWait | null {

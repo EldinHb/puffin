@@ -362,6 +362,7 @@ export const gitWith = (paces: Paces) => ({
           return {};
         },
         setPulls: ({ repositoryId, ...change }) => {
+          if (change.approve === 'by-itself' || (change.merge ?? 'never') !== 'never') throw notYet();
           pulls.set(repositoryId, change);
           return {};
         },
@@ -384,6 +385,12 @@ export const gitWith = (paces: Paces) => ({
         setRules: ({ repositoryId, ...change }) => {
           trial.setRules(repositoryId, change);
           return {};
+        },
+        mergePull: () => {
+          throw notYet();
+        },
+        leaveMerge: () => {
+          throw notYet();
         },
         reviewPull: ({ url }) => {
           others.now(url);
@@ -483,3 +490,5 @@ function diffOf(before: Side, after: Side): FileDiff {
   const [plainA, plainB] = [a, b].map((text) => text && withPlainEnds(text));
   return a !== null && b !== null && plainA === plainB ? { before: a, after: b, omitted: null } : { before: plainA!, after: plainB!, omitted: null };
 }
+
+const notYet = () => new ProblemError('invalid', 'Puffin cannot approve or merge by itself yet.');
