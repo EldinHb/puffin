@@ -64,6 +64,7 @@ export function PullPart({ pull, isPaused, place: { login, settings } }: { pull:
           </button>
         )}
       </div>
+      {pull.blocked && !pull.merge && <p>{pull.blocked}</p>}
       {status.is === 'before' && (
         <div className="setting">
           <span>Work on {status.comments + status.checks === 1 ? 'this' : 'these'} too?</span>

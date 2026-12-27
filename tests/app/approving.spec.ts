@@ -8,6 +8,7 @@ import { openAll, openSettings, row, turnOn } from './pull-lists.ts';
 
 const OURS = 'Sort the plants by thirst'; // 36, and ready.
 const CLEAN = 'Say thank you in the footer'; // 39 of mila, and the agent found nothing.
+const OTHERS = 'Read the forecast in parts'; // 38 of noor.
 const file = (garden: Puffin, name: string) => join(garden.home, name);
 const settings = ({ view }: Puffin) => view.getByRole('region', { name: 'Settings' });
 const choice = (garden: Puffin, name: string) => settings(garden).getByRole('group', { name });
@@ -68,6 +69,7 @@ test('approving by itself is off until a yes that says as whom, by which rules, 
   await expect(ask).toContainText('In garden-planner, Puffin then approves pull requests as sam when all your rules hold. Each approval is for exactly the commit that was read.');
   await expect(ask.getByRole('listitem')).toHaveText(['Not more than 100 changed lines', 'Only documentation, texts and translations', /^Only of .*mila.* and tom$/, 'Not more than 10 in a day']);
   await expect(ask).toContainText('In the trial these rules would have approved 5 of 10. You approved 3 of those too, and did not agree with 1.');
+  await expect(ask).toContainText('This starts with the 1 that is open now.');
   await expect(ask).toContainText('Not tried on the real GitHub yet, only on a played one.');
   await ask.scrollIntoViewIfNeeded();
   await both(garden, 'yes');
@@ -257,9 +259,10 @@ test('when GitHub does not allow the merge any more nothing goes, the reason is 
   await expect(blocked).toContainText('Puffin does not go around the rules of a repository.');
   await expect(blocked.getByRole('button')).toHaveText(['Not this one']);
   await expect(view.locator('.facts')).not.toContainText('Merged');
-  await expect(view.getByRole('region', { name: 'What the agent does here' }).getByRole('status')).toHaveText('Approved, but cannot be merged yet.');
+  await expect(view.getByRole('region', { name: 'What the agent does here' }).getByRole('status')).toHaveText('Cannot be merged yet.');
   await both(garden, 'blocked');
   await garden.palette('inbox');
+  await expect(garden.waiting.locator('.inrow').filter({ hasText: OURS })).toContainText('Cannot be merged yet');
   await garden.waiting.locator('.inrow').filter({ hasText: OURS }).click();
   await expect(blocked).toContainText('The rules of the repository do not allow it yet.');
   await expect(blocked.getByRole('button')).toHaveText(['Not this one']);
@@ -329,6 +332,95 @@ test('"Not this one" makes it quiet, and it can be merged after all', async ({ g
   await garden.asked(card(garden));
   await card(garden).getByRole('button', { name: /^Merge 36/ }).click();
   await expect(view.locator('.facts')).toContainText('Merged');
+});
+
+/** An agent reviewed 38, and its card is open in the Inbox. */
+async function reviewed(garden: Puffin) {
+  const { view } = garden;
+  await garden.openPull(OTHERS);
+  await view.getByRole('button', { name: 'Review it with Fake agent' }).click();
+  await expect(view.getByRole('region', { name: 'Review to look at' })).toBeVisible();
+}
+const openReview = async (garden: Puffin) => {
+  await garden.palette('inbox');
+  await garden.waiting.locator('.inrow').filter({ hasText: OTHERS }).click();
+  const review = garden.view.getByRole('region', { name: 'Review to look at' });
+  await expect(review).toBeVisible();
+  return review;
+};
+
+test('a review is approved on its card only with the whole change on it, for that commit, and after a meant click', async ({ garden }) => {
+  const { page, view } = garden;
+  await reviewed(garden);
+  const review = view.getByRole('region', { name: 'Review to look at' });
+  await expect(review.getByRole('button', { name: 'Look at it' })).toBeVisible();
+  await expect(review.getByRole('button', { name: /^Approve/ })).toHaveCount(0); // In the chat it only leads to its tab.
+  // The button comes after the card. Who clicks at that moment meant what stood there before.
+  await page.evaluate(() => {
+    const watcher = new MutationObserver(() => {
+      const yes = [...document.querySelectorAll<HTMLElement>('.inbox .proposal button')].find((one) => one.textContent.startsWith('Approve as'));
+      if (!yes) return;
+      watcher.disconnect();
+      yes.click();
+      document.body.dataset.early = 'clicked';
+    });
+    watcher.observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  writeFileSync(file(garden, 'github-not-whole'), 'later');
+  await openReview(garden);
+  await garden.asked(review);
+  await expect(review.getByRole('button')).toHaveText(['Put away', 'Look at it']);
+  rmSync(file(garden, 'github-not-whole'));
+  await expect(page.locator('body')).toHaveAttribute('data-early', 'clicked');
+  const change = review.getByRole('region', { name: 'The whole change' });
+  await expect(change).toContainText('5 lines changed in 2 files');
+  await expect(change.getByRole('heading')).toHaveText(['src/forecast.ts', 'docs/forecast.mdNew file']);
+  await expect(change.locator('.ln.removed')).toHaveText([/14.*await Promise\.all\(parts\.map\(read\)\);/, /31.*if \(!parts\.length\) return \[\];/]);
+  await expect(change.locator('.ln.added')).toHaveText([/14.*for \(const part of parts\) await read\(part\);/, /1.*# The forecast/, /2.*It reads one part after the other\./]);
+  await expect(change).toContainText('No line end after this line');
+  await expect(view).toContainText('Approve goes out as sam, for commit 38c0ffe only. This is the whole change, so you can judge it here. What the agent wrote does not go with it.');
+  await garden.asked(review);
+  await both(garden, 'whole change');
+  await garden.size(1100, 700);
+  await shoot(garden, 'whole change 1100');
+  expect((await weakText(page)).weak).toEqual([]);
+  expect(await change.evaluate((top: Element) => [top, ...top.querySelectorAll('*')].filter((one) => one.scrollWidth > one.clientWidth + 1 && one.clientWidth > 0).map((one) => one.className))).toEqual([]);
+  await garden.size(1440, 900);
+  await expect(review.getByRole('button')).toHaveText(['Put away', 'Look at it', 'Approve as sam']);
+  await garden.asked(review);
+  await review.getByRole('button', { name: 'Approve as sam' }).click();
+  await expect(garden.waiting.locator('.inrow').filter({ hasText: OTHERS })).toHaveCount(0);
+  await garden.category('Projects and chats').click();
+  await page.locator('[data-chat]').filter({ hasText: 'Review pull request 38' }).click();
+  await expect(view).toContainText('You posted a review of pull request 38.'); // And no comment went with it.
+});
+
+test('without the whole change, or with words of the user in its tab, there is no Approve on the card', async ({ garden }) => {
+  const { page, view } = garden;
+  const again = async () => {
+    await page.reload();
+    await expect(view).toBeVisible(); // No key counts before that.
+  };
+  await reviewed(garden);
+  for (const [not, says] of [['too-long', 'It is too long to show here.'], ['hidden', 'It has something that you would not see here'], ['moved', 'It changed after the agent read it.']] as const) {
+    writeFileSync(file(garden, 'github-not-whole'), not);
+    await again();
+    const review = await openReview(garden);
+    await expect(view).toContainText(`You cannot approve it on this card. ${says}`);
+    await expect(review.getByRole('button')).toHaveText(['Put away', 'Look at it']);
+    await expect(review.getByRole('region', { name: 'The whole change' })).toHaveCount(0);
+  }
+  await shoot(garden, 'not whole');
+  rmSync(file(garden, 'github-not-whole'));
+  await again();
+  const review = await openReview(garden);
+  await expect(review.getByRole('button', { name: 'Approve as sam' })).toBeVisible();
+  await garden.asked(review);
+  await review.getByRole('button', { name: 'Look at it' }).click();
+  await view.getByRole('textbox', { name: 'What to say on src/forecast.ts:31' }).fill('An empty forecast fails without this.');
+  await openReview(garden);
+  await expect(view).toContainText('You began to change this review, so it goes out from its own tab.');
+  await expect(review.getByRole('button')).toHaveText(['Put away', 'Look at it']);
 });
 
 test('all of it can be read and nothing is cut off: light, dark and Ledger, both sizes', async ({ garden }) => {

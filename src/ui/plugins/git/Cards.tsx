@@ -1,3 +1,5 @@
+import { useLayoutEffect, useRef } from 'react';
+import { NOT_WHOLE } from '../../../plugins/git/contract.ts';
 import type { PullRequestItem, ReviewItem } from '../../../protocol/index.ts';
 import { useAnswering } from '../../chat/answering.ts';
 import { Entering } from '../../chat/Entering.tsx';
@@ -6,28 +8,45 @@ import { Markdown } from '../../chat/markdown/Markdown.tsx';
 import { SourceLink } from '../../chat/SourceLink.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { Theirs } from '../../components/Theirs.tsx';
+import { arrived } from '../../lib/arrivals.ts';
 import { focusInside } from '../../lib/focus.ts';
+import { useStore } from '../../lib/store.ts';
 import { listed, plural } from '../../lib/text.ts';
 import { linkProps } from '../../shell/links.ts';
+import { allPulls } from './all-pulls.ts';
 import { canRead, nameOf } from './github.ts';
-import { DRAFT, drop, openProposal, putAway, REVIEW, useCall, waitingDrafts } from './proposals.ts';
+import { approve, DRAFT, drop, openProposal, putAway, REVIEW, reviewEdits, useCall, waitingDrafts } from './proposals.ts';
+import { loginOf } from './pull-list.ts';
+import { AllOfIt, useWholeChange } from './WholeChange.tsx';
 
 // In the chat: short, with the rest in a tab beside it, as a result does with its changes.
 
 const OFF = 'The plugin Git is off. Turn it on under Plugins to go on with this.';
 
-function Buttons({ item, kind }: { item: PullRequestItem | ReviewItem; kind: typeof DRAFT | typeof REVIEW }) {
+/** `yes` is for a review of which the whole change is above it. */
+function Buttons({ item, kind, yes }: { item: PullRequestItem | ReviewItem; kind: typeof DRAFT | typeof REVIEW; yes?: { login: string; commit: string } | null }) {
   const { isBusy } = useCall(item.id);
   const { isInbox, give } = useAnswering();
+  const row = useRef<HTMLDivElement>(null);
+  const commit = yes?.commit;
+  // It comes later than its card, in the place where another button stood.
+  useLayoutEffect(() => {
+    if (commit && row.current) arrived(row.current);
+  }, [commit]);
   if (!canRead()) return <p className="dim">{OFF}</p>;
   return (
-    <div className="row end">
+    <div ref={row} className="row end" data-answers={yes ? '' : undefined}>
       <button type="button" className="text" aria-disabled={isBusy || undefined} onClick={() => void (isInbox ? give(item.chatId, () => putAway(item), 'Put away') : drop(item))}>
         Put away
       </button>
-      <button type="button" className="filled" onClick={() => focusInside(openProposal(kind, item).id)}>
+      <button type="button" className={yes ? 'text' : 'filled'} onClick={() => focusInside(openProposal(kind, item).id)}>
         Look at it
       </button>
+      {yes && item.kind === 'review' && (
+        <button type="button" className="filled" aria-disabled={isBusy || undefined} onClick={() => void give(item.chatId, () => approve(item, yes.commit), 'Approved')}>
+          {isBusy ? 'Approving…' : `Approve as ${yes.login}`}
+        </button>
+      )}
     </div>
   );
 }
@@ -86,6 +105,13 @@ export function ReviewCard({ item, saysWhich = true }: { item: ReviewItem; saysW
   const { source, text, comments, posted, state, problem } = item;
   const { isInbox } = useAnswering();
   const { problem: own } = useCall(item.id);
+  const isAsked = isInbox && state === 'open' && canRead();
+  const read = useWholeChange(item, isAsked);
+  const all = allPulls.use({}, isAsked);
+  const login = loginOf(all.value?.places ?? []);
+  const isEdited = useStore(reviewEdits, (all) => item.id in all);
+  const change = read?.value;
+  const yes = change?.files && change.commit && !isEdited && (all.value || all.state?.is === 'refused') ? { login, commit: change.commit } : null;
   if (state !== 'open') {
     return (
       <Entering as="div" kind="rise" className="msg" id={`${item.id}-answer`}>
@@ -107,7 +133,7 @@ export function ReviewCard({ item, saysWhich = true }: { item: ReviewItem; saysW
       </Entering>
     );
   }
-  return (
+  const card = (
     <Entering as="section" kind="grow" className="card proposal" id={item.id} label="Review to look at">
       <h3>
         <Icon name="checklist" />
@@ -135,8 +161,24 @@ export function ReviewCard({ item, saysWhich = true }: { item: ReviewItem; saysW
         </div>
       ))}
       {comments.length > MOST_COMMENTS && <p className="dim">And {comments.length - MOST_COMMENTS} more.</p>}
+      {change?.files && <AllOfIt files={change.files} />}
       {(own ?? problem) && <Notice problem={(own ?? problem)!} />}
-      <Buttons item={item} kind={REVIEW} />
+      <Buttons item={item} kind={REVIEW} yes={yes} />
     </Entering>
+  );
+  if (!read) return card;
+  return (
+    <>
+      {card}
+      {yes ? (
+        <p className="dim">
+          Approve goes out as {login}, for commit <code>{yes.commit.slice(0, 7)}</code> only. This is the whole change, so you can judge it here. What the agent wrote does not go with it.
+        </p>
+      ) : change?.files && isEdited ? (
+        <p className="dim">You began to change this review, so it goes out from its own tab.</p>
+      ) : change?.files ? null : (
+        <p className="dim">You cannot approve it on this card. {change?.not ? NOT_WHOLE[change.not] : NOT_WHOLE['not-read']}</p>
+      )}
+    </>
   );
 }

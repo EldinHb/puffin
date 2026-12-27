@@ -292,6 +292,31 @@ test('the worst themes leave the review before a pull request is sent whole and 
   await staysClear(garden, review, review.getByRole('button', { name: /^Post 2 comments/ }), review.getByRole('button', { name: 'Put away' }), 'review');
 });
 
+test('the worst themes leave the change that is approved on its card whole and readable', async ({ garden }) => {
+  test.setTimeout(120_000);
+  const { page, view } = garden;
+  await addThemes(garden);
+  await garden.openPull('Read the forecast in parts');
+  await view.getByRole('button', { name: 'Review it with Fake agent' }).click();
+  await expect(view.locator('.proposal')).toBeVisible();
+  await garden.palette('inbox');
+  await garden.waiting.locator('.inrow').filter({ hasText: 'Read the forecast in parts' }).click();
+  const review = view.locator('.proposal');
+  const lines = review.locator('.ln code');
+  await expect(lines).toHaveCount(9);
+  await staysClear(garden, review, review.getByRole('button', { name: 'Approve as sam' }), review.getByRole('button', { name: 'Put away' }), 'change');
+  for (const [name] of THEMES) {
+    await wear(garden, name);
+    for (const mode of MODES) {
+      await garden.palette(mode);
+      await garden.settled();
+      const words = await lines.allTextContents();
+      expect.soft((await weakText(page)).weak.filter((text) => words.some((word) => word.includes(text))), `${name}, ${mode}`).toEqual([]);
+      expect.soft(await review.locator('.sg').allTextContents(), `${name}, ${mode}`).toEqual(['', '−', '+', '', '', '−', '', '+', '+']);
+    }
+  }
+});
+
 test('the worst themes leave the yes to Full access whole and readable', async ({ garden }) => {
   test.setTimeout(120_000);
   const { page, view } = garden;

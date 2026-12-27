@@ -4,15 +4,16 @@ import { Notice } from '../../chat/Notice.tsx';
 import { arrived } from '../../lib/arrivals.ts';
 import { listed, plural } from '../../lib/text.ts';
 import { Slow } from '../Refused.tsx';
-import { nameOfPlace } from './all-pulls.ts';
-import { inTrial, ofKinds } from './rule-text.ts';
+import { allPulls, nameOfPlace } from './all-pulls.ts';
+import { approvedAtOnce, mergedAtOnce } from './pull-list.ts';
+import { inTrial, ofKinds, startOf, startOfMerges } from './rule-text.ts';
 import { trials } from './rules.ts';
 
-/** One yes, in what others will notice of it. Without `isReady` what it is about is not in view yet, so there is no button. */
-export function SayYes({ title, text, yes = 'Let them', isReady = true, children, onYes, onNo }: { title: string; text: string; yes?: string; isReady?: boolean; children?: ReactNode; onYes: () => void; onNo: () => void }) {
+/** One yes, in what others will notice of it. Without `isReady` what it is about is not in view yet, so there is no button. `about` is what a click has to have seen. */
+export function SayYes({ title, text, yes = 'Let them', isReady = true, about, children, onYes, onNo }: { title: string; text: string; yes?: string; isReady?: boolean; about?: string | undefined; children?: ReactNode; onYes: () => void; onNo: () => void }) {
   const box = useRef<HTMLElement>(null);
   useLayoutEffect(() => box.current?.focus(), []);
-  useLayoutEffect(() => void arrived(box.current!), [isReady]);
+  useLayoutEffect(() => void arrived(box.current!), [isReady, about]);
   const onKey = (event: KeyboardEvent) => {
     if (event.key !== 'Escape') return;
     event.stopPropagation();
@@ -47,11 +48,15 @@ const BUTTONS: Partial<Record<Asks, string>> = { approve: 'Approve by itself', m
 export function SayYesFor({ asks, place: { repositoryId, login }, onYes, onNo }: { asks: Asks; place: PullPlace; onYes: () => void; onNo: () => void }) {
   const isApprove = asks === 'approve';
   const { value: trial, state } = trials.use({ repositoryId }, isApprove);
+  const isMerge = asks === 'merge';
+  const pulls = allPulls.use({}, isApprove || isMerge).value?.pulls;
   const { title, text } = YES[asks];
   const filled = text.replace('{project}', () => nameOfPlace(repositoryId)).replace('{login}', () => login ?? 'you');
+  const isReady = isApprove ? trial !== undefined && pulls !== undefined : !isMerge || pulls !== undefined;
+  const start = !isReady || !pulls ? null : isApprove ? startOf(approvedAtOnce(repositoryId, pulls, trial!.pulls), trial!) : isMerge ? startOfMerges(mergedAtOnce(repositoryId, pulls)) : null;
   const note = asks === 'approve' || asks === 'merge' ? NOT_TRIED[asks] : null;
   return (
-    <SayYes title={title} text={filled} {...(BUTTONS[asks] && { yes: BUTTONS[asks] })} isReady={!isApprove || trial !== undefined} onYes={onYes} onNo={onNo}>
+    <SayYes title={title} text={filled} {...(BUTTONS[asks] && { yes: BUTTONS[asks] })} isReady={isReady} about={start ?? undefined} onYes={onYes} onNo={onNo}>
       {trial && isApprove && (
         <>
           <p>Your rules are now:</p>
@@ -78,6 +83,7 @@ export function SayYesFor({ asks, place: { repositoryId, login }, onYes, onNo }:
         </>
       )}
       {!trial && isApprove && (state?.is === 'refused' ? <Notice problem={state.problem} /> : <Slow text="Counting…" />)}
+      {start && <p>{start}</p>}
       {note && <p>{note}</p>}
     </SayYes>
   );

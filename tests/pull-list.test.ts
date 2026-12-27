@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'vitest';
-import { PullSettings, type AnyPull, type Merge, type PullPlace } from '../src/plugins/git/contract.ts';
+import { PullSettings, type AnyPull, type PullPlace, type TriedPull } from '../src/plugins/git/contract.ts';
 import type { PullStatus } from '../src/plugins/git/pull-status.ts';
-import { grouped, loginOf, ownWay, saysOf, troubles, withoutAsking } from '../src/ui/plugins/git/pull-list.ts';
-import { inTrial, ofKinds, withTyped } from '../src/ui/plugins/git/rule-text.ts';
+import { approvedAtOnce, grouped, loginOf, mergedAtOnce, ownWay, saysOf, troubles, withoutAsking } from '../src/ui/plugins/git/pull-list.ts';
+import { inTrial, ofKinds, startOf, startOfMerges, withTyped } from '../src/ui/plugins/git/rule-text.ts';
 import { withoutUnseen } from '../src/ui/lib/theirs.ts';
 
 const pull = (number: number, isMine: boolean, status: PullStatus, since = 0) => ({ source: { number }, isMine, status, since }) as unknown as AnyPull;
@@ -41,15 +41,39 @@ describe('the list of all pull requests', () => {
     expect(saysOf({ status: { is: 'reviews' } }, true)).toBe('Reviews it now, then waits');
     expect(saysOf({ status: { is: 'reviews' } }, false)).toBe('Reviews it now');
     expect(saysOf({ status: { is: 'paused' } }, true)).toBe('Paused');
-    const merge = { commit: 'a', base: 'main', way: 'squash', approvedBy: ['noor'], stops: [] } as Merge;
-    expect(saysOf({ status: { is: 'to-merge' }, merge }, false)).toBe('Ready to merge');
-    expect(saysOf({ status: { is: 'to-merge' }, merge: { ...merge, stops: [{ rule: 'x', why: 'No.' }] as unknown as Merge['stops'] } }, false)).toBe('Approved, but cannot be merged yet');
+    expect(saysOf({ status: { is: 'to-merge' } }, false)).toBe('Ready to merge');
+    expect(saysOf({ status: { is: 'to-merge' }, blocked: 'No.' }, false)).toBe('Cannot be merged yet');
   });
 
   test('names the account only when there is one', () => {
     expect(loginOf([place('a'), place('b')])).toBe('sam');
     expect(loginOf([place('a'), place('b', { login: 'kim' })])).toBe('you');
     expect(loginOf([place('a', { login: null })])).toBe('you');
+  });
+});
+
+describe('what a yes to "by itself" starts with', () => {
+  const of = (number: number, more: object = {}) => ({ source: { url: `u${number}` }, repositoryId: 'a', isMine: false, head: 'c1', status: { is: 'reviewed', comments: 0 }, ...more }) as unknown as AnyPull;
+  const tried = (number: number, more: object = {}) => ({ source: { url: `u${number}` }, commit: 'c1', state: 'open', is: 'alone', ...more }) as unknown as TriedPull;
+
+  test('approving counts only what was read as it is now, is clean and holds to all rules', () => {
+    const count = (pull: object, look: object = {}) => approvedAtOnce('a', [of(1, pull)], [tried(1, look)]);
+    expect(count({})).toBe(1);
+    expect([{ repositoryId: 'b' }, { isMine: true }, { head: 'c2' }, { asOf: 5 }, { status: { is: 'reviewed', comments: 2 } }, { status: { is: 'approved', at: 1 } }].map((one) => count(one))).toEqual([0, 0, 0, 0, 0, 0]);
+    expect([{ is: 'stopped' }, { state: 'merged' }].map((one) => count({}, one))).toEqual([0, 0]);
+  });
+
+  test('merging counts only what nothing is known against', () => {
+    const count = (more: object) => mergedAtOnce('a', [of(1, { isMine: true, status: { is: 'to-merge' }, own: { does: 'prepare' }, ...more })]);
+    expect(count({})).toBe(1);
+    expect([{ blocked: 'No.' }, { merge: { stops: [{}] } }, { own: { does: 'nothing' } }, { status: { is: 'left-ready' } }, { isMine: false }].map(count)).toEqual([0, 0, 0, 0, 0]);
+  });
+
+  test('is said with its number, and with the most in a day', () => {
+    const rules = { perDay: 10 };
+    expect([startOf(3, { rules }), startOf(1, { rules }), startOf(0, { rules })]).toEqual(['This starts with the 3 that are open now.', 'This starts with the 1 that is open now.', 'None of those that are open now meets your rules, so it starts with the next one.']);
+    expect([startOf(3, { today: 8, rules }), startOf(3, { today: 10, rules })]).toEqual(['This starts with the 3 that are open now, today with 2 of them.', 'This starts with the 3 that are open now, today with none of them.']);
+    expect([startOfMerges(1), startOfMerges(0)]).toEqual(['This can start at once, with the 1 that is ready now.', 'None of yours is ready to merge now.']);
   });
 });
 

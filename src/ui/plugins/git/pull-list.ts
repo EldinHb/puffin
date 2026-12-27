@@ -1,4 +1,4 @@
-import { ballOf, BALLS, inWords, type AnyPull, type Ball, type PullPlace, type PullSettings, type PullStatus } from '../../../plugins/git/contract.ts';
+import { ballOf, BALLS, inWords, type AnyPull, type Ball, type PullPlace, type PullSettings, type PullStatus, type TriedPull } from '../../../plugins/git/contract.ts';
 import type { IconName } from '../../icons/icons.ts';
 
 // What the list of all pull requests says, from what the engine knows.
@@ -26,8 +26,8 @@ export const grouped = (pulls: AnyPull[], whose: Whose) =>
 export const isAtWork = ({ is }: PullStatus) => is === 'works' || is === 'sends' || is === 'reviews';
 
 /** Pause lets an agent that is at work finish first. What GitHub does not let anybody merge is not called ready. */
-export const saysOf = ({ status, merge }: Pick<AnyPull, 'status' | 'merge'>, isPaused: boolean) =>
-  status.is === 'to-merge' && merge?.stops.length ? 'Approved, but cannot be merged yet' : `${inWords(status)}${isPaused && (status.is === 'works' || status.is === 'reviews') ? ', then waits' : ''}`;
+export const saysOf = ({ status, blocked }: Pick<AnyPull, 'status' | 'blocked'>, isPaused: boolean) =>
+  status.is === 'to-merge' && blocked ? 'Cannot be merged yet' : `${inWords(status)}${isPaused && (status.is === 'works' || status.is === 'reviews') ? ', then waits' : ''}`;
 
 /** What agents and Puffin do in the name of the user without asking, by the settings of one place. */
 const WITHOUT_ASKING: { icon: IconName; does: string; what: string; isSo: (settings: PullSettings) => boolean }[] = [
@@ -38,6 +38,14 @@ const WITHOUT_ASKING: { icon: IconName; does: string; what: string; isSo: (setti
 ];
 /** Also while agents are off there: that is what turning them on again means. */
 export const withoutAsking = (settings: PullSettings) => WITHOUT_ASKING.filter(({ isSo }) => isSo(settings));
+
+/** The open ones that Puffin would approve at once with a yes to that: an agent read them as they are now, and all rules hold. */
+export const approvedAtOnce = (repositoryId: string, pulls: AnyPull[], tried: TriedPull[]) =>
+  pulls.filter((one) => one.repositoryId === repositoryId && !one.isMine && !one.asOf && one.status.is === 'reviewed' && !one.status.comments && tried.some(({ source, commit, state, is }) => source.url === one.source.url && commit === one.head && state === 'open' && is !== 'stopped')).length;
+
+/** The same for merging. What GitHub or Puffin has against one can still come, so this is how many it can be. */
+export const mergedAtOnce = (repositoryId: string, pulls: AnyPull[]) =>
+  pulls.filter((one) => one.repositoryId === repositoryId && one.isMine && one.status.is === 'to-merge' && !one.blocked && !one.merge?.stops.length && one.own?.does !== 'nothing').length;
 
 /** The open ones of a repository for which the user chose apart that agents go by themselves. */
 export const chosenByItself = (repositoryId: string, pulls: AnyPull[]) =>

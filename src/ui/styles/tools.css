@@ -392,3 +392,13 @@ button.place.copy:hover { box-shadow: inset 0 0 0 1px currentColor; }
   .prrow .two { flex-basis: calc(100% - 40px); }
   .prrow .says { flex-basis: 100%; max-width: none; padding-left: 32px; text-align: left; }
 }
+
+/* All that someone else changes, on the card of its review. */
+.wholechange { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.wholechange .onefile { border-radius: var(--r-m); overflow: hidden; background: var(--surface); }
+.wholechange h4 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 8px 12px; background: var(--surface-container-high); overflow-wrap: anywhere; }
+.wholechange h4 code { min-width: 0; font: 600 var(--t-code)/1.5 var(--own-font-code); }
+.wholechange .onefile > p { padding: 8px 12px; }
+.wholechange .lines { padding: 4px 0; }
+.wholechange .lines + .lines { border-top: 1px dashed var(--outline-variant); }
+.wholechange .noend { display: block; padding: 2px 12px 2px 66px; font: var(--t-small) var(--font); }

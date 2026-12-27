@@ -314,7 +314,7 @@ const IN_TERMINAL = ['agent-not-signed-in', 'agent-not-installed', 'github-unava
 /** Something of a plugin that comes with Puffin, such as a schedule that cannot start, with the way out. */
 function PluginCard({ one }: { one: Waiting }) {
   const { give } = useAnswering();
-  const { problem, note, pluginId } = one.wait!;
+  const { problem, note, pluginId, blocked } = one.wait!;
   const plugins = useEngine((state) => state.plugins);
   const on = pluginsOn({ plugins });
   const own = on.find(({ id }) => id === pluginId)?.half.waitAnswers?.(one.wait!) ?? [];
@@ -328,9 +328,9 @@ function PluginCard({ one }: { one: Waiting }) {
           <Words text={problem?.message ?? one.wait!.title} />
         </span>
       </h3>
-      {(note || problem?.fix) && (
+      {(note || problem?.fix || blocked) && (
         <p>
-          <Words text={[problem?.fix, note].filter(Boolean).join(' ')} />
+          <Words text={[problem?.fix, blocked, note].filter(Boolean).join(' ')} />
         </p>
       )}
       <div className="row">

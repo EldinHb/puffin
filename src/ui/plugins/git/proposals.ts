@@ -113,6 +113,13 @@ export async function openPulls(item: PullRequestItem, isMeant = false) {
   say(drafts.length === 1 ? 'The pull request is open' : 'The pull requests are open');
 }
 
+/** From the card with the whole change: only the yes, for exactly the commit that is shown. What the agent wrote does not go with it. */
+export async function approve(item: ReviewItem, commit: string): Promise<boolean> {
+  const works = await act(item.id, () => link.call('postReview', { ...naming(item), says: 'approve', commit, text: '', comments: item.comments.map(({ id }) => ({ id, text: null })) }));
+  if (works) forget(item.id);
+  return works;
+}
+
 /** False when it did not work. Its card or its tab says why. */
 export async function putAway(item: PullRequestItem | ReviewItem): Promise<boolean> {
   const works = await act(item.id, () => link.call('drop', naming(item)));
