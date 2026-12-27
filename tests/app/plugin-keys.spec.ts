@@ -34,7 +34,7 @@ async function add(garden: Puffin) {
 const canBeRead = async (garden: Puffin, name: string) => {
   for (const mode of ['light', 'dark'] as const) {
     await garden.page.emulateMedia({ colorScheme: mode });
-    await expect.poll(() => garden.page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches)).toBe(mode === 'dark');
+    await expect(garden.page.locator('html')).toHaveCSS('color-scheme', mode);
     await garden.settled();
     expect.soft((await weakText(garden.page)).weak, `${name} ${mode}`).toEqual([]);
     if (process.env.PUFFIN_SHOTS) await garden.page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/key-${name}-${mode}.png` });
