@@ -78,7 +78,7 @@ const PULLS: { number: number; title: string; isMine: boolean; says: Remark[]; s
 
 /** What the list of all pull requests plays, beside what is watched. */
 const ALL: { number: number; title: string; by: string; status: PullStatus; checks?: PullRequest['checks']; review?: PullRequest['review'] }[] = [
-  ...PULLS.filter(({ isMine }) => isMine).map(({ number, title }) => ({ number, title, by: 'sam', status: ({ 42: { is: 'works', comments: 2, who: ['noor'], checks: 0, round: 1, of: 3 }, 43: { is: 'before', comments: 3, checks: 0 }, 44: { is: 'works', comments: 0, who: [], checks: 1, round: 2, of: 3 }, 45: { is: 'turn' } } as Record<number, PullStatus>)[number] ?? { is: 'waits-review' as const, who: ['noor'] } })),
+  ...PULLS.filter(({ isMine }) => isMine).map(({ number, title }) => ({ number, title, by: 'sam', review: 'changes-asked' as const, status: ({ 42: { is: 'works', comments: 2, who: ['noor'], checks: 0, round: 1, of: 3 }, 43: { is: 'before', comments: 3, checks: 0 }, 44: { is: 'works', comments: 0, who: [], checks: 1, round: 2, of: 3 }, 45: { is: 'turn' } } as Record<number, PullStatus>)[number] ?? { is: 'waits-review' as const, who: ['noor'] } })),
   { number: 36, title: 'Sort the plants by thirst', by: 'sam', status: { is: 'to-merge' }, review: 'approved' },
   { number: 37, title: 'A colour for each bed', by: 'sam', status: { is: 'checks' }, checks: 'running' },
   { number: 38, title: 'Read the forecast in parts', by: 'noor', status: { is: 'reviewed', comments: 2 } },

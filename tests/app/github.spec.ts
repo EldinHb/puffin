@@ -281,9 +281,11 @@ test('all of it can be read, and nothing is cut off: light, dark and Ledger, bot
   await expect(garden.view.getByRole('article').first()).toBeVisible();
   const cut = () => page.evaluate(() => [...document.querySelectorAll('#side .scroll, .content[data-focus] .scroll, .composer, .about')].filter((one) => one.scrollWidth > one.clientWidth + 1).map((one) => one.className));
   const look = async (name: string) => {
-    // They lie beside each other. With the arrows, because at 200% the pointer of Playwright is not where it thinks.
+    // The list of all lies between them. With the arrows, because at 200% the pointer of Playwright is not where it thinks.
     for (const [tab, key] of [['New chat', 'ArrowLeft'], ['Pull request 45', 'ArrowRight']] as const) {
       await page.getByRole('tab', { selected: true }).press(key);
+      await expect(garden.tab('Pull requests')).toHaveAttribute('aria-selected', 'true');
+      await garden.tab('Pull requests').press(key);
       await expect(garden.tab(tab)).toHaveAttribute('aria-selected', 'true');
       await garden.settled();
       expect.soft((await weakText(page)).weak, name).toEqual([]);

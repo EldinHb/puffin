@@ -53,7 +53,7 @@ export function ThreadReply({ url, thread: { id, can, isSolved }, login, onChang
           </button>
         )}
         {canReply && (
-          <button className="tonal" aria-disabled={isBusy || !text.trim() || undefined}>
+          <button className="tonal" disabled={!text.trim()} aria-disabled={isBusy || undefined}>
             Reply
           </button>
         )}

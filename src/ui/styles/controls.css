@@ -63,7 +63,7 @@
 :is(.filled, .tonal, .text, .chip, .icon, .send, .toggle, .option):active:not(:disabled) { border-radius: var(--r-press); }
 :is(.filled, .tonal, .text, .chip, .icon, .item, .send, .toggle, .option):active:not(:disabled)::after { opacity: .13; }
 :disabled { cursor: default; }
-.filled:disabled { background: var(--surface-container-highest); color: var(--on-surface-variant); }
+:is(.filled, .tonal):disabled { background: var(--surface-container-highest); color: var(--on-surface-variant); }
 
 .input {
   background: var(--surface-container-high);

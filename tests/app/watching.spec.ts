@@ -52,14 +52,12 @@ test('a round is told in one line that opens, comments of others do not look lik
 });
 
 test('who opens a watched chat with Enter is not on Stop, so a second Enter ends nothing', async ({ garden }) => {
-  const { page } = garden;
   await watch(garden, 'Faster plant names');
   const stop = foot(garden).getByRole('button', { name: 'Stop watching' });
   await expect(stop).toBeVisible();
-  if ((await garden.category(/^Projects and chats/).getAttribute('aria-expanded')) !== 'true') await garden.category(/^Projects and chats/).click();
-  await page.locator('.chatrow .item').first().press('Enter');
+  await garden.palette('Watch pull request 43');
   await expect(foot(garden)).toBeFocused();
-  await page.keyboard.press('Enter');
+  await garden.page.keyboard.press('Enter');
   await garden.settled();
   await expect(stop).toBeVisible();
 });
@@ -74,7 +72,7 @@ test('threads are the same in the form and in the chat of the watch', async ({ g
   await old.getByRole('checkbox').first().check();
   // What was chosen stays while another tab is in front.
   await garden.openPull('Read the soil data');
-  await garden.tab('Water the beds at night').click();
+  await garden.tab('Pull request 45').click();
   await expect(old.getByRole('checkbox').first()).toBeChecked();
   await garden.view.getByRole('button', { name: 'Start watching' }).click();
   const thread = garden.view.getByRole('group', { name: 'Comments on src/water/plan.ts:2' });
