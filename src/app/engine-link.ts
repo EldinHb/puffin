@@ -7,7 +7,7 @@ import { connect, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { EngineMessage, FreshStart, PageWork, PluginKey, ProblemError, readLines, STUDIO, StudioJob, toProblem, type Bare, type FreshStartReply, type ClientMessage, type Did, type Params, type Problem, type Result, type StudioDid } from '../protocol/index.ts';
-import type { Safe } from '../platform/safe.ts';
+import type { Safe } from './safe.ts';
 import { startProblem } from '../system/problems.ts';
 import { endEngine, watch } from './engine-process.ts';
 import type { Home } from './home.ts';

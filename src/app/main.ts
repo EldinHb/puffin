@@ -13,7 +13,7 @@ import { recoverPage } from './recover.ts';
 import { isShiftHeld, Starts } from './starts.ts';
 import { fileOf, NONE as NO_STILLS, stillsOf } from './stills.ts';
 import { filesFolder } from '../system/data-folder.ts';
-import { nameSafe, safe } from '../platform/safe.ts';
+import { nameSafe, safe } from './safe.ts';
 import { noDebugger } from '../system/no-debugger.ts';
 import { explained } from '../system/problems.ts';
 import { findHome, type Home } from './home.ts';
