@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type FormEvent } from 'react';
 import { workerOf, type ChatState, type KeptInView } from '../../protocol/index.ts';
 import { Icon } from '../components/Icon.tsx';
-import { nameOfItem } from '../inbox/words.ts';
+import { iconOf, nameOfItem } from '../inbox/words.ts';
 import { drawNow, focusInside, panelElement } from '../lib/focus.ts';
 import { enter } from '../lib/motion.ts';
 import { useStore } from '../lib/store.ts';
@@ -12,6 +12,7 @@ import { say } from '../shell/state.ts';
 import { attempt, goToAsk, keepInView, sendReply } from './actions.ts';
 import { AnsweringContext, useTyped, type Answering } from './answering.ts';
 import { Approval, Limit, Question } from './Ask.tsx';
+import { Gist } from './Exact.tsx';
 import { askRows, inAsks, isElsewhere, outOfView, unfold, unfolded, type AskRow } from './asks.ts';
 
 const NONE: string[] = [];
@@ -115,9 +116,9 @@ function Strip({ tabId, chat, rows, first }: { tabId: string; chat: ChatState; r
         </>
       ) : (
         <button type="button" className="askline" aria-expanded={isElsewhere(row) ? undefined : false} onClick={() => (isElsewhere(row) ? show() : openCard(tabId, chatId))}>
-          <Icon name={row.kept ? 'keep' : 'help'} />
+          <Icon name={row.kept ? 'keep' : iconOf(row.item)} />
           <span className="t">
-            <b>{labelOf(row)}:</b> <bdi>{textOf(row)}</bdi>
+            <b>{labelOf(row)}:</b> {!row.kept && row.item.kind === 'approval' ? <Gist item={row.item} /> : <bdi>{textOf(row)}</bdi>}
           </span>
           {rows.length > 1 && <small>{rows.length} open</small>}
           <Icon name={isElsewhere(row) ? 'arrow_upward' : 'keyboard_arrow_down'} className={isElsewhere(row) ? undefined : 'up'} />

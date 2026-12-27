@@ -64,10 +64,11 @@ function useLoaded(chat: ChatState | undefined): boolean {
 function LastWords({ chat: { items }, before }: { chat: ChatState; before: Item | undefined }) {
   const said = items.findLast((item) => item.kind === 'text' && item.from === 'agent' && item.text.trim() && (!before || before.chatId !== item.chatId || item.number < before.number));
   if (said?.kind !== 'text') return null;
+  const words = before?.kind === 'question' && before.meanwhile !== undefined ? 'Before it asked, the agent said' : 'The agent said last'; // It went on after that.
   return (
     <div className="lastwords">
-      <small className="dim">The agent said last</small>
-      <div tabIndex={0} role="group" aria-label="What the agent said last">
+      <small className="dim">{words}</small>
+      <div tabIndex={0} role="group" aria-label={words}>
         <Markdown text={said.text} isStreaming={false} />
       </div>
     </div>
@@ -242,11 +243,12 @@ export function AtLimit({ all }: { all: Waiting[] }) {
   const { agentId, until } = first!.limit!;
   const problem = useEngine((state) => state.chats.get(first!.chatId!)?.turns.at(-1)?.problem);
   const chats = all.map(({ chatId, version }) => ({ chatId: chatId!, turnId: version }));
+  const name = all.length > 1 ? `${all.length} chats wait` : nameOf(first!); // Which agent it is stands above it.
   return (
-    <Entering as="section" kind="grow" className="card ask" id={first!.version} label={nameOf(first!)}>
+    <Entering as="section" kind="grow" className="card ask" id={first!.version} label={name}>
       <h3>
         <Icon name={iconOf(first!)} />
-        {nameOf(first!)}
+        {name}
       </h3>
       {problem && (
         <p>
