@@ -479,7 +479,7 @@ test('sending something needs a click of the user, is written down, and reading 
   site.service = (_, response) => response.writeHead(403).end();
   await fetchIt({ method: 'POST' }, true);
   expect((await client.ask('listDone', {})).all).toHaveLength(1); // Nothing was done.
-  site.service = (request) => request.destroy();
+  site.service = (request) => request.socket.destroy();
   expect(await fetchIt({ method: 'POST' }, true)).toContain('command-failed');
   expect((await client.ask('listDone', {})).all[0]!.facts.at(-1)).toBe('Puffin does not know whether graph.microsoft.com took it.');
   // Without an account it is as it was, whatever version the plugin says it is for.

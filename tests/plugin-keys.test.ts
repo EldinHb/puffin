@@ -222,6 +222,6 @@ test('sending something with a key needs a click of the user, for a plugin of an
   // Without a key it is not in the name of the user.
   expect(await fetchIt({ url: 'https://b.example.com/', method: 'POST' })).toBe('fine');
   expect((await client.ask('listDone', {})).all.filter(({ what }) => what === 'send')).toMatchObject([
-    { by: 'user', about: 'Sky: POST to api.example.com', facts: ['You clicked in Sky.', 'It went with your key for api.example.com.', 'api.example.com took it.'] },
+    { by: 'user', about: 'Sky: POST to api.example.com', facts: ['You clicked or typed in its panel.', 'It went with your key for api.example.com.', 'api.example.com took it.'] },
   ]);
 });

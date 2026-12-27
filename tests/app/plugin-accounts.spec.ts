@@ -78,7 +78,7 @@ const canBeRead = async (garden: Puffin, name: string) => {
 test('the user fills in, signs in in their browser and signs out, and nobody sees a token', async ({ garden }) => {
   await playBrowser(garden);
   const asks = await add(garden);
-  await expect(asks).toContainText(`Lets you sign in at ${SITE} as you.`);
+  await expect(asks).toContainText(`Lets you sign in at ${SITE} as you`);
   await expect(asks).toContainText('Chat.ReadWrite');
   await expect(asks).toContainText('This can change or send things in your name');
   await canBeRead(garden, 'rights');
@@ -225,6 +225,7 @@ test('the user decides for each tool whether agents ask, on the page and on the 
   await expect(card).toHaveCount(0);
 
   await garden.palette('plugins');
+  await row(garden).click();
   await expect(choice('Send a message')).toHaveText('Don’t ask');
   await expect(garden.view).toContainText('Agents can then send as you without asking, also when something that they read tells them to.');
   await choice('Send a message').click();

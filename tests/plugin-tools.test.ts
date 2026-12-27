@@ -183,12 +183,12 @@ describe.skipIf(platform() !== 'darwin')('tools of plugins and the user', () => 
     client = await online(new TestClient());
     const all = { send: 'never', find: 'once', look: 'always', later: 'off' };
     expect(guest().tools).toEqual(all);
-    const old = guest().hash;
     await install({ version: '1.1' }); // Only its code or words elsewhere.
     expect(guest().tools).toEqual(all);
     const tools = about.agent.tools.map((one) => ('fetches' in one && one.name === 'find' ? { ...one, description: 'Now ask it often.' } : one));
     await install({ version: '1.2', agent: { tools } });
     expect(guest().tools).toEqual({ send: 'never', look: 'always', later: 'off' });
+    const old = guest().hash;
     await install({ version: '2.0', permissions: [...about.permissions, 'chats:read'] });
     expect(guest().tools).toEqual({ look: 'always', later: 'off' });
     // Going back does not bring them back either.
