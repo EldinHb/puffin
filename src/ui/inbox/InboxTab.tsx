@@ -15,13 +15,13 @@ import { withoutUnseen } from '../lib/theirs.ts';
 import { nameOfAuthor } from '../plugins/git/github.ts';
 import { titled, usePull } from '../plugins/git/PullFacts.tsx';
 import { isTabInView, workspace, type Tab } from '../panes/workspace.ts';
-import { Card } from './Card.tsx';
+import { AtLimit, Card } from './Card.tsx';
 import { backInList, choose, chosen, deal, dealing, go, inbox, openInLine, openLater } from './inbox.ts';
 import { openPlace, placeButton } from './open.ts';
-import { choiceOf, find, type Found } from './places.ts';
-import { aboutOf, foundIn, iconOf, isLine, longWait, nameOf, projectName, shortWait, titleOf } from './words.ts';
+import { find, firstOf, type Found } from './places.ts';
+import { aboutOf, foundIn, iconOf, isLine, longAsked, longWait, nameOf, projectName, shortWait, titleOf } from './words.ts';
 
-const answering: Answering = { isInbox: true, give: async (_, work, said) => void (await deal(work, said)) };
+const answering: Answering = { isInbox: true, hasKeys: true, give: async (_, work, said) => void (await deal(work, said)) };
 
 /** One thing at a time, with the same card as in its chat. The list is in the sidebar. */
 export function InboxTab({ tab }: { tab: Tab }) {
@@ -32,8 +32,8 @@ export function InboxTab({ tab }: { tab: Tab }) {
   // Something is chosen as soon as there is something, and then stays it: what comes before it in the list does not take its place.
   const isEmpty = !choice || (!isInView && found!.isGone);
   useEffect(() => {
-    if (isEmpty) choose(choiceOf(all.now, 0));
-  }, [isEmpty, all.now]);
+    if (isEmpty) choose(firstOf(all));
+  }, [isEmpty, all]);
 
   const scroller = useRef<HTMLDivElement>(null);
   const id = found && (found.one?.id ?? found.row.id);
@@ -67,11 +67,11 @@ export function InboxTab({ tab }: { tab: Tab }) {
 
 /** It never moves, so that Later and Open are always in one place. */
 function Bar({ found }: { found: Found }) {
-  const { one, place, rows, isLater, isGone } = found;
+  const { one, place, rows, isLater, isTime, isGone } = found;
   const button = one && placeButton(one);
   return (
     <div className="inbar" role="toolbar" data-steps aria-label="What is shown">
-      <span>{isLater ? 'Later' : isGone ? 'Settled' : `${place + 1} of ${rows.length}`}</span>
+      <span>{isLater ? 'Later' : isGone ? 'Settled' : isTime ? 'When you have time' : `${place + 1} of ${rows.length}`}</span>
       <button type="button" className="icon" aria-label="Previous" data-tip="Previous (K)" onClick={() => go(-1)}>
         <Icon name="arrow_upward" />
       </button>
@@ -107,21 +107,24 @@ function One({ one, row, isInView, tabId }: { one: Waiting; row: WaitingRow; isI
   const what = one.chatId ? 'Chat' : one.kind === 'plugin' && one.wait?.opens ? 'Schedule' : 'GitHub';
   const at = row.all.findIndex(({ id }) => id === one.id);
   const review = one.item?.kind === 'review' ? one.item : null;
-  const source = review?.source ?? (one.item?.kind === 'watch' ? one.item.source : null);
+  const about = review?.source ?? one.wait?.source;
+  const source = about ?? (one.item?.kind === 'watch' ? one.item.source : null);
   const repositoryId = useEngine((state) => state.chats.get(one.chatId ?? '')?.chat.repositories[0]?.repositoryId ?? null);
-  const pull = usePull(review?.source.url ?? '', repositoryId, isInView && review !== null);
+  const pull = usePull(about?.url ?? '', repositoryId, isInView && about !== undefined);
+  // Nobody waits for it while the agent works on.
+  const isWaited = useStore(inbox, ({ whenTime }) => !whenTime.some(({ all }) => all.some(({ id }) => id === one.id)));
   return (
     <>
       <div className="where-from">
         <h2>
-          <bdi>{review ? titled(review.source, pull) : one.wait && !one.wait.opens ? one.wait.title : title}</bdi>
+          <bdi>{about ? titled(about, pull) : one.wait && !one.wait.opens ? one.wait.title : title}</bdi>
         </h2>
         {source && (
           <p className="quoted">
             <Theirs text={source.title} />
           </p>
         )}
-        <p className="dim">{[review ? 'Reviewed by an agent' : what, project, longWait(one.since, now), isLine(row) && `${at + 1} of ${row.all.length} in this line`].filter(Boolean).join(' · ')}</p>
+        <p className="dim">{[review ? 'Reviewed by an agent' : what, project, isWaited ? longWait(one.since, now) : longAsked(one.since, now), isLine(row) && `${at + 1} of ${row.all.length} in this line`].filter(Boolean).join(' · ')}</p>
       </div>
       <Card one={one} isInView={isInView} tabId={tabId} />
       {isLine(row) && (
@@ -198,7 +201,9 @@ function Line({ row }: { row: WaitingRow }) {
         <h2>{titleOf(row)}</h2>
         <p className="dim">{[project, `the oldest ${longWait(row.since, now)}`].filter(Boolean).join(' · ')}</p>
       </div>
-      {row.all[0] && (
+      {row.all[0]?.limit ? (
+        <AtLimit all={row.all} />
+      ) : (
         <div className="row">
           <button type="button" className="filled" data-opens onClick={() => openInLine(row.all[0]!)}>
             Start with the first
@@ -211,17 +216,15 @@ function Line({ row }: { row: WaitingRow }) {
             <Icon name={iconOf(one)} />
             <span className="t">
               <b>
-                <bdi>{aboutOf(one) || nameOf(one)}</bdi>
+                <bdi>{one.wait?.source ? nameOf(one) : aboutOf(one) || nameOf(one)}</bdi>
               </b>
-              <small>
-                <Asks one={one} />
-              </small>
+              <small>{one.wait?.source ? `${one.wait.source.number} · ${one.wait.title}` : <Asks one={one} />}</small>
             </span>
             <time>{shortWait(one.since, now)}</time>
           </button>
         ))}
       </div>
-      <p className="dim">{plural(row.all.length, 'thing')} of one kind in one project are one line in the Inbox, and count as one.</p>
+      {row.kind !== 'agent-limit' && <p className="dim">{plural(row.all.length, 'thing')} of one kind in one project are one line in the Inbox, and count as one.</p>}
     </>
   );
 }

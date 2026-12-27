@@ -148,7 +148,7 @@ export const Reason = ({ stop: { why, about } }: { stop: Stop }) => (
   </>
 );
 
-const HERE = { isInbox: false, give: () => Promise.resolve() };
+const HERE = { isInbox: false, hasKeys: false, give: () => Promise.resolve() };
 
 /** The card that waits in its chat, to answer here too. */
 export function PullCard({ chatId, itemId }: { chatId: string; itemId: string }) {

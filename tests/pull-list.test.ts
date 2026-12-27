@@ -20,7 +20,7 @@ describe('the list of all pull requests', () => {
 
   test('begins with a disagreement, then what is ready, then reviews, each time the oldest first', () => {
     const all = [pull(1, false, { is: 'reviewed', comments: 2 }, 5), pull(2, false, { is: 'asks-review' }, 4), pull(3, true, { is: 'before', comments: 1, checks: 0 }), pull(4, true, { is: 'to-merge' }), pull(5, true, { is: 'ready' }, 9), pull(6, true, { is: 'ready' }, 8), pull(7, true, { is: 'left', who: ['noor'] })];
-    expect(grouped(all, 'all')[0]!.pulls.map(({ source }) => source.number)).toEqual([7, 6, 5, 4, 3, 2, 1]);
+    expect(grouped(all, 'all')[0]!.pulls.map(({ source }) => source.number)).toEqual([7, 6, 5, 4, 3, 1, 2]);
   });
 
   test('says once what is wrong everywhere', () => {

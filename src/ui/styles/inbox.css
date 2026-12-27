@@ -25,7 +25,7 @@
 .inbox .page[aria-busy=true] :is(.card, .approval, .reply) button { opacity: .5; transition: opacity .2s .3s; }
 
 /* The number that chooses an answer */
-.inbox .options kbd { background: color-mix(in srgb, currentColor 12%, transparent); border-radius: 5px; min-width: 20px; margin-left: auto; text-align: center; font-size: 12px; }
+:is(.inbox, .asks) .options kbd { background: color-mix(in srgb, currentColor 12%, transparent); border-radius: 5px; min-width: 20px; margin-left: auto; text-align: center; font-size: 12px; }
 .inbox .reply { display: flex; gap: 8px; }
 .inbox .reply .input { flex: 1; min-width: 0; }
 
@@ -40,4 +40,4 @@
 .bundle .found { flex: none; font-size: var(--t-small); }
 .bundle time { flex: none; font-size: var(--t-small); font-variant-numeric: tabular-nums; }
 
-@container (max-width: 520px) { .inbar kbd, .inbox .options kbd { display: none; } }
+@container (max-width: 520px) { .inbar kbd, :is(.inbox, .asks) .options kbd { display: none; } }

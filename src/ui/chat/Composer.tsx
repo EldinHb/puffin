@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
-import { repositoriesOf, type Agent, type AgentModel, type ChatState, type ProjectRepository, type RoundItem, type WaitingMessage } from '../../protocol/index.ts';
+import { answeredBy, repositoriesOf, waitsForUser, type Agent, type AgentModel, type ChatState, type ProjectRepository, type RoundItem, type WaitingMessage } from '../../protocol/index.ts';
 import { engineState, request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
@@ -34,6 +34,12 @@ import { Trust } from './Trust.tsx';
 import { isAtWork, isWorking, totalUse } from './turns.ts';
 import { describeUse } from './Work.tsx';
 
+/** What an agent that has a turn can stand still for. */
+const ofLastTurn = ({ turns, items }: ChatState) => {
+  const last = turns.at(-1);
+  return last?.state === 'working' ? items.filter(({ turnId }) => turnId === last.id) : [];
+};
+
 /** The message box of a chat, with everything that belongs to it. A chat without `chat` has not started. */
 export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatState | undefined; onSend: () => void }) {
   const key = chat?.chat.id ?? tabId;
@@ -44,6 +50,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
   const isBusy = chat !== undefined && isAtWork(chat);
   const isPlugin = useStore(choices, (all) => Boolean(all[tabId]?.studio));
   const hasTeam = chat?.chat.team?.state === 'working';
+  const isAsked = chat !== undefined && answeredBy(ofLastTurn(chat)) !== null;
   const hasModes = useEngine((state) => state.agents.some(({ modes }) => modes.length > 0));
 
   const submit = (event?: FormEvent) => {
@@ -96,7 +103,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
         data-first
         data-mode-keys={hasModes || undefined}
         aria-label="Message"
-        placeholder={!chat ? (isPlugin ? 'Say what you want to have' : 'Say what you want to make or fix') : isBusy ? `Add something while ${hasTeam ? 'they work' : 'it works'}` : 'Reply'}
+        placeholder={!chat ? (isPlugin ? 'Say what you want to have' : 'Say what you want to make or fix') : isAsked ? 'Answer, or write something else' : isBusy ? `Add something while ${hasTeam ? 'they work' : 'it works'}` : 'Reply'}
         value={text}
         onChange={(event) => setDraft(key, event.target.value)}
         onKeyDown={onKeyDown}
@@ -261,6 +268,7 @@ function WaitingText({ message: { text, files = [] } }: { message: Pick<WaitingM
 function Waiting({ chat: state }: { chat: ChatState }) {
   const { chat } = state;
   const isBusy = isWorking(state);
+  const isHeldUp = ofLastTurn(state).some(waitsForUser);
   const takesMessages = useEngine((state) => state.agents.find(({ id }) => id === chat.agentId)?.takesMessages ?? true);
   const round = holdingRound(state);
   return (
@@ -268,12 +276,17 @@ function Waiting({ chat: state }: { chat: ChatState }) {
       {chat.waiting.map((message) => (
         <li key={message.id}>
           <WaitingText message={message} />
+          {message.repliesTo && (
+            <small className="dim" data-tip={`Replies to “${message.repliesTo.text}”`} role="img" aria-label={`Replies to “${message.repliesTo.text}”`}>
+              <Icon name="help" />
+            </small>
+          )}
           {message.pointed && (
             <small className="dim" data-tip={`Points at ${nameOfPointed(message.pointed)}`}>
               <Icon name="ads_click" />
             </small>
           )}
-          <small className="dim">{isBusy ? (takesMessages ? 'Waits for the agent' : 'Waits until the agent is done') : round ? 'Waits' : 'Not sent'}</small>
+          <small className="dim">{!isBusy ? (round ? 'Waits' : 'Not sent') : isHeldUp ? 'Waits for your answer above' : takesMessages ? 'Waits for the agent' : 'Waits until the agent is done'}</small>
           <button type="button" className="icon" aria-label="Take back" data-tip="Take back" onClick={() => void takeBack(chat.id, message.id)}>
             <Icon name="undo" />
           </button>
@@ -453,10 +466,15 @@ function ChatChips({ tabId, chat: state }: { tabId: string; chat: ChatState }) {
     if (!agent) return;
     const place = placeOfTab(tabById(tabId)!);
     const efforts = effortItems(agent, chat.modelId, chat.effortId, (effortId) => update({ effortId }));
+    // One that was here before, with the memory that it had then.
+    const back = (chat.tookOver?.before ?? []).flatMap(({ agentId, name }): MenuItem[] =>
+      agentId === agent.id ? [] : [{ text: `Back to ${name}`, sub: 'It remembers what it did here, and gets what was said since.', icon: 'undo', run: () => void attempt(chat.id, () => request('returnToAgent', { chatId: chat.id, agentId })) }],
+    );
     openMenu(anchor, 'Model and effort', [
       { head: 'Model, from the next message on' },
       ...modelItems(anchor, agent, chat.modelId, (modelId) => update({ modelId })),
       ...(efforts.length ? [{ head: 'Effort' }, ...efforts] : []),
+      ...(back.length ? [{ head: 'Agent' }, ...back] : []),
       ...(place?.list.length === 1 ? [{ head: 'Repository' }, addItem(anchor, place)] : []),
     ]);
   };

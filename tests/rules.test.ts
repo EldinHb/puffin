@@ -6,8 +6,8 @@ import type { Host } from '../src/plugin-api/index.ts';
 import { SafeRules } from '../src/plugins/git/contract.ts';
 import { globOf } from '../src/plugins/git/globs.ts';
 import type { Facts } from '../src/plugins/git/pull-facts.ts';
-import { filesRead, type Accounts, type ReadFile } from '../src/plugins/git/read-facts.ts';
-import { hiddenIn, judge, kindOf, repairOf, tryOut, type Known, type Look, type Tried } from '../src/plugins/git/rules.ts';
+import { filesRead, onlyBase, type Accounts, type ReadFile } from '../src/plugins/git/read-facts.ts';
+import { hiddenIn, judge, kindOf, repairOf, runsIn, tryOut, type Known, type Look, type Tried } from '../src/plugins/git/rules.ts';
 import { gitIn } from './git-in.ts';
 import { write } from './worktree-client.ts';
 
@@ -59,6 +59,7 @@ test.each<[string, Partial<Look>, string, (string | null)?, Partial<SafeRules>?]
   ['no text', files(file('docs/a.md', { added: null, removed: null })), 'hides'],
   ['characters that nobody sees', files(file('docs/a.md', { sign: 'unseen' })), 'hides'],
   ['a name that turns around', files('docs/a\u202Edm.md'), 'hides'],
+  ['a page that runs something', files(file('docs/a.md', { sign: 'runs' })), 'kinds'],
   ['a file that Puffin did not look through', files(file('docs/a.md', { sign: 'unread' })), 'hides'],
   ['what GitHub said of another commit', github({ head: 'c3' }), 'open', null],
   ['a draft', github({ isDraft: true }), 'open', null],
@@ -103,9 +104,19 @@ test('whom the user approved counts for 90 days, and not by this pull request it
 });
 
 test.each<[string, string]>([
-  ['docs/a.md', 'docs'], ['LICENSE', 'docs'], ['docs/a.txt', 'docs'], ['a.txt', 'code'], ['docs/page.mdx', 'code'], ['docs/a.js', 'code'], ['docs/logo.svg', 'code'],
+  ['docs/a.md', 'docs'], ['LICENSE', 'docs'], ['docs/a.txt', 'docs'], ['a.txt', 'code'], ['docs/page.mdx', 'code'], ['docs/a.js', 'code'], ['docs/logo.svg', 'code'], ['docs/conf.py', 'code'], ['docs/build.sh', 'code'], ['docs/a.Rmd', 'code'], ['docs/a.qmd', 'code'], ['docs/a.md.erb', 'code'], ['docs/_layouts/a.html', 'code'], ['docs/a.ipynb', 'code'],
   ['src/i18n/nl/app.json', 'texts'], ['po/nl.po', 'texts'], ['lang/nl.php', 'code'], ['src/a.spec.ts', 'tests'], ['test/readme.md', 'tests'], ['pkg/a_test.go', 'tests'], ['src/a.scss', 'styles'], ['src/latest.ts', 'code'], ['Dockerfile', 'code'],
 ])('%s is of the kind %s', (path, kind) => expect(kindOf(path)).toBe(kind));
+
+test.each<[string, Parameters<typeof runsIn>[1], boolean]>([
+  ['Press the button, and import the file from the menu.', 'docs', false], ['See <https://example.com/a.b> or `a < b`.', 'docs', false], ['<br> and <img src="a.png">', 'docs', false],
+  ['```ts', 'docs', false], ['.. note:: Look here', 'docs', false], ['The {name} of the bed', 'docs', false], ['| a | b |', 'docs', false], ['export the list as a file', 'docs', false],
+  ['<script setup>', 'docs', true], ['import Pump from "./pump"', 'docs', true], ['export const a = 1', 'docs', true], ['<Pump speed="2" />', 'docs', true], ['Total: {process.env.TOKEN}', 'docs', true],
+  ['{{ site.time }}', 'docs', true], ['{% include a.html %}', 'docs', true], ['```{python}', 'docs', true], ['.. literalinclude:: ../secrets', 'docs', true], ['.. program-output:: ls', 'docs', true], ['.. |a| replace:: b', 'docs', true],
+  ['include::../a.txt[]', 'docs', true], ['--8<-- "a.md"', 'docs', true], ['<img src=x onerror=alert(1)>', 'docs', true], ['[a](javascript:go)', 'docs', true],
+  ['Hello {{name}}, you have {count, plural, one {# bed} other {# beds}}', 'texts', false], ['"a": "<b>Hello</b>"', 'texts', false], ['"a": "<script>go()</script>"', 'texts', true], ['"a": "<a onclick=go()>"', 'texts', true],
+  ['<script>', 'code', false],
+])('%s in %s runs when a website is made of it: %s', (line, kind, runs) => expect(runsIn(line, kind)).toBe(runs));
 
 test.each<[string, string, Parameters<typeof hiddenIn>[1], string | null]>([
   ['plain', '\tconst a = "één";\r', 'code', null],
@@ -173,15 +184,38 @@ test('what git says of each file, by the lines that came in', async () => {
     write('key.md', 'token: ghp_0123456789abcdefghijABCDEFGHIJ012345\n', top);
     write('mixed.ts', 'const p\u0430ss = 1;\n', top);
     write('env.md', 'the one: hunter2hunter2\n', top);
+    write('page.md', '# A page\n\n<script setup>\n', top);
     gitIn(top, 'add', '.');
     gitIn(top, 'commit', '-qm', 'two');
     const host = { git: async (folder: string, args: string[]) => Promise.resolve(gitIn(folder, ...args)), env: () => Promise.resolve({ MY_TOKEN: 'hunter2hunter2' }) } as unknown as Host;
     const signs = async () => Object.fromEntries((await filesRead(host, top, 'HEAD~1', 'HEAD'))!.map(({ path, sign }) => [path, sign]));
-    expect(await signs()).toEqual({ 'a.ts': null, 'gone.md': null, 'link.md': null, 'zoë.md': 'unseen', 'key.md': 'key', 'mixed.ts': 'mixed', 'env.md': 'key' });
+    expect(await signs()).toEqual({ 'a.ts': null, 'gone.md': null, 'link.md': null, 'zoë.md': 'unseen', 'key.md': 'key', 'mixed.ts': 'mixed', 'env.md': 'key', 'page.md': 'runs' });
     write('long.md', 'x\n'.repeat(1001), top);
     gitIn(top, 'add', '.');
     gitIn(top, 'commit', '-qm', 'three', '--amend');
     expect(new Set(Object.values(await signs()))).toEqual(new Set(['unread']));
+  } finally {
+    rmSync(top, { recursive: true });
+  }
+});
+
+test('when a branch and the trunk have merged each other, it is not said what a merge brings', async () => {
+  const top = mkdtempSync(join(tmpdir(), 'puffin-bases-'));
+  try {
+    const git = (...args: string[]) => gitIn(top, ...args);
+    const commit = (name: string) => { write(`${name}.md`, `${name}\n`, top); git('add', '.'); git('commit', '-qm', name); return git('rev-parse', 'HEAD'); };
+    const at = (one: string, other: string) => onlyBase((...args) => Promise.resolve(git(...args)), one, other);
+    git('init', '-qb', 'main');
+    const start = commit('one');
+    git('switch', '-qc', 'work');
+    const work = commit('two');
+    git('switch', '-q', 'main');
+    const main = commit('three');
+    expect(await at('main', 'work')).toBe(start);
+    git('merge', '-q', '--no-edit', work);
+    git('switch', '-q', 'work');
+    git('merge', '-q', '--no-edit', main);
+    expect(await at('main', 'work')).toBeNull();
   } finally {
     rmSync(top, { recursive: true });
   }

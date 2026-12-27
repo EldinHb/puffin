@@ -92,6 +92,8 @@ export interface Round {
   askAgain: Record<string, boolean> | null;
   /** The user saw the work and the answers, and said yes to exactly these. */
   isYes?: boolean;
+  /** By number, what the user did not want answered. */
+  leftOut?: number[];
   /** What the user said when they saw the work, for the agent. */
   toSay?: string | null;
   /** How often something came in while it was going on. */
@@ -188,6 +190,8 @@ export const isUnsent = ({ push, sent }: Round) => push === 'before' && Object.v
 export const isBegun = ({ push, sent }: Round) => push === 'done' || Object.values(sent).some(({ state }) => state === 'done');
 /** A part of the round is on GitHub, and the rest goes without the user. */
 export const isHalf = ({ round, card }: Kept) => round?.phase === 'sending' && !isUnsent(round) && !card;
+/** What still has to be pushed. */
+export const commitOf = ({ push, work }: Round) => (push !== 'done' && work ? work.commit : null);
 export const commentsOf = (units: Pick<Unit, 'parts' | 'kind'>[]) => units.flatMap(({ kind, parts }) => (kind === 'check' ? [] : parts).map(({ id, author, text, url }) => ({ id, author, text, url })));
 export const checksOf = (units: Pick<Unit, 'check'>[]): FailedCheck[] => units.flatMap(({ check }) => (check ? [asShown(check)] : []));
 export const asShown = ({ id, name, url, said, isOlder }: Failed): FailedCheck => ({ id, name, url, said, isOlder });

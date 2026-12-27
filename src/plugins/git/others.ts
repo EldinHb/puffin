@@ -1,9 +1,10 @@
 import { ProblemError, toProblem, type Problem } from '../../protocol/index.ts';
 import { byGitHub, type Doing, type Place, type Worker } from './all-pulls.ts';
-import type { PullSettings, PullsForAll } from './contract.ts';
+import type { Chosen, PullSettings, PullsForAll } from './contract.ts';
 import type { Address } from './github.ts';
-import { IsPaused, Unsure } from './outward.ts';
+import { IsPaused, NoRoom, Unsure } from './outward.ts';
 import type { Facts } from './pull-facts.ts';
+import { heldBy } from './pull-status.ts';
 import { askAccounts } from './read-facts.ts';
 import type { Reviews } from './review.ts';
 import { notPlain } from './rounds.ts';
@@ -22,6 +23,8 @@ const MOST_LOOKS = 3;
 const MOST_CUTS = 2;
 /** Trying costs little until the agent begins, and that happens only a few times. */
 const LONGEST_PAUSE = 10 * 60_000;
+/** At the limit of the agent. */
+const BY_ITSELF = 'Puffin goes on by itself when that is over.';
 
 export interface Read {
   url: string;
@@ -41,9 +44,13 @@ export interface Read {
   toPost: boolean;
   /** The user asked for this look, so it counts whatever the settings say. */
   isByHand: boolean;
+  /** Of one by hand that the user did not answer yet. They see it before it goes, also when newer commits are read since. */
+  isForUser?: boolean;
   problem: Problem | null;
   troubles: number;
   nextAt: number;
+  /** The user gave this look to it. */
+  agent?: Chosen;
 }
 
 interface Lists {
@@ -102,7 +109,7 @@ export class Others implements Worker {
     const about = { problem, chat: chatId && chats.get(chatId)?.removedAt === null ? { chatId, turnId: (isOpen && item.turnId) || null, itemId: (isOpen && item.id) || null } : null, workId: chatId };
     if (state === 'stopped') return { ...about, status: { is: 'stopped', why: 'unclear' } };
     if (state === 'begin' || state === 'reading') {
-      if (problem) return { ...about, status: { is: 'trouble' } };
+      if (problem) return { ...about, status: heldBy(problem, this.tools.host.agents.get(this.agentOf(one)?.agentId ?? '')?.name) };
       if (this.tools.out.isPaused() && !one.isByHand && state === 'begin') return { ...about, status: { is: 'paused' } };
       return { ...about, status: { is: state === 'begin' && !this.atOnce.has(one.url) ? 'turn' : 'reviews' } };
     }
@@ -123,7 +130,7 @@ export class Others implements Worker {
       }
       if (known.repositoryId !== repositoryId || known.commit === head || known.commit === null) continue;
       const isOver = known.state === 'read' || known.state === 'stopped';
-      if (isOver && known.looks < MOST_LOOKS && settings.isOn && settings.reviews !== 'nothing' && !facts.isDraft) this.put({ ...known, state: 'begin', toPost: false, looks: known.looks + 1, cuts: 0, isByHand: false, problem: null, troubles: 0, nextAt: 0 });
+      if (isOver && known.looks < MOST_LOOKS && settings.isOn && settings.reviews !== 'nothing' && !facts.isDraft) this.put({ ...known, isForUser: known.isForUser && (known.state === 'stopped' || isOpen(this.tools.host.chats.item(known.itemId ?? ''))), state: 'begin', toPost: false, looks: known.looks + 1, cuts: 0, isByHand: false, problem: null, troubles: 0, nextAt: 0 });
     }
     for (const one of this.all.values()) if (one.repositoryId === repositoryId && !pulls.some(({ url }) => url === one.url)) this.forget(one);
     this.goOn();
@@ -131,6 +138,7 @@ export class Others implements Worker {
 
   judge() {
     for (const one of this.all.values()) {
+      if (one.problem?.code === 'agent-at-limit') one.nextAt = 0; // It can have another agent now.
       const { isOn, reviews } = this.list().settingsOf(one.repositoryId);
       if ((isOn && reviews !== 'nothing') || one.isByHand || (one.state !== 'begin' && one.state !== 'reading')) continue;
       // It never said anything, so the next time it begins as new.
@@ -147,9 +155,23 @@ export class Others implements Worker {
     const { facts, place: { repositoryId, at } } = found;
     if (facts.isMine) throw new ProblemError('invalid', 'This is your own pull request.', 'Start a review of it from its tab.');
     const known = this.all.get(url);
-    if (known?.state === 'reading' && this.busy.has(url)) return;
-    this.put({ chatId: null, commit: null, itemId: null, toPost: false, repositoryId, at, number: facts.number, ...known, url, looks: 0, cuts: 0, state: 'begin', isByHand: true, problem: null, troubles: 0, nextAt: 0 });
+    if (known?.state === 'reading' && this.busy.has(url)) {
+      // It goes on, and now the user wants to see it.
+      this.put({ ...known, isForUser: true });
+      return;
+    }
+    this.put({ chatId: null, commit: null, itemId: null, toPost: false, repositoryId, at, number: facts.number, ...known, url, looks: 0, cuts: 0, state: 'begin', isByHand: true, isForUser: true, problem: null, troubles: 0, nextAt: 0 });
     this.goOn();
+  }
+
+  /** Another agent does the review in this chat, from the start. */
+  withOther(chatId: string, agent: Chosen): boolean {
+    const one = [...this.all.values()].find((it) => it.chatId === chatId && it.state === 'begin');
+    if (!one) return false;
+    if (!this.reviews.canAlone(agent.agentId)) throw new ProblemError('invalid', `${this.tools.host.agents.get(agent.agentId)?.name ?? 'This agent'} cannot review by itself in a way that is safe enough.`, 'Choose another agent.');
+    this.put({ ...one, agent, problem: null, troubles: 0, nextAt: 0 });
+    this.goOn();
+    return true;
   }
 
   /** What asks for the user is read whenever it came. Of all others only what is new since they chose that. */
@@ -199,7 +221,9 @@ export class Others implements Worker {
         const read = this.all.get(url);
         if (read?.state === 'read' && read.toPost) await this.postByItself(read);
       } catch (error) {
-        this.trouble(url, error);
+        const one = this.all.get(url);
+        if (one && error instanceof NoRoom) this.put({ ...one, problem: null, troubles: 0, nextAt: Date.now() + this.pause });
+        else this.trouble(url, error);
       } finally {
         this.busy.delete(url);
         this.atOnce.give(url);
@@ -212,18 +236,24 @@ export class Others implements Worker {
     if (!one || this.hasStopped) return;
     if (!(error instanceof ProblemError)) this.tools.host.fault('reading a pull request', error);
     const troubles = one.troubles + 1;
-    this.put({ ...one, problem: toProblem(error), troubles, nextAt: Date.now() + Math.min(LONGEST_PAUSE, this.pause * 2 ** Math.min(troubles, 10)) });
+    const problem = toProblem(error);
+    const next = Date.now() + Math.min(LONGEST_PAUSE, this.pause * 2 ** Math.min(troubles, 10));
+    this.put({ ...one, problem, troubles, nextAt: problem.code === 'agent-at-limit' ? Math.max(next, problem.until ?? 0) : next });
   }
+
+  private agentOf = (one: Read) => one.agent ?? this.list().forAll().reviewer ?? this.tools.host.agents.usual((id) => this.reviews.canAlone(id));
 
   private async begin(one: Read) {
     const { host } = this.tools;
     const project = projectOf(host.projects(), one.repositoryId);
     if (!project) throw new ProblemError('invalid', 'No project of yours has this repository any more.');
-    const agent = this.list().forAll().reviewer ?? host.agents.usual((id) => this.reviews.canAlone(id));
+    const agent = this.agentOf(one);
     if (!agent) throw new ProblemError('agent-unavailable', 'No agent on this computer can do this.', 'Install Claude Code or Codex and sign in to it.');
     if (!one.isByHand) checkPart(host, this.list().forAll(), agent.agentId, agent.modelId);
     const signedOut = await host.chats.signedOut(agent.agentId);
     if (signedOut) throw new ProblemError(signedOut.code, signedOut.message, signedOut.fix);
+    const full = host.chats.fullNow(agent.agentId, agent.modelId);
+    if (full) throw new ProblemError(full.code, full.message, BY_ITSELF, full.until);
     const known = this.list().find(one.url);
     const { chatId, commit, files } = await this.reviews.startAlone({ repositoryId: one.repositoryId, number: one.number, projectId: project.id, ...agent });
     if (this.all.get(one.url) !== one) return host.chats.remove(chatId); // Turned off, or closed, in the meantime.
@@ -247,9 +277,13 @@ export class Others implements Worker {
     if (this.hasStopped || one?.chatId !== chatId || one?.state !== 'reading') return;
     if (item) {
       this.trial.said(url, one.commit!, { isClean, comments: item.comments.length });
-      return this.put({ ...one, state: 'read', itemId: item.id, toPost: item.comments.length > 0 && this.mayPost(one), problem: null, troubles: 0 });
+      return this.put({ ...one, agent: undefined, state: 'read', itemId: item.id, toPost: item.comments.length > 0 && this.mayPost(one), problem: null, troubles: 0 });
     }
     if (turn.state === 'stopped' && turn.stoppedBy === 'user') return this.put({ ...one, state: 'stopped', problem: null });
+    if (turn.problem?.code === 'agent-at-limit') {
+      this.put({ ...one, state: 'begin' });
+      throw new ProblemError(turn.problem.code, turn.problem.message, BY_ITSELF, turn.problem.until);
+    }
     if (one.cuts < MOST_CUTS && turn.state !== 'done') {
       this.put({ ...one, state: 'begin', cuts: one.cuts + 1 });
       throw turn.problem ? new ProblemError(turn.problem.code, turn.problem.message, turn.problem.fix) : new ProblemError('internal', 'The review was broken off.');
@@ -259,7 +293,8 @@ export class Others implements Worker {
 
   private mayPost({ url, repositoryId, chatId }: Read): boolean {
     const { isOn, reviews, comments } = this.list().settingsOf(repositoryId);
-    return !this.hasStopped && isOn && reviews !== 'nothing' && comments === 'post' && this.all.get(url)?.chatId === chatId;
+    const one = this.all.get(url);
+    return !this.hasStopped && isOn && reviews !== 'nothing' && comments === 'post' && one?.chatId === chatId && !one.isForUser && !one.isByHand;
   }
 
   /** Only comments, only of what was read, and only when the user chose that. All else waits for them. */
@@ -277,7 +312,7 @@ export class Others implements Worker {
     const [now] = await askShort(github, [{ at: one.at, number: one.number }]);
     if (now?.state !== 'OPEN' || now.headRefOid !== one.commit) return over(); // The next look at the list comes back to it.
     if (out.isPaused()) return;
-    await this.reviews.post({ chatId: item.chatId, turnId: item.turnId, itemId: item.id, says: 'comment', text: item.text, comments: item.comments.map(({ id, text }) => ({ id, text })) }, () => this.mayPost(one)).then(over, (error: unknown) => {
+    await this.reviews.post({ chatId: item.chatId, turnId: item.turnId, itemId: item.id, says: 'comment', commit: item.commit ?? null, text: item.text, comments: item.comments.map(({ id, text }) => ({ id, text })) }, () => this.mayPost(one)).then(over, (error: unknown) => {
       if (error instanceof IsPaused) return; // After the pause, or never when the user chose otherwise.
       over(); // It waits for the user, with the reason on its card.
       if (!(error instanceof Unsure || error instanceof ProblemError)) throw error;

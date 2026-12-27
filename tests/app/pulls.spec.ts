@@ -211,6 +211,66 @@ test('a round that is ready is changed and sent, or given back to the agent', as
   await expect(view.getByRole('article', { name: 'Answer under your name' })).toContainText('Done, in my own words.');
 });
 
+test('an answer that is left out does not go, and with nothing left there is nothing to send', async ({ garden }) => {
+  const { page, view } = garden;
+  await watch(garden, 'Close the windows when it rains');
+  const card = view.getByRole('region', { name: 'Ready to push and answer' });
+  const tick = card.getByRole('checkbox', { name: 'Send the answer to noor' });
+  await tick.press(' ');
+  await expect(card.getByRole('textbox', { name: 'Answer to noor' })).toHaveCount(0);
+  await page.reload();
+  await expect(tick).not.toBeChecked();
+  if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/pulls answer left out.png` });
+  await garden.asked();
+  await card.getByRole('button', { name: 'Push', exact: true }).click();
+  await expect(view).toContainText('Ready to push and answer. You answered this.');
+  await view.getByRole('button', { name: 'Round 1: Pushed', exact: true }).press('Enter');
+  await expect(view).toContainText('src/frost/warning.ts');
+  await expect(view.getByRole('article', { name: 'Answer under your name' })).toHaveCount(0);
+});
+
+test('when a first try came through, what was written after it stays, and goes as a new answer', async ({ garden }) => {
+  const { page, view } = garden;
+  await garden.openPull('Water the beds');
+  const plan = view.getByRole('group', { name: 'Comments on src/water/plan.ts:2' });
+  const box = plan.getByRole('textbox', { name: 'Reply as sam' });
+  await box.fill('Better than my first try');
+  await box.press('Meta+Enter');
+  await expect(plan).toContainText('is on GitHub already, with the words of your first try');
+  await expect(plan).not.toContainText('This was not sent. Try again.');
+  await expect(box).toHaveValue('Better than my first try');
+  if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/pulls first try.png` });
+  await plan.getByRole('button', { name: 'Send it as a new reply' }).press('Enter');
+  await expect(plan.getByRole('article', { name: 'Reply by you' }).last()).toContainText('Better than my first try');
+  await expect(plan).toContainText('What I wrote first.');
+  await expect(box).toHaveValue('');
+});
+
+test('what waits in the list and has no card in a chat is in the Inbox, and opens there', async ({ garden }) => {
+  const { page, view } = garden;
+  await garden.palette('inbox');
+  await expect(garden.waiting.locator('.inrow')).toHaveCount(0);
+  await openAll(garden);
+  await turnOn(garden);
+  await garden.palette('inbox');
+  const rows = garden.waiting.locator('.inrow');
+  await expect(rows).toHaveText([/^“Sort the plants by thirst”Ready to merge/, /^“Faster plant names”3 comments were there before/, /^“Another way to count the leaves.*”This changed 3 times since the first review/]);
+  await rows.first().click();
+  await expect(view.getByRole('heading', { name: 'Your pull request 36' })).toBeVisible();
+  await expect(view.locator('.where-from .quoted')).toHaveText('“Sort the plants by thirst”');
+  await expect(view.locator('.card.ask')).toContainText('Ready to merge');
+  if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/pulls in the inbox.png` });
+  await garden.asked(view.locator('.card.ask'));
+  await view.locator('.card.ask').getByRole('button', { name: 'Open the pull request' }).click();
+  await expect(garden.tab('Pull request 36')).toHaveAttribute('aria-selected', 'true');
+  // What the agent leaves alone waits for nobody.
+  await garden.openPull('Faster plant names');
+  await view.getByRole('button', { name: /^On this pull request/ }).press('Enter');
+  await page.getByRole('menuitemradio', { name: 'Nothing' }).press('Enter');
+  await garden.palette('inbox');
+  await expect(rows).toHaveCount(2);
+});
+
 test('the point that is left shows both sides as quotations, in the chat, the Inbox and the pull request', async ({ garden }) => {
   const { view } = garden;
   await watch(garden, 'One pump for all beds');

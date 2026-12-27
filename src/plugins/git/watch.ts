@@ -7,14 +7,15 @@ import { byGitHub, type Doing, type Place } from './all-pulls.ts';
 import { askChecks, type Checks, type Failed } from './checks.ts';
 import { INSTEAD, MEANS, MOST_ROUNDS, NOT_WITH, type Chosen, type git as contract, type Own, type PullSettings, type PullsForAll } from './contract.ts';
 import { isSame, named, NotDone, SignInNeeded, type Address } from './github.ts';
-import { IsPaused, Unsure } from './outward.ts';
+import { IsPaused, NoRoom, Unsure } from './outward.ts';
 import type { Facts } from './pull-facts.ts';
+import { heldBy, sendsRound } from './pull-status.ts';
 import {
-  asShown, branchIn, checksOf, commentsOf, describe, errandOf, fewOf, hashOf, ifRefused, instructionsFor, isCheck, isOpen, isSolved, isBegun, isHalf, isUnsent, KEY, LEFT, LEFT_OLDER, MARK, markOf, marksIn, messageFrom, newRound, noAgent, notOfAgent, notPlain, placeOf, placesIn, refFor, shown, threadsOf, unitOf, WHY, wordOf,
+  asShown, branchIn, checksOf, commentsOf, commitOf, describe, errandOf, fewOf, hashOf, ifRefused, instructionsFor, isCheck, isOpen, isSolved, isBegun, isHalf, isUnsent, KEY, LEFT, LEFT_OLDER, MARK, markOf, marksIn, messageFrom, newRound, noAgent, notOfAgent, notPlain, placeOf, placesIn, refFor, shown, threadsOf, unitOf, WHY, wordOf,
   type Before, type Kept, type Kind, type OwnPull, type Part, type Round, type Unit, type Why,
 } from './rounds.ts';
 import { askAboutKeys, keyIn, sensitiveIn } from './sensitive.ts';
-import { checkPart, findItem, projectOf, signed, type AtOnce, type ItemId, type Tools } from './shared.ts';
+import { checkPart, findItem, mustName, projectOf, signed, type AtOnce, type ItemId, type Tools } from './shared.ts';
 import { SignIns } from './sign-ins.ts';
 import { askFull, askMayWrite, askShort, nameOf, WATCH_QUESTIONS, type Pull, type Talk, type Written } from './watch-questions.ts';
 
@@ -33,7 +34,7 @@ export interface WatchPaces {
 }
 export const WATCH_PACES: WatchPaces = { tick: 10_000, short: 60_000, full: 15 * 60_000, quiet: 2 * 60_000 };
 
-type Answer = ItemId & { goOn: boolean; text: string | null; also: string[]; how?: 'as-asked' | 'keep' | 'myself'; answers?: { commentId: string; text: string }[]; isMeant?: boolean };
+type Answer = ItemId & { goOn: boolean; text: string | null; also: string[]; how?: 'as-asked' | 'keep' | 'myself'; commit?: string | null; answers?: { commentId: string; text: string | null }[]; isMeant?: boolean };
 
 const HOUR = 60 * 60_000;
 const LONGEST_PAUSE = 30 * 60_000;
@@ -43,6 +44,8 @@ const MOST_CUTS = 2;
 const MOST_SIGNED_OUT = 5;
 /** What agents say after how to sign in. It is about a chat of the user: a watch has no such button. */
 const THEN_CONTINUE = 'Then choose Continue.';
+/** At the limit of the agent. */
+const BY_ITSELF = 'Puffin goes on by itself when that is over.';
 /** The same thread comes back this often before the user is asked. */
 const MOST_AGAIN = 2;
 const LONGEST_OUTPUT = 6000;
@@ -71,6 +74,7 @@ export interface OwnList {
   /** The chat that made it, when there is one. */
   homeOf(url: string): string | null;
   find(url: string): { facts: Facts } | undefined;
+  setOne(url: string, change: { agent: Chosen }): void;
   changed(): void;
 }
 
@@ -126,6 +130,13 @@ export class Watching {
       Object.assign(one, { nextAt: 0, fullAt: 0 });
       this.rest(one);
     }
+    tools.goOn(Promise.resolve().then(() => {
+      // Of an earlier version, without what a yes has to name.
+      for (const one of this.all.values()) if (one.card && one.round && sendsRound(one.card.why) && tools.host.chats.item(one.card.id) && tools.host.chats.item(one.round.itemId)) {
+        this.show(one);
+        tools.host.chats.changeItem(one.card.id, { roundId: one.round.itemId });
+      }
+    }));
     this.later(0);
   }
 
@@ -182,13 +193,12 @@ export class Watching {
   private isGone = ({ own, chatId }: Kept) => (this.tools.host.chats.get(own ? (own.homeId ?? '') : chatId)?.removedAt ?? null) !== null;
 
   async answer({ open = [], ...answer }: Answer & { open?: string[] }) {
-    if (answer.goOn && answer.answers?.length && !answer.text) {
-      // Of what the agent wrote, the card said it already.
-      const known = this.answerable(answer).one.round?.answers.map(({ text }) => text) ?? [];
-      await askAboutKeys(this.tools.host, answer.answers.map(({ text }) => text).filter((text) => !known.includes(text)), answer.isMeant);
-    }
+    const { one, item } = this.answerable(answer);
+    // Of what the agent wrote, the card said it already.
+    const changed = this.toSend(one, item, answer)?.flatMap(({ text, isChanged }) => (isChanged && text ? [text] : [])) ?? [];
+    if (changed.length) await askAboutKeys(this.tools.host, changed, answer.isMeant);
     if (!answer.goOn || !open.length) return this.take(answer);
-    await this.tools.host.chats.openFor(this.answerable(answer).one.chatId, open);
+    await this.tools.host.chats.openFor(one.chatId, open);
     this.take(answer); // It can be answered or ended meanwhile.
   }
 
@@ -200,6 +210,30 @@ export class Watching {
     const unknown = also.find((name) => !from.includes(name.toLowerCase()));
     if (goOn && unknown !== undefined) throw new ProblemError('invalid', `“${unknown}” wrote none of these comments.`);
     return { item, one };
+  }
+
+  /** The answers of a yes that sends the round, as the user left them. Null when this sends nothing. */
+  private toSend(one: Kept, item: WatchItem, { goOn, text, how, commit, answers = [] }: Answer): { number: number; text: string | null; isChanged: boolean }[] | null {
+    const { round, card } = one;
+    if (!goOn || text || how === 'myself' || !round || card?.id !== item.id || !sendsRound(card.why)) return null;
+    const all = round.answers.filter(({ number }) => unitOf(round, number).kind !== 'check').map((it) => ({ ...it, commentId: unitOf(round, it.number).parts.at(-1)!.id }));
+    mustName({ commit, ids: answers.map(({ commentId }) => commentId) }, { commit: commitOf(round), ids: all.map(({ commentId }) => commentId) });
+    const signature = this.signatureOf(one);
+    return all.map(({ number, text: known, commentId }) => {
+      const { text: words } = answers.find((it) => it.commentId === commentId)!;
+      if (words !== null && [known, signed(known, signature)].some((it) => it.trim() === words.trim())) return { number, text: known, isChanged: false };
+      if ((round.sent[number]?.state ?? 'before') !== 'before') throw new ProblemError('invalid', 'One of these answers can be on GitHub already, so it stays as it is.', 'Change it on GitHub.');
+      // It is added again when it goes.
+      return { number, text: words && visible(signature && words.trimEnd().endsWith(signature) ? words.trimEnd().slice(0, -signature.length).trim() || words : words), isChanged: true };
+    });
+  }
+
+  private named(one: Kept, own: OwnPull | undefined, sends: { number: number; text: string | null }[]) {
+    const round = one.round!;
+    const left = sends.flatMap(({ number, text }) => (text === null ? [number] : []));
+    round.answers = round.answers.flatMap((it) => (left.includes(it.number) ? [] : [{ ...it, text: sends.find(({ number }) => number === it.number)?.text ?? it.text }]));
+    round.leftOut = left;
+    if (own) own.left = [...new Set([...own.left, ...left.map((number) => unitOf(round, number).talkId)])];
   }
 
   private take(answer: Answer) {
@@ -216,7 +250,9 @@ export class Watching {
       Object.assign(one, { fullAt: 0, nextAt: 0 });
     } else {
       if (one.card?.id !== item.id) throw new ProblemError('already-answered', 'This was already answered.');
+      const sends = this.toSend(one, item, answer);
       this.resume(one, item.why, text);
+      if (sends) this.named(one, undefined, sends);
       Object.assign(one, { card: null, problem: null, troubles: 0, nextAt: 0 });
     }
     this.save(one);
@@ -247,6 +283,13 @@ export class Watching {
     for (const { talkId } of units) one.again[talkId] = 0;
   }
 
+  /** Another agent does the rounds in which this chat works. That of a watch of its own stays. */
+  withOther(chatId: string, agent: Chosen): boolean {
+    const one = [...this.all.values()].find((it) => it.own && it.chatId === chatId && !it.hasEnded);
+    if (one) this.list().setOne(one.source.url, { agent });
+    return one !== undefined;
+  }
+
   /** What the window shows, and again at each change. */
   follow(send: (value: TopicValue<typeof contract, 'watches'>) => void) {
     const tell = () => send({ watches: [...this.all.values()].filter(({ own }) => !own).map(shown), means: MEANS, notWith: NOT_WITH });
@@ -260,7 +303,7 @@ export class Watching {
     const one = this.all.get(facts.url);
     if (!one || one.hasEnded || (one.own && !this.mayWork(one))) return null;
     const { round, card, own, problem, mostRounds } = one;
-    const { chats } = this.tools.host;
+    const { chats, agents } = this.tools.host;
     const chatId = own ? own.homeId : one.chatId;
     // A card that does not hold up the rest.
     const aside = own && [...Object.values(one.strangers), ...Object.values(own.asides)].map((id) => chats.item(id)).find((it) => isOpen(it));
@@ -268,7 +311,7 @@ export class Watching {
     const about = { problem, chat: chatId ? { chatId, turnId: item?.turnId ?? null, itemId: item?.id ?? null } : null, workId: (own && one.chatId) || null };
     const who = [...new Set((card ?? round)?.units.flatMap(({ kind, parts }) => (kind === 'check' ? [] : parts).map(({ author }) => author)) ?? [])];
     if (card) return { ...about, status: card.why === 'ready' ? { is: 'ready' } : card.why === 'left' ? { is: 'left', who } : { is: 'stopped', why: card.why } };
-    if (problem) return { ...about, status: { is: 'trouble' } };
+    if (problem) return { ...about, status: heldBy(problem, agents.get(chats.get(one.chatId)?.agentId ?? '')?.name) };
     if (round) {
       // An agent that is at work ends its turn.
       if (this.isHeldByPause(round) && !(this.busy.has(facts.url) && (round.phase === 'agent' || round.phase === 'check'))) return { ...about, status: { is: 'paused' } };
@@ -390,13 +433,13 @@ export class Watching {
     // Not before its own turn began: it would stand in the one before.
     if (round && (hasTurn || own || host.chats.item(round.itemId)) && (!own || round.phase !== 'begin' || host.chats.item(round.itemId))) {
       put(round.itemId, {
-        kind: 'round', source, round: one.rounds + 1, comments: commentsOf(round.units), threads: threadsOf(round.units), ...(own && { mostRounds: one.mostRounds, workId: one.chatId, checks: checksOf(round.units), problem: one.problem, isPaused: this.isHeldByPause(round), holdsChat: this.holdsChat(one) }), files: round.work?.files ?? [], tests: round.tests,
+        kind: 'round', source, round: one.rounds + 1, comments: commentsOf(round.units), threads: threadsOf(round.units), ...(own && { mostRounds: one.mostRounds, workId: one.chatId, checks: checksOf(round.units), problem: one.problem, isPaused: this.isHeldByPause(round), holdsChat: this.holdsChat(one) }), files: round.work?.files ?? [], tests: round.tests, commit: commitOf(round),
         pushed: round.push === 'done' && round.work ? { commit: round.work.commit, branch: one.branch, at: round.pushedAt! } : null,
         answers: round.answers.filter(({ number }) => unitOf(round, number).kind !== 'check').map(({ number, text }) => ({ commentId: unitOf(round, number).parts.at(-1)!.id, text: own && !round.sent[number] ? text : signed(text, signature), url: round.sent[number]?.url ?? null, isResolved: round.sent[number]?.isResolved ?? false })),
         askedAgain: Object.entries(round.askAgain ?? {}).flatMap(([login, isDone]) => (isDone ? [login] : [])), state: card?.why === 'ready' ? 'ready' : card || one.hasEnded ? 'stopped' : round.phase === 'sending' ? 'sending' : 'working',
       });
     }
-    if (card && !host.chats.item(card.id)) put(card.id, { kind: 'watch', source, why: card.why, text: card.text, note: card.note, comments: commentsOf(card.units), threads: threadsOf(card.units), ...(own && { checks: checksOf(card.units) }), ...(card.why === 'ready' && { roundId: round!.itemId }), ...(card.asksFor && { asksFor: card.asksFor }), state: 'open' });
+    if (card && !host.chats.item(card.id)) put(card.id, { kind: 'watch', source, why: card.why, text: card.text, note: card.note, comments: commentsOf(card.units), threads: threadsOf(card.units), ...(own && { checks: checksOf(card.units) }), ...(round && sendsRound(card.why) && { roundId: round.itemId }), ...(card.asksFor && { asksFor: card.asksFor }), state: 'open' });
   }
 
   private signatureOf = (one: Kept) => (one.own ? this.list().forAll().signature : one.signature) ?? '';
@@ -482,6 +525,7 @@ export class Watching {
         }
       } catch (error) {
         if (error instanceof IsPaused) this.heldBack(one);
+        else if (error instanceof NoRoom) Object.assign(one, { problem: null, nextAt: Date.now() + this.paces.tick }); // What is stored is what there was before this try.
         else if (!one.own || this.goesOn(one)) this.trouble(one, error);
       } finally {
         this.busy.delete(url);
@@ -515,7 +559,15 @@ export class Watching {
     if (one.hasEnded || this.stopping.signal.aborted) return false;
     if (!problem) {
       this.held.delete(url);
-      return true;
+      const { agentId, modelId } = chats.get(one.chatId)!;
+      const full = chats.fullNow(agentId, modelId);
+      if (!full && chats.hasRoom(agentId)) return true;
+      // A turn now would only fail, or be one too many.
+      delete one.signedOutAt;
+      Object.assign(one, full ? { problem: { ...full, fix: BY_ITSELF }, nextAt: full.until ?? Date.now() + 5 * this.paces.short } : { problem: null, nextAt: Date.now() + this.paces.tick });
+      this.save(one);
+      this.show(one);
+      return false;
     }
     this.held.add(url);
     delete one.signedOutAt; // This one is about the agent.
@@ -592,6 +644,7 @@ export class Watching {
     else delete one.signedOutAt;
     one.problem = toProblem(error);
     one.nextAt = Date.now() + Math.min(LONGEST_PAUSE, this.paces.short * 2 ** Math.min(Math.max(one.troubles, one.round?.signedOut ?? 0) - 1, 10));
+    if (one.problem.code === 'agent-at-limit' && one.problem.until !== undefined) one.nextAt = Math.max(one.nextAt, one.problem.until);
     try {
       this.save(one);
       this.show(one);
@@ -771,6 +824,8 @@ export class Watching {
   private async letWork(one: Kept, round: Round, message: { text: string; instructions: string; commit?: string }): Promise<boolean> {
     const { chats } = this.tools.host;
     round.turnBefore = (await chats.afterTurn(one.chatId)).id;
+    // Asked again: others can have begun while this one was fetched.
+    if (message.commit && !chats.hasRoom(chats.get(one.chatId)!.agentId)) throw new NoRoom();
     round.phase = 'agent';
     this.save(one);
     try {
@@ -812,6 +867,11 @@ export class Watching {
           return false;
         }
         throw new ProblemError(turn.problem.code, turn.problem.message, turn.problem.fix?.replace(THEN_CONTINUE, 'Puffin tries it again by itself.'));
+      }
+      if (turn.problem?.code === 'agent-at-limit') {
+        round.phase = 'begin';
+        const { code, message, until } = turn.problem;
+        throw new ProblemError(code, message, BY_ITSELF, until);
       }
       if (round.cuts >= MOST_CUTS) return this.ask(one, 'unclear', `The work was broken off ${MOST_CUTS + 1} times.${turn.problem ? ` The last time: ${turn.problem.message}` : ''}`);
       round.cuts++;
@@ -938,9 +998,10 @@ export class Watching {
     const there = await remote.tip(one.repositoryId, place);
     if (there !== commit) {
       if (there !== round.head) {
-        if (round.hasMoved || !isUnsent(round)) return this.ask(one, 'clash', there ? `Somebody else pushed to ${one.branch} while the agent worked.` : `The branch ${one.branch} is not on GitHub any more.`);
+        const units = round.units.filter(({ number }) => !round.leftOut?.includes(number));
+        if (round.hasMoved || !isUnsent(round) || !units.length) return this.ask(one, 'clash', there ? `Somebody else pushed to ${one.branch} while the agent worked.` : `The branch ${one.branch} is not on GitHub any more.`);
         // The first time the agent does its work again, on what is there now.
-        Object.assign(round, { hasMoved: true, phase: 'begin' });
+        Object.assign(round, { hasMoved: true, phase: 'begin', units });
         return true;
       }
       round.push = 'sending';
@@ -1445,7 +1506,8 @@ export class Watching {
   }
 
   /** The answer to a card. */
-  private takeOwn(one: Kept, own: OwnPull, item: WatchItem, { goOn, text, also, how, answers = [] }: Answer) {
+  private takeOwn(one: Kept, own: OwnPull, item: WatchItem, answer: Answer) {
+    const { goOn, text, also, how } = answer;
     const { chats } = this.tools.host;
     const { card, round } = one;
     const aside = Object.entries(own.asides).find(([, id]) => id === item.id)?.[0];
@@ -1466,17 +1528,16 @@ export class Watching {
       else if (card.why === 'ready' && round) {
         if (text) Object.assign(round, { phase: 'check', toSay: text });
         else {
-          const byComment = new Map(round.units.map(({ number, parts }) => [parts.at(-1)!.id, number]));
-          const unknown = answers.find(({ commentId }) => !byComment.has(commentId));
-          if (unknown) throw new ProblemError('invalid', 'One of these answers is for a comment that is not in this round.', 'Look at the card again.');
-          for (const { commentId, text: words } of answers) round.answers = round.answers.map((it) => (it.number === byComment.get(commentId) ? { ...it, text: visible(words) } : it));
+          this.named(one, own, this.toSend(one, item, answer)!);
           Object.assign(round, { phase: 'sending', isYes: true });
         }
       } else if (card.why === 'left' && round) {
         const decided = how === 'keep' ? 'The user decided that it stays as it is. Change nothing for it, and say in your answer, kindly, why.' : 'The user decided: do what is asked, also when you do not agree.';
         round.note = [decided, text && `The user says about it: ${text}`].filter(Boolean).join(' ');
       } else {
+        const sends = this.toSend(one, item, answer);
         this.resume(one, item.why, text);
+        if (sends) this.named(one, own, sends);
         if (one.round?.phase === 'sending') one.round.isYes = true; // They saw what it is about.
       }
       Object.assign(one, { card: null, problem: null, troubles: 0, nextAt: 0, rounds: 0 });

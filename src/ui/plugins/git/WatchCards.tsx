@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { inWords } from '../../../plugins/git/pull-status.ts';
-import { toProblem, type ClientState, type FailedCheck, type Item, type Problem, type ResultItem, type RoundItem, type WatchItem } from '../../../protocol/index.ts';
+import { ProblemError, toProblem, type ClientState, type FailedCheck, type Item, type Problem, type ResultItem, type RoundItem, type WatchItem } from '../../../protocol/index.ts';
 import { openChanges } from '../../changes/open.ts';
 import { useAnswering, useTyped } from '../../chat/answering.ts';
 import { Entering } from '../../chat/Entering.tsx';
@@ -19,7 +19,7 @@ import { useProblem } from '../../lib/problems.ts';
 import { useStore } from '../../lib/store.ts';
 import { listed, plainOutput, plural } from '../../lib/text.ts';
 import { withoutUnseen } from '../../lib/theirs.ts';
-import { answerEdits, answerKey, answersOf, forgetAnswers } from './all-pulls.ts';
+import { answerEdits, answerKey, answersLeft, answersOf, forgetAnswers, leaveAnswer } from './all-pulls.ts';
 import { canRead, openSource } from './github.ts';
 import { goesOut, type GoesOut } from './goes-out.ts';
 import { KeyNotice } from './KeyNotice.tsx';
@@ -212,37 +212,41 @@ function NotInView({ goes, wrong }: { goes: Pick<GoesOut, 'is'>; wrong: Problem 
 }
 
 function Say({ item, label, placeholder }: { item: WatchItem; label: string; placeholder: string }) {
-  const { isInbox } = useAnswering();
+  const { hasKeys } = useAnswering();
   const [text, setText] = useTyped(item.id);
-  return <input className="input" {...(isInbox && { 'data-letter': 'R', 'aria-keyshortcuts': 'R' })} aria-label={label} placeholder={placeholder} value={text} onChange={(event) => setText(event.target.value)} />;
+  return <input className="input" {...(hasKeys && { 'data-letter': 'R', 'aria-keyshortcuts': 'R' })} aria-label={label} placeholder={placeholder} value={text} onChange={(event) => setText(event.target.value)} />;
 }
 
 /** The change and the answers of a round, before any of it is sent. */
 function Ready({ item, title }: { item: WatchItem; title: string }) {
   const { isBusy, problem } = useCall(item.id);
   const [text] = useTyped(item.id);
-  const [emptied, setEmptied] = useState<Problem | null>(null);
+  const [wrongHere, setWrongHere] = useState<Problem | null>(null);
   const answer = useAnswer(item);
   const { goes, wrong: notHere } = useGoesOut(item);
   const edits = useStore(answerEdits, (all) => all);
+  const left = useStore(answersLeft, (all) => all);
   const { files, tests, answers, comments } = goes.is === 'round' ? goes.round : { files: [], tests: null, answers: [], comments: [] };
   const isThere = goes.is === 'round';
-  const sends = [files.length > 0 && 'Push', answers.length > 0 && `${files.length ? 'answer' : 'Answer'} ${plural(answers.length, 'comment')}`].filter(Boolean).join(' and ') || 'Go on';
+  const count = answers.filter(({ commentId }) => !left.includes(answerKey(item.id, commentId))).length;
+  const sends = [files.length > 0 && 'Push', count > 0 && `${files.length ? 'answer' : 'Answer'} ${plural(count, 'comment')}`].filter(Boolean).join(' and ') || 'Go on';
   const wantsMore = text.trim() !== '';
   const send = async (isMeant = false) => {
-    setEmptied(null);
+    if (goes.is !== 'round') return;
+    setWrongHere(null);
     try {
+      if (!wantsMore && !files.length && !count) throw new ProblemError('invalid', 'There is nothing to send.', 'Tick an answer, or choose Send nothing.');
       // With words for the agent it works again, and what it wrote now goes nowhere.
-      if (await answer(wantsMore ? { goOn: true, text } : { goOn: true, answers: answersOf(item.id, answers), isMeant }, wantsMore ? 'The agent works on it again' : 'Sent')) forgetAnswers(item.id);
+      if (await answer(wantsMore ? { goOn: true, text } : { goOn: true, sends: { commit: goes.round.commit ?? null, answers: answersOf(item.id, answers) }, isMeant }, wantsMore ? 'The agent works on it again' : 'Sent')) forgetAnswers(item.id);
     } catch (error) {
-      setEmptied(toProblem(error));
+      setWrongHere(toProblem(error));
     }
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!isBusy && isThere) void send();
   };
-  const wrong = emptied ?? problem;
+  const wrong = wrongHere ?? problem;
   return (
     <Entering as="section" kind="grow" className="card ask watchcard" id={item.id} label={title}>
       <h3>
@@ -261,11 +265,15 @@ function Ready({ item, title }: { item: WatchItem; title: string }) {
             const to = comments.find(({ id }) => id === commentId);
             const name = `Answer to ${to?.author ?? 'a comment'}`;
             const key = answerKey(item.id, commentId);
+            const isTicked = !left.includes(key);
             return (
               <div key={commentId} className="answer">
-                <b>{to?.author ?? 'A comment'}</b>
+                <label className="tickline">
+                  <input type="checkbox" aria-label={`Send the answer to ${to?.author ?? 'a comment'}`} checked={isTicked} disabled={isBusy} onChange={() => leaveAnswer(key, isTicked)} />
+                  <b>{to?.author ?? 'A comment'}</b>
+                </label>
                 {to && <LongTheirs text={to.text} />}
-                <textarea className="input" rows={2} aria-label={name} readOnly={isBusy} value={edits[key] ?? own} onChange={(event) => answerEdits.set((all) => ({ ...all, [key]: event.target.value }))} />
+                {isTicked && <textarea className="input" rows={2} aria-label={name} readOnly={isBusy} value={edits[key] ?? own} onChange={(event) => answerEdits.set((all) => ({ ...all, [key]: event.target.value }))} />}
               </div>
             );
           })}
@@ -386,7 +394,9 @@ function Stopped({ item, title }: { item: WatchItem; title: string }) {
   const authors = authorsOf(item.comments);
   const isStranger = why === 'stranger';
   const limit = why === 'limit' && chat?.chat.limit != null ? raised({ limit: chat.chat.limit, used: totalUse(chat)?.dollars ?? 0 }) : undefined;
-  const give = (goOn: boolean, also: string[] = []) => answer({ goOn, text, also, open, ...(goOn && limit !== undefined && { limit }) }, goOn ? 'It goes on' : leaves ? 'Left' : 'Stopped watching');
+  // As it is shown above, so that a yes is never for something that changed since.
+  const sends = goes.is === 'round' && { commit: goes.round.commit ?? null, answers: goes.round.answers.map(({ commentId, text }) => ({ commentId, text })) };
+  const give = (goOn: boolean, also: string[] = []) => answer({ goOn, text, also, open, ...(goOn && sends && !text.trim() && { sends }), ...(goOn && limit !== undefined && { limit }) }, goOn ? 'It goes on' : leaves ? 'Left' : 'Stopped watching');
   const goOnText = limit !== undefined ? `Go on, up to ${money(limit)}` : open.length ? `Open ${open.length === 1 ? 'it' : open.length} and go on` : why === 'sensitive' && !text.trim() ? 'Send it as it is' : why === 'check' ? 'Work on it anyway' : 'Go on';
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -417,7 +427,7 @@ function Stopped({ item, title }: { item: WatchItem; title: string }) {
           </pre>
         ) : (
           <div>
-            <small className="dim">{goes.is === 'note' ? 'The answer of which it is not sure' : 'The agent says'}</small>
+            <small className="dim">{why === 'unknown-send' ? 'The answer of which it is not sure' : 'The agent says'}</small>
             <Markdown text={item.note} isStreaming={false} />
           </div>
         ))}

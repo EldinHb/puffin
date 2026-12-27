@@ -253,6 +253,23 @@ test('work goes to a new branch and becomes a pull request, in the words of the 
   await expect(garden.view.getByRole('button', { name: 'Pull request 50: The day of the garden' })).toBeVisible();
 });
 
+test('a pull request that was open already keeps what the user wrote since', async ({ garden }) => {
+  const { page, view } = garden;
+  await garden.say('A job for the frost warning');
+  await acceptInNewBranch(garden, 'frost');
+  await view.getByRole('button', { name: 'Make a pull request' }).click();
+  await card(garden).getByRole('button', { name: 'Look at it' }).click();
+  await view.getByRole('textbox', { name: 'Title' }).fill('Not as in my first try');
+  await view.getByRole('button', { name: 'Open pull request' }).click();
+  await expect(view).toContainText('It was open already, with the words of your first try.');
+  const mine = view.getByRole('region', { name: 'What you wrote for garden/greenhouse' });
+  await expect(mine.getByRole('textbox', { name: 'Title' })).toHaveValue('Not as in my first try');
+  await page.reload();
+  await expect(mine.getByRole('textbox', { name: 'Title' })).toHaveValue('Not as in my first try');
+  await view.getByRole('button', { name: 'Throw this away' }).click();
+  await expect(mine).toHaveCount(0);
+});
+
 test('of two pull requests the one that did not work can be tried again, and the rest put away', async ({ puffin: garden }) => {
   await garden.chooseTwo();
   await garden.say('A job for both, halfway');

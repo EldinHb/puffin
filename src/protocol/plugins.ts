@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { Theme } from './look.ts';
 import { Problem } from './problem.ts';
+import { Source } from './records.ts';
 import { visible } from './visible.ts';
 
 const id = z.string().min(1);
@@ -285,8 +286,12 @@ export const PluginWait = z.object({
   title: z.string(),
   /** What it is about, such as the name of a schedule. */
   about: z.string(),
-  /** What went wrong and what to do about it. */
-  problem: Problem,
+  /** What went wrong and what to do about it. Null when nothing did, and it is only the user's turn. */
+  problem: Problem.nullable(),
+  /** For a pull request that waits for the user and has no card in a chat: why, as in the list of all pull requests. Many of one group are one line. Absent for all else. */
+  group: z.enum(['to-merge', 'before', 'changed-often', 'stopped', 'comments', 'changes-asked', 'check-failed', 'asks-review']).optional(),
+  /** What it is about, for its title. Those are words of others: only as a quotation, never as the title of the row or on a button. */
+  source: Source.optional(),
   /** What to say below that, such as for when it was meant. */
   note: z.string().nullable(),
   /** Its tab, by the id in the manifest and what it is about. Null when it has none. */

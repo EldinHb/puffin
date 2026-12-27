@@ -24,13 +24,19 @@ export async function endWatch(url: string) {
 
 export type How = NonNullable<CallParams<typeof git, 'answerWatch'>['how']>;
 
+export interface Sends {
+  commit: string | null;
+  /** Null for one that the user leaves out. */
+  answers: { commentId: string; text: string | null }[];
+}
+
 interface Answer {
   goOn: boolean;
   text?: string;
   also?: string[];
   open?: string[];
-  /** For a round that is ready: the answers as the user left them. */
-  answers?: { commentId: string; text: string }[];
+  /** All that goes out, taken from what the card shows: nobody says yes to something they did not see. */
+  sends?: Sends;
   /** The user saw that something in them looks like a key. */
   isMeant?: boolean;
   /** For the point that is left. */
@@ -39,10 +45,10 @@ interface Answer {
   limit?: number;
 }
 
-export const answerWatch = (item: WatchItem, { goOn, text = '', also = [], open = [], answers, isMeant, how, limit }: Answer) =>
+export const answerWatch = (item: WatchItem, { goOn, text = '', also = [], open = [], sends, isMeant, how, limit }: Answer) =>
   act(item.id, async () => {
     if (limit !== undefined) await request('updateChat', { chatId: item.chatId, limit });
-    await link.call('answerWatch', { ...naming(item), goOn, text: text.trim() || null, also, open, ...(answers && { answers }), ...(isMeant && { isMeant }), ...(how && { how }) });
+    await link.call('answerWatch', { ...naming(item), goOn, text: text.trim() || null, also, open, ...sends, ...(isMeant && { isMeant }), ...(how && { how }) });
   });
 
 export const STATES: Record<Watch['state'], string> = {

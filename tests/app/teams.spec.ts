@@ -165,7 +165,7 @@ test('what a worker may do is asked in the chat of the lead, by name, and the bo
   const waiting = page.locator('.tcard.need');
   await expect(waiting).toHaveCount(1);
   await waiting.click();
-  await expect(asked.getByRole('button', { name: 'Don’t allow' })).toBeFocused();
+  await expect(asked).toBeFocused();
   await garden.asked();
   await asked.getByRole('button', { name: 'Allow', exact: true }).click();
   await expect(asked).toHaveCount(0);

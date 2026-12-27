@@ -1,5 +1,5 @@
 import { memo, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { chatStatus, toProblem, type Chat } from '../../protocol/index.ts';
+import { chatStatus, isUnhurried, toProblem, type Chat } from '../../protocol/index.ts';
 import { hasResultProblem } from '../chat/results.ts';
 import { newChat, openChat, removeChat } from '../chat/actions.ts';
 import { howMany, programCount } from '../chat/programs.ts';
@@ -10,7 +10,7 @@ import { Icon } from '../components/Icon.tsx';
 import { drawNow, focusInside } from '../lib/focus.ts';
 import { ownProjects, placed, placeOf } from '../lib/places.ts';
 import { useStore } from '../lib/store.ts';
-import { cx } from '../lib/text.ts';
+import { cx, plural } from '../lib/text.ts';
 import { activeTab } from '../panes/workspace.ts';
 import { pluginsOn } from '../plugins/registry.ts';
 import { openMenu, renaming, showSnack, side, toggleProject } from './state.ts';
@@ -88,7 +88,10 @@ export const ChatRow = memo(function ChatRow({ chatId }: { chatId: string }) {
   const chat = useEngine((state) => state.chats.get(chatId)?.chat);
   const status = useEngine((state) => {
     const now = state.chats.get(chatId);
-    return now && chatStatus(now).text;
+    if (!now) return undefined;
+    const { text, state: how } = chatStatus(now);
+    const open = how === 'working' ? now.items.filter(isUnhurried).length : 0;
+    return open ? `${text} · ${plural(open, 'question')}` : text;
   });
   const state = useEngine((state) => {
     const now = state.chats.get(chatId);

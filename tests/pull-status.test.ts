@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { ballOf, inWords, type PullStatus } from '../src/plugins/git/pull-status.ts';
+import { ballOf, inWords, PullStatus, waitOf } from '../src/plugins/git/pull-status.ts';
 
 test.each<[PullStatus, string, string]>([
   [{ is: 'left', who: ['noor'] }, 'you', 'noor and the agent do not agree'],
@@ -17,4 +17,22 @@ test.each<[PullStatus, string, string]>([
   [{ is: 'merged' }, 'done', 'Merged'],
 ])('%o', (status, ball, words) => {
   expect([ballOf(status), inWords(status)]).toEqual([ball, words]);
+});
+
+test('everything under "Waits for you" without a card in a chat waits in the Inbox, and nothing else does', () => {
+  const source = { kind: 'pull-request' as const, url: 'https://github.com/garden/greenhouse/pull/36', repository: 'garden/greenhouse', number: 36, title: 'Click here' };
+  const given = { who: ['noor'], comments: 3, checks: 1, why: 'unclear', round: 1, of: 3, agent: 'Codex', until: null };
+  // The step of a review and of a round always has its card.
+  const hasCard = ['left', 'ready', 'reviewed'];
+  for (const { shape } of PullStatus.options) {
+    const status = PullStatus.parse({ is: shape.is.value, ...given });
+    const at = (chat: { chatId: string; turnId: null; itemId: string | null } | null, head = 'a') => waitOf({ source, status, chat, since: 5, head, problem: null }, 'p');
+    const wait = at(null);
+    expect([status.is, wait?.group]).toEqual([status.is, ballOf(status) === 'you' && !hasCard.includes(status.is) ? status.is : undefined]);
+    expect(at({ chatId: 'c', turnId: null, itemId: 'i' })).toBeNull();
+    if (!wait) continue;
+    expect(at({ chatId: 'c', turnId: null, itemId: null })).toEqual(wait);
+    expect(wait).toMatchObject({ title: inWords(status), about: 'Pull request 36', since: 5, projectId: 'p', opens: { tabId: 'pull-request', about: source.url }, source });
+    expect(at(null, 'b')!.version).not.toBe(wait.version);
+  }
 });

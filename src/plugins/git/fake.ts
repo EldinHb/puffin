@@ -5,7 +5,9 @@ import { ProblemError, type Problem, type PullRequestItem, type ReviewItem, type
 import { Followers } from '../followers.ts';
 import { fakePulls, REPLIED } from './fake-pulls.ts';
 import { git as contract, manifest, type Commit, type GitFile, type GitState, type PullRequest, type Thread, MEANS, NOT_WITH, type Watch, SIGNATURE } from './contract.ts';
-import type { PullStatus } from './pull-status.ts';
+import { otherwise } from './outward.ts';
+import { sendsRound, type PullStatus } from './pull-status.ts';
+import { mustName } from './shared.ts';
 
 /** While a file with this name is in the data folder, where the engine runs, nobody is signed in to GitHub. */
 const SIGNED_OUT = 'github-signed-out';
@@ -90,6 +92,7 @@ const ALL: { number: number; title: string; by: string; status: PullStatus; chec
   { number: 40, title: 'Translate the names of the months', by: 'mila', status: { is: 'reviews' } },
   { number: 34, title: 'Another way to count the leaves, with a title that is so long that it does not fit in one line of a list, whichever window it is in', by: 'kim', status: { is: 'changed-often' } },
   { number: 33, title: 'Try a new parser', by: 'kim', status: { is: 'draft' } },
+  { number: 31, title: 'Ask the weather less often', by: 'kim', status: { is: 'agent-limit', agent: 'Fake agent', until: Date.now() + 2 * 60 * 60_000 } },
   { number: 32, title: 'Correct a word in the guide', by: 'mila', status: { is: 'posted' } },
 ];
 
@@ -184,7 +187,6 @@ export const fakeGit = (pace = 15) => ({
     /** What each watch waits for, by address. */
     const cards = new Map<string, string>();
     /** The round of a card, by its id. */
-    const roundOf = new Map<string, string>();
     const watchOf = (url: string) => host.store.get(`watch:${url}`) as Watch | undefined;
     const watches = new Followers(() => ({ watches: host.store.list('watch:').map(({ value }) => value as Watch), means: MEANS, notWith: NOT_WITH }));
     const setWatch = (watch: Watch, next: Partial<Watch>): Watch => {
@@ -277,9 +279,8 @@ export const fakeGit = (pace = 15) => ({
       const { says, stops } = pullOf(watch.source.number);
       if (!stops) return round(watch, null);
       const news = newIn(says, watch.source.url);
-      const roundId = stops.why === 'ready' || stops.why === 'sensitive' ? host.chats.addItem(watch.chatId, { kind: 'round', source: watch.source, round: 1, ...news, ...workFor(news.comments, watch), pushed: null, askedAgain: [], state: stops.why === 'ready' ? 'ready' : 'stopped' }) : null;
-      const card = host.chats.addItem(watch.chatId, { kind: 'watch', source: watch.source, ...stops, ...news, ...(roundId && stops.why === 'ready' && { roundId }), state: 'open' }); // As the real one, which names only what is ready.
-      if (roundId) roundOf.set(card, roundId);
+      const roundId = sendsRound(stops.why) ? host.chats.addItem(watch.chatId, { kind: 'round', source: watch.source, round: 1, ...news, ...workFor(news.comments, watch), commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', pushed: null, askedAgain: [], state: stops.why === 'ready' ? 'ready' : 'stopped' }) : null;
+      const card = host.chats.addItem(watch.chatId, { kind: 'watch', source: watch.source, ...stops, ...news, ...(roundId && { roundId }), state: 'open' });
       cards.set(watch.source.url, card);
       setWatch(watch, { state: 'needs-you', lookedAt: Date.now() });
     };
@@ -441,8 +442,10 @@ export const fakeGit = (pace = 15) => ({
               host.chats.changeItem(itemId, { problem: { code: 'github-unavailable', message: `GitHub did not answer. The one for ${before.repository} is not open yet.`, fix: 'Try again. What is open already stays as it is.' } });
               return {};
             }
-            const opened = { ...sourceOf('pull-request', 50 + index, title), repository: before.repository };
-            host.chats.changeItem(itemId, { drafts: item.drafts.with(index, { ...before, title, text, opened }), problem: null });
+            // "first try" plays that it was opened before, with other words.
+            const isOtherwise = title.includes('first try');
+            const opened = { ...sourceOf('pull-request', 50 + index, isOtherwise ? before.title : title), repository: before.repository };
+            host.chats.changeItem(itemId, { drafts: item.drafts.with(index, { ...before, ...(!isOtherwise && { title, text }), opened }), problem: isOtherwise ? otherwise('open').problem : null });
           }
           if (openItem(itemId, 'pull-request').drafts.every(({ opened }) => opened)) host.chats.changeItem(itemId, { state: 'done' });
           // A round in the chat of the user, which is paused halfway.
@@ -472,13 +475,14 @@ export const fakeGit = (pace = 15) => ({
           });
           return { chatId };
         },
-        postReview: async ({ itemId, comments }) => {
+        postReview: async ({ itemId, commit, comments }) => {
           signedIn();
-          const { source } = openItem(itemId, 'review');
+          const { source, ...item } = openItem(itemId, 'review');
+          mustName({ commit, ids: comments.map(({ id }) => id) }, { commit: item.commit, ids: item.comments.map(({ id }) => id) });
           await wait(40);
           openItem(itemId, 'review'); // Not twice, also when it was asked again meanwhile.
           const url = `${source.url}#review-1`;
-          host.chats.changeItem(itemId, { posted: { url, comments: comments.map(({ id }) => id) }, state: 'done' });
+          host.chats.changeItem(itemId, { posted: { url, comments: comments.flatMap(({ id, text }) => (text === null ? [] : [id])) }, state: 'done' });
           return { url };
         },
         drop: ({ itemId }) => {
@@ -507,16 +511,19 @@ export const fakeGit = (pace = 15) => ({
           return {};
         },
         ...played.calls,
-        answerWatch: async ({ itemId, goOn: isOn, text, also, open = [], answers = [] }) => {
+        answerWatch: async ({ itemId, goOn: isOn, text, also, open = [], commit, answers = [] }) => {
           const { source, chatId, why, roundId } = openItem(itemId, 'watch');
+          const seen = host.chats.item(roundId ?? '');
+          if (isOn && !text && sendsRound(why) && seen?.kind === 'round') mustName({ commit, ids: answers.map(({ commentId }) => commentId) }, { commit: seen.commit, ids: seen.answers.map(({ commentId }) => commentId) });
           if (open.length) await host.chats.openFor(chatId, open);
           openItem(itemId, 'watch');
           host.chats.changeItem(itemId, { state: 'done' });
           const watch = watchOf(source.url);
           if (!watch) return {};
-          const ready = roundIn(roundId ?? roundOf.get(itemId));
+          const ready = roundIn(roundId);
           if (ready && isOn && !text) {
-            host.chats.changeItem(ready.id, { state: 'sending', answers: ready.answers.map((one) => ({ ...one, text: answers.find(({ commentId }) => commentId === one.commentId)?.text ?? one.text })) });
+            const left = ({ commentId }: { commentId: string }) => answers.find((one) => one.commentId === commentId)?.text ?? null;
+            host.chats.changeItem(ready.id, { state: 'sending', answers: ready.answers.flatMap((one) => { const text = left(one); return text === null ? [] : [{ ...one, text }]; }) });
             goOn(() => send(setWatch(watch, { state: 'sending' }), ready.id));
             return {};
           }
@@ -557,8 +564,8 @@ export const fakeGit = (pace = 15) => ({
       },
       waits: () => {
         const wrong = existsSync(SIGNED_OUT) ? problem() : null;
-        if (!wrong || !host.store.list('watch:').some(({ value }) => (value as Watch).state !== 'ended')) return [];
-        return [{ id: 'sign-in', version: wrong.message, since: Math.trunc(statSync(SIGNED_OUT).mtimeMs), projectId: null, title: 'Sign in to GitHub again', about: 'Pull requests wait until then', problem: wrong, note: 'The pull request that Puffin watches waits until then. Nothing that came in is lost.', opens: null }];
+        if (!wrong || !host.store.list('watch:').some(({ value }) => (value as Watch).state !== 'ended')) return played.forUser();
+        return [...played.forUser(), { id: 'sign-in', version: wrong.message, since: Math.trunc(statSync(SIGNED_OUT).mtimeMs), projectId: null, title: 'Sign in to GitHub again', about: 'Pull requests wait until then', problem: wrong, note: 'The pull request that Puffin watches waits until then. Nothing that came in is lost.', opens: null }];
       },
       stop: () => {
         played.stop();

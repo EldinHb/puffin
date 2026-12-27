@@ -248,6 +248,21 @@ test('antigravity: a message during a turn and another mode reach the agent', as
   expect(real.turn.usage).toMatchObject({ inputTokens: 3000, outputTokens: 300 });
 });
 
+test('antigravity: it asks without waiting and goes on, and the answer starts a turn that knows the question', async ({ antigravity: real }) => {
+  let count = 0;
+  const asked = { question: 'Which colour?', options: [{ label: 'Red' }], meanwhile: 'I take blue.' };
+  const model = await real.openAntigravity(() => [[tool('puffin', 'ask_without_waiting', asked)]][count++] ?? 'Ready.');
+  await real.start('Go.');
+  await real.until('Has a question');
+  const item = real.chat.items.find((one) => one.kind === 'question')!;
+  expect(item).toMatchObject({ ...asked, options: [{ label: 'Red', description: null }], state: 'open' });
+  expect([real.turn.state, steps(real)]).toEqual(['done', []]);
+  await real.ask('answerQuestion', { chatId: real.chatId, turnId: item.turnId, itemId: item.id, choices: ['Red'], text: null });
+  await real.until('Done');
+  expect(real.chat.turns).toHaveLength(2);
+  expect(model.requests.at(-1)).toMatch(/The user answers your question:.*Which colour\?.*Until now you did this: I take blue\./s);
+});
+
 test('antigravity: a stop ends everything, and after a hard kill the chat goes on with its memory', async ({ antigravity: real }) => {
   const wait = run(`node -e "require('fs').writeFileSync('pid', String(process.pid)); setInterval(() => {}, 1000)"`);
   const model = await real.openAntigravity(({ text, results }) => (text.includes('broken off') ? 'Going on.' : results ? 'Ready.' : [wait]));
@@ -310,6 +325,17 @@ test('antigravity: a limit, no login and a lost memory are said in words, and it
   await say('hello', 'no longer has the memory');
   await real.ask('updateRepository', { repositoryId: real.repository().id, sandbox: true });
   await say('hello', 'The sandbox is on');
+});
+
+test('antigravity: the end of a limit is there when its text has it, and Antigravity leaves out what Google says beside it', async ({ antigravity: real }) => {
+  const before = Date.now();
+  const beside = [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'QUOTA_EXHAUSTED', domain: 'cloudcode-pa.googleapis.com', metadata: { quotaResetDelay: '2h0m0s' } }];
+  await real.openAntigravity(({ text }) => (text.includes('KIWI') ? { status: 400, message: 'Your quota will reset after 2h0m0s.' } : { status: 429, message: 'You have reached your quota.', details: beside }));
+  await real.start('Go.');
+  // When this fails because there is an `until`, Antigravity passes it on now: read it, and say so in docs/tools.md.
+  await expect.poll(() => real.turn?.problem, { timeout: 60_000 }).toEqual({ code: 'agent-at-limit', message: 'Your Antigravity limit is reached. You have exhausted your quota on this model.', fix: expect.any(String) });
+  await real.ask('sendMessage', { chatId: real.chatId, text: 'KIWI' });
+  await expect.poll(() => real.turn.problem?.until ?? 0, { timeout: 60_000 }).toBeGreaterThanOrEqual(before + 2 * 60 * 60_000);
 });
 
 test('antigravity: the steps and questions of a helper agent carry its name', async ({ antigravity: real }) => {

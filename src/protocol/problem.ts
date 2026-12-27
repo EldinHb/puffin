@@ -25,6 +25,7 @@ export const Problem = z.object({
     'plugin-off',
     'no-key', // the plugin needs a key of a service that the user did not give; offer the page of the plugin
     'has-key', // what would be sent has something that looks like a key; ask, and send it with `isMeant` when the user says so
+    'sent-otherwise', // an earlier try is there, with the words from before a change; keep what the user wrote, it can go as a new one
     'file-changed', // it is not on the disk as the user last saw it; ask which one stays
     'command-failed', // a program of the user, such as git or a hook, said no; the message is what it said
     'diverged', // both sides have new commits; ask how to bring them together
@@ -33,6 +34,7 @@ export const Problem = z.object({
     'agent-not-installed',
     'agent-not-signed-in',
     'agent-failed',
+    'agent-at-limit', // what the user may use of the agent is used up; `until` says when it is over, when the agent says it
     'engine-replaced', // an engine from another version is finishing its work
     'offline', // no connection to the engine
     'engine-hangs', // the engine is there and does not answer; offer to restart it
@@ -42,6 +44,8 @@ export const Problem = z.object({
   ]),
   message: z.string(),
   fix: z.string().nullable(),
+  /** When it is over by itself. Absent when nobody knows. */
+  until: z.number().optional(),
 });
 export type Problem = z.infer<typeof Problem>;
 
@@ -49,9 +53,9 @@ export type Problem = z.infer<typeof Problem>;
 export class ProblemError extends Error {
   readonly problem: Problem;
 
-  constructor(code: Problem['code'], message: string, fix: string | null = null) {
+  constructor(code: Problem['code'], message: string, fix: string | null = null, until?: number) {
     super(message);
-    this.problem = { code, message, fix };
+    this.problem = { code, message, fix, ...(until !== undefined && { until }) };
   }
 }
 

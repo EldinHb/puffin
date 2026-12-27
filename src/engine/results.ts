@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { ProblemError, toProblem, type Attachment, type ChangedRepository, type Chat, type FileDiff, type Item, type Params, type Problem, type ResultItem, type TestRun, type Turn, testsOf, visible } from '../protocol/index.ts';
+import { reopenWith, settleAll } from './asks.ts';
 import { nameInCopy, namesOf, stillClashing } from './clashes.ts';
 import { HalfDoneError, type Accepted, type Copies, type Finished, type TellSaved } from './copies.ts';
 import type { PluginCommand } from './jobs.ts';
@@ -351,7 +352,10 @@ export class Results {
         this.store.putItem({ ...now, repositories, ...(repositories.every(({ accepted }) => accepted) && { state: 'accepted' as const, acceptedAt: Date.now() }) });
         if (problem) this.addStep(now.chatId, 'End an earlier Accept', `${problem.message} The chat went on since then, so the rest of that result does not come in any more.`);
         if (this.store.chat(now.chatId)?.removedAt === null) this.toShow(now.chatId);
-      } else this.store.putItem({ ...now, repositories, problem, ...(problem ? { state: 'partly-accepted' } : { state: 'accepted', acceptedAt: Date.now() }) });
+      } else {
+        this.store.putItem({ ...now, repositories, problem, ...(problem ? { state: 'partly-accepted' } : { state: 'accepted', acceptedAt: Date.now() }) });
+        if (!problem) settleAll(this.store, now.chatId, 'accepted');
+      }
       if (!problem || now.state === 'replaced') this.store.removeJob(itemId);
     });
   }
@@ -416,7 +420,12 @@ export class Results {
     const result = this.findOpen(id);
     await this.change(id.chatId, (chat) => this.copies.throwAway(chat, result, (isWhole) => {
       if (isWhole) this.setSeen(id.chatId); // What nobody could see is not in the copy any more.
-      this.store.putItem({ ...this.find(id), state: 'thrown-away', canBringBack: true });
+      this.store.write(() => {
+        this.store.putItem({ ...this.find(id), state: 'thrown-away', canBringBack: true });
+        settleAll(this.store, id.chatId, 'thrown-away');
+        const chat = this.store.chat(id.chatId)!;
+        if (chat.goesOn) this.store.putChat({ ...chat, goesOn: undefined }); // Nobody wants more of it by itself.
+      });
       this.toShow(id.chatId, { isClean: true });
     }));
     await this.carryOut(id.chatId);
@@ -426,7 +435,10 @@ export class Results {
     const result = this.find(id);
     if (!result.canBringBack) throw new ProblemError('too-late', 'Work went on after this was thrown away, so it cannot be brought back.');
     const before = await this.change(id.chatId, (chat) => this.copies.bringBack(chat, result, () => {
-      this.store.putItem({ ...this.find(id), state: 'open', problem: this.troubleOf(result), canBringBack: false });
+      this.store.write(() => {
+        this.store.putItem({ ...this.find(id), state: 'open', problem: this.troubleOf(result), canBringBack: false });
+        reopenWith(this.store, id.chatId, result.id);
+      });
       this.toShow(id.chatId);
     }));
     const { saved } = await this.carryOut(id.chatId);

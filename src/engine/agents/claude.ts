@@ -11,6 +11,7 @@ import {
   type Query,
   type SDKAssistantMessage,
   type SDKPartialAssistantMessage,
+  type SDKRateLimitInfo,
   type SDKMessage,
   type SDKResultMessage,
   type SDKUserMessage,
@@ -46,7 +47,7 @@ import { inParts, type Next } from './parts.ts';
 import { gitPlaces, withoutFollowing, type GitPlaces } from './places.ts';
 import { AutoCheck, UNCHECKED } from './auto-check.ts';
 import { ONLY_MAIN, answer, copyTools, gitTools, isMember, type PuffinTool } from './puffin-tools.ts';
-import { claudeSubscription, type Subscription } from './subscription.ts';
+import { atLimit, claudeSubscription, type Subscription } from './subscription.ts';
 
 // Claude Code through the Agent SDK, which runs the `claude` the user installed and signed in to.
 // Nothing outside this file knows the SDK. One turn is one process, which resumes the session.
@@ -288,6 +289,7 @@ export class ClaudeAgent implements AgentAdapter {
         const now = message.type === 'system' && (message.subtype === 'init' || message.subtype === 'status') ? modeNamed(message.permissionMode) : undefined;
         if (now !== undefined && mode.took(now)) events.mode(now);
         if (message.type === 'stream_event') reader.stream(message);
+        if (message.type === 'rate_limit_event') reader.limit(message.rate_limit_info);
         if (message.type === 'assistant') reader.assistant(message);
         if (message.type === 'user') reader.toolResults(message);
         if ((message.type === 'assistant' || message.type === 'user') && !message.parent_tool_use_id && message.uuid) events.session(`${message.session_id}@${message.uuid}`);
@@ -939,7 +941,7 @@ async function answers(input: ToolInput, events: TurnEvents) {
 }
 
 /** Turns what `claude` reports into text, steps, use and problems. Of a helper agent it shows the steps, and its answer in the step that asked it. */
-class TurnReader {
+export class TurnReader {
   private messageId = '';
   /** Messages whose text came in pieces, so that it is not shown again as a whole. */
   private readonly streamed = new Set<string>();
@@ -947,7 +949,9 @@ class TurnReader {
   /** The kind of helper agent, by the id of the call that started it. */
   private readonly helpers = new Map<string, string>();
   private readonly used = new Map<string, Omit<Usage, 'dollars'>>();
-  private problem: ProblemError | null = null;
+  private failure: { error: NonNullable<SDKAssistantMessage['error']>; text: string } | null = null;
+  /** The subscription takes no more, until then when `claude` says it. */
+  private full: { until: number | null } | null = null;
   /** What this turn costs up to now, when `claude` said so. */
   private dollars: number | null = null;
 
@@ -978,7 +982,7 @@ class TurnReader {
     const helper = parent_tool_use_id === null ? null : (this.helpers.get(parent_tool_use_id) ?? 'helper agent');
     for (const block of message.content) {
       if (helper !== null && block.type === 'text') continue;
-      if (block.type === 'text' && error) this.problem = problemFor(error, block.text);
+      if (block.type === 'text' && error) this.failure = { error, text: block.text };
       else if (block.type === 'text' && !this.streamed.has(message.id)) this.events.text(message.id, block.text);
       if (block.type !== 'tool_use') continue;
       const step = describeTool(this.folder, block.name, block.input as ToolInput, this.beside);
@@ -987,6 +991,11 @@ class TurnReader {
       this.steps.set(block.id, { ...step, helper });
       this.show(block.id, 'working', null);
     }
+  }
+
+  limit({ status, resetsAt }: SDKRateLimitInfo) {
+    // Said again when it is free, such as after another model was chosen.
+    this.full = status === 'rejected' ? { until: resetsAt ? resetsAt * 1000 : null } : null;
   }
 
   toolResults({ message }: Pick<SDKUserMessage, 'message'>) {
@@ -1029,9 +1038,9 @@ class TurnReader {
       events.session(null);
       throw new ProblemError('agent-failed', 'Claude Code no longer has the memory of this chat.', 'Choose Continue to go on without it.');
     }
-    if (this.problem) throw this.problem;
+    if (this.failure) throw problemFor(this.failure.error, this.failure.text, this.full);
     // It also says so when the check of Auto gave no verdict on a command. That one was refused, and its step says so; the turn itself ended well.
-    // One is enough, whatever else was refused: a no of the user or of Puffin never makes a report an error. A real failure is the `problem` above, or says how it ended.
+    // One is enough, whatever else was refused: a no of the user or of Puffin never makes a report an error. A real failure is the `failure` above, or says how it ended.
     const isRefusalOnly = result.subtype === 'success' && result.permission_denials.some((one) => one.auto_mode_unchecked);
     if (result.is_error && !isRefusalOnly) {
       const text = result.subtype === 'success' ? result.result : result.errors.join(' ');
@@ -1064,8 +1073,12 @@ class TurnReader {
   }
 }
 
-function problemFor(error: NonNullable<SDKAssistantMessage['error']>, text: string): ProblemError {
+function problemFor(error: NonNullable<SDKAssistantMessage['error']>, text: string, full: { until: number | null } | null): ProblemError {
   if (error === 'authentication_failed') return notSignedIn();
+  // The same error comes when the service only is too busy for a moment. Then nothing was said of the subscription.
+  if (error === 'rate_limit' && full) return atLimit('Claude Code', text, full.until);
+  if (error === 'rate_limit' || error === 'overloaded') return new ProblemError('agent-failed', `Anthropic is too busy for this at the moment. ${text}`, 'Wait a minute, then choose Continue.');
+  if (error === 'billing_error') return atLimit('Claude Code', text, null);
   return new ProblemError('agent-failed', `Claude Code stopped: ${text}`, 'Choose Continue to try again.');
 }
 

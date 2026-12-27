@@ -82,6 +82,16 @@ export function checkPart(host: Host, { leavesPart }: { leavesPart: boolean }, a
   if (full) throw new ProblemError('over-limit', `${Math.round(full.usedPercent)}% of the week of ${agent!.name} is used, and the rest is for you.`, 'Agents go on with pull requests when a new week begins. You can change that in Settings, Pull requests.');
 }
 
+/** Nobody says yes to what they did not see, so a yes names exactly what goes out: the commit, and each answer or comment. */
+const lookAgain = () => new ProblemError('outdated', 'Look at it again, it changed.', 'Nothing was sent. What is there now is shown.');
+interface Named {
+  commit?: string | null;
+  ids: string[];
+}
+export function mustName(given: Named, there: Named) {
+  if (given.commit !== (there.commit ?? null) || given.ids.length !== there.ids.length || new Set(given.ids).size !== given.ids.length || !given.ids.every((one) => there.ids.includes(one))) throw lookAgain();
+}
+
 /** With the line that says who wrote it. The user can take it out. */
 export const signed = (text: string, signature: string) => [text.trim(), signature].filter(Boolean).join('\n\n');
 

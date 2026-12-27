@@ -13,9 +13,8 @@ describe('what a card sends after a yes', () => {
     for (const why of WHY) {
       const found = goesOut(card(why, { roundId: 'round' }), chats(false, []));
       const sends = ['ready', 'sensitive', 'unknown-send'].includes(why);
-      expect([why, found.is]).toEqual([why, !sends ? 'nothing' : why === 'unknown-send' ? 'gone' : 'loading']);
+      expect([why, found.is]).toEqual([why, sends ? 'loading' : 'nothing']);
     }
-    expect(goesOut(card('unknown-send', { note: 'Done.' }), chats(false, []))).toEqual({ is: 'note', text: 'Done.' });
   });
 
   test('is the round that the card names, or else the one before it', () => {

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Host } from '../../plugin-api/index.ts';
 import { ProblemError } from '../../protocol/index.ts';
@@ -25,7 +25,9 @@ export interface Errand<T> {
   url: string | null;
   /** The user asked for exactly this, so it also goes while pull requests are paused. */
   isByHand: boolean;
-  /** Looks whether it is there. Null when it is not. */
+  /** What the user wrote in it. A later try with other words never counts as sent because of the first. */
+  words?: string;
+  /** Looks whether it is there. Null when it is not. Throws `otherwise` when it is there with other words. */
   find: () => Promise<T | null>;
   /** Sends it, once. */
   go: (ticket: Ticket) => Promise<T>;
@@ -42,11 +44,15 @@ interface Entry {
   state: 'sending' | 'done';
   tries: number;
   at: number;
+  /** The hash of the words of the last try. */
+  words?: string;
   result?: unknown;
 }
 
 /** Agents do nothing in pull requests until the user says Go on, or not in this one any more. */
 export class IsPaused extends Error {}
+/** Enough chats of this agent go on after a limit. */
+export class NoRoom extends Error {}
 /** It went out twice, and GitHub neither said that it took it nor shows it. */
 export class Unsure extends Error {}
 
@@ -68,6 +74,12 @@ export class Outward {
   isPaused = () => this.host.store.get(PAUSED) === true;
   /** Counts from this moment: only what is on its way is finished. */
   setPaused = (isPaused: boolean) => this.host.store.write({ [PAUSED]: isPaused });
+
+  /** It was tried before, with other words. */
+  hadOthers(id: string, words: string | undefined): boolean {
+    const known = this.get(id)?.words;
+    return known !== undefined && words !== undefined && known !== hashOf(words);
+  }
 
   /** The user wants it to be tried again. */
   again(id: string) {
@@ -91,8 +103,11 @@ export class Outward {
   private async sendNow<T>(errand: Errand<T>): Promise<T> {
     const { id = randomUUID(), what, url, isByHand, find, go, may = () => true, mayBeThere = false } = errand;
     const known = this.get(id);
-    if (known?.state === 'done') return known.result as T;
-    const entry = (state: Entry['state'], tries: number, result?: T): Entry => ({ what, url, isByHand, state, tries, at: Date.now(), ...(result !== undefined && { result }) });
+    if (known?.state === 'done') {
+      if (this.hadOthers(id, errand.words)) throw otherwise(what);
+      return known.result as T;
+    }
+    const entry = (state: Entry['state'], tries: number, result?: T): Entry => ({ what, url, isByHand, state, tries, at: Date.now(), ...(errand.words !== undefined && { words: hashOf(errand.words) }), ...(result !== undefined && { result }) });
     const done = (result: T, tries: number) => {
       this.put(id, errand.id === undefined ? undefined : entry('done', tries, result));
       this.onSent({ what, url, isByHand });
@@ -116,7 +131,10 @@ export class Outward {
         this.put(id, undefined);
         throw error;
       }
-      const there = await this.findTwice(find).catch(() => null);
+      const there = await this.findTwice(find).catch((wrong: unknown) => {
+        if (wrong instanceof ProblemError && wrong.problem.code === 'sent-otherwise') throw wrong;
+        return null;
+      });
       if (there === null) {
         if (errand.id === undefined) this.put(id, undefined);
         throw error;
@@ -140,3 +158,11 @@ export class Outward {
 
 /** For the user, when GitHub did not say whether it took what they sent. */
 export const notSure = (what: string) => new ProblemError('github-unavailable', `GitHub did not say whether it took ${what}.`, 'Try again. Puffin first looks whether it is there, so it does not come twice.');
+
+/** The first words are there. Those of now did not go, and are not lost. */
+export const otherwise = (what: What) => (what === 'open'
+  ? new ProblemError('sent-otherwise', 'It was open already, with the words of your first try. What you changed after it was not sent.', 'Change it on GitHub.')
+  : new ProblemError('sent-otherwise', `Your ${what} is on GitHub already, with the words of your first try. What you changed after it was not sent.`, what === 'reply' ? 'Send it as a new reply, or change the first one on GitHub.' : 'Change it on GitHub.'));
+/** Whether GitHub shows what was sent. It can write the ends of lines otherwise. */
+export const isAsSent = (there: string, sent: string) => there.replace(/\s+/g, ' ').trim() === sent.replace(/\s+/g, ' ').trim();
+const hashOf = (words: string) => createHash('sha256').update(words).digest('hex').slice(0, 24);

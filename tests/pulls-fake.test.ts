@@ -41,3 +41,14 @@ test('the played trial counts another rule at once', async () => {
   await client.call(plugin, 'setRules', { repositoryId, paths: [missed.neverPath!] });
   expect(now().counts).toEqual({ all: 10, would: 4, agreed: 3, missed: 0 });
 });
+
+test('what waits for the user in the played list waits in the Inbox too, where agents are on', async () => {
+  const client = await online();
+  const repositoryId = firstOf(client, await openTrusted(client, folder)).id;
+  const groups = () => (client.state.plugins.find(({ id }) => id === 'git')!.waits ?? []).map(({ group, source }) => [source!.number, group]);
+  expect(groups()).toEqual([]);
+  await client.call(plugin, 'setPulls', { repositoryId, isOn: true });
+  await eventually(() => expect(groups().sort()).toEqual([[34, 'changed-often'], [36, 'to-merge'], [43, 'before']]));
+  await client.call(plugin, 'takeBefore', { url: client.state.plugins.find(({ id }) => id === 'git')!.waits!.find(({ group }) => group === 'before')!.source!.url, isYes: true });
+  await eventually(() => expect(groups()).toHaveLength(2));
+});

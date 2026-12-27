@@ -47,6 +47,7 @@ export function PullRequestCard({ item }: { item: PullRequestItem }) {
         {opened.map((source) => (
           <SourceLink key={source.url} source={source} />
         ))}
+        {state === 'done' && problem && <Notice problem={problem} />}
         {state === 'dropped' && (
           <p className="dim">
             <Icon name="close" /> You put {opened.length ? 'the rest' : drafts.length === 1 ? 'the pull request' : 'the pull requests'} away. The work is still on {listed([...new Set(drafts.map(({ branch }) => branch))])}.

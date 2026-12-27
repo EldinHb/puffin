@@ -10,10 +10,10 @@ export const isOnIn = (places: PullPlace[], repositoryId: string) => places.some
 export type Whose = 'all' | 'mine' | 'others';
 
 /** What waits for the user stands in the order of the Inbox. */
-const FIRST: PullStatus['is'][][] = [['left', 'stopped'], ['ready'], ['to-merge'], ['before', 'comments', 'changes-asked', 'check-failed']];
+const FIRST: PullStatus['is'][][] = [['left', 'stopped'], ['ready'], ['to-merge'], ['before'], ['comments'], ['changes-asked'], ['check-failed'], ['reviewed'], ['asks-review']];
 const placeOf = ({ is }: PullStatus) => {
   const at = FIRST.findIndex((all) => all.includes(is));
-  return at < 0 ? FIRST.length : at; // Reviews.
+  return at < 0 ? FIRST.length : at;
 };
 const byInbox = (a: AnyPull, b: AnyPull) => placeOf(a.status) - placeOf(b.status) || a.since - b.since;
 

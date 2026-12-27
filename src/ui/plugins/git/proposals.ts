@@ -77,7 +77,7 @@ export const pullKey = (itemId: string, repositoryId: string) => `${itemId}/${re
 export const editPull = (key: string, change: PullEdit) => pullEdits.set((all) => ({ ...all, [key]: { ...all[key], ...change } }));
 export const editReview = (itemId: string, change: ReviewEdit) => reviewEdits.set((all) => ({ ...all, [itemId]: { ...all[itemId], ...change } }));
 
-function forget(itemId: string) {
+export function forget(itemId: string) {
   const without = <T>(all: Record<string, T>) => Object.fromEntries(Object.entries(all).filter(([key]) => key !== itemId && !key.startsWith(`${itemId}/`)));
   pullEdits.set(without);
   reviewEdits.set(without);
@@ -105,7 +105,8 @@ export async function openPulls(item: PullRequestItem, isMeant = false) {
   // Halfway through, what was not opened keeps what the user wrote.
   const now = engineState().chats.get(item.chatId)?.items.find(({ id }) => id === item.id);
   if (!works || (now?.kind === 'pull-request' && now.state === 'open')) return;
-  forget(item.id);
+  // Open with the words of a first try: what the user changed since stays for them in the tab.
+  if (now?.kind !== 'pull-request' || now.problem?.code !== 'sent-otherwise') forget(item.id);
   say(drafts.length === 1 ? 'The pull request is open' : 'The pull requests are open');
 }
 
@@ -175,9 +176,9 @@ export const reviewOf = ({ text, comments }: ReviewItem, edit: ReviewEdit = {}) 
 export async function postReview(item: ReviewItem, isMeant = false) {
   const { says, text, comments } = reviewOf(item, reviewEdits.get()[item.id]);
   const works = act(item.id, async () => {
-    const own = comments.filter(({ isTicked, text }) => isTicked && text.trim()).map(({ id, text }) => ({ id, text: text.trim() }));
-    if (!own.length && !text.trim() && says !== 'approve') throw new ProblemError('invalid', 'There is nothing to post yet.', 'Tick a comment, or write something about the whole.');
-    await link.call('postReview', { ...naming(item), says, text: text.trim(), comments: own, isMeant });
+    const all = comments.map(({ id, text, isTicked }) => ({ id, text: (isTicked && text.trim()) || null }));
+    if (all.every((one) => one.text === null) && !text.trim() && says !== 'approve') throw new ProblemError('invalid', 'There is nothing to post yet.', 'Tick a comment, or write something about the whole.');
+    await link.call('postReview', { ...naming(item), says, commit: item.commit ?? null, text: text.trim(), comments: all, isMeant });
   });
   void thenNext(item, works, 'Posted');
   if (!(await works)) return;

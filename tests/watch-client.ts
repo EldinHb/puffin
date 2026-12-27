@@ -53,19 +53,22 @@ export const says = (problem: Problem | null) => (saysNo = problem);
 /** How often it was asked. */
 export let asks = 0;
 
-const agent = { ...agentThat(async (input, events) => {
+const agentOf = (id: 'fake' | 'codex') => ({ ...agentThat(async (input, events) => {
   turns.push(input);
   events.session('talk');
   await work(input, events);
   events.text('said', 'Done.');
 }, async () => {
   asks++;
-  return { ...(await new FakeAgent().describe()), problem: saysNo };
-}), worksAlone: true };
+  return { ...(await new FakeAgent(0, id).describe()), problem: saysNo };
+}), worksAlone: true });
+const agent = agentOf('fake');
+/** Both do what the test says. */
+export const twoAgents = [agent, agentOf('codex')];
 /** Two at the same time would both answer, and one would hide what the other misses. */
-export const run = (made = plugin) => {
+export const run = (made = plugin, agents: typeof agent | typeof twoAgents = agent) => {
   if (isOn) stop();
-  return start(0, agent, undefined, (store, queue) => copiesOf(store, queue), [made]);
+  return start(0, agents, undefined, (store, queue) => copiesOf(store, queue), [made]);
 };
 
 /** Not in the temporary folder, where Puffin does not push. */
@@ -135,7 +138,12 @@ export async function asked(client: TestClient, chatId: string, why: WatchItem['
   await eventually(() => expect(cards(client, chatId).filter(({ state }) => state === 'open').map((one) => one.why)).toContain(why), timeout);
   return cards(client, chatId).find((one) => one.why === why && one.state === 'open')!;
 }
-export const answerCard = (client: TestClient, item: WatchItem, more: { goOn?: boolean; text?: string | null; also?: string[]; open?: string[] } = {}) => client.call(plugin, 'answerWatch', { ...naming(item), goOn: true, text: null, also: [], ...more });
+/** What a yes names, as the window shows it. */
+export function namedIn(client: TestClient, { chatId, roundId }: WatchItem) {
+  const round = rounds(client, chatId).find(({ id }) => id === roundId);
+  return round && { commit: round.commit, answers: round.answers.map(({ commentId, text }) => ({ commentId, text })) };
+}
+export const answerCard = (client: TestClient, item: WatchItem, more: { goOn?: boolean; text?: string | null; also?: string[]; open?: string[]; answers?: { commentId: string; text: string | null }[] } = {}) => client.call(plugin, 'answerWatch', { ...naming(item), goOn: true, text: null, also: [], ...namedIn(client, item), ...more });
 
 /** The branch of the pull request on the remote. */
 export const tip = () => gitIn(repo.git, 'rev-parse', 'warm');

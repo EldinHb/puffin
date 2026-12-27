@@ -13,7 +13,7 @@ import { linkProps } from '../../shell/links.ts';
 import { accounts } from './github.ts';
 import { KeyNotice } from './KeyNotice.tsx';
 import { Facts, usePull, Which } from './PullFacts.tsx';
-import { drop, editPull, editReview, openPulls, postReview, pullEdits, pullKey, reviewEdits, reviewOf, useCall, waitingDrafts, type Says } from './proposals.ts';
+import { drop, editPull, editReview, forget, openPulls, postReview, pullEdits, pullKey, reviewEdits, reviewOf, useCall, waitingDrafts, type Says } from './proposals.ts';
 
 const itemOf = (about: string, state = engineState()): Item | undefined => {
   const [chatId, itemId] = partsOf(about);
@@ -93,6 +93,7 @@ function Drafts({ item }: { item: PullRequestItem }) {
         <Draft key={draft.repositoryId} itemId={item.id} draft={draft} isBusy={isBusy} />
       ))}
       {wrong && <KeyNotice problem={wrong} onMeant={() => void openPulls(item, true)} />}
+      {!waiting.length && wrong?.code === 'sent-otherwise' && <NotSent item={item} />}
       {waiting.length > 0 && (
         <div className="row end">
           <button type="button" className="text" aria-disabled={isBusy || undefined} onClick={() => void drop(item)}>
@@ -103,6 +104,32 @@ function Drafts({ item }: { item: PullRequestItem }) {
           </button>
         </div>
       )}
+    </>
+  );
+}
+
+/** What the user changed after a first try that came through. It is theirs to copy, and goes when they say so. */
+function NotSent({ item: { id: itemId, drafts } }: { item: PullRequestItem }) {
+  const edits = useStore(pullEdits, (all) => all);
+  const kept = drafts.flatMap(({ repositoryId, repository }) => {
+    const own = edits[pullKey(itemId, repositoryId)];
+    return own?.title !== undefined || own?.text !== undefined ? [{ repositoryId, repository, ...own }] : [];
+  });
+  if (!kept.length) return null;
+  return (
+    <>
+      {kept.map(({ repositoryId, repository, title, text }) => (
+        <section key={repositoryId} className="promptform" aria-label={`What you wrote for ${repository}`}>
+          <p className="dim">What you wrote for {repository}, and is not on GitHub:</p>
+          {title !== undefined && <input className="input" aria-label="Title" readOnly value={title} />}
+          {text !== undefined && <textarea className="input" aria-label="Text" rows={6} readOnly value={text} />}
+        </section>
+      ))}
+      <div className="row end">
+        <button type="button" className="text" onClick={() => forget(itemId)}>
+          Throw this away
+        </button>
+      </div>
     </>
   );
 }

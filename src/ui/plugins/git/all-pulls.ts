@@ -51,6 +51,13 @@ export const writeReply = (key: string, text: string) =>
     return text ? { ...rest, [key]: { text, sendId: now?.sendId ?? crypto.randomUUID() } } : rest;
   });
 
+/** For when a first try is there with other words: this is another one then. */
+export async function sendAsNew(url: string, threadId: string): Promise<boolean> {
+  const key = threadKey(url, threadId);
+  replies.set((all) => (all[key] ? { ...all, [key]: { ...all[key], sendId: crypto.randomUUID() } } : all));
+  return sendReply(url, threadId);
+}
+
 export async function sendReply(url: string, threadId: string, isMeant = false): Promise<boolean> {
   const key = threadKey(url, threadId);
   const now = replies.get()[key];
@@ -67,12 +74,23 @@ export const solve = (url: string, threadId: string, isSolved: boolean) => act(s
 // ---- The answers of an agent, as the user left them ----
 
 export const answerEdits = savedStore<Record<string, string>>('answer-edits', {}, (saved) => (isRecord(saved) && Object.values(saved).every((one) => typeof one === 'string') ? (saved as Record<string, string>) : null));
+/** The answers that do not go, by the same key. */
+export const answersLeft = savedStore<string[]>('answers-left', [], (saved) => (Array.isArray(saved) && saved.every((one) => typeof one === 'string') ? saved : null));
 export const answerKey = (itemId: string, commentId: string) => `${itemId}/${commentId}`;
 
+export const leaveAnswer = (key: string, isLeft: boolean) => answersLeft.set((all) => (isLeft ? [...all, key] : all.filter((one) => one !== key)));
+
 export function answersOf(itemId: string, answers: { commentId: string; text: string }[]) {
-  const all = answers.map(({ commentId, text }) => ({ commentId, text: (answerEdits.get()[answerKey(itemId, commentId)] ?? text).trim() }));
-  if (all.some(({ text }) => !text)) throw new ProblemError('invalid', 'An answer is empty.', 'Write something in it, or say below what should be different.');
+  const all = answers.map(({ commentId, text }) => {
+    const key = answerKey(itemId, commentId);
+    return { commentId, text: answersLeft.get().includes(key) ? null : (answerEdits.get()[key] ?? text).trim() };
+  });
+  if (all.some(({ text }) => text === '')) throw new ProblemError('invalid', 'An answer is empty.', 'Write something in it, or take its tick away.');
   return all;
 }
 
-export const forgetAnswers = (itemId: string) => answerEdits.set((all) => Object.fromEntries(Object.entries(all).filter(([key]) => !key.startsWith(`${itemId}/`))));
+export function forgetAnswers(itemId: string) {
+  const isOf = (key: string) => key.startsWith(`${itemId}/`);
+  answerEdits.set((all) => Object.fromEntries(Object.entries(all).filter(([key]) => !isOf(key))));
+  answersLeft.set((all) => all.filter((key) => !isOf(key)));
+}
