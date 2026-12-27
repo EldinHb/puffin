@@ -160,6 +160,20 @@ test('after the end a chat that nobody chose for stays in the Inbox, and goes on
   await eventually(() => expect(got.fake).toHaveLength(4));
 });
 
+test('a later limit that is over too holds up no chat', async () => {
+  let end = 0;
+  const { client, got } = await two(() => (end = Date.now() + 1500));
+  const ids: string[] = [];
+  for (const text of ['full', 'full 2']) {
+    ids.push(await begin(client, text));
+    await until(client, ids.at(-1)!, LIMIT);
+    await eventually(() => expect(Date.now()).toBeGreaterThan(end)); // The second one ends after the limit of the first.
+  }
+  expect(await client.ask('goOnLater', { chats: ids.map((id) => last(client, id)), isOn: true })).toEqual({ refused: [] });
+  await eventually(() => expect(got.fake).toHaveLength(4));
+  expect(waits(client)).not.toContain('agent-limit');
+});
+
 test('an end that is past already is no end, so the chat is in the Inbox', async () => {
   const { client } = await two(() => Date.now() - 60_000);
   const chatId = await begin(client, 'full');

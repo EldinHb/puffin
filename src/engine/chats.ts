@@ -1048,7 +1048,7 @@ export class Chats {
         this.store.putChat({ ...chat, goesOn: undefined }); // What runs it goes on with it.
         continue;
       }
-      const again = this.limitSince(agentId, other?.modelId ?? chat.modelId, at);
+      const again = this.limitSince(agentId, other?.modelId ?? chat.modelId, at, now);
       if (again) {
         this.waitAgain(chat, turn, other ? null : again, now);
         continue;
@@ -1071,10 +1071,10 @@ export class Chats {
     }
   }
 
-  /** The limit at which a chat with this agent and model ended since then. Another model can have a limit of its own. */
-  private limitSince(agentId: string, modelId: string, since: number): Problem | null {
+  /** The limit at which a chat with this agent and model ended since then, and that is not over yet. Another model can have a limit of its own. */
+  private limitSince(agentId: string, modelId: string, since: number, now: number): Problem | null {
     const ends = this.store.chats().filter((chat) => chat.agentId === agentId && chat.modelId === modelId).flatMap(({ id }) => this.store.lastTurn(id) ?? []);
-    return ends.findLast(({ problem, endedAt }) => problem?.code === 'agent-at-limit' && (endedAt ?? 0) >= since)?.problem ?? null;
+    return ends.findLast(({ problem, endedAt }) => problem?.code === 'agent-at-limit' && (endedAt ?? 0) >= since && (problem.until ?? now) >= now)?.problem ?? null;
   }
 
   /** The limit came again before it was the turn of this chat. It waits for the new end; without one, or for another agent, it is in the Inbox again. */

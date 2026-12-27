@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
-import { answeredBy, repositoriesOf, waitsForUser, type Agent, type AgentModel, type ChatState, type ProjectRepository, type RoundItem, type WaitingMessage } from '../../protocol/index.ts';
+import { repositoriesOf, waitsForUser, type Agent, type AgentModel, type ChatState, type ProjectRepository, type RoundItem, type WaitingMessage } from '../../protocol/index.ts';
 import { engineState, request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
@@ -10,8 +10,9 @@ import { useStore } from '../lib/store.ts';
 import { ownProjects, placed, placeOf } from '../lib/places.ts';
 import { tabById } from '../panes/workspace.ts';
 import { openMenu, type MenuItem } from '../shell/state.ts';
+import { askedIn, ofLastTurn, typeDraft } from './answers.ts';
 import { attempt, modeOf, openFolder, problems, sendDraft, setLimit, setProblem, startChat, stopTurn, takeBack } from './actions.ts';
-import { choices, choose, draftFrom, drafts, lastChoice, newChatLimit, resolve, setDraft, type Start } from './drafts.ts';
+import { choices, choose, draftFrom, drafts, lastChoice, newChatLimit, resolve, type Start } from './drafts.ts';
 import { canRead, linkIn, nameOf as nameOfSource, takeAlong } from '../plugins/git/github.ts';
 import { PullLine, WhyItWaits } from '../plugins/git/PullPart.tsx';
 import { PluginLines } from '../plugins/outside/slots.tsx';
@@ -34,12 +35,6 @@ import { Trust } from './Trust.tsx';
 import { isAtWork, isWorking, totalUse } from './turns.ts';
 import { describeUse } from './Work.tsx';
 
-/** What an agent that has a turn can stand still for. */
-const ofLastTurn = ({ turns, items }: ChatState) => {
-  const last = turns.at(-1);
-  return last?.state === 'working' ? items.filter(({ turnId }) => turnId === last.id) : [];
-};
-
 /** The message box of a chat, with everything that belongs to it. A chat without `chat` has not started. */
 export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatState | undefined; onSend: () => void }) {
   const key = chat?.chat.id ?? tabId;
@@ -50,7 +45,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
   const isBusy = chat !== undefined && isAtWork(chat);
   const isPlugin = useStore(choices, (all) => Boolean(all[tabId]?.studio));
   const hasTeam = chat?.chat.team?.state === 'working';
-  const isAsked = chat !== undefined && answeredBy(ofLastTurn(chat)) !== null;
+  const isAsked = askedIn(chat) !== null;
   const hasModes = useEngine((state) => state.agents.some(({ modes }) => modes.length > 0));
 
   const submit = (event?: FormEvent) => {
@@ -105,7 +100,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
         aria-label="Message"
         placeholder={!chat ? (isPlugin ? 'Say what you want to have' : 'Say what you want to make or fix') : isAsked ? 'Answer, or write something else' : isBusy ? `Add something while ${hasTeam ? 'they work' : 'it works'}` : 'Reply'}
         value={text}
-        onChange={(event) => setDraft(key, event.target.value)}
+        onChange={(event) => typeDraft(key, event.target.value)}
         onKeyDown={onKeyDown}
         onPaste={onPaste}
       />

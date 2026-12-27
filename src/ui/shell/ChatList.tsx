@@ -11,6 +11,7 @@ import { drawNow, focusInside } from '../lib/focus.ts';
 import { ownProjects, placed, placeOf } from '../lib/places.ts';
 import { useStore } from '../lib/store.ts';
 import { cx, goesOnAt, plural } from '../lib/text.ts';
+import { useIsPast } from '../lib/useNow.ts';
 import { activeTab } from '../panes/workspace.ts';
 import { pluginsOn } from '../plugins/registry.ts';
 import { openMenu, renaming, showSnack, side, toggleProject } from './state.ts';
@@ -95,6 +96,11 @@ export const ChatRow = memo(function ChatRow({ chatId }: { chatId: string }) {
     if (how === 'stopped' && icon === 'limit' && goesOn) return goesOn.with ? `Waits for ${state.agents.find(({ id }) => id === goesOn.with!.agentId)?.name ?? 'another agent'}` : goesOnAt(goesOn.at, 'Goes');
     return open ? `${text} · ${plural(open, 'question')}` : text;
   });
+  const until = useEngine((state) => {
+    const now = state.chats.get(chatId);
+    return now && !now.chat.goesOn && chatStatus(now).icon === 'limit' ? now.turns.at(-1)?.problem?.until : undefined;
+  });
+  const canGoOn = useIsPast(until);
   const state = useEngine((state) => {
     const now = state.chats.get(chatId);
     return now && chatStatus(now).state;
@@ -141,7 +147,7 @@ export const ChatRow = memo(function ChatRow({ chatId }: { chatId: string }) {
         <span className="t">{chat.title}</span>
         {running > 0 && <Icon name="terminal" className="running" />}
         {hasProblem && <Icon name="error" className="problem" />}
-        {!isQuiet && <small className={cx(state === 'working' && 'working', state === 'needs-you' && 'needed')}>{state === 'needs-you' ? 'Needs you' : status}</small>}
+        {!isQuiet && <small className={cx(state === 'working' && 'working', state === 'needs-you' && 'needed')}>{state === 'needs-you' ? 'Needs you' : canGoOn ? 'Can go on again' : status}</small>}
       </button>
       <button ref={more} type="button" className="icon" aria-label={`More for ${chat.title}`} aria-haspopup="menu" onClick={showMenu}>
         <Icon name="more_horiz" />

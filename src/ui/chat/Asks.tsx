@@ -117,7 +117,7 @@ function Strip({ tabId, chat, rows, first }: { tabId: string; chat: ChatState; r
         </>
       ) : (
         <button type="button" className="askline" aria-expanded={isElsewhere(row) ? undefined : false} onClick={() => (isElsewhere(row) ? show() : openCard(tabId, chatId))}>
-          <Icon name={row.kept ? 'keep' : iconOf(row.item)} />
+          <Icon name={row.kept ? 'keep' : iconOf({ kind: row.item.kind, item: row.item })} />
           <span className="t">
             <b>{labelOf(row)}:</b> {!row.kept && row.item.kind === 'approval' ? <Gist item={row.item} /> : <bdi>{textOf(row)}</bdi>}
           </span>
