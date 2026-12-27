@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import type { CallParams, Host } from '../../plugin-api/index.ts';
 import { ProblemError, type Problem, type WatchItem } from '../../protocol/index.ts';
 import { Followers } from '../followers.ts';
@@ -18,6 +18,8 @@ export const REPLIED = 'github-replied';
 const PROTECTED = 'github-protected';
 const DISAGREES = 'github-disagrees';
 const NEWER = 'github-newer';
+/** What of the merge is something else now, as JSON. */
+const MOVED = 'github-moved';
 const HOUR = 60 * 60 * 1000;
 
 type Given = Pick<AnyPull, 'source' | 'author' | 'isMine' | 'isDraft'> & { status: PullStatus; checks?: AnyPull['checks']; review?: AnyPull['review']; asOf?: number };
@@ -47,7 +49,7 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
     if (existsSync(LIMIT)) return { is: 'limit', until: Date.now() + 40 * 60_000, problem: { code: 'github-unavailable', message: 'GitHub wants fewer questions from your account for now.', fix: 'Wait a few minutes, then try again.' } };
     return null;
   };
-  const mergeOf = ({ number }: { number: number }) => ({ commit: `${number}c0ffee`, base: 'main', way: 'squash' as const, approvedBy: ['noor'], stops: existsSync(PROTECTED) ? [{ rule: 'allowed' as const, why: 'The rules of the repository do not allow it yet.', about: null }] : [] });
+  const mergeOf = ({ number }: { number: number }) => ({ commit: `${number}c0ffee`, base: 'main', way: 'squash' as const, approvedBy: ['noor'], ...(number === 36 && existsSync(MOVED) && (JSON.parse(readFileSync(MOVED, 'utf8')) as Partial<Merge>)), stops: existsSync(PROTECTED) ? [{ rule: 'allowed' as const, why: 'The rules of the repository do not allow it yet.', about: null }] : [] });
   /** What an agent does by itself needs it to be on. */
   const statusOf = ({ source: { url }, isMine, status }: Given, { isOn, approve, merge }: PullSettings): PullStatus => {
     const watch = watchOf(url);
@@ -84,7 +86,7 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
         const stops = !one.isMine && statusOf(one, settings).is === 'reviewed' && settings.isOn && settings.approve !== 'never' ? trial.value({ repositoryId: id }).pulls.find((it) => it.source.number === number)?.stops : undefined;
         const { source, author, isMine, isDraft, checks = 'passed', review = isMine ? 'none' : 'asked', asOf } = one;
         return {
-          source, author, isMine, isDraft, checks, review, repositoryId: id, status: statusOf(one, settings), state: statusOf(one, settings).is === 'merged' ? 'merged' : 'open', branch: `work-${number}`, base: 'main', updatedAt: began - number * 60_000 + (existsSync(REPLIED) ? 1 : 0), head: `${number}c0ffee`,
+          source, author, isMine, isDraft, checks, review, repositoryId: id, status: statusOf(one, settings), state: statusOf(one, settings).is === 'merged' ? 'merged' : 'open', branch: `work-${number}`, base: 'main', updatedAt: began - number * 60_000 + (existsSync(REPLIED) ? 1 : 0), head: isMine ? mergeOf(source).commit : `${number}c0ffee`,
           openComments: ['to-merge', 'left-ready', 'merged'].includes(statusOf(one, settings).is) ? 0 : 1, lines: { added: number, removed: number % 7 }, files: 1 + (number % 4), asksYou: !isMine && one.status.is !== 'posted', since: began - number * 60_000, problem: watch?.problem ?? null,
           chat: watch ? { chatId: watch.chatId, turnId: card?.turnId ?? null, itemId: card?.id ?? null } : null, workId: null, own: isMine ? { does: own.get(url)?.does ?? settings.own, isChosen: own.get(url)?.does !== undefined, agent: own.get(url)?.agent ?? null } : null, ...(stops && { stops }), ...(asOf && { asOf }),
           ...(isMine && settings.isOn && settings.merge !== 'never' && ['to-merge', 'left-ready'].includes(statusOf(one, settings).is) && { merge: Merge.parse(mergeOf(one.source)) }),
@@ -126,7 +128,7 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
   };
   const MERGED = ['noor approved exactly this commit.', 'All checks passed on it, and no comment was open.', 'It went into main, as one commit.', `It went out as ${me}.`];
   const record = (what: 'approve' | 'merge', repositoryId: string, { url, number, repository }: Given['source'], by: 'itself' | 'yes', facts: string[]) =>
-    host.did({ id: `${what}:${url}`, what, by, projectId: projectOf(host.projects(), repositoryId)?.id ?? null, chatId: null, source: { kind: 'pull-request', url, repository, number, title: `Pull request ${number}` }, url, commit: `${number}c0ffee`, facts });
+    host.did({ id: `${what}:${url}`, what, by, projectId: projectOf(host.projects(), repositoryId)?.id ?? null, chatId: null, source: { kind: 'pull-request', url, repository, number, title: `Pull request ${number}` }, url, commit: mergeOf({ number }).commit, facts });
   /** Somebody does not agree with the first that Puffin approved. */
   const goBack = () => {
     if (!existsSync(DISAGREES)) return;

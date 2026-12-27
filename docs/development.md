@@ -316,6 +316,7 @@ With the fake agent these play in memory, and nothing is sent:
 | Pull request 45 | Threads: with replies, solved, and with more than is shown |
 | A file `github-replied` in the data folder | The first thread of each pull request has one reply more |
 | A file `github-protected` in the data folder | The rules of the repository do not allow the merge of 36 |
+| A file `github-moved` in the data folder, such as `{"commit":"37c0ffee"}` | The commit, the branch or the way of the merge of 36 is another one now |
 | A file `github-disagrees` in the data folder | Somebody asks for changes in 39, that Puffin approved by itself, and it stops approving |
 | A file `github-newer` in the data folder | 39 changed after it was approved |
 | “lost answer” in a reply to a thread | The reply arrives, and Puffin does not hear that |

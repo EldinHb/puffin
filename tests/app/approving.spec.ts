@@ -259,8 +259,57 @@ test('when GitHub does not allow the merge any more nothing goes, the reason is 
   await expect(view.locator('.facts')).not.toContainText('Merged');
   await expect(view.getByRole('region', { name: 'What the agent does here' }).getByRole('status')).toHaveText('Approved, but cannot be merged yet.');
   await both(garden, 'blocked');
+  await garden.palette('inbox');
+  await garden.waiting.locator('.inrow').filter({ hasText: OURS }).click();
+  await expect(blocked).toContainText('The rules of the repository do not allow it yet.');
+  await expect(blocked.getByRole('button')).toHaveText(['Not this one']);
+  await garden.openPull(OURS);
   rmSync(file(garden, 'github-protected'));
   await expect(card(garden)).toBeVisible();
+});
+
+test('the yes to a merge is for the commit, the branch and the way that are shown, and for nothing that came after', async ({ garden }) => {
+  const { page, view } = garden;
+  await start(garden);
+  await mergeAsk(garden);
+  await garden.openPull(OURS);
+  const yes = card(garden).getByRole('button', { name: /^Merge/ });
+  await garden.asked(card(garden));
+  const steps: [change: object, card: string, button: string][] = [
+    [{ commit: '37c0ffee' }, 'commit 37c0ffe', 'Merge 36 into main as one commit'],
+    [{ base: 'release' }, 'Merge pull request 36 into release?', 'Merge 36 into release as one commit'],
+    [{ way: 'rebase' }, 'commit by commit', 'Merge 36 into release commit by commit'],
+  ];
+  let now = {};
+  for (const [change, says, button] of steps) {
+    const old = await yes.elementHandle();
+    // Who clicks at the moment that something else stands there meant what stood there before.
+    await page.evaluate(() => {
+      const saysNow = () => document.querySelector('.content[data-focus] .merging .yes')?.textContent !== 'Merging…' && document.querySelector('.content[data-focus] .merging')?.textContent;
+      const before = saysNow();
+      const watcher = new MutationObserver(() => {
+        if (!saysNow() || saysNow() === before) return;
+        watcher.disconnect();
+        document.querySelector<HTMLElement>('.content[data-focus] .merging .yes')!.click();
+        document.body.dataset.early = 'clicked';
+      });
+      watcher.observe(document.body, { subtree: true, childList: true, characterData: true });
+    });
+    now = { ...now, ...change };
+    writeFileSync(file(garden, 'github-moved'), JSON.stringify(now));
+    // It changed on GitHub, and the window does not know that yet.
+    await old.evaluate((element) => (element as HTMLElement).click());
+    await expect(view).toContainText('Look at it again, it changed.');
+    await expect(card(garden)).toContainText(says);
+    await expect(yes).toHaveText(button);
+    await expect(page.locator('body')).toHaveAttribute('data-early', 'clicked');
+    await garden.asked(card(garden));
+    await expect(view.locator('.facts')).not.toContainText('Merged');
+    await page.evaluate(() => delete document.body.dataset.early);
+  }
+  await yes.click();
+  await expect(view.locator('.facts')).toContainText('Merged');
+  await expect((await done(garden)).getByRole('listitem')).toHaveText(/garden-planner 36.*37c0ffe/);
 });
 
 test('"Not this one" makes it quiet, and it can be merged after all', async ({ garden }) => {
