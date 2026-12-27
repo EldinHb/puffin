@@ -39,6 +39,11 @@ test('everything that waits is there: agents that stand still first, then finish
   for (const one of chats) if (chatStatus(one).state === 'needs-you') expect(kinds([one])).toHaveLength(1);
 });
 
+test('chats that were cut off at the same moment stand in the order of the chats, not in that of their ids', () => {
+  const cut = (id: string) => ({ ...chat(id, [], { state: 'stopped', unread: `${id}-t` }), turns: [aTurn(`${id}-t`, id, { state: 'stopped', stoppedBy: 'engine', endedAt: 7 })] });
+  expect(rows([cut('c'), cut('a'), cut('b')])[0]!.all.map(({ chatId }) => chatId)).toEqual(['c', 'a', 'b']);
+});
+
 test('an answer that was seen, a later turn and a plugin that is off or came from others are not there', () => {
   expect(kinds([chat('a', [], { state: 'done' }), chat('b', [], { state: 'working', unread: 'before' }), chat('c', [], { state: 'stopped', unread: 'c-t' })])).toEqual([]);
   expect(kinds([], [plugin([wait('s')], { isOn: false }), plugin([wait('s')], { outside: {} })])).toEqual([]);
