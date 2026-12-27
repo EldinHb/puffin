@@ -2,10 +2,11 @@ import type { Notice } from '../../protocol/index.ts';
 import { goToAsk, openChat } from '../chat/actions.ts';
 import { engineState, onBack, request, subscribe } from '../client.ts';
 import { isRecord } from '../lib/check.ts';
+import { isFront } from '../lib/front.ts';
 import { savedStore } from '../lib/saved.ts';
 import { createStore } from '../lib/store.ts';
 import { isInView, openTab, workspace } from '../panes/workspace.ts';
-import { drawable, nameIn, pluginsOn, tabTypeOf } from '../plugins/registry.ts';
+import { nameIn, pluginsOn, tabTypeOf } from '../plugins/registry.ts';
 import { wordsFor } from '../studio/studio.ts';
 import { categoriesOf, showSide, showSnack, side } from './state.ts';
 import { firstNeed, newsOfChats, Teller, type News } from './news.ts';
@@ -20,13 +21,11 @@ export const areRefused = createStore(false);
 /** What comes within this time is told together, and what is over by then is not told at all. */
 const TOGETHER = 700;
 
-let isFront = false;
-
 /** A category of a plugin from outside can have news too. */
 const isCategory = (name: string) => categoriesOf(engineState()).some(({ id }) => id === name) && !tabTypeOf(name);
 
 function isSeen(opens: Notice['opens']) {
-  if (!isFront) return false;
+  if (!isFront.get()) return false;
   if ('chatId' in opens) return isInView('chat', opens.chatId);
   const name = nameIn(opens.pluginId, opens.tabId);
   return isCategory(name) ? side.get().isOpen && side.get().category === name : isInView(name, opens.about);
@@ -38,37 +37,19 @@ let told = 0;
 
 /** What a plugin from outside wants the user to know. Who looks at Puffin gets it in the title bar. */
 export function tellOfPlugin(name: string, opens: Exclude<Notice['opens'], { chatId: string }> | null, text: string) {
-  if (isFront || !opens) return showSnack(`${name}: ${text}`);
+  if (isFront.get() || !opens) return showSnack(`${name}: ${text}`);
   const id = `plugin ${opens.pluginId}.${opens.tabId} ${opens.about}`;
   ofOutside.set((now) => new Map(now).set(id, { id, key: `${++told}`, at: Date.now(), title: name, text, needsYou: false, opens }));
 }
 
-/** What the plugins that are on have to tell. Null for one that does not know yet. */
-const newsOfPlugins = () =>
-  pluginsOn().flatMap(({ id: pluginId, half }) => {
-    if (!half.news) return [];
-    const now = half.news.now();
-    return [{ pluginId, now: now && now.map(({ tabId, about, ...news }): News => ({ ...news, id: `${pluginId}.${tabId} ${about}`, needsYou: true, opens: { pluginId, tabId, about } })) }];
-  });
-
 export function followNotices() {
   const chatNews = () => newsOfChats(engineState().chats).map((one) => ({ ...one, text: wordsFor(one.id, one.text) }));
   const teller = new Teller(chatNews());
-  /** Of these the first news came. What was there by then is not new. */
-  const heard = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const newsNow = () => {
-    const all = chatNews();
-    for (const { pluginId, now } of newsOfPlugins()) {
-      if (!now) continue;
-      if (!heard.has(pluginId)) teller.knows(now);
-      heard.add(pluginId);
-      all.push(...now);
-    }
     const areOn = pluginsOn();
-    all.push(...[...ofOutside.get().values()].filter(({ opens }) => 'pluginId' in opens && areOn.some(({ id }) => id === opens.pluginId)));
-    return all;
+    return [...chatNews(), ...[...ofOutside.get().values()].filter(({ opens }) => 'pluginId' in opens && areOn.some(({ id }) => id === opens.pluginId))];
   };
   const tell = () => {
     timer = undefined;
@@ -82,7 +63,6 @@ export function followNotices() {
     if (teller.hasNews(now, isSeen)) timer ??= setTimeout(tell, TOGETHER);
   };
 
-  for (const { news } of drawable()) news?.subscribe(follow);
   subscribe(follow);
   ofOutside.subscribe(follow);
   workspace.subscribe(follow);
@@ -95,8 +75,8 @@ export function followNotices() {
   window.puffin.onSystem((event) => {
     switch (event.type) {
       case 'front':
-        if (event.isFront && !isFront) tellInView(true);
-        isFront = event.isFront;
+        if (event.isFront && !isFront.get()) tellInView(true);
+        isFront.set(event.isFront);
         return follow();
       case 'notice-shown':
         return areRefused.set(!event.isShown);

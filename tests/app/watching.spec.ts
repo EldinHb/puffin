@@ -91,14 +91,14 @@ test('when it stops it says why, and goes on with the words of the user', async 
   await expect(card).toContainText('Remove the check for an empty forecast.');
   await expect(card).toContainText('Without the check a new garden shows an error');
   await garden.page.locator('#rail').getByRole('button', { name: /chats/i }).click();
-  await expect(side(garden).getByRole('region', { name: 'Needs you' })).toContainText('Stopped watching');
+  await garden.waits('Stopped watching');
   // It stays after a restart, and so does the way to it from the pull request.
   await garden.page.reload();
   await card.getByRole('textbox', { name: 'What the agent should know' }).fill('Keep the check.');
   await garden.page.keyboard.press('Enter');
   await expect(garden.view).toContainText('The agent does not agree. You answered this.');
   await expect(garden.view.getByRole('button', { name: /^Round 1: Pushed/ })).toBeVisible();
-  await expect(side(garden).getByRole('region', { name: 'Needs you' })).toHaveCount(0);
+  await garden.waits('Stopped watching', false);
 });
 
 test('when nobody is signed in to the agent, the card says that, and Go on is all it asks', async ({ garden }) => {

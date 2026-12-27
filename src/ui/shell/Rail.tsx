@@ -1,11 +1,10 @@
 import type { KeyboardEvent } from 'react';
-import { needsYou } from '../../protocol/index.ts';
-import { useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
+import { inbox } from '../inbox/inbox.ts';
 import { drawNow } from '../lib/focus.ts';
+import { useStore } from '../lib/store.ts';
 import { cx } from '../lib/text.ts';
 import { Badge, useBadge } from '../plugins/outside/slots.tsx';
-import { countOf } from '../plugins/registry.ts';
 import { chooseCategory, remember, useCategories, type Category } from './state.ts';
 
 /** The categories. */
@@ -30,14 +29,9 @@ export function Rail() {
   );
 }
 
-const useWaiting = () => useEngine((state) => needsYou(state).length);
-const useNone = () => null;
-
-/** The number says how many things wait for you, wherever you are. */
+/** The number at the Inbox says how many things wait for you, wherever you are. */
 function CategoryButton({ category: { id, name, icon }, isChosen, isOpen }: { category: Category; isChosen: boolean; isOpen: boolean }) {
-  // The same hook for as long as the button is there, because the key is the category.
-  const useCount = id === 'chats' ? useWaiting : (countOf(id) ?? useNone);
-  const count = useCount() ?? 0;
+  const count = useStore(inbox, (now) => (id === 'inbox' ? now.count : 0));
   const badge = useBadge(id);
   const says = count ? `${count} waiting for you` : badge && (badge.text || 'marked by its plugin');
   return (
@@ -59,7 +53,7 @@ function CategoryButton({ category: { id, name, icon }, isChosen, isOpen }: { ca
       <Icon name={icon} filled={isOpen} />
       {count > 0 && (
         <span className="badge" aria-hidden="true">
-          {count}
+          {count > 99 ? '99+' : count}
         </span>
       )}
       {!count && badge && <Badge badge={badge} />}

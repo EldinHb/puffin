@@ -122,7 +122,7 @@ So every circle ends at the lead, and that of the lead ends at you.
 
 **A quiet computer.** Workers, and the setup and tests of teams, run at a lower priority (`nice` 10) than your own chats and the lead. While the computer has more to do than it has processors, one worker per chat and two in all work at the same time; that is looked at again every 30 seconds.
 
-**A notification** comes when the team needs you or is done, never per task. `needsYou` and `chatStatus` say exactly that.
+**A notification** comes when the chat of the lead asks something or is done, never for a worker or a task. What a worker asks is in the Inbox.
 
 **At once:** 3 workers per chat and 6 on the whole computer; the rest wait for a free place. Your own chats and leads never wait. Setup and test commands of teams run one at a time, because those are the heavy part. A task that waits for those of another team says so (`task.waitsFor`), and a command has its half hour from when it starts. Measured on this Mac (18 cores, 64 GB, load about 22): one copy of 4,000 files in 3.7 s, three at once in 4.9 s, six in 9.7 s, and the free room on the disk changed by less than 25 MB, which is within the noise. Of the agents that ran here, `claude` took 245 to 334 MB and `codex app-server` 134 MB, without the commands they start.
 

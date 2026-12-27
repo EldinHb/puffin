@@ -160,20 +160,17 @@ test('it runs when its time comes; the chats show only the last run, and one tha
   await later(garden, 24 * HOUR);
   await expect(runs).toHaveCount(3);
   await expect(runs.first()).toContainText('Asks for approval');
-  await expect(rail(garden, 'Schedules')).toBeVisible();
   await later(garden, 24 * HOUR);
   await expect(garden.view.getByText(/The last run waits for you, and this one starts after it/)).toBeVisible();
-  await expect(rail(garden, 'Schedules, 1 waiting for you')).toBeVisible();
   await garden.settled();
   if (process.env.PUFFIN_SHOTS) await garden.page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/schedule with runs.png` });
   await button(garden, 'Run now').click();
   await expect(garden.view.getByRole('alert')).toContainText('The last run waits for you.');
   await button(garden, 'Open the last run').click();
   await garden.view.getByRole('region', { name: 'Approval' }).getByRole('button', { name: 'Allow once' }).click();
-  await expect(rail(garden, 'Schedules')).toBeVisible();
 });
 
-test('one that cannot start says why, is marked, and tells it once; a click opens its page', async ({ garden }) => {
+test('one that cannot start says why and waits in the Inbox, without a notification, until that is solved', async ({ garden }) => {
   await garden.app.evaluate(({ Notification }) => {
     const shown: Electron.Notification[] = [];
     Object.assign(globalThis, { shown });
@@ -189,14 +186,17 @@ test('one that cannot start says why, is marked, and tells it once; a click open
   renameSync(folder, `${folder}-away`);
   await garden.newChat();
   await later(garden, 72 * HOUR);
-  await expect(rail(garden, 'Schedules, 1 waiting for you')).toBeVisible();
-  await expect.poll(told).toEqual([['Daily', 'Cannot start']]);
-  await garden.app.evaluate(() => void (globalThis as unknown as { shown: Electron.Notification[] }).shown[0]!.emit('click'));
+  await garden.waits('Cannot start');
+  await garden.palette('inbox');
+  const card = garden.view.getByRole('region', { name: 'Cannot start' });
+  await expect(card).toContainText('is not there. Is it on a disk that is not connected? Meant for 09:00.');
+  await expect(card.getByRole('button', { name: 'Turn the schedule off' })).toBeVisible();
+  await card.getByRole('button', { name: 'Open the schedule' }).click();
   await expect(garden.view.getByRole('alert')).toContainText('is not there. Is it on a disk that is not connected? Meant for 09:00. It starts by itself when this is solved.');
   renameSync(`${folder}-away`, folder);
-  await expect(rail(garden, 'Schedules')).toBeVisible();
+  await garden.waits('Cannot start', false);
   await expect(garden.view.getByRole('list', { name: 'Last runs' }).getByRole('listitem')).toHaveCount(1);
-  expect(await told()).toHaveLength(1);
+  expect(await told()).toEqual([]);
 });
 
 test('all of it can be read, and nothing is cut off: light, dark and Ledger, both sizes, and at 200%', async ({ garden }) => {

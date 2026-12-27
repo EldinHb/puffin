@@ -17,7 +17,7 @@ Open `prototype/index.html` and press send to play a small job. The dashed butto
 - Clicking the active icon hides the sidebar. At first launch it is hidden, because there is nothing to choose yet.
 - What you open from a chat opens beside it. An open tab is never opened twice.
 - `+` in a pane offers only what has no category: terminal, browser and panels from plugins.
-- **A terminal without a tab** stands in the chats sidebar, under Needs you, with a button that stops it. A click opens it again. The group is gone when there are none, and it is there again after a restart.
+- **A terminal without a tab** stands in the chats sidebar, at the top, with a button that stops it. A click opens it again. The group is gone when there are none, and it is there again after a restart.
 - Files, Search, Git, Board, Schedules and Browser are plugins. Turned off, their icon, tabs, buttons and commands go.
 - Plugin Studio is a chat with a preview pane beside it.
 
@@ -48,11 +48,9 @@ Who was typing in a tab can go on typing after the palette or the pane keys, in 
 - **Prompts** are texts to use again, for all projects or one. Settings → Prompts makes, changes and removes them; removing can be undone. In the palette one goes in the reply box after what is there, with the cursor at the end, and you send it. Outside a chat it goes in a new one.
 - **What an agent can do by name** (its commands and skills) stands in the same list, with the agent beside it, only for the agent of the chat in view. It goes in front of what is there, because an agent only knows it at the start of a message.
 
-## Needs you
+## Inbox
 
-It sits **at the top of the Projects and chats sidebar, and is gone when it is empty.** Everything that needs you starts in a chat and is answered there. A row only takes you to the question. A number on the chats icon is the only sign in other categories.
-
-Not chosen: its own rail icon (usually empty), a bell or pop-ups (they interrupt), a home screen (the first screen is a chat box).
+One list of what waits for you, **first in the rail**, with a number. It shows one thing at a time with the same card as in its chat, and an answer brings the next one. `design/inbox-and-prs.md` has all of it. In the list of chats a chat that asks says “Needs you”.
 
 ## Modes
 
@@ -73,7 +71,7 @@ Each chat has a mode: how much the agent asks. It stands in the reply box beside
 - **A mode the model does not have** stays in the menu, with the reason.
 - **Always allow** stands on an approval where the agent offers it, with the exact rule in words. It counts for the project; Settings, Projects shows it and takes it back. A push never has it.
 - **"Allow, and switch this chat to Auto"** stands on an approval as text at its left, last for Tab, where Auto would judge it. Never for a push, a post or an address. The chat then says what Auto does.
-- **A ready plan** waits in the chat and in Needs you. One button goes on in the mode you normally use, a menu has the others, and a field says what should be different. Full access is never the proposed one.
+- **A ready plan** waits in the chat and in the Inbox. One button goes on in the mode you normally use, a menu has the others, and a field says what should be different. Full access is never the proposed one.
 - **Settings:** New chats has the mode that chats start in. Projects has a sandbox switch for each project, off at first, that says what it does and what it does not do.
 
 ## Several repositories
@@ -122,7 +120,7 @@ One task has one stage: **Plan, Build, Check, Finish**. Finish holds both work t
 - **Removing a project** is in the menu at its name in the list of chats, as the last line of the project in Settings, and in the palette. It never touches the folder. With nothing going on it goes at once, with Undo; otherwise a question names what stops and what waits, with the focus on Cancel. For 14 days, opening the same folder brings back its chats and their work. Agents, schedules and watches stay stopped until you start them.
 - **What Puffin says about a step** of its own, such as commits that stay in the copy, is plain text. Quotes are only for words of the agent, and the code font only for commands and files.
 - **Good to know** says only what can matter now: your uncommitted changes that the agent did not have, what Accept leaves out, and, when tests failed or could not run, the files that git leaves out of a copy. That there is no test command is said once per project, with a way to its settings. What is the same for all repositories is said once.
-- **One place decides what a result is called:** ready to accept, running the tests, tests failed, cannot be accepted yet, accepted in part, and broken off when no repository has the work yet. The card, Needs you, the sidebar and the tab use the same words and icon, also after a restart. While Accept is busy, the card says so. When work goes on after an Accept in part, the older card keeps saying where its part went.
+- **One place decides what a result is called:** ready to accept, running the tests, tests failed, cannot be accepted yet, accepted in part, and broken off when no repository has the work yet. The card, the Inbox, the sidebar and the tab use the same words and icon, also after a restart. While Accept is busy, the card says so. When work goes on after an Accept in part, the older card keeps saying where its part went.
 - **Throwing away and rewinding** ask nothing first, because both can be undone until the next message. After a rewind, a line in the chat says what does not come back: what you accepted, and what commands did outside the project.
 - **Accept** puts work into main on this computer. **Push** is separate, in Git. A push by an agent asks first in every mode but Full access. Puffin reads the command, so it does not see a push inside a script.
 - **Use of a subscription** stands in the Agent menu, for each agent that reports it: “Week: 91% used, starts again on Mon at 18:00”, with a bar below it that gets the colour of a warning from 90%. An agent that does not say shows nothing, and neither does a limit that started again since it was read.
@@ -194,13 +192,13 @@ One seed colour sets every colour. Focus is a lighter or darker pane, not a bord
 
 ## Left out, and why
 
-- **Status bar, notification centre, dashboard:** each is a second route or a second list. A notification of the system is only a tap on the shoulder: Needs you is the list.
+- **Status bar, notification centre, dashboard:** each is a second route or a second list. A notification of the system is only a tap on the shoulder: the Inbox is the list.
 - **Agent worktrees in Git:** their diff has a home in the chat. Git is for your own changes and for pushing.
 - **Only missing from the prototype:** opening a folder, signing in, a plugin store, and error screens for a lost connection or a failed agent.
 
 ## Decided by the user
 
-- Needs you stays at the top of the chats sidebar.
+- What needs you is in the Inbox, first in the rail. It was at the top of the chats sidebar before.
 - Control B starts the pane keys and can be changed in Settings, Keyboard (not in the prototype).
 - Small jobs get no second reviewer, unless you ask for one in the chat.
 - The lead may spend up to the limit of the chat without asking. A team gets no limit of its own when the chat has none.

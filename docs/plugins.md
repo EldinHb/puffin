@@ -10,7 +10,7 @@ Decided. **P6 is built:** the Studio, with its repository, documents, tools, pre
 | --- | --- | --- |
 | Colour, type, shape, spacing, motion, icons, marks of agents | **Theme**: values for the tokens of `tokens.ts` | Checked, see below |
 | How one part looks: rail, tab, message, step, reply box, list row, button and so on | **Parts** of a theme: 34 fixed names, each with a short list of looks | Colours only by token. No CSS, no text, nothing that hides, moves or covers |
-| Where things are: order of the rail, side of the sidebar, what is hidden, density | **Layout**: a few choices, which you also have in Settings, Appearance, without any plugin. Yours win | Chats, Settings and Needs you stay reachable |
+| Where things are: order of the rail, side of the sidebar, what is hidden, density | **Layout**: a few choices, which you also have in Settings, Appearance, without any plugin. Yours win | Inbox, Chats, Plugins and Settings stay reachable |
 | A new place: category, tab, `+` in a pane, page in Settings | Manifest and a **panel** | It has its own box |
 | Something small in an existing place: a line at the reply box or on a result, a badge on its own category | **Slots**: data (text, icon, good or bad), drawn by Puffin. A click opens its tab | At most two lines in one place for each plugin, with its name |
 | A better look at a block in an answer, such as a diagram | **Block**: a quiet button on code blocks of the kinds that the plugin names. It opens a tab beside the chat with that text | Only the block that you clicked |
@@ -19,7 +19,7 @@ Decided. **P6 is built:** the Studio, with its repository, documents, tools, pre
 | What agents know and can do | **Agent tools, skills, prompts** | Section 4 |
 | When you hear of something | **Notifications** | Begin with the plugin's name, at most five an hour |
 
-**What stays Puffin's own:** approvals and trust, Accept with its card and changes, the review before a push or post, Needs you, spending, modes, the conversation (a plugin can add to it and restyle it, not replace it), the bar with a plugin's name on its tab, and Puffin's words. Whoever can rename “Reject” decides for you, so there are no translations in this round. All of this, and the window with rights, lies in a layer that no theme reaches (`data-own`): it can take the theme's colours, with the contrast kept, and nothing else.
+**What stays Puffin's own:** approvals and trust, Accept with its card and changes, the review before a push or post, the Inbox, spending, modes, the conversation (a plugin can add to it and restyle it, not replace it), the bar with a plugin's name on its tab, and Puffin's words. Whoever can rename “Reject” decides for you, so there are no translations in this round. All of this, and the window with rights, lies in a layer that no theme reaches (`data-own`): it can take the theme's colours, with the contrast kept, and nothing else.
 
 **Two colours make a theme:** one for what is behind everything and one for what can be clicked, for light and for dark. Puffin makes all tones of them, readable and clearly in that colour. Real agents made grey or patchy themes while they had to know how a seed, surfaces and accents depend on each other. Single colours can still be set by hand.
 
@@ -134,7 +134,7 @@ This is looked at in each call: a lead whose team begins during its turn is refu
 
 - `"api": 1`, and `"needs": "1.3"` for what came later. Within 1, things are only added. What must go keeps working for a year, and the checker says so before.
 - All public shapes are written to one file in the repository. A test fails when something in it disappears or changes.
-- **Built-in plugins use the same manifest, contract, rights and slots.** Ledger becomes an ordinary theme folder. **Exceptions:** they draw with React in the window, because the editor and terminal have to be fast; their own `null` calls; most of `Host` (moving the user's files, pushing, working alone, starting chats); the tools `browser_*`; and the items for GitHub in Needs you.
+- **Built-in plugins use the same manifest, contract, rights and slots.** Ledger becomes an ordinary theme folder. **Exceptions:** they draw with React in the window, because the editor and terminal have to be fast; their own `null` calls; most of `Host` (moving the user's files, pushing, working alone, starting chats); the tools `browser_*`; and the items for GitHub in the Inbox; and `waits`, with which their half in the engine says what waits outside a chat.
 
 ## 8. Contract, tables, window
 
@@ -177,7 +177,7 @@ All as recommended below, in *italics*. For 3: neither at first. For 5: without 
 
 1. **Drop “trusted code”** (a plugin that may do anything, in `architecture.md`)? *Yes.* One careless yes would undo all the rest.
 2. **Free CSS, or parts with a fixed list?** *Parts.* Free CSS can hide or fake an approval.
-3. **May a plugin replace the conversation or the list of chats?** *Not the conversation; the list of chats neither at first,* because Needs you and the way to every approval are there. Slots, parts and layout do work in both.
+3. **May a plugin replace the conversation or the list of chats?** *Not the conversation; the list of chats neither at first,* because the way to every chat is there. Slots, parts and layout do work in both.
 4. **Plugin code in the engine, sealed?** *Yes.* Without it there are no tools for agents and nothing works with the window closed.
 5. **Network for plugins in this round?** *Yes, by host.* But without keys, so only for what is public. Keys that Puffin adds itself, unseen by the plugin, could come next.
 6. **Other agents as plugins,** which the brief names: *later,* with the reason above. Or in this round?

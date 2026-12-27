@@ -1,21 +1,19 @@
 import { memo, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { chatStatus, needsYou, resultStatus, toProblem, type Chat, type NeedsYouItem } from '../../protocol/index.ts';
+import { chatStatus, toProblem, type Chat } from '../../protocol/index.ts';
 import { hasResultProblem } from '../chat/results.ts';
-import { goToAsk, newChat, openChat, removeChat } from '../chat/actions.ts';
+import { newChat, openChat, removeChat } from '../chat/actions.ts';
 import { howMany, programCount } from '../chat/programs.ts';
 import { withoutOldRuns } from '../chat/runs.ts';
 import { request, useEngine } from '../client.ts';
 import { chatCommands, projectCommands, run } from '../commands/commands.ts';
 import { Icon } from '../components/Icon.tsx';
-import type { IconName } from '../icons/icons.ts';
 import { drawNow, focusInside } from '../lib/focus.ts';
 import { ownProjects, placed, placeOf } from '../lib/places.ts';
 import { useStore } from '../lib/store.ts';
 import { cx } from '../lib/text.ts';
 import { activeTab } from '../panes/workspace.ts';
 import { pluginsOn } from '../plugins/registry.ts';
-import { wordsFor } from '../studio/studio.ts';
-import { openMenu, renaming, showSnack, side, sideHeld, toggleProject } from './state.ts';
+import { openMenu, renaming, showSnack, side, toggleProject } from './state.ts';
 import { SideScroll, useIsShown } from './Sidebar.tsx';
 
 export function ChatList() {
@@ -32,7 +30,6 @@ export function ChatList() {
         </button>
       </div>
       <SideScroll category="chats">
-        <NeedsYou />
         {pluginsOn({ plugins }).map(({ id, half: { InChats } }) => InChats && <InChats key={id} />)}
         {projects.map((project) => (
           <ProjectChats key={project.id} id={project.id} name={project.name} place={placeOf(project, placed(projects, repositories))} />
@@ -41,45 +38,6 @@ export function ChatList() {
       </SideScroll>
     </>
   );
-}
-
-const ASK_ICONS: Record<Exclude<NeedsYouItem['kind'], 'result'>, IconName> = { question: 'help', approval: 'shield', plan: 'checklist', limit: 'pause_circle', repository: 'folder', 'pull-request': 'arrow_upward', review: 'checklist', watch: 'error', team: 'checklist' };
-const iconOf = (item: NeedsYouItem) => (item.kind !== 'result' ? ASK_ICONS[item.kind] : resultStatus(item).icon === 'problem' ? 'error' : 'check_circle');
-
-/** Everything that waits for you. Answers are given in the chat; a row only takes you there. */
-function NeedsYou() {
-  const chats = useEngine((state) => state.chats);
-  const now = useMemo(() => needsYou({ chats }), [chats]);
-  const isHeld = useStore(sideHeld);
-  const [waiting, setWaiting] = useState(now);
-  if (!isHeld && waiting !== now) setWaiting(now);
-  if (!waiting.length) return null;
-  return (
-    <section className="needs" aria-label="Needs you">
-      <h3>Needs you</h3>
-      {waiting.map(({ chat, item }) => (
-        <button key={item.id} type="button" className="item" onClick={() => goToAsk(chat.id, item.id)}>
-          <Icon name={iconOf(item)} />
-          <span className="t">
-            <b>{wordsFor(chat.id, nameOf(item))}</b>
-            <small>{chat.title}</small>
-          </span>
-        </button>
-      ))}
-    </section>
-  );
-}
-
-function nameOf(item: NeedsYouItem): string {
-  if (item.kind === 'limit') return 'Stopped at its limit';
-  if (item.kind === 'result') return resultStatus(item).text;
-  if (item.kind === 'repository') return 'Asks for a repository';
-  if (item.kind === 'team') return item.isMore ? 'Asks for more workers' : 'Proposes a team';
-  if (item.kind === 'plan') return 'A plan is ready';
-  if (item.kind === 'pull-request') return 'Pull request to open';
-  if (item.kind === 'review') return 'Review to post';
-  if (item.kind === 'watch') return item.why === 'stranger' ? 'A comment to look at' : 'Stopped watching';
-  return item.kind === 'question' ? item.question : `Approve: ${item.title}`;
 }
 
 /** `place` tells it apart from another folder with the same name. */
@@ -161,9 +119,8 @@ export const ChatRow = memo(function ChatRow({ chatId }: { chatId: string }) {
       void removeChat(chatId, () => next?.focus());
     }
   };
-  // Done says nothing, and what needs you is at the top of the list already. A team that got stuck asks nothing there.
-  const isStuck = chat.team?.state === 'stopped' && chat.team.problem !== null;
-  const isQuiet = state === 'done' || state === 'new' || (state === 'needs-you' && !isStuck);
+  // Done says nothing, and what exactly it needs is in the Inbox.
+  const isQuiet = state === 'done' || state === 'new';
 
   const about = [hasProblem && status, running > 0 && howMany(running)].filter(Boolean).join('. ') || undefined;
 
@@ -179,7 +136,7 @@ export const ChatRow = memo(function ChatRow({ chatId }: { chatId: string }) {
         <span className="t">{chat.title}</span>
         {running > 0 && <Icon name="terminal" className="running" />}
         {hasProblem && <Icon name="error" className="problem" />}
-        {!isQuiet && <small className={cx(state === 'working' && 'working')}>{status}</small>}
+        {!isQuiet && <small className={cx(state === 'working' && 'working', state === 'needs-you' && 'needed')}>{state === 'needs-you' ? 'Needs you' : status}</small>}
       </button>
       <button ref={more} type="button" className="icon" aria-label={`More for ${chat.title}`} aria-haspopup="menu" onClick={showMenu}>
         <Icon name="more_horiz" />

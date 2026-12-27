@@ -6,6 +6,7 @@ import { focusedPane } from '../panes/tree.ts';
 import { openTab, workspace } from '../panes/workspace.ts';
 import { useStore } from '../lib/store.ts';
 import { cx } from '../lib/text.ts';
+import { InboxList } from '../inbox/InboxList.tsx';
 import { PluginList } from '../manage/PluginList.tsx';
 import { pluginsOn } from '../plugins/registry.ts';
 import { useEngine } from '../client.ts';
@@ -17,6 +18,7 @@ import { remember, useCategories } from './state.ts';
 
 /** A plugin that was just turned off has none any more. */
 function listOf(category: string): ComponentType {
+  if (category === 'inbox') return InboxList;
   if (category === 'chats') return ChatList;
   if (category === 'settings') return SettingsList;
   if (category === 'plugins') return PluginList;
@@ -105,7 +107,7 @@ function SettingsItem({ id, name, icon }: { id: string; name: string; icon: Icon
 }
 
 /** Whether this is what the focused pane shows. */
-export const useIsShown = (kind: string, about: string) =>
+export const useIsShown = (kind: string, about: string | null) =>
   useStore(workspace, ({ layout, tabs }) => {
     const active = tabs.find((tab) => tab.id === focusedPane(layout).active);
     return active?.kind === kind && active.about === about;

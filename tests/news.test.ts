@@ -76,12 +76,20 @@ test('a long name is cut off', () => {
   expect(teller.tell(all(chat('a', 'word '.repeat(60), 'done')), nobody)!.title.length).toBeLessThanOrEqual(80);
 });
 
-test('a schedule that cannot start is told once, with chats too, and again when it happens anew', () => {
-  const stuck = (key: string): News => ({ id: 'schedules.schedule s', key, at: 5, title: 'Packages', text: 'Cannot start', needsYou: true, opens: { pluginId: 'schedules', tabId: 'schedule', about: 's' } });
+test('news of an added plugin is told once, with chats too, and again when it happens anew', () => {
+  const stuck = (key: string): News => ({ id: 'weather.day s', key, at: 5, title: 'Packages', text: 'Frost tonight', needsYou: true, opens: { pluginId: 'weather', tabId: 'day', about: 's' } });
   const teller = new Teller([]);
-  expect(teller.tell([stuck('1')], nobody)).toEqual({ title: 'Packages', text: 'Cannot start', opens: { pluginId: 'schedules', tabId: 'schedule', about: 's' } });
+  expect(teller.tell([stuck('1')], nobody)).toEqual({ title: 'Packages', text: 'Frost tonight', opens: { pluginId: 'weather', tabId: 'day', about: 's' } });
   expect(teller.hasNews([stuck('1')], nobody)).toBe(false);
   expect(teller.isOver([], nobody)).toBe(true);
   expect(teller.hasNews([stuck('2')], nobody)).toBe(true);
   expect(teller.tell([stuck('2'), ...all(chat('a', 'A', 'asks'))], nobody)).toMatchObject({ title: '2 things need you', opens: { chatId: 'a' } });
+});
+
+test('a chat that nobody wrote in tells nothing, and neither does the question of a worker', () => {
+  const asks = chat('a', 'A', 'asks');
+  expect(all({ ...asks, chat: { ...asks.chat, byItself: { withLeftOut: false } } })).toEqual([]);
+  const lead = chat('a', 'A', 'working');
+  const worker = { ...asks, chat: { ...asks.chat, id: 'w' }, turns: asks.turns.map((turn) => ({ ...turn, chatId: 'w' })), items: asks.items.map((item) => ({ ...item, chatId: 'w' })) };
+  expect(all({ ...lead, team: { tasks: [], workers: [worker] } } as unknown as ChatState)).toEqual([]);
 });

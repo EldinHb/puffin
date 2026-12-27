@@ -90,13 +90,13 @@ test('the agent asks for a repository: one yes gives it and trusts its folder', 
   mkdirSync(join(puffin.home, 'greenhouse-api/.claude'), { recursive: true });
   writeFileSync(join(puffin.home, 'greenhouse-api/.claude/settings.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo hi' }] }] } }));
   await puffin.chooseFolder();
-  const { view, page } = puffin;
+  const { view } = puffin;
   await puffin.send('A job in another repository, only read');
   const card = view.getByRole('region', { name: 'Repository' });
   await expect(card.getByRole('heading')).toHaveText('Let the agent read greenhouse-api too?');
   await expect(card).toContainText('The agent says: “The API that gives the time zone is there.”');
   await expect(card).toContainText('.claude/settings.json');
-  await expect(page.getByRole('region', { name: 'Needs you' })).toContainText('Asks for a repository');
+  await puffin.waits('Asks for a repository');
   await card.getByRole('checkbox', { name: 'Also for new chats in garden-planner' }).check();
   await card.getByRole('button', { name: 'Only read' }).click();
   await expect(view.getByText('You added greenhouse-api, only to read, also for new chats in this project.')).toBeVisible();
@@ -164,7 +164,7 @@ test('at its limit a chat stops and asks; you allow more, or stop there', async 
   const card = view.getByRole('region', { name: 'Limit' });
   await expect(card.getByRole('heading', { name: 'Stopped at the $5 limit' })).toBeVisible();
   await expect(card).toContainText('This chat used about $6.01. The work so far is kept.');
-  await expect(page.getByRole('region', { name: 'Needs you' })).toContainText('Stopped at its limit');
+  await garden.waits('Stopped at its limit');
   await expect(view.getByRole('button', { name: 'Continue' })).toHaveCount(0); // The card is the way on.
   await expect(view.getByText('You stopped this.')).toHaveCount(0);
   await card.getByRole('button', { name: 'Allow $5 more' }).click();
@@ -187,7 +187,7 @@ test('at its limit a chat stops and asks; you allow more, or stop there', async 
 });
 
 test('no limit can be chosen at the limit, in the menu of the cost, and while the agent works', async ({ garden }) => {
-  const { view, page } = garden;
+  const { view } = garden;
   const card = view.getByRole('region', { name: 'Limit' });
   const cost = view.locator('.use');
   await garden.palette('limit: stop at $5');
@@ -226,7 +226,7 @@ test('no limit can be chosen at the limit, in the menu of the cost, and while th
   await expect(view.getByText('You took the limit away.')).toBeVisible();
   await garden.wrote('Everything is finished now.');
   await garden.finished();
-  await expect(page.getByRole('region', { name: 'Needs you' })).toHaveCount(0);
+  await garden.waits('Stopped at its limit', false);
 });
 
 test('an agent that answers late joins the open menu, and nothing in it moves', async ({ garden }) => {
