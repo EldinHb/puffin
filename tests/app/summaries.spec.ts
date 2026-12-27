@@ -29,7 +29,7 @@ async function work(garden: Puffin) {
   await garden.newChat();
   await garden.send('push');
   await garden.asked();
-  await garden.view.getByRole('button', { name: 'Allow once' }).click();
+  await garden.view.getByRole('button', { name: 'Allow', exact: true }).click();
   await garden.finished();
   await run(garden);
 }
@@ -89,6 +89,7 @@ test('J and K go on from what waits to what was done and back, and something new
   await expect(garden.category('Inbox, 1 waiting for you')).toBeVisible();
   await garden.palette('inbox');
   const row = information(garden).locator('.inrow');
+  await expect(row).toBeVisible();
   await garden.page.keyboard.press('j');
   await expect(row).toBeFocused();
   await expect(page(garden)).toContainText('1 thing still waits for you');
