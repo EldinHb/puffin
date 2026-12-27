@@ -8,7 +8,8 @@ import { homedir, hostname, platform, tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { endLeftBehind } from '../src/engine/leftovers.ts';
-import { PluginCodes, sandbox, TIMES, type Around } from '../src/engine/plugin-code.ts';
+import { PluginCodes, TIMES, type Around } from '../src/engine/plugin-code.ts';
+import { sealing } from '../src/platform/mac/sandbox.ts';
 import { Store } from '../src/engine/store.ts';
 import { Manifest, type From } from '../src/protocol/index.ts';
 import { eventually, firstOf, online, openTrusted, start, stop, type TestClient } from './engine-client.ts';
@@ -327,7 +328,7 @@ puffin.on('try', async () => {
       child.stdout.on('data', (part) => (text += String(part)));
       child.on('close', () => done(JSON.parse(text) as string[]));
     });
-    expect(await run('/usr/bin/sandbox-exec', ['-p', sandbox(program), program, '-e', code])).toEqual([]);
+    expect(await run('/usr/bin/sandbox-exec', ['-p', sealing(program), program, '-e', code])).toEqual([]);
     expect(hits).toEqual([]);
     expect(await run(program, ['-e', code])).toEqual(['exists', 'elsewhere', 'read', 'list', 'write', 'http', 'udp', 'lookup', 'listen', 'start', 'signal', 'cards']);
     expect(hits.sort()).toEqual(['http', 'udp']);

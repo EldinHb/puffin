@@ -241,6 +241,7 @@ A folder with `plugin.json`: id, version, API version, permissions, contribution
 
 ```
 src/protocol    messages, records, status function (imports nothing else)
+src/platform    what belongs to one system: a folder for each, and index.ts chooses
 src/engine      store, chats, teams, git, safety, terminals, agents/{claude,codex,antigravity}
 src/app         Electron main, preload, approval windows, browser views
 src/ui          shell, panes, components, theme, chat
@@ -250,6 +251,12 @@ tests
 ```
 
 One package; a test guards which folder may import which.
+
+**The system.** What macOS does in its own way is in `src/platform/mac`, behind the interfaces in `src/platform/types.ts`, so that Linux and Windows need a folder of their own and nothing else. Only `index.ts` asks which system this is. There is a half for the engine and one for the window, because they can be on different computers. The design is in `platform.md` of the platform study; it differs in this:
+
+- What starts a program gives the program and its arguments, and does not start it (`sandbox.around`, `sandbox.sealed`, `shell.run`). Only `leftovers.ts` starts what can outlive the engine, because it writes each one down first.
+- `processes` has a question for each thing (`folderOf`, `useOf`, …) and no single `about`: each is a program of the system that takes its time, and nobody needs them all at once.
+- `sandbox.reports` reads what was refused in parts, because the lines have to be read while they come.
 
 | Library | Why |
 | --- | --- |

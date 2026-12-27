@@ -4,6 +4,7 @@ import { availableParallelism, loadavg } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
+import { ports } from '../platform/index.ts';
 import { ProblemError, visible, type ChangedFile, type Chat, type ChatRepository, type FileDiff, type Item, type Kept, type Problem, type Repository, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
 import { branchOf, commitAsUser, commitAt, hiddenCommit, isAncestor, mergeFrom, nullIfNone, parentsOf, pathsBetween, treeOf, type Merged } from './commits.ts';
 import { cloneFiles, cloneFolder } from './clone.ts';
@@ -23,7 +24,7 @@ import { isInside, realPath } from './paths.ts';
 import { Queue } from './queue.ts';
 import { repository as repositoryWith } from './repositories.ts';
 import { MADE_AGAIN } from './risks.ts';
-import { cannotOpenPort, listeners, portOf } from './ports.ts';
+import { cannotOpenPort, portOf } from './ports.ts';
 import { cannotOpen } from './private.ts';
 import { runCommand, type Closed } from './run-command.ts';
 import { withWorkOfSetup } from './setup-notes.ts';
@@ -367,7 +368,7 @@ export class Worktrees implements Copies {
 
   async checkOpen(path: string) {
     const port = portOf(path);
-    const reason = port === null ? cannotOpen(path, this.hidden()) : cannotOpenPort(port, await listeners());
+    const reason = port === null ? cannotOpen(path, this.hidden()) : cannotOpenPort(port, await ports.listeners());
     if (reason) throw new ProblemError('invalid', `Puffin cannot open ${visible(path)} for this. ${reason}`);
   }
 
