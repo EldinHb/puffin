@@ -1,7 +1,7 @@
 // Draws the window again after each change, and keeps the focus. A sketch: the app does this with React.
 const TABS = { inbox: ['inbox', 'Inbox'], pulls: ['merge', 'Pull requests'], pr: ['merge', ''], settings: ['settings', 'Pull requests'], rules: ['rule', 'What Puffin may approve'], chat: ['forum', 'Compare dates across zones'], projects: ['settings', 'Projects'], notices: ['settings', 'Notifications'], plugin: ['extension', 'Weather board'] };
 const VIEWS = { inbox: inboxView, pulls: pullsView, pr: prView, settings: settingsView, rules: rulesView, chat: () => (S.tab.of === 'disagree' ? watchedChat() : chatView()), projects: projectsView, notices: noticesView, plugin: pluginView };
-const nameOfTab = ({ kind, n, of }) => (kind === 'pr' ? PULLS.find((one) => one.n === n)?.title ?? 'Pull request' : of ? ITEMS[of].chat : TABS[kind][1]);
+const nameOfTab = ({ kind, n, of }) => (kind === 'pr' ? `Pull request ${n}` : of ? ITEMS[of].chat : TABS[kind][1]);
 
 const pane = (tab, view, place, isFocus) => `<section class="pane ${isFocus ? 'focus' : ''}" style="${place}"><div class="strip"><div class="tabs" role="tablist"><div class="tab" role="tab" aria-selected="true" tabindex="0">${icon(TABS[tab.kind][0], { filled: true })}<span class="name"><span>${esc(nameOfTab(tab))}</span></span><span class="x">${icon('close')}</span></div></div><button type="button" class="icon" aria-label="Open">${icon('add')}</button></div></section>
   <div class="content" ${isFocus ? 'data-focus' : ''} style="${place};top:42px"><div class="view">${view}</div></div>`;
@@ -59,7 +59,7 @@ const DO = {
   'bundle-next': () => { if (S.bundleAt + 1 < bundleRows().length) S.bundleAt++; else leave('bundle', 'That was the last one'); },
   'bundle-back': () => { S.bundleAt = null; },
   fold: (id) => { S.open.has(id) ? S.open.delete(id) : S.open.add(id); },
-  pause: () => { S.paused = !S.paused; snack(S.paused ? 'Paused. Nothing goes out by itself' : 'Agents go on, with what came in meanwhile first'); },
+  pause: () => { S.paused = !S.paused; snack(S.paused ? 'Paused. Nothing goes out by itself' : 'Agents go on. They look at everything again first'); },
   tab: (kind) => { if (kind === 'chat') { S.tab = { kind: 'chat', of: 'disagree' }; S.cat = 'chats'; } else go(kind); },
   'open-pr': (n) => openPr(n),
   filter: (id) => { S.filter = id; },

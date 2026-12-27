@@ -11,7 +11,7 @@ const ITEMS = {
   result: { kind: 'result', icon: 'check_circle', title: 'Ready to accept', chat: 'Show the lowest temperature', project: 'garden-planner', at: '25 min',
     said: 'The page of a garden now shows the lowest temperature of the coming night, with the hour.',
     files: [['src/garden/page.tsx', 24, 3], ['src/forecast/lowest.ts', 31, 0], ['tests/lowest.test.ts', 40, 0]] },
-  review: { kind: 'review', icon: 'checklist', title: 'Correct the names of three plants', chat: 'Pull request of mila', project: 'garden-planner', pr: 38, at: '18 min' },
+  review: { kind: 'review', icon: 'checklist', title: 'Reviewed. Nothing found', chat: 'mila: “Correct the names of three plants”', project: 'garden-planner', pr: 38, at: '18 min' },
   bundle: { kind: 'bundle', icon: 'checklist', title: '5 reviews to look at', chat: 'Pull requests of others', project: 'greenhouse-api', at: '40 min' },
   merge: { kind: 'merge', icon: 'merge', title: 'Ready to merge', chat: 'Read the soil data once', project: 'garden-planner', pr: 36, at: '2 min' },
   prepared: { kind: 'prepared', icon: 'arrow_upward', title: 'Ready to push and answer', chat: 'Faster plant names', project: 'garden-planner', pr: 44, at: '7 min' },
@@ -30,7 +30,7 @@ const BUNDLE = [
   [214, 'Keep sign-ins for a week', 'noor', 61, 12, '1 comment', 'A stolen sign-in now also works for a week.'],
   [215, 'New version of the web server', 'tom', 9, 9, 'Nothing found', 'It changes package.json, so it always comes to you.'],
   [217, 'Move the watering plan', 'ravi', 420, 388, '4 comments', 'Too large to be sure. Nobody tested the last day of a month.'],
-  [218, 'Say when a sensor is empty', 'mila', 33, 4, 'Nothing found', 'It changes code, and your rules allow only documentation, tests and texts.'],
+  [218, 'Say when a sensor is empty', 'mila', 33, 4, 'Nothing found', 'It changes code, and your rules allow only documentation and texts.'],
 ];
 const MANY = [...BUNDLE, ...['Rename the soil fields', 'Cache the map of a garden', 'Count rain per hour', 'Log less in tests', 'Split the sensor job', 'Faster start of the API', 'Read frost from two places', 'Close old connections', 'Check the size of a photo'].map((title, i) => [220 + i, title, ['ravi', 'tom', 'noor'][i % 3], 40 + i * 23, 8 + i * 5, i % 3 ? `${i % 3} comment${i % 3 > 1 ? 's' : ''}` : 'Nothing found', 'It changes code.'])];
 
@@ -38,14 +38,14 @@ const MANY = [...BUNDLE, ...['Rename the soil fields', 'Cache the map of a garde
 const DONE = [
   { out: true, icon: 'check_circle', text: 'Approved 3 pull requests', rows: [
     ['Explain how to add a sensor', 'greenhouse-api 209, of mila. 34 lines, only documentation, checks passed', '13:12'],
-    ['Test the last day of a month', 'greenhouse-api 211, of ravi. 52 lines, only tests, checks passed', '12:40'],
+    ['Explain the last day of a month', 'greenhouse-api 211, of ravi. 52 lines, only documentation, checks passed', '12:40'],
     ['Spelling in the start page', 'greenhouse-api 207, of noor. 4 lines, only texts, checks passed', '10:05']] },
   { out: true, icon: 'arrow_upward', text: 'Pushed 3 times and answered 5 comments', rows: [
     ['Use the time zone of the garden', 'garden-planner 41. Round 2 for noor: 1 fixed, 1 answered with a no', '13:20'],
     ['Read the soil data once', 'garden-planner 36. Round 1 for tom: 3 fixed and marked as solved', '11:48'],
-    ['Read the soil data once', 'garden-planner 36. A failed check: a missing type', '11:02']] },
+    ['Read the soil data once', 'garden-planner 36. Round 2: 1 failed check fixed', '11:02']] },
   { out: true, icon: 'merge', text: 'Merged 1 pull request', rows: [
-    ['Show the hour of sunrise', 'greenhouse-api 203, yours. Approved by ravi, 8 checks passed', '12:15']] },
+    ['Show the hour of sunrise', 'greenhouse-api 203, yours. ravi approved this commit, 8 checks passed on it', '12:15']] },
   { out: false, icon: 'visibility', text: 'Reviewed 6 pull requests, and posted nothing', rows: [
     ['Correct the names of three plants', 'garden-planner 38, of mila. Waits for you', '12:58'],
     ['5 of greenhouse-api', 'Wait for you, as one line', '12:31']] },
@@ -53,7 +53,7 @@ const DONE = [
     ['Look for old packages', 'garden-planner', '10:00'], ['Read the errors of last night', 'greenhouse-api', '09:30']] },
 ];
 const DONE_MANY = [
-  { out: true, icon: 'check_circle', text: 'Approved 12 pull requests', rows: [...DONE[0].rows, ...Array.from({ length: 9 }, (_, i) => [['New words in Dutch', 'Explain the sensor file', 'Test an empty garden'][i % 3], `greenhouse-api ${230 + i}, of ${['mila', 'ravi', 'tom'][i % 3]}. ${8 + i * 9} lines, only ${['texts', 'documentation', 'tests'][i % 3]}, checks passed`, `14:${50 - i * 4}`])] },
+  { out: true, icon: 'check_circle', text: 'Approved 12 pull requests', rows: [...DONE[0].rows, ...Array.from({ length: 9 }, (_, i) => [['New words in Dutch', 'Explain the sensor file', 'Words for an empty garden'][i % 3], `greenhouse-api ${230 + i}, of ${['mila', 'ravi', 'tom'][i % 3]}. ${8 + i * 9} lines, only ${['texts', 'documentation', 'texts'][i % 3]}, checks passed`, `14:${50 - i * 4}`])] },
   DONE[1], DONE[2],
   { out: false, icon: 'visibility', text: 'Reviewed 14 pull requests, and posted nothing', rows: [['14 of greenhouse-api', 'Wait for you, as one line', '14:52']] },
   DONE[4],
@@ -80,9 +80,9 @@ const THREADS = [
   { id: 't1', where: 'src/frost/warning.ts:42', said: [
     ['noor', '10:12', 'Keep the time zone with the garden. Now every page has to ask for it.'],
     [ME, '10:31', 'The time zone follows from the address, so a second copy can become wrong when the garden moves.', true],
-    ['noor', '11:05', 'Gardens do not move. Asking each time costs a request per page.'],
+    ['noor', '11:05', 'I still want it in the garden. That address never changes.'],
     [ME, '11:24', 'It is one request for all gardens on a page, and it is kept for a day. I would leave it as it is.', true],
-    ['noor', '13:16', 'I still want it in the garden.']] },
+    ['noor', '13:16', 'Gardens do not move. Asking each time costs a request per page.']] },
   { id: 't2', where: 'tests/warning.test.ts:8', said: [['noor', '10:14', 'Please add a test with a garden in Tokyo.'], [ME, '10:31', 'Done, with one for Honolulu too.', true]], solved: true },
   { id: 't3', where: null, said: [['ravi', '12:02', 'Does this also count for the mail of the morning?']] },
 ];

@@ -67,7 +67,7 @@ function cardOf(item) {
     case 'disagree': return `${from(item, item.chat, 'Your pull request 41')}${disagreement()}`;
     case 'merge': return `${from(item, item.chat, 'Your pull request 36')}${mergeCard()}`;
     case 'prepared': return `${from(item, item.chat, 'Your pull request 44')}${preparedCard()}`;
-    case 'review': return `${from(item, item.title, 'Pull request 38 of mila')}${reviewCard()}`;
+    case 'review': return `${from(item, 'Pull request 38 of mila', 'Reviewed by an agent')}<p class="quoted">${quote('Correct the names of three plants')}</p>${reviewCard()}`;
     case 'bundle': return bundleCard(item);
   }
 }
@@ -80,19 +80,19 @@ const approval = ({ title, detail, reason, note, yes, no = 'Don’t allow', auto
   <div class="answers">${auto ? `<button type="button" class="quiet auto" ${attrs('auto')}>Allow, and switch this chat to Auto</button>` : ''}<button type="button" ${attrs(refuse)}>${no}${inInbox ? ' <small>D</small>' : ''}</button><button type="button" class="yes" ${attrs(does)}>${yes}${inInbox ? ' <small>A</small>' : ''}</button></div></section>`;
 
 const disagreement = () => `<section class="card ask" aria-label="Disagreement"><h3>${icon('merge')}noor and the agent do not agree</h3>
-  <p>After three rounds, one point is left: <b>where the time zone of a garden is kept.</b> The other 4 comments are solved.</p>
-  <div class="sides"><div><small><b>noor</b></small><p>In the garden itself. Asking each time costs a request per page, and gardens do not move.</p></div><div><small><b>The agent</b></small><p>As it is. It follows from the address, so a second copy can become wrong. The request is kept for a day.</p></div></div>
+  <p>After three rounds, one point is left, at <code>src/frost/warning.ts:42</code>. The other 4 comments are solved.</p>
+  <div class="sides"><div><small><b>noor</b></small><p>${quote('Gardens do not move. Asking each time costs a request per page.')}</p></div><div><small><b>The agent</b></small><p>${quote('It is one request for all gardens on a page, and it is kept for a day. I would leave it as it is.')}</p></div></div>
   <form data-form="agree"><input class="input" aria-label="What the agent should know" placeholder="Say how to go on, if you like" data-words></form>
   <div class="row">${button('filled', 'Do what noor asks', 'handled', 'The agent does what noor asks')}${button('text', 'Keep it, and tell noor why', 'handled', 'The agent keeps it and tells noor')}${button('text', 'I answer noor myself', 'open-place')}</div>
   <p><small>The agent then has three rounds again.</small></p></section>`;
 
-const mergeCard = () => approval({ title: 'Merge “Read the soil data once” into main?', yes: 'Merge', no: 'Not this one', does: 'merged', refuse: 'not-merged', reason: 'It goes out as sam, as one commit, the way this repository does it. It cannot be taken back from here.',
-  facts: `<div style="margin-top:10px">${['Approved by tom, who saw the last commit', '8 of 8 checks passed', 'No comment is open'].map((one) => `<p class="fact">${icon('check')}${one}</p>`).join('')}</div>` });
+const mergeCard = () => approval({ title: 'Merge pull request 36 into main?', yes: 'Merge', no: 'Not this one', does: 'merged', refuse: 'not-merged', reason: 'It goes out as sam, as one commit, the way this repository does it. It cannot be taken back from here.',
+  facts: `<p class="quoted">${quote('Read the soil data once')}, commit <code>a31f09c</code></p><div style="margin-top:10px">${['tom, who can write here, approved this commit', '8 of 8 checks passed on this commit', 'No comment is open'].map((one) => `<p class="fact">${icon('check')}${one}</p>`).join('')}</div>` });
 
 /** The agent did the work, and nothing went out yet. */
 const preparedCard = () => `<section class="card ask" aria-label="Ready to push and answer"><h3>${icon('arrow_upward')}Ready to push and answer</h3><p>ravi left 1 comment. The agent changed 1 file, and the tests passed. Nothing is sent yet.</p>
   <div class="minidiff"><b>src/plants/names.ts</b>${[['-', 'names.sort();'], ['+', 'names.sort((a, b) => a.localeCompare(b, locale));']].map(([sign, text]) => `<div class="${sign === '+' ? 'c-add' : 'c-del'}"><i>${sign === '-' ? '−' : '+'}</i>${esc(text)}</div>`).join('')}</div>
-  <div class="sides"><div><small><b>ravi</b> on names.ts:31</small><p>This puts Ä behind Z.</p></div><div><small><b>The answer</b>, as sam</small><p>Right. It now sorts by the language of the garden.</p></div></div>
+  <div class="sides"><div><small><b>ravi</b> on names.ts:31</small><p>${quote('This puts Ä behind Z.')}</p></div><div><small><b>The answer</b>, as sam</small><p>${quote('Right. It now sorts by the language of the garden.')}</p></div></div>
   <form data-form="agree"><input class="input" aria-label="What should be different" placeholder="Say what should be different" data-words></form>
   <div class="row">${button('filled', 'Push and answer', 'handled', 'Pushed and answered as sam')}${button('text', 'Look at the changes', 'open-place')}${button('text', 'Do nothing with it', 'handled', 'Nothing was sent')}</div></section>`;
 
@@ -101,16 +101,16 @@ const reviewCard = () => `
   <p class="dim">6 lines changed in 1 file · checks passed · ${S.approve === 'trial' ? 'by your rules Puffin would have approved this' : 'it comes to you because you review these yourself'}</p>
   <div class="minidiff"><b>locales/en/plants.json</b>${[['-', '"basil": "Ocimum basilikum",'], ['+', '"basil": "Ocimum basilicum",'], ['-', '"fig": "Ficus carrica",'], ['+', '"fig": "Ficus carica",'], ['-', '"olive": "Olea europea"'], ['+', '"olive": "Olea europaea"']].map(([sign, text]) => `<div class="${sign === '+' ? 'c-add' : 'c-del'}"><i>${sign === '-' ? '−' : '+'}</i>${esc(text)}</div>`).join('')}</div>
   <div class="row end">${button('text', 'Write a comment', 'open-place')}${button('filled', 'Approve', 'handled', 'Approved as sam')}</div></section>
-  <p class="dim">Approve posts it as <b>sam</b>. This is the whole change, so you can judge it here.</p>`;
+  <p class="dim">Approve posts it as <b>sam</b>, for commit <code>4f1c2aa</code> only. This is the whole change, so you can judge it here.</p>`;
 
 function bundleCard(item) {
   const all = bundleRows();
   if (S.bundleAt === null) return `<div class="where-from"><h2>${all.length} reviews to look at</h2><p class="dim">${item.project} · the oldest waits for ${item.at.replace('min', 'minutes')} · nothing is posted yet</p></div><div class="row">${button('filled', 'Start with the first', 'bundle', 0)}</div>
-    <div class="bundle">${all.map(([n, title, by, plus, minus, says, why], i) => `<button type="button" class="rowbtn prrow" ${attrs('bundle', i)}>${icon('merge')}<span class="two"><b>${esc(title)}</b><small>${n} of ${by} · <span class="delta"><b class="plus">+${plus}</b> <b class="minus">−${minus}</b></span> · ${esc(why)}</small></span><span class="says">${says}</span></button>`).join('')}</div>
+    <div class="bundle">${all.map(([n, title, by, plus, minus, says, why], i) => `<button type="button" class="rowbtn prrow" ${attrs('bundle', i)}>${icon('merge')}<span class="two"><b>${quote(title)}</b><small>${n} of ${by} · <span class="delta"><b class="plus">+${plus}</b> <b class="minus">−${minus}</b></span> · ${esc(why)}</small></span><span class="says">${says}</span></button>`).join('')}</div>
     <p class="dim">Three or more from one project are one line in the Inbox, and count as one.</p>`;
   const [n, title, by, plus, minus, says, why] = all[S.bundleAt];
   const has = says !== 'Nothing found';
-  return `<div class="where-from"><h2>${esc(title)}</h2><p class="dim">Pull request ${n} of ${by} · ${item.project} · ${S.bundleAt + 1} of ${all.length} in this line</p></div>
+  return `<div class="where-from"><h2>Pull request ${n} of ${by}</h2><p class="dim">${item.project} · ${S.bundleAt + 1} of ${all.length} in this line</p></div><p class="quoted">${quote(title)}</p>
     <section class="card"><h3>${icon('checklist')}${has ? `The agent has ${says}` : 'The agent found nothing'}</h3>${has ? '' : `<p>${esc(why)}</p>`}
     ${has ? Array.from({ length: parseInt(says, 10) }, (_, i) => `<label class="tickline"><input type="checkbox" checked><code class="where">${['src/api/parts.ts:88', 'src/api/parts.ts:104', 'tests/parts.test.ts:12', 'src/api/plan.ts:40'][i]}</code></label><textarea class="input" aria-label="Comment ${i + 1}" rows="1">${esc([why, 'This also fails when the first part is empty.', 'Please test this with no parts at all.', 'This name is used for something else in plan.ts.'][i])}</textarea>`).join('') : ''}
     <div class="row"><span class="grow"></span>${button('text', 'Look at the changes', 'open-pr', n)}${has ? button('filled', `Post ${says}`, 'bundle-next') : button('tonal', 'Next', 'bundle-next')}</div></section>
@@ -122,7 +122,7 @@ function periodView() {
   const all = isMany() ? DONE_MANY : DONE;
   const part = (isOut) => all.filter(({ out }) => out === isOut).map(({ icon: name, text, rows }) => {
     const isOpen = S.open.has(text);
-    return `<button type="button" class="rowbtn" aria-expanded="${isOpen}" ${attrs('fold', text)} data-key="d-${esc(text)}">${icon(name)}<span>${text}</span>${icon('chevron_right')}</button>${isOpen ? `<ul>${rows.map(([title, about, at]) => `<li><div><button type="button" class="link" ${attrs('open-pr', 41)}>${esc(title)}</button><small>${esc(about)}</small></div><time>${at}</time></li>`).join('')}</ul>` : ''}`;
+    return `<button type="button" class="rowbtn" aria-expanded="${isOpen}" ${attrs('fold', text)} data-key="d-${esc(text)}">${icon(name)}<span>${text}</span>${icon('chevron_right')}</button>${isOpen ? `<ul>${rows.map(([title, about, at]) => { const [, where, rest] = about.match(/^(\S+ \d+(?:, (?:of \w+|yours))?)[.,] (.*)$/) ?? []; return `<li><div><button type="button" class="link" ${attrs('open-pr', 41)}>${esc(where ?? title)}</button><small>${where ? `${quote(title)} · ${esc(rest)}` : esc(about)}</small></div><time>${at}</time></li>`; }).join('')}</ul>` : ''}`;
   }).join('');
   const name = S.period === 'yesterday' ? 'Yesterday' : isMany() ? 'Since 14:00' : 'Since 09:00';
   return col(`<div class="pagehead"><div><h2>${name}</h2><p class="dim">${S.period === 'yesterday' ? 'Saturday 26 December' : 'Sunday 27 December'} · ${S.waiting.length ? `${words(S.waiting.length, 'thing')} still ${S.waiting.length === 1 ? 'waits' : 'wait'} for you` : 'nothing waits for you'}</p></div>${pauseButton()}</div>

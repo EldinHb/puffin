@@ -118,3 +118,7 @@
 
 /* Nothing is wrong and there is nothing to do: no colour of an error. */
 .notice.calm .ic { color: var(--on-surface-variant); }
+
+/* Words of others cannot change the direction of what stands around them. */
+.theirs { quotes: '“' '”'; unicode-bidi: isolate; overflow-wrap: anywhere; }
+.quoted { font-size: var(--t-body); overflow-wrap: anywhere; }

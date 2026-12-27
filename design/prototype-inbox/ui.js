@@ -8,14 +8,16 @@ const toggle = (isOn, label, does, arg) => `<button type="button" class="switch"
 const seg = (label, does, now, all) => `<span class="seg" role="group" aria-label="${esc(label)}">${all.map(([id, text]) => `<button type="button" aria-pressed="${id === now}" ${attrs(does, id)}>${text}</button>`).join('')}</span>`;
 const setting = (text, small, control) => `<div class="setting"><span>${text}${small ? `<small class="dim">${small}</small>` : ''}</span>${control}</div>`;
 const workingMark = '<span class="mark mark-a on" aria-hidden="true"></span>';
-const said = (by, at, text, isAgent) => `<article><p class="dim"><b>${by === ME ? 'You' : by}</b> · ${at} ${isAgent ? '<span class="agentsaid">written by the agent</span>' : ''}</p><p>${esc(text)}</p></article>`;
+const said = (by, at, text, isAgent) => `<article><p class="dim"><b>${by === ME ? 'You' : by}</b> · ${at} ${isAgent ? '<span class="agentsaid">written by the agent</span>' : ''}</p><p>${isAgent || by === ME ? esc(text) : quote(text)}</p></article>`;
+/** Words of others: always between quotation marks, never as a title or a button of Puffin. */
+const quote = (text) => `<q class="theirs">${esc(text)}</q>`;
 const col = (html, cls = '') => `<div class="scroll" tabindex="0" role="region" aria-label="Content"><div class="col page ${cls}">${html}</div></div>`;
 
 const S = {
   mode: 'light', cat: 'inbox', tab: { kind: 'inbox' }, waiting: [...NORMAL], later: [], sel: 'question', period: null, laterOpen: false,
   open: new Set(), chosen: 0, paused: false, state: 'normal', filter: 'all', split: false, noside: false,
   own: 'self', reviews: 'mine', comments: 'ask', approve: 'trial', merge: 'ask', isOn: true, kept: { 'greenhouse-api': { own: 'self', reviews: 'mine', comments: 'ask', approve: 'self', merge: 'self', isOn: true } }, keep: true, summaries: ['09:00', '14:00'], watchHere: 'self', consent: null, project: 'garden-planner',
-  rules: { lines: 100, kinds: ['docs', 'tests', 'text'], people: ['mila', 'noor', 'ravi', 'tom'], paths: [], most: 10 },
+  rules: { lines: 100, kinds: ['docs', 'text'], people: ['mila', 'noor', 'ravi', 'tom'], paths: [], most: 10 },
   solved: new Set(['t2']), replies: {}, key: 'none', dialog: null, bundleAt: null,
 };
 
