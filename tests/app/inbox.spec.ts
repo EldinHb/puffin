@@ -249,6 +249,9 @@ test('it is empty at first, fits a narrow window, and all of it can be read in l
   await garden.palette('inbox');
   await expect(garden.view).toContainText('Nothing waits for you');
   await shoot(garden, 'inbox-empty-light-1440');
+  await garden.palette('dark mode');
+  await shoot(garden, 'inbox-empty-dark-1440');
+  await garden.palette('light mode');
   await chats(garden, 'A question', 'approval one', 'A job in the garden', 'An error');
   await count(garden, 4);
   await garden.palette('inbox');

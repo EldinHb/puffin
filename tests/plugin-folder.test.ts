@@ -230,7 +230,7 @@ test('screens, commands and settings say what they show, and all that they name 
     [{ agent: { skills: [{ ...good.agent.skills[0], file: 'gone.md' }] } }, 'error plugin.json: agent.skills.0.file: There is no file gone.md.'],
     [{ agent: { skills: [{ ...good.agent.skills[0], text: 'Other words' }] } }, 'error plugin.json: agent.skills.0.text: Write this in how.md.'],
     [{ agent: { prompts: [{ id: 'p', name: 'P', text: ' ' }] } }, 'error plugin.json: agent.prompts.0.text'],
-    [{ layout: { hidden: ['chats'] } }, 'error plugin.json: layout.hidden.0: This has to be a category that can be missed, so not chats, plugins, settings.'],
+    [{ layout: { hidden: ['chats'] } }, 'error plugin.json: layout.hidden.0: This has to be a category that can be missed, so not inbox, chats, plugins, settings.'],
     [{ description: 'x'.repeat(301) }, 'error plugin.json: description'],
   ];
   for (const [change, says] of bad) {

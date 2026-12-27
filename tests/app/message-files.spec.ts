@@ -396,6 +396,7 @@ test('a file that is left out after a rewind is still there for the undo, and go
   await expect(view.locator('.sentfiles')).toContainText('logo.svg');
   expect(has(garden, 'logo.svg')).toBe(true);
 
+  await expect(garden.box).toBeFocused(); // The undo is over then. The messages can be back before that.
   await rewind();
   await leaveOut.click();
   await garden.say('Without it');
