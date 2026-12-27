@@ -9,7 +9,7 @@ import { named, NotDone, type Address } from './github.ts';
 import { NoRoom, notSure } from './outward.ts';
 import { askAboutKeys } from './sensitive.ts';
 import { askOne, asText, noRepository } from './questions.ts';
-import { filesRead } from './read-facts.ts';
+import { filesRead, onlyBase } from './read-facts.ts';
 import { OnePerItem, openItem, signed, type ItemId, type Tools } from './shared.ts';
 import { ask, type Git } from './state.ts';
 import { askShort } from './watch-questions.ts';
@@ -118,7 +118,8 @@ export class Reviews {
       if (isAlone && !host.chats.hasRoom(chat.agentId)) throw new NoRoom();
       const params = { ...chat, repositories: [{ repositoryId, access: 'read' as const }], text: `Review pull request ${number}`, source };
       const ofOthers = { commit: commit!, base };
-      const files = isAlone ? await filesRead(host, top, base, commit!) : null;
+      const only = isAlone ? await onlyBase(git, tip!, commit!) : null;
+      const files = only === null ? null : (await filesRead(host, top, only, commit!));
       const chatId = isAlone
         ? host.chats.open(params, { alone: { withLeftOut: false }, ofOthers, forPull: { url: source.url, does: 'review', chatId: null } })
         : await host.chats.start(params, { said: asText(read), ofOthers });

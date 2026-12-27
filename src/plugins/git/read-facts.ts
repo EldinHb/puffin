@@ -1,7 +1,7 @@
 import type { Host } from '../../plugin-api/index.ts';
 import { ProblemError } from '../../protocol/index.ts';
 import type { Address, GitHub } from './github.ts';
-import { hiddenIn, kindOf } from './rules.ts';
+import { hiddenIn, kindOf, runsIn } from './rules.ts';
 import { keyInCode } from './sensitive.ts';
 import { ask, type Git } from './state.ts';
 
@@ -69,10 +69,13 @@ export interface ReadFile {
   /** The file itself is somewhere else, and only its name for it is here. */
   isInLfs: boolean;
   /** Something in the lines that came in. "unread": Puffin did not look through them. */
-  sign: 'unseen' | 'mixed' | 'key' | 'unread' | null;
+  sign: 'unseen' | 'mixed' | 'key' | 'runs' | 'unread' | null;
 }
 
-/** Null when there are more files than anybody would judge by a rule. */
+/**
+ * What a merge of this commit brings, as `base` is where it left the trunk (`onlyBase`). Null when there are more files than anybody
+ * would judge by a rule.
+ */
 export async function filesRead(host: Host, top: string, base: string, commit: string): Promise<ReadFile[] | null> {
   const git: Git = (...args) => host.git(top, args);
   const raw = (await git('diff-tree', '-r', '-z', '-M', '--no-commit-id', '--raw', base, commit)).split('\0');
@@ -101,9 +104,15 @@ export async function filesRead(host: Host, top: string, base: string, commit: s
   const env = await host.env();
   for (const [index, file] of files.entries()) {
     const lines = added?.[index];
-    file.sign = !lines ? 'unread' : keyInCode(lines.join('\n'), env) !== null ? 'key' : (lines.map((line) => hiddenIn(line, kindOf(file.path))).find((one) => one !== null) ?? null);
+    file.sign = !lines ? 'unread' : keyInCode(lines.join('\n'), env) !== null ? 'key' : (lines.map((line) => hiddenIn(line, kindOf(file.path))).find((one) => one !== null) ?? (lines.some((line) => runsIn(line, kindOf(file.path))) ? 'runs' : null));
   }
   return files;
+}
+
+/** Where this commit left the trunk. Null when there are more of those places: then what a merge brings can be more than what differs from one of them. */
+export async function onlyBase(git: Git, trunk: string, commit: string): Promise<string | null> {
+  const all = ((await ask(git, 'merge-base', '--all', trunk, commit)) ?? '').split('\n').filter(Boolean);
+  return all.length === 1 ? all[0]! : null;
 }
 
 /** The lines that came in, for each file. Null when that is too much, or when it is not sure which file they are of. */
