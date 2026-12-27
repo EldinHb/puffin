@@ -158,7 +158,7 @@ describe('by hand', () => {
     const one = pull(1, { threads: [thread('T1')] });
     const { client } = await listed();
     const reply = (text: string, id = sendId) => refusal(client.call(plugin, 'reply', { url: `${URL}1`, threadId: 'T1', sendId: id, text }));
-    if (how === 'known') expect(await reply('Because.')).toBe('It worked.');
+    if (how === 'known') expect(await reply('Because.')).toBe('It was done.');
     else {
       // GitHub takes it, and shows it only later.
       const hidden = one.threads![0]!.comments;
@@ -170,8 +170,8 @@ describe('by hand', () => {
     }
     expect(await reply('Because of the cold.')).toBe('Your reply is on GitHub already, with the words of your first try. What you changed after it was not sent.');
     expect(one.threads![0]!.comments).toHaveLength(2);
-    expect(await reply('Because.')).toBe('It worked.');
-    expect(await reply('Because of the cold.', 'window-0002')).toBe('It worked.');
+    expect(await reply('Because.')).toBe('It was done.');
+    expect(await reply('Because of the cold.', 'window-0002')).toBe('It was done.');
     expect(one.threads![0]!.comments.map(({ body }) => body.split('\n')[0]).slice(1)).toEqual(['Because.', 'Because of the cold.']);
   });
 

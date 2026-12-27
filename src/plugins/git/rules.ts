@@ -89,7 +89,7 @@ const RUNS = [
 ];
 /** Only in documentation: texts have places to fill in too. Tools read `.md` as a program as well, such as Docusaurus and VitePress. */
 const RUNS_IN_DOCS = [
-  /<\/?(style\b|[A-Z][\w.]*[\s/>]|[a-z][\w]*[-.:][\w.:-]*[\s/>]|[^>]*\s[:@v][\w-]*=)/,
+  /<\/?(style\b|[A-Z][\w.]*[\s/>]|(?!https?:|mailto:)[a-z][\w]*[-.:][\w.:-]*[\s/>]|[^>]*\s[:@v][\w-]*=)/,
   /\{\{|\{%|<%|<\?(php|=)|--8<--|\$\{|\$\(/,
   /^\s*(import|export)\s+(.*\bfrom\b|["'{*]|default\b|const\b|let\b|function\b|class\b|async\b)/,
   /\{[^{}]*([(=;`.[]|=>)[^{}]*\}/, // What stands between these is a program there, and a name in it can be one too.
