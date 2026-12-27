@@ -51,6 +51,8 @@ export type SystemEvent =
   /** Whether the system showed the last notification. It does not when the user or the system does not allow it. */
   | { type: 'notice-shown'; isShown: boolean };
 
+export type WentWell = { ok: true } | { ok: false; problem: Problem };
+
 /** All the window can reach outside its own page. The preload puts it on `window.puffin`. */
 export interface Bridge {
   /**
@@ -66,7 +68,16 @@ export interface Bridge {
    * Keeps a key for one of `manifest.keys`, encrypted, and never gives it back. `hash` is the version whose sites the user
    * has in view: with another one it is refused. Never throws.
    */
-  setPluginKey(given: { pluginId: string; keyId: string; hash: string; key: string }): Promise<{ ok: true } | { ok: false; problem: Problem }>;
+  setPluginKey(given: { pluginId: string; keyId: string; hash: string; key: string }): Promise<WentWell>;
+  /**
+   * Opens the user's browser to sign in to one of `manifest.accounts`. `hash` is the version that the user has in view. "ok" says
+   * that the browser is open; how it went is in `outside.accounts`. One at a time. Never throws.
+   */
+  signIn(given: { pluginId: string; accountId: string; hash: string }): Promise<WentWell>;
+  /** When the browser could not come back: the address where it ended, as the user pasted it. */
+  signInWith(address: string): Promise<WentWell>;
+  /** Ends the one that goes on. */
+  cancelSignIn(): Promise<WentWell>;
   /** Shows the system's folder dialog. Null when the user cancels. */
   chooseFolder(): Promise<string | null>;
   /** Shows the system's dialog for files to send along. Their full paths; empty when the user cancels. */

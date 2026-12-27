@@ -535,6 +535,8 @@ export const ApprovalItem = z.object({
   forProject: z.boolean().default(false),
   /** In Auto the agent itself would judge this one. Then there is one more answer in the chat: yes, and the chat goes to Auto (`toAuto`). Never for a push, a post or an address. */
   canGoToAuto: z.boolean().optional(),
+  /** `always` is about a tool of a plugin, and holds in every chat. Offer it in a menu, not as a third button. */
+  isTool: z.boolean().optional(),
   /** That was the answer. */
   wentToAuto: z.boolean().optional(),
 });
@@ -1016,10 +1018,10 @@ export const Done = z.object({
   at: time,
   /**
    * Others see all of these but the last two, under the name of the user: see `isForOthers`. "link": added to the text of a pull request which others belong to it. "review": posted
-   * comments. "command": a command of an agent that sends something, as far as Puffin can read it, and that did not fail. The list cannot be complete: say so where it is shown (`NOT_ALL`). "reply": the user answered in a thread. "answer": an agent did. "run": a schedule ran. "read": an agent reviewed a
+   * comments. "command": a command of an agent that sends something, as far as Puffin can read it, and that did not fail. The list cannot be complete: say so where it is shown (`NOT_ALL`). "send": a plugin sent something to a service with an account or key of the user; `about` says which plugin and where. "reply": the user answered in a thread. "answer": an agent did. "run": a schedule ran. "read": an agent reviewed a
    * pull request, and nothing was posted.
    */
-  what: z.enum(['push', 'open', 'link', 'reply', 'answer', 'solve', 'reopen', 'ask-review', 'review', 'approve', 'merge', 'command', 'run', 'read']),
+  what: z.enum(['push', 'open', 'link', 'reply', 'answer', 'solve', 'reopen', 'ask-review', 'review', 'approve', 'merge', 'command', 'send', 'run', 'read']),
   /** "itself": nobody was asked about this one. "yes": after a yes to exactly this. "user": the user did it themselves. Only the first counts as done without them. */
   by: z.enum(['itself', 'yes', 'user']),
   /** With its name at that time, because it can be removed since. */

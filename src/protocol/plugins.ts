@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { Account, GivenAccount, ToolChoice } from './accounts.ts';
+import { isHost } from './hosts.ts';
 import { Theme } from './look.ts';
 import { Problem } from './problem.ts';
 import { visible } from './visible.ts';
@@ -29,10 +31,6 @@ const isPlain = (text: string) => visible(text) === text && text.trim() === text
 /** `*` is a part of one name, and `**` any folders. A folder of git is never part of it. */
 const isPath = (path: string) =>
   isPlain(path) && !path.includes('\\') && !path.startsWith('~') && path.split('/').every((name) => !['', '.', '..', '.git'].includes(name.toLowerCase()) && (name === '**' || !name.includes('**')));
-/** A public name as others know it. An address in numbers or a name of this computer or network has no owner that a person can know. */
-const isHost = (host: string) =>
-  host.length <= 253 && /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])$/.test(host) && !/\.(local|localhost|internal|lan|home|arpa|test|invalid)$/.test(host);
-
 const listOf = (one: z.ZodType<string>) => z.array(one).min(1).max(20);
 /** A right as a plugin asks it: by its name, or with exactly which files, sites or commands. */
 export const Right = z.union([
@@ -103,6 +101,8 @@ export const PluginTool = z.strictObject({
   description: z.string(),
   /** It needs no question. Puffin holds it to that: this code cannot change, send, run or keep anything. */
   onlyReads: z.boolean().default(false),
+  /** The one account or key with which it fetches, by its id. Puffin holds it to that: it can ask with GET and HEAD, and nothing else. */
+  fetches: z.string().optional(),
   input: z.array(ToolInput).max(10).default([]),
 });
 export type PluginTool = z.infer<typeof PluginTool>;
@@ -158,6 +158,8 @@ export const Manifest = z.strictObject({
   permissions: z.array(Right).default([]),
   /** Keys of services, which only Puffin sees. */
   keys: z.array(ServiceKey).max(5).default([]),
+  /** Where the user can sign in, and only Puffin has what comes of it. */
+  accounts: z.array(Account).max(3).default([]),
   /** An icon in the rail, with a list in the sidebar. */
   categories: z.array(z.strictObject({ id, name: z.string(), icon: z.string(), /** From the top. Chats are 0. */ order: z.number(), /** From outside: what the sidebar shows. */ panel: Panel.optional() })).default([]),
   tabs: z.array(z.strictObject({ id, name: z.string(), icon: z.string(), /** It is in the `+` of a pane. For what has no category. */ isInPlus: z.boolean().default(false), /** Keys that it needs for itself while it has the focus, such as Control R. The key that starts the pane keys is never among them. */ keys: z.array(z.string()).default([]), /** From outside: what it shows. */ panel: Panel.optional() })).default([]),
@@ -189,8 +191,11 @@ export const Manifest = z.strictObject({
 });
 export type Manifest = z.infer<typeof Manifest>;
 
+/** What a choice of the user for this tool was made for. When it is another one, "never" and "once" go back to "mode". */
+export const stampOf = ({ permissions, keys, accounts }: Manifest, tool: PluginTool) => JSON.stringify([tool, permissions, keys, accounts]);
+
 /** Of what an outside plugin can use. The first number is `api`. Within it things are only added. */
-export const PLUGIN_API = '1.1';
+export const PLUGIN_API = '1.2';
 
 /**
  * A plugin from outside that asks something of Puffin or of another plugin, with exactly which version, and the project
@@ -244,6 +249,10 @@ export const Outside = z.object({
   settings: z.record(z.string(), FieldValue).default({}),
   /** Which of `manifest.keys` the user gave, by id. One that is not in here was not given. */
   keys: z.record(z.string(), GivenKey).default({}),
+  /** Of each of `manifest.accounts`, by id. */
+  accounts: z.record(z.string(), GivenAccount).default({}),
+  /** What the user chose for its tools, by name. "mode" for one that is not in here. */
+  tools: z.record(z.string(), ToolChoice).default({}),
   /** What its slots show now, in the projects that `showPlugins` named. */
   shown: z.array(Shown).default([]),
   /** The user removed it. `undoRemovePlugin` brings it back with its data, until no days are left. Days on which Puffin ran. */
