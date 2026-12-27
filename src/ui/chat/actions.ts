@@ -7,9 +7,10 @@ import { isOver } from '../lib/problems.ts';
 import { savedStore } from '../lib/saved.ts';
 import { createStore } from '../lib/store.ts';
 import { listed } from '../lib/text.ts';
-import { activeTab, close, findTab, openQuietly, openTab, retarget, tabById, workspace, type Tab } from '../panes/workspace.ts';
+import { activeTab, close, findTab, isTabInView, openQuietly, openTab, putBack, retarget, tabById, workspace, type Tab } from '../panes/workspace.ts';
 import { remember, removal, say, side, showSnack } from '../shell/state.ts';
 import { nameFrom, PREVIEW } from '../studio/names.ts';
+import { addRest } from './add-files.ts';
 import { coming, filesOf, leaving, returnFiles, setFiles } from './files.ts';
 import { modesFor, type ModeChoice } from './modes.ts';
 import { addPoint, points, setPoint } from './pointed.ts';
@@ -96,18 +97,28 @@ const isAdding = (key: string) => coming.get().some((one) => one.key === key);
 
 /** Closes the tab of a chat. Text in one that never started would be lost, so that can be undone. */
 export function closeChat(tab: Tab) {
+  if (tab.about === null && leaving.get().includes(tab.id)) {
+    close(tab.id); // The draft stays for `startChat`, which still waits.
+    return showSnack('Your message goes as soon as its files are added.');
+  }
   const text = tab.about === null ? drafts.get()[tab.id] : undefined;
   const pointed = points.get()[tab.id];
   const files = filesOf(tab.id);
   const choice = choices.get()[tab.id];
+  const adding = coming.get().filter(({ key }) => key === tab.id);
   close(tab.id);
   if (tab.about !== null) return;
   forgetDraft(tab.id);
+  if (adding.length) coming.set((now) => now.filter((one) => !adding.includes(one)));
   // One that is being sent goes on, and its chat comes in the sidebar.
-  if ((!text && !pointed && !files.length) || isStarting(tab.id)) return;
+  if ((!text && !pointed && !files.length && !adding.length) || isStarting(tab.id)) return;
   showSnack('You closed a message you had not sent.', {
     name: 'Bring back the message you closed',
-    run: () => focusInside(putInNewChat({ text: text ?? '', pointed, files }, choice).id),
+    run: () => {
+      const { id } = putInNewChat({ text: text ?? '', pointed, files }, choice);
+      if (adding.length) addRest(id, adding);
+      focusInside(id);
+    },
   });
 }
 
@@ -118,6 +129,24 @@ function putInNewChat({ text, pointed, files }: { text: string; pointed: Pointed
   returnFiles(tab.id, files);
   if (choice) choose(tab.id, choice);
   return tab;
+}
+
+/** The draft of a new chat whose tab is closed, because it was to be sent. */
+export const isLost = (key: string) => !tabById(key) && !isStarting(key) && !isEmptyDraft(key);
+
+/** Opens the tab of such a draft again, with what is known about it. Whoever types goes on typing where they are. */
+export function bringBack(key: string) {
+  const wasInside = panelElement(activeTab().id)?.contains(document.activeElement);
+  putBack(key);
+  if (wasInside && activeTab().id === key) focusInside(key);
+}
+
+/** For a message that waited, because the user can be elsewhere by now. */
+export function tellNotSent(key: string) {
+  const tab = tabById(key) ?? findTab('chat', key);
+  if (tab && isTabInView(tab.id)) return;
+  const title = engineState().chats.get(key)?.chat.title;
+  showSnack(title ? `A message in “${title}” was not sent. It is still in its box.` : 'A message was not sent. It is in the tab of a new chat.');
 }
 
 /** Shows the system's folder dialog and makes the folder a project. Null when the user cancels. */
@@ -152,16 +181,16 @@ function readWarnings(agent: Agent) {
 /** A video is looked at first, which can take a while. False when the user typed on, or when a file could not be added. */
 async function whenAdded(key: string): Promise<boolean> {
   if (!isAdding(key)) return true;
-  if (leaving.get().has(key)) return false;
+  if (leaving.get().includes(key)) return false;
   setProblem(key, undefined);
   const text = drafts.get()[key];
-  leaving.set((now) => new Set([...now, key]));
+  leaving.set((now) => [...now, key]);
   return new Promise((resolve) => {
     const look = () => {
       const isSame = drafts.get()[key] === text;
       if (isSame && isAdding(key)) return;
       stops.forEach((stop) => stop());
-      leaving.set((now) => new Set([...now].filter((one) => one !== key)));
+      leaving.set((now) => now.filter((one) => one !== key));
       resolve(isSame && !problems.get()[key]);
     };
     const stops = [coming.subscribe(look), drafts.subscribe(look)];
@@ -178,7 +207,7 @@ async function beginPlugin(tabId: string, text: string, from: string | null): Pr
   const base = engineState().plugins.find(({ id }) => id === from)?.manifest.name;
   try {
     const { projectId } = await request('startStudio', { name: nameFrom(base ? `My ${base}` : text), from });
-    if (tabById(tabId)) choose(tabId, { projectId }); // When the chat cannot start now, it does so in here later.
+    if (choices.get()[tabId]) choose(tabId, { projectId }); // When the chat cannot start now, it does so in here later.
     return projectId;
   } finally {
     beginning.delete(tabId);
@@ -186,7 +215,18 @@ async function beginPlugin(tabId: string, text: string, from: string | null): Pr
 }
 
 export async function startChat(tabId: string) {
-  if (!(await whenAdded(tabId))) return;
+  if (!isAdding(tabId)) return start(tabId);
+  const { project, agent, model, effortId } = resolve(engineState(), choices.get()[tabId] ?? lastChoice.get());
+  // What the user sees now, whatever they choose for another chat while this one waits.
+  choose(tabId, { ...(project && { projectId: project.id }), ...(agent && { agentId: agent.id }), ...(model && { modelId: model.id, effortId }) });
+  const text = drafts.get()[tabId];
+  if (await whenAdded(tabId)) await start(tabId);
+  else if (tabById(tabId) && (leaving.get().includes(tabId) || drafts.get()[tabId] !== text)) return; // A second Enter, or the user types on.
+  if (isLost(tabId)) bringBack(tabId);
+  if (tabById(tabId)?.about === null && !isEmptyDraft(tabId)) tellNotSent(tabId);
+}
+
+async function start(tabId: string) {
   const text = drafts.get()[tabId]?.trim() ?? '';
   const files = filesOf(tabId);
   // A second Enter must not start another chat.
@@ -213,11 +253,13 @@ export async function startChat(tabId: string) {
 
 /** Sends the draft. The box is emptied at once, and gets its text back when the engine refuses it. */
 export async function sendDraft(chatId: string) {
-  if (!(await whenAdded(chatId))) return;
+  const isWaiting = isAdding(chatId);
+  if (!(await whenAdded(chatId))) return problems.get()[chatId] && tellNotSent(chatId);
+  if (!engineState().chats.has(chatId)) return; // Removed meanwhile. It is in the box when the chat comes back.
   const text = drafts.get()[chatId]?.trim() ?? '';
   const files = filesOf(chatId);
   if (!text && !files.length) return;
-  await attempt(chatId, async () => {
+  const isSent = await attempt(chatId, async () => {
     needConnection();
     const pointed = points.get()[chatId];
     setDraft(chatId, '');
@@ -225,6 +267,7 @@ export async function sendDraft(chatId: string) {
     setFiles(chatId, []);
     await deliver(putOnItsWay(chatId, text, null, { pointed, files }));
   });
+  if (!isSent && isWaiting && engineState().chats.has(chatId)) tellNotSent(chatId);
 }
 
 /** Sends a text that the user chose with a button, apart from what they typed. */
@@ -265,8 +308,15 @@ async function deliver(message: Sending) {
     if (start) began(key, chatId, message, isFirst);
   } catch (error) {
     // The text of a new chat is still in its box. When its tab or its chat is gone, it gets a new one.
-    if (start ? !tabById(key) : toProblem(error).code === 'not-found') {
-      putInNewChat(message, start);
+    if (start && !tabById(key)) {
+      setDraft(key, text);
+      setPoint(key, pointed);
+      setFiles(key, files);
+      choose(key, { ...start, stop: { at: start.limit } });
+      bringBack(key);
+      tellNotSent(key);
+    } else if (!start && toProblem(error).code === 'not-found') {
+      putInNewChat(message, null);
       showSnack('A message could not be sent. It is in a new chat.');
     } else if (!start) {
       addToDraft(key, text);

@@ -14,6 +14,7 @@ import './styles/settings.css';
 import './styles/palette.css';
 import { engineState, subscribe } from './client.ts';
 import { resumeSending } from './chat/actions.ts';
+import { resumeAdding } from './chat/add-files.ts';
 import { followFiles } from './chat/kept-files.ts';
 import { listenToKeys } from './commands/keys.ts';
 import { focusInside } from './lib/focus.ts';
@@ -75,6 +76,7 @@ const start = () => {
     </>,
   );
   flushSync(() => draw('work', <WorkArea />));
+  resumeAdding(); // Now that it is known which tabs are in view.
   focusInside(activeTab().id);
   if (window.puffin.bare) showSnack(window.puffin.bare === 'crashed' ? 'The window crashed twice, so Puffin opened without the plugins you added' : 'Puffin opened without the plugins you added');
   draw('top', <Connection />);

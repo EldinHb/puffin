@@ -4,7 +4,6 @@ import { engineState, request } from '../client.ts';
 import type { IconName } from '../icons/icons.ts';
 import { isRecord, isTextList } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
-import { createStore } from '../lib/store.ts';
 import { listed, size } from '../lib/text.ts';
 import { showSnack } from '../shell/state.ts';
 
@@ -58,13 +57,21 @@ export interface Coming {
   id: string;
   key: string;
   name: string;
+  /** Its full path, or what is in it. Null for what had no path, once Puffin started again. */
+  file: string | File | null;
   /** What is there already of a video. */
   fileId: string | null;
 }
-export const coming = createStore<Coming[]>([]);
 
-/** By draft key: the user chose Send, and the message goes as soon as its files are in. */
-export const leaving = createStore<ReadonlySet<string>>(new Set());
+const isComing = (one: unknown): one is Coming =>
+  isRecord(one) && [one.id, one.key, one.name, one.file ?? '', one.fileId ?? ''].every((part) => typeof part === 'string');
+
+export const coming = savedStore<Coming[]>('coming', [], (saved) => (Array.isArray(saved) ? saved.filter(isComing) : null), (all) =>
+  all.map((one) => (typeof one.file === 'string' ? one : { ...one, file: null })),
+);
+
+/** By draft key: the user chose Send, and the message goes as soon as its files are in, also when its tab is closed. */
+export const leaving = savedStore<string[]>('leaving', [], (saved) => (isTextList(saved) ? saved : null));
 
 export const FILE_ICONS: Record<Attachment['kind'], IconName> = { image: 'image', video: 'movie', file: 'description' };
 

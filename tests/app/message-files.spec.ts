@@ -413,3 +413,213 @@ test('a file that is left out without a connection goes once there is one', asyn
   await expect.poll(() => held(garden)).toEqual(['logo.svg']);
   garden.errors.length = 0;
 });
+
+/** Files stay on their way until the test lets them go on. */
+async function holdAdding({ app }: Puffin) {
+  await app.evaluate(({ ipcMain }) => {
+    const all = globalThis as unknown as { goOn: () => void };
+    const own = ipcMain.listeners('engine:send') as ((...args: unknown[]) => void)[];
+    const held: unknown[][] = [];
+    const pass = (args: unknown[]) => own.forEach((one) => one(...args));
+    let isHeld = true;
+    ipcMain.removeAllListeners('engine:send');
+    ipcMain.on('engine:send', (...args: unknown[]) => {
+      if (isHeld && (args[2] as { method?: string }).method === 'addFile') held.push(args);
+      else pass(args);
+    });
+    all.goOn = () => {
+      isHeld = false;
+      held.splice(0).forEach(pass);
+    };
+  });
+  return () => app.evaluate(() => (globalThis as unknown as { goOn: () => void }).goOn());
+}
+
+const notice = ({ page }: Puffin) => page.locator('.snack.on');
+const chats = ({ page }: Puffin) => page.locator('#side .item');
+/** The messages of the user in all chats, as the engine has them. */
+function said({ home }: Puffin) {
+  const data = new DatabaseSync(join(home, 'puffin.db'), { readOnly: true });
+  try {
+    const all = data.prepare(`select body from item where body ->> 'kind' = 'text' order by rowid`).all() as { body: string }[];
+    return all.map(({ body }) => JSON.parse(body) as { from: string; text: string; files?: { name: string }[] }).filter(({ from }) => from === 'user').map(({ text, files = [] }) => [text, ...files.map(({ name }) => name)]);
+  } finally {
+    data.close();
+  }
+}
+
+/** Types a message, adds this file, and presses Send while it is on its way. */
+async function sendWith(garden: Puffin, text: string, path: string, { isSent = true } = {}) {
+  await chooses(garden, [path]);
+  await garden.box.fill(text);
+  const goOn = await holdAdding(garden);
+  await garden.view.getByRole('button', { name: 'Add files' }).click();
+  await expect(draft(garden)).toContainText('Adding');
+  if (isSent) {
+    await garden.box.press('Enter');
+    await expect(draft(garden)).toContainText('The message goes as soon as everything is added.');
+  }
+  return goOn;
+}
+
+test('a new chat that waits for a file goes also when its tab is closed, where it was meant to go', async ({ garden }) => {
+  const all = await made(garden);
+  await garden.say('Hello');
+  await garden.newChat();
+  const goOn = await sendWith(garden, 'With the logo', all.logo);
+  await garden.paneKey('x');
+  await expect(notice(garden)).toContainText('Your message goes as soon as its files are added.');
+  // Another project for another chat changes nothing about this one.
+  await garden.newChat();
+  await garden.answerFolderDialog('elsewhere');
+  await garden.view.getByRole('button', { name: 'Project: garden-planner' }).click();
+  await garden.page.getByRole('menuitem', { name: 'Open another folder' }).or(garden.page.getByRole('menuitemradio', { name: 'Open another folder' })).click();
+  await expect(garden.view.getByRole('button', { name: 'Project: elsewhere' })).toBeVisible();
+  await garden.box.fill('Something else');
+  await goOn();
+  await expect.poll(() => said(garden)).toEqual([['Hello'], ['With the logo', 'logo.svg']]);
+  await expect(chats(garden).filter({ hasText: 'With the logo' })).toHaveCount(1);
+  await expect(garden.box).toHaveValue('Something else');
+  await garden.page.locator('#side').getByRole('button', { name: 'With the logo' }).first().click();
+  await expect(garden.view.locator('.msg.user')).toContainText('logo.svg');
+  await garden.finished();
+});
+
+test('when the file of a closed new chat cannot be added, the message comes back and says why', async ({ garden }) => {
+  const all = await made(garden);
+  await garden.say('Hello');
+  await garden.newChat();
+  const goOn = await sendWith(garden, 'With the logo', all.logo);
+  await garden.paneKey('x');
+  await garden.box.fill('Typing on');
+  rmSync(all.logo);
+  await goOn();
+  await expect(notice(garden)).toContainText('A message was not sent. It is in the tab of a new chat.');
+  await expect(garden.box).toHaveValue('Typing on'); // Whoever types is not disturbed.
+  await expect(garden.box).toBeFocused();
+  await garden.tab('New chat').click();
+  await expect(garden.box).toHaveValue('With the logo');
+  await expect(garden.view.locator('.notice')).toContainText('“logo.svg” is not there any more.');
+  expect(said(garden)).toEqual([['Hello']]);
+  await picture(garden, 'came-back');
+});
+
+test('an existing chat whose tab is closed says that its message was not sent', async ({ garden }) => {
+  const all = await made(garden);
+  await garden.say('Hello');
+  const goOn = await sendWith(garden, 'With the logo', all.logo);
+  await garden.paneKey('x');
+  rmSync(all.logo);
+  await goOn();
+  await expect(notice(garden)).toContainText('A message in “Hello” was not sent. It is still in its box.');
+  await garden.page.locator('#side').getByRole('button', { name: 'Hello' }).first().click();
+  await expect(garden.box).toHaveValue('With the logo');
+  await expect(garden.view.locator('.notice')).toContainText('“logo.svg” is not there any more.');
+});
+
+for (const where of ['a new chat', 'a new chat with its tab closed', 'an existing chat'] as const)
+  test(`after quitting while a file is added, the file is added again and the message says that it did not go: ${where}`, async ({ garden }) => {
+    const all = await made(garden);
+    await garden.say('Hello');
+    if (where !== 'an existing chat') await garden.newChat();
+    // Without words there is only the file to know it by.
+    const text = where === 'a new chat with its tab closed' ? '' : 'With the logo';
+    await sendWith(garden, text, all.logo);
+    if (where === 'a new chat with its tab closed') await garden.paneKey('x');
+    await garden.close();
+    await garden.open();
+    if (where === 'a new chat with its tab closed' && !(await draft(garden).isVisible())) await garden.tab('New chat').click();
+    await expect(garden.box).toHaveValue(text);
+    await expect(garden.view.locator('.notice')).toContainText('This message was not sent, because Puffin closed first. Send it again.');
+    await expect(draft(garden).getByRole('button', { name: 'Look at logo.svg' })).toBeVisible();
+    expect(said(garden)).toEqual([['Hello']]);
+    if (where === 'an existing chat') await picture(garden, 'not-sent-closed');
+    await garden.box.press('Enter');
+    await expect.poll(() => said(garden)).toEqual([['Hello'], [text, 'logo.svg']]);
+    await expect(garden.view.locator('.notice')).toHaveCount(0);
+    await garden.finished();
+  });
+
+test('after quitting, a file that cannot be added again is named', async ({ garden }) => {
+  const all = await made(garden);
+  await garden.box.fill('Two of them');
+  await chooses(garden, [all.logo]);
+  await holdAdding(garden);
+  await garden.view.getByRole('button', { name: 'Add files' }).click();
+  await paste(garden.box, [{ name: 'pasted.png', type: 'image/png', data: await drawing(garden, 20, 20, '#9cc9e8') }]);
+  await expect(draft(garden).getByRole('listitem')).toHaveCount(2);
+  rmSync(all.logo);
+  await garden.close();
+  await garden.open();
+  await expect(garden.box).toHaveValue('Two of them');
+  await expect(garden.view.locator('.notice')).toContainText('“logo.svg” is not there any more.');
+  await expect(garden.view.locator('.notice')).toContainText('“pasted.png” was not added, because Puffin closed first.');
+  await expect(garden.view.locator('.notice')).not.toContainText('not sent');
+  await expect(draft(garden)).toHaveCount(0);
+});
+
+test('a tab that is closed before Send gives back its files too, also those that were on their way', async ({ garden }) => {
+  const all = await made(garden);
+  await garden.say('Hello');
+  await garden.newChat();
+  const goOn = await sendWith(garden, '', all.logo, { isSent: false });
+  await garden.paneKey('x');
+  await expect(notice(garden)).toContainText('You closed a message you had not sent.');
+  await goOn();
+  await notice(garden).getByRole('button', { name: 'Undo' }).click();
+  await expect(draft(garden).getByRole('button', { name: 'Look at logo.svg' })).toBeVisible();
+  expect(said(garden)).toEqual([['Hello']]);
+});
+
+test('a file that is on its way can be left out, and the message then goes without it', async ({ garden }) => {
+  const all = await made(garden);
+  const goOn = await sendWith(garden, 'Without it', all.logo);
+  await draft(garden).getByRole('button', { name: 'Leave out logo.svg' }).press('Enter');
+  await garden.finished();
+  await goOn();
+  expect(said(garden)).toEqual([['Without it']]);
+  await expect.poll(() => has(garden, 'logo.svg')).toBe(false);
+});
+
+test('an engine that stops while a file is added gets it again, and then the message goes', async ({ garden }) => {
+  const all = await made(garden);
+  await garden.say('Hello');
+  const goOn = await sendWith(garden, 'With the logo', all.logo);
+  const before = garden.enginePid;
+  process.kill(before, 'SIGKILL');
+  await goOn(); // What was held is of a connection that is gone.
+  await expect.poll(() => said(garden), { timeout: 20_000 }).toEqual([['Hello'], ['With the logo', 'logo.svg']]);
+  expect(garden.enginePid).not.toBe(before);
+  await garden.finished();
+  garden.errors.length = 0;
+});
+
+test('a chat that is removed while its file is added sends nothing, and has the message when it comes back', async ({ garden }) => {
+  const all = await made(garden);
+  await garden.say('Hello');
+  const goOn = await sendWith(garden, 'With the logo', all.logo);
+  await garden.palette('remove this chat');
+  await expect(notice(garden)).toContainText('is removed');
+  await goOn();
+  await expect.poll(() => has(garden, 'logo.svg')).toBe(true);
+  await notice(garden).getByRole('button', { name: 'Undo' }).click();
+  await expect(garden.box).toHaveValue('With the logo');
+  await expect(draft(garden).getByRole('button', { name: 'Look at logo.svg' })).toBeVisible();
+  expect(said(garden)).toEqual([['Hello']]);
+});
+
+test('a video that was still being looked at when Puffin quit is looked at again', async ({ garden }) => {
+  await chooses(garden, [CLIP]);
+  await garden.app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler('stills-of');
+    ipcMain.handle('stills-of', () => new Promise(() => {}));
+  });
+  await garden.box.fill('Look');
+  await garden.view.getByRole('button', { name: 'Add files' }).click();
+  await expect(draft(garden)).toContainText('Looking at the video');
+  await garden.close();
+  await garden.open();
+  await expect(draft(garden).getByRole('listitem')).toHaveCount(1);
+  await expect(draft(garden)).toContainText(/\d:\d\d/, { timeout: 30_000 });
+  await expect(garden.view.locator('.notice')).toHaveCount(0);
+});

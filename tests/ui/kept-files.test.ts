@@ -2,9 +2,9 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { Attachment } from '../../src/protocol/index.ts';
 
 const DAY = 24 * 3600_000;
-const engine = vi.hoisted(() => ({ connection: 'online', asked: [] as { method: string; windowId?: string; fileIds?: string[]; fileId?: string }[], back: [] as (() => void)[], refuses: false }));
+const engine = vi.hoisted(() => ({ connection: 'online', asked: [] as { method: string; windowId?: string; fileIds?: string[]; fileId?: string }[], back: [] as (() => void)[], refuses: false, chats: new Map<string, object>() }));
 vi.mock('../../src/ui/client.ts', () => ({
-  engineState: () => ({ connection: engine.connection }),
+  engineState: () => ({ connection: engine.connection, chats: engine.chats }),
   onBack: (listener: () => void) => engine.back.push(listener),
   request: async (method: string, params: object) => {
     const { connection, refuses } = engine;
@@ -27,7 +27,7 @@ const windowIds = () => [...new Set(engine.asked.flatMap(({ windowId }) => windo
 async function opens(saved: Map<string, string>) {
   vi.resetModules();
   vi.clearAllTimers();
-  Object.assign(engine, { connection: 'online', asked: [], back: [], refuses: false });
+  Object.assign(engine, { connection: 'online', asked: [], back: [], refuses: false, chats: new Map([['chat', {}], ['other', {}]]) });
   vi.stubGlobal('addEventListener', () => {});
   vi.stubGlobal('localStorage', { getItem: (name: string) => saved.get(name) ?? null, setItem: (name: string, value: string) => saved.set(name, value), removeItem: (name: string) => saved.delete(name) });
   const drafts = await import('../../src/ui/chat/files.ts');
@@ -97,4 +97,14 @@ test('a file that is taken out without a connection is said at the next one, als
   await vi.advanceTimersByTimeAsync(1000);
   await opens(mine);
   expect(removed()).toEqual([]);
+});
+
+test('files in the draft of a chat that was removed are kept no longer', async () => {
+  const { setFiles } = await opens(new Map());
+  setFiles('chat', [file('a')]);
+  setFiles('other', [file('b')]);
+  engine.asked = [];
+  engine.chats.delete('chat');
+  await vi.advanceTimersByTimeAsync(3600_000);
+  expect(lists()).toEqual([['b']]);
 });

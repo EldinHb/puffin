@@ -63,6 +63,25 @@ const until = (isSo: () => boolean) =>
   });
 
 const isOnline = () => engineState().connection === 'online';
+const online = async () => void (isOnline() || (await until(isOnline)));
+
+/** After a request that lost its connection. The answer can be here just before the news that it is gone. */
+async function backOnline() {
+  if (isOnline()) await until(() => !isOnline());
+  await until(isOnline);
+}
+
+/** Asks for something that may be done twice. It waits for a connection, and asks once more when that goes meanwhile: nobody knows what came of it. */
+export async function askAgain<T>(ask: () => Promise<T>): Promise<T> {
+  await online();
+  try {
+    return await ask();
+  } catch (error) {
+    if (toProblem(error).code !== 'offline') throw error;
+    await backOnline();
+    return ask();
+  }
+}
 
 /**
  * Sends a message until the engine answers, and returns the chat it is in. Throws when it is refused.
@@ -82,9 +101,7 @@ export async function carryOut({ id, key, text, start, pointed, files }: Sending
         return key;
       } catch (error) {
         if (toProblem(error).code !== 'offline') throw error;
-        // The answer can be here just before the news that the connection is gone.
-        if (isOnline()) await until(() => !isOnline());
-        await until(isOnline);
+        await backOnline();
       }
     }
   } finally {

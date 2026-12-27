@@ -191,6 +191,15 @@ export function openQuietly(kind: string, about: string, besideId: string) {
   update({ layout: { ...focusPane(next, layout.focusId), zoomId: layout.zoomId }, tabs: [...tabs, tab] }, true);
 }
 
+/** Brings the tab of a new chat back under its own id, behind the one in view. An untouched chat there makes way. */
+export function putBack(id: string) {
+  const { layout, tabs } = workspace.get();
+  const pane = focusedPane(layout);
+  const blank = tabs.find((one) => one.id === pane.active && isBlank(one));
+  const next = moveTo(layout, pane.id, id);
+  update({ layout: blank ? (closeTab(next, blank.id) ?? next) : showTab(next, pane.active), tabs: [...tabs.filter((one) => one !== blank), { id, kind: 'chat', about: null }] }, true);
+}
+
 /** Closes a tab. The working area is never empty: after the last tab a new chat opens. */
 export function close(tabId: string) {
   const { layout, tabs } = workspace.get();

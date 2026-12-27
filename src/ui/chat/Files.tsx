@@ -4,7 +4,7 @@ import { Icon } from '../components/Icon.tsx';
 import { drawNow, focusInside, panelElement } from '../lib/focus.ts';
 import { useStore } from '../lib/store.ts';
 import { openMenu } from '../shell/state.ts';
-import { addFiles, given, leaveOut } from './add-files.ts';
+import { addFiles, given, leaveOut, stopAdding } from './add-files.ts';
 import { clock, coming, FILE_ICONS, files, leaving, previewFile, showFileInFinder, sizeOf, useLook } from './files.ts';
 
 /** What makes an element open a file: the system shows it, never the window itself. Command and a click show where it is. */
@@ -48,11 +48,11 @@ function FileButton({ file, note }: { file: Attachment; note?: string | undefine
 export function DraftFiles({ tabId, draftKey }: { tabId: string; draftKey: string }) {
   const own = useStore(files, (all) => all[draftKey]);
   const all = useStore(coming);
-  const isLeaving = useStore(leaving, (all) => all.has(draftKey));
+  const isLeaving = useStore(leaving, (all) => all.includes(draftKey));
   const adding = all.filter(({ key, fileId }) => key === draftKey && !fileId);
   if (!own && !adding.length) return null;
-  const remove = (file: Attachment, at: number) => {
-    leaveOut(draftKey, file);
+  const remove = (leave: () => void, at: number) => {
+    leave();
     drawNow();
     const left = panelElement(tabId)?.querySelectorAll<HTMLElement>('.composer .givenfiles .icon');
     if (left?.length) left[Math.min(at, left.length - 1)]!.focus();
@@ -63,22 +63,25 @@ export function DraftFiles({ tabId, draftKey }: { tabId: string; draftKey: strin
       {own?.map((file, index) => (
         <li key={file.id}>
           <FileButton file={file} note={all.some(({ fileId }) => fileId === file.id) ? 'Looking at the video' : undefined} />
-          <button type="button" className="icon" aria-label={`Leave out ${file.name}`} data-tip="Leave it out" onClick={() => remove(file, index)}>
+          <button type="button" className="icon" aria-label={`Leave out ${file.name}`} data-tip="Leave it out" onClick={() => remove(() => leaveOut(draftKey, file), index)}>
             <Icon name="close" />
           </button>
         </li>
       ))}
-      {adding.map(({ id, name }) => (
-        <li key={id} className="coming">
+      {adding.map((one, index) => (
+        <li key={one.id} className="coming">
           <span className="file">
             <span className="thumb">
               <Icon name="attach_file" />
             </span>
             <span className="words">
-              <span className="filename">{name}</span>
+              <span className="filename">{one.name}</span>
               <small>Adding</small>
             </span>
           </span>
+          <button type="button" className="icon" aria-label={`Leave out ${one.name}`} data-tip="Leave it out" onClick={() => remove(() => stopAdding(one), (own?.length ?? 0) + index)}>
+            <Icon name="close" />
+          </button>
         </li>
       ))}
       {isLeaving && (

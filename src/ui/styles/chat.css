@@ -145,7 +145,6 @@
 .givenfiles small, .sentfiles > small { color: var(--on-surface-variant); }
 .givenfiles .icon { flex: none; width: 28px; height: 28px; }
 .givenfiles .leaving { flex-basis: 100%; max-width: none; padding: 0 0 0 6px; background: none; }
-.givenfiles .coming { padding-right: 10px; }
 .sentfiles { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: 100%; margin-bottom: 4px; }
 .sentfiles .givenfiles, .sentfiles .shots { justify-content: flex-end; }
 .sentfiles > small { max-width: 100%; text-align: right; overflow-wrap: anywhere; }

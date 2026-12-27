@@ -1,10 +1,15 @@
 import { engineState, onBack, request } from '../client.ts';
 import { savedId } from '../lib/saved.ts';
+import { tabById } from '../panes/workspace.ts';
+import { choices } from './drafts.ts';
 import { files, tellOut } from './files.ts';
 import { sending } from './sending.ts';
 
 const DAY = 24 * 3600_000;
 const LOOK_EVERY = 3600_000;
+
+/** Not that of a chat that was removed: it can come back for a while, but not after the two days. A new chat can be on its way without a tab. */
+const isThere = (key: string) => engineState().chats.has(key) || tabById(key) !== undefined || key in choices.get();
 
 /**
  * Tells the engine which files are in a message that it does not have yet. It deletes others that were never sent after
@@ -15,7 +20,7 @@ export function followFiles() {
   let told: string | null = null;
   let toldAt = 0;
   const tell = () => {
-    const fileIds = [...new Set([...Object.values(files.get()), ...sending.get().map((one) => one.files)].flat().map(({ id }) => id))];
+    const fileIds = [...new Set([...Object.entries(files.get()).flatMap(([key, own]) => (isThere(key) ? [own] : [])), ...sending.get().map((one) => one.files)].flat().map(({ id }) => id))];
     const now = fileIds.join();
     if ((now === told && Date.now() - toldAt < DAY) || engineState().connection !== 'online') return;
     told = now;
