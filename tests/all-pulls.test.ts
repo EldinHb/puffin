@@ -1,0 +1,180 @@
+import { describe, expect, test } from 'vitest';
+import type { AnyPull, Thread } from '../src/plugins/git/contract.ts';
+import { byGitHub } from '../src/plugins/git/all-pulls.ts';
+import type { Facts } from '../src/plugins/git/pull-facts.ts';
+import { eventually, openTrusted, stop } from './engine-client.ts';
+import type { Pull } from './github.ts';
+import { AT, connected, github, last, opened, plugin, refusal, repo, run, second } from './github-client.ts';
+import { git, project } from './worktree-client.ts';
+
+// The list of all pull requests, what the user does in a thread by hand, and the pause.
+
+const pull = (number: number, more: Partial<Pull> = {}): Pull => {
+  const made: Pull = { number, title: `Pull ${number}`, body: '', state: 'OPEN', head: `b${number}`, headOid: 'a'.repeat(40), base: 'main', from: AT, draft: false, author: 'noor', reviews: [], ...more };
+  repo.pulls.push(made);
+  return made;
+};
+const URL = `https://github.com/${AT}/pull/`;
+const thread = (id: string, resolved = false) => ({ id, resolved, path: 'a.txt', line: 1, comments: [{ id: `r${id.replace(/\D/g, '')}`, author: 'noor', body: 'Why?' }] });
+
+const facts: Facts = {
+  repository: AT, number: 1, url: '', title: '', author: { login: 'sam', isBot: false }, isMine: true, isDraft: false, createdAt: 0, updatedAt: 0, branch: 'b', base: 'main', head: 'c', from: AT, lines: { added: 1, removed: 1 }, files: 1,
+  review: 'none', checks: 'none', openThreads: 0, asked: [], asksYou: false, yours: null, verdicts: [], mergesItself: false,
+};
+test.each<[string, Partial<Facts>, string]>([
+  ['a draft', { isDraft: true, openThreads: 2 }, 'draft'],
+  ['open threads', { openThreads: 2, checks: 'failed' }, 'comments'],
+  ['changes asked', { review: 'changes-asked', verdicts: [{ login: 'noor', isBot: false, isYes: false, canWrite: true, commit: 'c' }] }, 'changes-asked'],
+  ['changes asked, and a new look too', { review: 'changes-asked', asked: ['noor'] }, 'waits-review'],
+  ['a failed check', { checks: 'failed', review: 'approved' }, 'check-failed'],
+  ['checks that run', { checks: 'running', review: 'approved' }, 'checks'],
+  ['approved', { review: 'approved', checks: 'passed' }, 'to-merge'],
+  ['nothing yet', {}, 'waits-review'],
+  ['of someone else, who asks you', { isMine: false, asksYou: true }, 'asks-review'],
+  ['of someone else', { isMine: false, openThreads: 3, checks: 'failed' }, 'others'],
+  ['you reviewed it today', { isMine: false, yours: { is: 'comment', commit: 'c', at: Date.now() } }, 'posted'],
+  ['you reviewed it long ago', { isMine: false, yours: { is: 'comment', commit: 'c', at: 0 } }, 'others'],
+])('without an agent the ball is by what GitHub says: %s', (_, more, is) => {
+  expect(byGitHub({ ...facts, ...more }).is).toBe(is);
+});
+
+const listed = async (more: object = {}) => {
+  const { client, repositoryId } = await opened();
+  const values = await client.watch(plugin, 'allPulls', {});
+  const now = () => last(values)!;
+  const of = (number: number): AnyPull | undefined => now().pulls.find(({ source }) => source.number === number);
+  await eventually(() => expect(now().places[0]?.lookedAt).toBeTruthy());
+  return { client, repositoryId, values, now, of, ...more };
+};
+
+test('all pull requests of all repositories are in one list, and it follows what happens', async () => {
+  pull(1, { author: 'sam', checks: 'SUCCESS', asked: ['ravi'] });
+  pull(2, { asked: ['sam'] });
+  pull(3, { asked: ['@garden'] }); // A team of the user.
+  const { folder, shed } = second();
+  shed.pulls.push({ ...pull(9, { from: 'garden/shed', draft: true, author: 'kim' }) });
+  repo.pulls.pop();
+  const { client, now, of } = await listed();
+  await openTrusted(client, folder);
+  await eventually(() => expect(now().pulls).toHaveLength(4));
+  expect(now().places.map(({ repository, login, wrong }) => [repository, login, wrong])).toEqual([[AT, 'sam', null], ['garden/shed', 'sam', null]]);
+  expect([of(1), of(2), of(3), of(9)].map((one) => one?.status)).toEqual([{ is: 'waits-review', who: ['ravi'] }, { is: 'asks-review' }, { is: 'asks-review' }, { is: 'draft' }]);
+  expect(of(1)).toMatchObject({ isMine: true, checks: 'passed', own: { does: 'prepare', isChosen: false }, lines: { added: 3, removed: 1 }, files: 2, chat: null });
+  repo.pulls[0]!.threads = [thread('T1')];
+  repo.pulls[1]!.state = 'MERGED';
+  await eventually(() => expect([of(1)!.status, of(2)!.status]).toEqual([{ is: 'comments', comments: 1 }, { is: 'merged' }]));
+  expect(of(2)!.state).toBe('merged');
+});
+
+test('two folders of one repository show its pull requests once', async () => {
+  pull(1);
+  const { client, now } = await listed();
+  git('worktree', 'add', '-q', '../again');
+  await openTrusted(client, `${project}/../again`);
+  await eventually(() => expect(now().places).toHaveLength(2));
+  await eventually(() => expect(now().places.every(({ lookedAt }) => lookedAt)).toBe(true));
+  expect(now().pulls).toHaveLength(1);
+});
+
+test.each([
+  ['away', { is: 'offline', until: null }],
+  ['signed-out', { is: 'signed-out', until: null }],
+  [{ status: 403, body: { message: 'API rate limit exceeded' } }, { is: 'limit', until: expect.any(Number) as number }],
+] as const)('what is wrong is said, and the list stays as it was: %j', async (how, wrong) => {
+  pull(1);
+  const { now } = await listed();
+  github.fail(/^Open$/, how, 1);
+  await eventually(() => expect(now().places[0]!.wrong).toMatchObject(wrong));
+  expect(now().pulls).toHaveLength(1);
+  // The stand-in says that the limit is over at once.
+  await eventually(() => expect(now().places[0]!.wrong).toBeNull());
+});
+
+test('it asks nothing while nobody looks and agents are off, and goes on when they are on', async () => {
+  pull(1);
+  const { client, repositoryId } = await opened();
+  await new Promise((go) => setTimeout(go, 300));
+  expect(github.calls).toEqual([]);
+  await client.call(plugin, 'setPulls', { repositoryId, isOn: true });
+  await eventually(() => expect(github.calls.filter((name) => name === 'Open').length).toBeGreaterThan(2));
+  stop();
+  github.calls.length = 0;
+  await run();
+  await eventually(() => expect(github.calls).toContain('Open'));
+});
+
+test('settings are kept, and one pull request can differ', async () => {
+  pull(1, { author: 'sam' });
+  pull(2);
+  const { client, repositoryId, now, of } = await listed();
+  await eventually(() => expect(now().pulls).toHaveLength(2));
+  expect(now().places[0]!.settings).toEqual({ isOn: false, own: 'prepare', reviews: 'asked', comments: 'ask' });
+  await client.call(plugin, 'setPulls', { repositoryId, own: 'by-itself' });
+  await client.call(plugin, 'setPull', { url: `${URL}1`, own: 'nothing' });
+  await client.call(plugin, 'setPullsForAll', { signature: null });
+  await eventually(() => expect(of(1)!.own).toEqual({ does: 'nothing', isChosen: true, agent: null }));
+  expect([now().places[0]!.settings.own, now().places[0]!.settings.isOn, now().forAll]).toEqual(['by-itself', false, { reviewer: null, leavesPart: true, signature: null }]);
+  expect(await refusal(client.call(plugin, 'setPull', { url: `${URL}2`, own: 'nothing' }))).toContain('not an open pull request of yours');
+  await client.call(plugin, 'setPull', { url: `${URL}1`, own: null });
+  await eventually(() => expect(of(1)!.own).toEqual({ does: 'by-itself', isChosen: false, agent: null }));
+});
+
+describe('by hand', () => {
+  const sendId = 'window-0001';
+  const read = async (client: Awaited<ReturnType<typeof listed>>['client'], id = 'T1'): Promise<Thread> => (await client.call(plugin, 'read', { repositoryId: null, link: `${URL}1` })).threads.find((one) => one.id === id)!;
+
+  test.each(['lost', 'away', 'nothing'] as const)('a reply is there once, also when the answer of GitHub is "%s"', async (how) => {
+    const one = pull(1, { threads: [thread('T1')] });
+    const { client } = await listed();
+    if (how !== 'nothing') github.fail(/replies/, how);
+    const reply = () => client.call(plugin, 'reply', { url: `${URL}1`, threadId: 'T1', sendId, text: 'Because.' });
+    const said = await refusal(reply());
+    if (how === 'away') expect(said).toContain('GitHub did not say whether it took your reply');
+    await reply();
+    await reply();
+    expect(one.threads![0]!.comments).toHaveLength(2);
+    expect(one.threads![0]!.comments[1]!.body).toBe(`Because.\n\n<!-- puffin-user:${sendId} -->`);
+    expect((await read(client)).said[1]).toMatchObject({ isMine: true, isByAgent: false });
+  });
+
+  test('a reply that was on its way when the engine ended is not sent again', async () => {
+    const one = pull(1, { threads: [thread('T1')] });
+    const { client } = await listed();
+    github.after = (name) => /replies/.test(name) && stop();
+    void client.call(plugin, 'reply', { url: `${URL}1`, threadId: 'T1', sendId, text: 'Because.' }).catch(() => {});
+    await eventually(() => expect(one.threads![0]!.comments).toHaveLength(2));
+    github.after = () => {};
+    await run();
+    const next = await connected();
+    expect(await next.call(plugin, 'reply', { url: `${URL}1`, threadId: 'T1', sendId, text: 'Because.' })).toEqual({ url: expect.stringContaining(`${URL}1#`) as string });
+    expect(one.threads![0]!.comments).toHaveLength(2);
+  });
+
+  test('a thread is solved and opened again, and says what it can', async () => {
+    const one = pull(1, { threads: [thread('T1')] });
+    const { client } = await listed();
+    expect((await read(client)).can).toEqual({ reply: true, solve: true, reopen: false });
+    for (const isSolved of [true, false, true]) {
+      await client.call(plugin, 'solve', { url: `${URL}1`, threadId: 'T1', isSolved });
+      expect(one.threads![0]!.resolved).toBe(isSolved);
+    }
+    const asked = github.calls.length;
+    await client.call(plugin, 'solve', { url: `${URL}1`, threadId: 'T1', isSolved: true });
+    expect(github.calls.slice(asked).filter((name) => name !== 'Open')).toEqual(['Full']); // It is so already.
+    expect((await read(client)).can).toEqual({ reply: true, solve: false, reopen: true });
+    expect(await refusal(client.call(plugin, 'solve', { url: `${URL}1`, threadId: 'T9', isSolved: true }))).toContain('not on GitHub any more');
+  });
+
+  test('it works while pull requests are paused, and the pause stays after a restart', async () => {
+    const one = pull(1, { threads: [thread('T1')] });
+    const { client, now } = await listed();
+    await client.call(plugin, 'pausePulls', { isPaused: true });
+    await eventually(() => expect(now().isPaused).toBe(true));
+    await client.call(plugin, 'reply', { url: `${URL}1`, threadId: 'T1', sendId, text: 'Because.' });
+    expect(one.threads![0]!.comments).toHaveLength(2);
+    stop();
+    await run();
+    const values = await (await connected()).watch(plugin, 'allPulls', {});
+    await eventually(() => expect(last(values)!.isPaused).toBe(true));
+  });
+});

@@ -158,10 +158,14 @@ export const PullSettings = z.object({
 });
 export type PullSettings = z.infer<typeof PullSettings>;
 
+/** Which one works. */
+export const Chosen = z.object({ agentId: id, modelId: id, effortId: id.nullable() });
+export type Chosen = z.infer<typeof Chosen>;
+
 /** Of all projects. */
 export const PullsForAll = z.object({
   /** Null: that of new chats. */
-  reviewer: z.object({ agentId: id, modelId: id, effortId: id.nullable() }).nullable().default(null),
+  reviewer: Chosen.nullable().default(null),
   /** Agents begin nothing in pull requests once 80% of the week of their subscription is used. */
   leavesPart: z.boolean().default(true),
   /** The last line of what agents write there. Null: none. */
@@ -186,7 +190,7 @@ export const AnyPull = PullRequest.omit({ cannotWatch: true }).extend({
   /** The chat in which the agent works or read, closed off from the other. */
   workId: id.nullable(),
   /** For the user's own. `isChosen`: for this one apart, and not by the repository. */
-  own: z.object({ does: Own, isChosen: z.boolean() }).nullable(),
+  own: z.object({ does: Own, isChosen: z.boolean(), /** Who works in its rounds, when the user chose that. Null: the agent of its chat. */ agent: Chosen.nullable().optional() }).nullable(),
 });
 export type AnyPull = z.infer<typeof AnyPull>;
 
@@ -286,14 +290,22 @@ export const git = contract({
     },
     /** At once. What is being sent is finished first, so that nothing is half. */
     endWatch: { permission: null, params: z.strictObject({ url: z.string() }), result: nothing },
-    /** For a "watch" item. `goOn` false ends the watch. `also`: from now on this person counts for this pull request. `open`: of what the card `asksFor`, or another file, folder or `localhost:5432`, what the tests and the agent may read from now on in this watch. */
+    /**
+     * For a "watch" item. `goOn` false leaves only what the card is about to the user: the agent goes on with what comes later, and
+     * this comes back only when something changes in it. The agent stops with the whole pull request by `setPull` with "nothing". Only in
+     * a chat with `byItself`, of a watch that the user began with `watch`, it ends that watch.
+     * `also`: from now on this person counts, in all pull requests of the repository, or only in this one for such a watch. `open`: of what the card `asksFor`, or another file, folder or `localhost:5432`, what the tests and the agent may read from now on in this pull request.
+     */
     answerWatch: { permission: null, params: z.strictObject({ ...item, goOn: z.boolean(), text: z.string().trim().min(1).nullable(), /** For "ready": the answers as the user left them. Without `text` a yes sends all of it; with it the agent works again. */ answers: z.array(z.strictObject({ commentId: id, text: z.string().trim().min(1) })).optional(), /** For "left": do what they ask, keep it and say why, or the user answers there themselves. */ how: z.enum(['as-asked', 'keep', 'myself']).optional(), also: z.array(z.string()).default([]), open: z.array(z.string().trim().min(1)).max(50).optional() }), result: nothing },
 
     /** What is not named stays. Say `YES` first for "by-itself" and "post". Turning it off stops what agents do there; what is being sent is finished. */
     setPulls: { permission: null, params: z.strictObject({ ...one, isOn: z.boolean().optional(), own: Own.optional(), reviews: PullSettings.shape.reviews.unwrap().optional(), comments: PullSettings.shape.comments.unwrap().optional() }), result: nothing },
     setPullsForAll: { permission: null, params: z.strictObject({ reviewer: PullsForAll.shape.reviewer.unwrap().optional(), leavesPart: z.boolean().optional(), signature: PullsForAll.shape.signature.unwrap().optional() }), result: nothing },
-    /** For one of the user's own. Null goes back to that of the repository. */
-    setPull: { permission: null, params: z.strictObject({ url: z.string(), own: Own.nullable() }), result: nothing },
+    /**
+     * For one of the user's own. What is not named stays. `own` null goes back to that of the repository, and `agent` null to the agent
+     * of its chat. Another agent works from the next round on, and one of `notWith` in the topic `watches` is refused.
+     */
+    setPull: { permission: null, params: z.strictObject({ url: z.string(), own: Own.nullable().optional(), agent: Chosen.nullable().optional() }), result: nothing },
     /** At once, in all projects, and also after a restart. What is being sent is finished. By hand all still works. After it everything is judged again. */
     pausePulls: { permission: null, params: z.strictObject({ isPaused: z.boolean() }), result: nothing },
     /** The answer to status "before". No leaves them as they are; what is new in them counts. */
@@ -301,7 +313,7 @@ export const git = contract({
     /** One of someone else, now, whatever the settings say. The user's own: `startReview`. */
     reviewPull: { permission: null, params: z.strictObject({ url: z.string() }), result: nothing },
     /** In the user's own words and name. `sendId` is one of the window, the same when it is tried again: then Puffin first looks whether it is there. The agent leaves this thread alone after it. */
-    reply: { permission: null, params: z.strictObject({ url: z.string(), threadId: id, sendId: id, text: z.string().trim().min(1).max(60_000) }), result: z.object({ url: z.string() }) },
+    reply: { permission: null, params: z.strictObject({ url: z.string(), threadId: id, sendId: z.string().regex(/^[\w-]{8,64}$/), text: z.string().trim().min(1).max(60_000) }), result: z.object({ url: z.string() }) },
     /** Marks a thread as solved, or opens it again. */
     solve: { permission: null, params: z.strictObject({ url: z.string(), threadId: id, isSolved: z.boolean() }), result: nothing },
   },

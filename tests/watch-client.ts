@@ -13,7 +13,7 @@ import { copiesOf, git, gitIn, home, project, write } from './worktree-client.ts
 // Watching a pull request, with the stand-in for GitHub, real git and an agent that does what a test says.
 
 /** Fast enough for a test. */
-export const paces = { look: 50, again: 50, pause: 1, watch: { tick: 20, short: 40, full: 200, quiet: 30 } };
+export const paces = { look: 50, again: 50, pause: 1, watch: { tick: 20, short: 40, full: 200, quiet: 30 }, list: { on: 60, seen: 60, again: 60 } };
 export const plugin = gitWith(paces);
 
 export let github: GitHubStandIn;

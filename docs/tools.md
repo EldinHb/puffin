@@ -134,6 +134,15 @@ The agent proposes with `propose_review`. Puffin checks each line against the di
 - A hidden mark (`<!-- … -->`) is in the text of a comment that GitHub gives back.
 - Looking for the pull request of a branch also finds those of forks with the same branch name. Only one from the same repository counts.
 
+**All pull requests** (`all-pulls.ts`, `pull-facts.ts`). One question asks for the open ones of up to five repositories, with everything that says who has the ball. It is asked every minute for repositories where agents are on, every two minutes for the others while the list is on the screen, and otherwise never. When GitHub takes no more questions, Puffin waits until the time that GitHub names. After any other fault the list stays as it was, says since when, and is asked for again every half a minute. A pull request that is no longer among the open ones is asked for once more, so that a list that is cut off never says “merged”.
+
+**The one way out** (`outward.ts`). Whatever others can see goes through `Outward.send`: a push, a new pull request, a reply, an answer, a review, solving a thread, asking for a review. `GitHub` only sends with a ticket, and only that file gives tickets. It does three things:
+- **It writes down before, and checks after.** What has an id is noted as “sending” before it goes. When that note is there already, after a crash or a lost answer, Puffin looks at GitHub twice before it sends again. What nobody asked for by hand goes at most twice; then the user is asked.
+- **It knows Pause.** Nothing begins while pull requests are paused, whoever asks, unless the user did it by hand. Nothing waits between that look and the note, so only what is on its way is finished. Pause stays after a restart.
+- **It tells what went out**, for the record.
+
+**By hand** (`by-hand.ts`). A reply carries the id that the window gave it, in a hidden mark, so trying again after a lost answer finds the first one. That mark is another one than that of agents: the reply counts as the user's own word, and agents leave the thread alone after it.
+
 ## 7. Watching a pull request
 
 Switched on per pull request, and only for the user's own. The engine does everything that is seen by others: push, answer, resolve, ask again. The agent only changes files and writes answers.
@@ -183,7 +192,7 @@ It stops with a card in its chat, which is also in the Inbox, and pushes and ans
 - **Someone who does not count** gets a card once, and the watch goes on meanwhile.
 - **Each answer ends with a line that an agent wrote it.** The user can change that line or switch it off.
 
-It ends by itself when the pull request is merged or closed. “Stop watching” works at once; what is being sent is finished first.
+It ends by itself when the pull request is merged or closed. “Stop watching” works at once; what is being sent is finished first. So it is when its chat or its project is removed, also when the engine starts again in between: no agent begins, and nobody has to wait for it. Only when the rest would need the user it is left out, because nobody would see the question.
 
 ### Comments cannot steer the agent
 We assume that a comment can talk the agent into anything, so what it *can do* is what counts.
@@ -206,6 +215,27 @@ We assume that a comment can talk the agent into anything, so what it *can do* i
 **What is left:** someone with write access can ask for bad code, and the agent may write it. It lands on a branch that people still review, and never merges. The key check can be evaded by writing a key in another way; that the agent cannot see the user's keys is what we rely on. A program that starts to listen on this computer while the tests run, or one of another user above port 1024, can be reached by them. Tests that need a browser or another service of macOS do not work in this sandbox.
 
 It works while the engine runs, and a watch keeps the engine running. What came in meanwhile is picked up at the next start.
+
+### The user's own, from the list of all
+With agents on for a repository (`setPulls`), the same machine works on each open pull request of the user, without a chat that they start for it. `watch.ts` has it under "In the list of all pull requests"; `rounds.ts` has the shapes, `checks.ts` the checks. All rules above hold. What differs:
+- **The user's own chat stays the place.** The rounds, the cards and Needs you are in the chat that made the pull request, or in one that Puffin makes for it at the first round. The work itself is in a closed chat (`forPull`), which is removed with that one. A chat for a pull request that was not made in Puffin begins on the user's own commit, not on the branch of the pull request.
+- **"Prepare, then ask me"** is how it begins: the round stops with everything ready, and nothing is sent before the yes. "By itself" sends at once. A comment that comes before the push joins the round; one that was solved or answered in the meantime leaves it.
+- **Three rounds**, and then the one point that is left, with three choices: as it was asked, leave it as it is, or the user does it. The answer gives three new rounds. "Leave it" is about that point only, and it comes back only when something changes in it. The agent stops for the whole pull request with "Nothing" in its menu.
+- **What was there before** agents were turned on waits for a yes (`takeBefore`).
+- **A check that fails** starts a round like a comment. The agent gets the end of its log, up to the last error. When the same check fails on the target branch too, the user hears that, and no round starts.
+- **The user's message waits** while a round changes the files that their chat works on, and goes when it is over.
+- **At most two** pull requests at a time, rounds and reviews together (`AtOnce`). At 80% of the week of the subscription, agents leave the rest to the user, unless they turned that off (`checkPart`).
+- **Which agent:** that of the user's chat, or for a pull request from outside Puffin that of their newest chat. The chat says which one it became. The user can choose another for one pull request (`setPull` with `agent`), which counts from the next round. Antigravity cannot do this safely, so another agent goes on with it, and the chat says so.
+
+### Pull requests of others
+`others.ts` decides when; `review.ts` is the review, the same as one that the user starts.
+- **Which:** those that ask for the user, whenever they came, or all that were opened since the user chose "all". Not a draft, and not one of which the user reviewed the newest commit already.
+- **Nothing of it runs.** The chat is closed (`byItself`), has only the right to read, and is of others (`isOfOthers`). In it every command that does more than read would ask, and nobody is there, so the answer is no. There is no setup, no tests, and `CLAUDE.md` and its like are out of the copy.
+- **New commits** are read again in a new chat, and the review of the old ones is put away. After three times that stops, and the user asks for the next one (`reviewPull`), which also works while everything is paused.
+- **What goes out:** nothing, unless the user chose that comments are posted. Then only as a comment, never as an approval or a request for changes, and only while the newest commit is the one that was read. It waits for the user when it found nothing, or when its text has a link, HTML, a name with an @, words that close an issue, or something that looks like a key. That a review still has to go is written down, so a pause or a crash does not lose it.
+- **An approval is for one commit.** Right before it goes, Puffin asks GitHub for the newest one. When that is another, nothing is approved, and the agent looks again. GitHub has no way to refuse an approval by commit, so one that is pushed in that very second is not seen.
+- **Kept for later rules** (`read-facts.ts`): the commit that was read, and of each file both names, its kind, its lines and whether it is in LFS, as git on this computer says it; and what GitHub said at that moment. No rule uses it yet.
+- The review and its chat are removed when the pull request is merged or closed; the chat stays in the list of removed ones as every other.
 
 ## 8. Subscription and prompts
 

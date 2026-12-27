@@ -1,20 +1,21 @@
 import type { Host } from '../../plugin-api/index.ts';
 import { ProblemError, type Item, type PullRequestItem, type ReviewItem } from '../../protocol/index.ts';
 import type { GitHub } from './github.ts';
+import type { Outward } from './outward.ts';
 import type { OwnGit } from './own.ts';
 
 /** What the parts of this plugin about GitHub work with. */
 export interface Tools {
   host: Host;
   github: GitHub;
+  /** All that others can see goes through here. */
+  out: Outward;
   own: OwnGit;
   topOf: (repositoryId: string) => Promise<string>;
   /** The engine stays for this, also when all windows are closed. */
   during: <T>(what: string, work: () => Promise<T>) => Promise<T>;
   /** For work that goes on after its call. */
   goOn: (work: Promise<void>) => void;
-  /** How long GitHub gets to show what it just took, in milliseconds. */
-  pause: number;
 }
 
 export interface ItemId {
@@ -48,5 +49,45 @@ export class OnePerItem {
   }
 }
 
+/** So many agents work or read for pull requests at the same time. The others wait for their turn. */
+export class AtOnce {
+  /** By address of the pull request. */
+  private readonly now = new Set<string>();
+  private readonly waiting: (() => void)[] = [];
+  constructor(private readonly most: number) {}
+
+  has = (url: string) => this.now.has(url);
+  /** False when it has to wait. */
+  take(url: string): boolean {
+    if (!this.now.has(url) && this.now.size >= this.most) return false;
+    this.now.add(url);
+    return true;
+  }
+  give(url: string) {
+    if (this.now.delete(url)) for (const tell of this.waiting) tell();
+  }
+  onFree = (tell: () => void) => void this.waiting.push(tell);
+}
+
+/** From here on agents leave the rest of the week to the user, in percent. */
+const PART = 80;
+/** Throws while the rest of the week is for the user. */
+export function checkPart(host: Host, { leavesPart }: { leavesPart: boolean }, agentId: string, modelId: string) {
+  if (!leavesPart) return;
+  const agent = host.agents.get(agentId);
+  const full = agent?.subscription?.windows.find(({ name, usedPercent, resetsAt }) => {
+    const [week, ofModel] = name.split(', ');
+    return week === 'Week' && (!ofModel || modelId.toLowerCase().includes(ofModel.toLowerCase())) && usedPercent >= PART && (resetsAt === null || resetsAt > Date.now());
+  });
+  if (full) throw new ProblemError('over-limit', `${Math.round(full.usedPercent)}% of the week of ${agent!.name} is used, and the rest is for you.`, 'Agents go on with pull requests when a new week begins. You can change that in Settings, Pull requests.');
+}
+
 /** With the line that says who wrote it. The user can take it out. */
 export const signed = (text: string, signature: string) => [text.trim(), signature].filter(Boolean).join('\n\n');
+
+type Projects = { id: string; repositories: { repositoryId: string }[] }[];
+/** The one that has only this, or else the first. */
+export function projectOf<T extends Projects[number]>(projects: T[], repositoryId: string): T | undefined {
+  const all = projects.filter(({ repositories }) => repositories.some((one) => one.repositoryId === repositoryId));
+  return all.find(({ repositories }) => repositories.length === 1) ?? all[0];
+}

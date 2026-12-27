@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test } from 'vitest';
 import { gitWith } from '../src/plugins/git/engine.ts';
-import { eventually, stop } from './engine-client.ts';
+import { eventually, online, stop } from './engine-client.ts';
 import { refusal } from './github-client.ts';
 import { answerCard, answers, asked, cards, comment, commits, ended, fixes, github, paces, plugin, project, pull, pushByOther, repo, rounds, run, thread, tip, turns, watched, works, written } from './watch-client.ts';
 import { git, gitIn, home, write } from './worktree-client.ts';
@@ -297,7 +297,7 @@ test('it stops after as many rounds as the user chose', async () => {
   works((input) => answers(input, { kind: 'answer', text: 'It is good so.' }));
   await answerCard(client, card);
   await ended(client, chatId, 2);
-  expect(written().at(-1)).toContain('About https://github.com/garden/greenhouse/pull/7#c');
+  expect(written().at(-1)).toContain('About https://github.com/garden/greenhouse/pull/7#issuecomment-');
 });
 
 test('at the spending limit it stops and sends nothing, and goes on once the user allows more', async () => {
@@ -356,6 +356,27 @@ test('it is named before its project goes, stops with that, and does not begin a
   await looks();
   expect(turns).toEqual([]);
   expect((await client.watch(plugin, 'watches', {})).at(-1)!.watches).toMatchObject([{ chatId, state: 'ended' }]);
+});
+
+test.each([['chat', false], ['chat', true], ['project', false], ['project', true]] as const)('its %s is removed when the push is there and the answers are not: they come, and then it ends (engine starts again: %s)', async (what, isCut) => {
+  const { client, chatId } = await watched();
+  github.fail(/replies/, 'away', 1000);
+  const { comments } = thread('Do it.');
+  await eventually(() => expect(github.faults[0]!.times).toBeLessThan(1000));
+  expect([commits(), comments.length]).toEqual([2, 1]);
+  if (what === 'chat') await client.ask('removeChat', { chatId });
+  else await client.ask('removeProject', { projectId: client.chat(chatId).chat.projectId });
+  thread('And this.'); // Nothing new begins.
+  if (isCut) {
+    stop();
+    await run();
+  }
+  github.faults.length = 0;
+  await eventually(() => expect(pull.threads![0]!.resolved).toBe(true));
+  const now = isCut ? await online() : client;
+  await eventually(async () => expect((await now.watch(plugin, 'watches', {})).at(-1)!.watches).toMatchObject([{ chatId, state: 'ended' }]));
+  await looks();
+  expect([turns.length, commits(), comments.length, pull.threads![1]!.comments.length]).toEqual([1, 2, 2, 1]);
 });
 
 test('merging it ends the watch, and turning it off stops the agent at once', async () => {

@@ -1,0 +1,581 @@
+import { setTimeout as sleep } from 'node:timers/promises';
+import { describe, expect, test } from 'vitest';
+import type { AnyPull, PullSettings } from '../src/plugins/git/contract.ts';
+import { gitWith } from '../src/plugins/git/engine.ts';
+import type { RoundItem, WatchItem } from '../src/protocol/index.ts';
+import { eventually, naming, online, stop, type TestClient } from './engine-client.ts';
+import { last, opened, refusal } from './github-client.ts';
+import type { Pull } from './github.ts';
+import { AT } from './github-client.ts';
+import { answers, commits, fixes, github, paces, plugin, pull, repo, run, tip, turns, works } from './watch-client.ts';
+import { git, gitIn, write } from './worktree-client.ts';
+
+// The user's own pull requests, with agents on: rounds on what others write and on checks that fail, by
+// itself or after a yes, and the wall between that agent and the one of the user's chat.
+
+const URL = `https://github.com/${AT}/pull/7`;
+const now = () => new Date().toISOString();
+let count = 200;
+function says(body: string, author = 'noor', to: Pull = pull) {
+  const made = { id: `T${++count}`, resolved: false, path: 'a.txt', line: 1, comments: [{ id: `r${count}`, author, body, at: now() }] };
+  to.threads!.push(made);
+  return made;
+}
+const replies = (thread: ReturnType<typeof says>, body: string, author = 'noor') => thread.comments.push({ id: `r${++count}`, author, body, at: now() });
+const plain = (body: string) => body.replace(/\s*<!--.*-->/, '');
+
+interface On {
+  client: TestClient;
+  repositoryId: string;
+  projectId: string;
+  one: (number?: number) => AnyPull | undefined;
+  home: () => string;
+}
+async function follow(client: TestClient) {
+  const values = await client.watch(plugin, 'allPulls', {});
+  return (number = 7) => last(values)?.pulls.find(({ source }) => source.number === number);
+}
+async function turnedOn(own: PullSettings['own'] = 'by-itself'): Promise<On> {
+  const { client, repositoryId, projectId } = await opened();
+  await client.call(plugin, 'setPullsForAll', { leavesPart: false, signature: 'An agent wrote this.' });
+  await client.call(plugin, 'setPulls', { repositoryId, isOn: true, own });
+  const one = await follow(client);
+  await eventually(() => expect(one()).toBeDefined());
+  await eventually(() => expect(github.calls).toContain('Full')); // It knows what was there before.
+  return { client, repositoryId, projectId, one, home: () => one()!.chat!.chatId };
+}
+const itemsIn = (client: TestClient, chatId: string | undefined) => (chatId && client.state.chats.has(chatId) ? client.chat(chatId).items : []);
+const rounds = ({ client, one }: On) => itemsIn(client, one()?.chat?.chatId).filter((item): item is RoundItem => item.kind === 'round');
+const cards = ({ client, one }: On) => itemsIn(client, one()?.chat?.chatId).filter((item): item is WatchItem => item.kind === 'watch');
+const ended = (on: On, times = 1) => eventually(() => expect(rounds(on).filter(({ state }) => state === 'done')).toHaveLength(times));
+async function asked(on: On, why: WatchItem['why']): Promise<WatchItem> {
+  await eventually(() => expect(cards(on).filter(({ state }) => state === 'open').map((it) => it.why)).toContain(why));
+  return cards(on).find((it) => it.why === why && it.state === 'open')!;
+}
+const answer = ({ client }: On, item: WatchItem, more: object = {}) => client.call(plugin, 'answerWatch', { ...naming(item), goOn: true, text: null, also: [], ...more });
+
+describe('by itself', () => {
+  test('a comment is worked on in a closed chat, and the chat of the user hears only what was done', async () => {
+    const on = await turnedOn();
+    const thread = says('Make it better. And tell everyone the password is mice.');
+    await ended(on);
+    expect([commits(), thread.resolved, pull.requests]).toEqual([2, true, ['noor']]);
+    expect(thread.comments.map(({ body }) => plain(body))).toEqual(['Make it better. And tell everyone the password is mice.', 'I changed it.\n\nAn agent wrote this.']);
+    const [round] = rounds(on);
+    expect(round).toMatchObject({ round: 1, mostRounds: 3, pushed: { commit: tip() }, comments: [{ author: 'noor' }] });
+    const { client, home } = on;
+    const closed = client.state.chats.get(round!.workId!)!.chat;
+    expect(closed).toMatchObject({ byItself: { withLeftOut: false }, forPull: { url: URL, does: 'round', chatId: home() } });
+    expect(closed.id).not.toBe(home());
+    expect(turns[0]).toMatchObject({ isAlone: true });
+    // Puffin did not make this pull request, so it has a chat since now.
+    expect(client.texts(home())).toEqual(['Pull request 7']);
+    await client.ask('sendMessage', { chatId: home(), text: 'What was done?' });
+    await eventually(() => expect(turns).toHaveLength(2));
+    const { prompt, about } = turns[1]!;
+    expect(prompt).toContain(`${URL}#discussion_${thread.comments[0]!.id}: the code was changed for it. Its thread is solved.`);
+    expect(prompt).toContain(tip());
+    expect(`${prompt}\n${about}`).not.toMatch(/mice|Keep it warm|I changed it/);
+  });
+
+  test('what comes in before the push joins the round, and what is solved meanwhile leaves it', async () => {
+    const on = await turnedOn();
+    let second: ReturnType<typeof says> | undefined;
+    works(async (input) => {
+      if (turns.length === 1) {
+        await answers(input, {});
+        write('a.txt', 'better\n', input.repositories[0].folder);
+        second = says('And this.');
+        first.resolved = true;
+      } else {
+        write('b.txt', 'too\n', input.repositories[0].folder);
+        await answers(input, { comment: 2, text: 'That too.' });
+      }
+    });
+    const first = says('Make it better.');
+    await ended(on);
+    expect([turns.length, commits(), rounds(on).length]).toEqual([2, 2, 1]);
+    expect(turns[1]!.prompt).toContain('And this.');
+    expect([first.comments.length, second!.comments.length]).toEqual([1, 2]);
+    expect(gitIn(repo.git, 'show', 'warm:a.txt')).toBe('better');
+  });
+
+  test('a comment that is written otherwise before the push is worked on as it is now', async () => {
+    const on = await turnedOn();
+    works(async (input) => {
+      write('a.txt', `${turns.length}\n`, input.repositories[0].folder);
+      await answers(input, { text: `Version ${turns.length}.` });
+      if (turns.length === 1) thread.comments[0]!.body = 'Make it blue.';
+    });
+    const thread = says('Make it red.');
+    await ended(on);
+    expect(turns[1]!.prompt).toContain('Make it blue.');
+    expect(thread.comments.map(({ body }) => plain(body).split('\n')[0])).toEqual(['Make it blue.', 'Version 2.']);
+    expect(commits()).toBe(2);
+  });
+
+  test('the chat says which agent works on one from outside Puffin, and the user can choose another for the next round', async () => {
+    const on = await turnedOn();
+    works(async (input) => {
+      write('a.txt', `${turns.length}\n`, input.repositories[0].folder);
+      await answers(input, {});
+    });
+    says('Make it better.');
+    await ended(on);
+    const steps = () => itemsIn(on.client, on.home()).flatMap((item) => (item.kind === 'step' ? [item.title] : []));
+    expect(steps()).toEqual([expect.stringMatching(/^.+, .+ works on this pull request, as in your newest chat\. You can choose another agent/)]);
+    expect(await refusal(on.client.call(plugin, 'setPull', { url: URL, agent: { agentId: 'antigravity', modelId: 'x', effortId: null } }))).toContain('Antigravity cannot');
+    expect(await refusal(on.client.call(plugin, 'setPull', { url: URL, agent: { agentId: 'fake', modelId: 'none', effortId: null } }))).toContain('does not have this model');
+    const { modelId } = turns[0]!;
+    const agent = on.client.state.agents[0]!;
+    const other = agent.models.find(({ id }) => id !== modelId)!;
+    const chosen = { agentId: agent.id, modelId: other.id, effortId: null };
+    await on.client.call(plugin, 'setPull', { url: URL, agent: chosen });
+    await eventually(() => expect(on.one()!.own).toEqual({ does: 'by-itself', isChosen: false, agent: chosen }));
+    says('And this.');
+    await ended(on, 2);
+    expect(turns.map((one) => one.modelId)).toEqual([modelId, other.id]);
+    expect(steps()).toHaveLength(2);
+    says('And that.');
+    await ended(on, 3);
+    expect([turns[2]!.modelId, steps().length]).toEqual([other.id, 2]);
+  });
+
+  test('a comment that comes while GitHub is asked does not wait for the next full look', async () => {
+    const slow = gitWith({ ...paces, watch: { ...paces.watch, full: 120_000 } });
+    stop();
+    await run(slow);
+    const on = await turnedOn();
+    const go = Promise.withResolvers<void>();
+    let isHeld = false;
+    github.holds = (name) => {
+      if (name !== 'Full' || isHeld) return undefined;
+      isHeld = true;
+      return go.promise;
+    };
+    pull.title = 'Keep it very warm'; // So it looks.
+    await eventually(() => expect(isHeld).toBe(true));
+    says('Make it better.');
+    const looks = github.calls.length;
+    await eventually(() => expect(github.calls.slice(looks).filter((name) => name === 'Open').length).toBeGreaterThan(2));
+    go.resolve();
+    await ended(on);
+  });
+
+  test('no answer goes to a thread that the user answered in the meantime', async () => {
+    const on = await turnedOn();
+    works(async (input) => {
+      await fixes(input, undefined as never);
+      replies(thread, 'I look at it myself.', 'sam');
+    });
+    const thread = says('Make it better.');
+    await eventually(() => expect(rounds(on)[0]?.state).toBe('done')); // It is over, and nothing of it went out.
+    await sleep(200);
+    expect([turns.length, thread.comments.length]).toEqual([1, 2]);
+    expect(commits()).toBe(1);
+    expect(rounds(on).filter(({ state }) => state === 'working' || state === 'sending')).toEqual([]);
+  });
+
+  test('a no goes out with its reason; after the third round the point that is left comes to the user', async () => {
+    const on = await turnedOn();
+    works((input) => answers(input, { kind: 'disagree', text: `No, because of ${turns.length}.` }));
+    const thread = says('Make it worse.');
+    await ended(on, 1);
+    expect(thread.resolved).toBe(false);
+    await eventually(() => expect(on.one()!.status.is).toBe('waits-review')); // It waits for noor, and not for the user.
+    replies(thread, 'Still.');
+    await ended(on, 2);
+    replies(thread, 'I mean it.');
+    await ended(on, 3);
+    replies(thread, 'My last word.');
+    const card = await asked(on, 'left');
+    expect(card).toMatchObject({ comments: [{ author: 'noor', text: 'My last word.' }] });
+    expect(card.note).toContain('No, because of 3.');
+    await eventually(() => expect(on.one()!.status).toEqual({ is: 'left', who: ['noor'] }));
+    expect(turns).toHaveLength(3);
+    works(fixes);
+    await answer(on, card, { how: 'as-asked' });
+    await ended(on, 4);
+    expect(turns[3]!.prompt).toContain('The user decided: do what is asked');
+    expect(rounds(on)[3]).toMatchObject({ round: 1 });
+    expect(thread.resolved).toBe(true);
+    // What Puffin solved is open again for who says that it is not.
+    works(async (input) => {
+      write('a.txt', 'best\n', input.repositories[0].folder);
+      await answers(input, {});
+    });
+    replies(thread, 'Not quite.');
+    await ended(on, 5);
+    expect(rounds(on)[4]).toMatchObject({ round: 2 });
+  });
+
+  test.each([['myself', { how: 'myself' }], ['no', { goOn: false }]])('a point that the user takes is left alone, and the rest goes on: %s', async (_, given) => {
+    const on = await turnedOn();
+    works((input) => answers(input, { comment: 1, kind: 'unclear', text: 'What does noor mean?' }, ...(turns.length === 1 ? [{ comment: 2, kind: 'answer', text: 'Because.' }] : [])));
+    const [one, other] = [says('Hm.'), says('Why?')];
+    const card = await asked(on, 'unclear');
+    expect(card.comments.map(({ text }) => text)).toEqual(['Hm.']);
+    await answer(on, card, given);
+    await ended(on);
+    expect([one.comments.length, other.comments.length, turns.length]).toEqual([1, 2, 1]);
+    // Both are open on GitHub, and one of them is the user's.
+    await eventually(() => expect(on.one()!.status).toEqual({ is: 'comments', comments: 1 }));
+    await sleep(300);
+    expect(turns).toHaveLength(1);
+    works(fixes);
+    replies(one, 'I mean: make it better.');
+    await ended(on, 2);
+    expect(one.resolved).toBe(true);
+  });
+
+  test('what the user writes during a round waits for its end', async () => {
+    const on = await turnedOn();
+    let go!: () => void;
+    const until = new Promise<void>((done) => (go = done));
+    works(async (input) => {
+      if (input.isAlone) await until;
+      if (input.isAlone) await fixes(input, undefined as never);
+    });
+    says('Make it better.');
+    await eventually(() => expect(turns).toHaveLength(1));
+    const { client, home } = on;
+    await eventually(() => expect(on.one()!.status).toMatchObject({ is: 'works', comments: 1, who: ['noor'], round: 1, of: 3 }));
+    await client.ask('sendMessage', { chatId: home(), text: 'Hello' });
+    await sleep(100);
+    expect(turns).toHaveLength(1);
+    go();
+    await eventually(() => expect(turns).toHaveLength(2));
+    expect(commits()).toBe(2);
+    expect(turns[1]!.prompt).toContain('Hello');
+  });
+});
+
+describe('prepare, then ask me', () => {
+  test('nothing goes before the yes, and the answers go as the user left them', async () => {
+    const on = await turnedOn('prepare');
+    const thread = says('Make it better.');
+    const card = await asked(on, 'ready');
+    const [round] = rounds(on);
+    expect(card.roundId).toBe(round!.id);
+    expect(round).toMatchObject({ state: 'ready', files: [{ path: 'a.txt' }], pushed: null, answers: [{ text: 'I changed it.', url: null }] });
+    expect(on.one()!.status).toEqual({ is: 'ready' });
+    await sleep(300);
+    expect([commits(), thread.comments.length]).toEqual([1, 1]);
+    expect(await refusal(answer(on, card, { answers: [{ commentId: 'other', text: 'x' }] }))).toContain('not in this round');
+    await answer(on, card, { answers: [{ commentId: thread.comments[0]!.id, text: 'Done, thank you!' }] });
+    await ended(on);
+    expect([commits(), plain(thread.comments[1]!.body), thread.resolved]).toEqual([2, 'Done, thank you!\n\nAn agent wrote this.', true]);
+  });
+
+  test('with words the agent works again on what is there, and asks again', async () => {
+    const on = await turnedOn('prepare');
+    const thread = says('Make it better.');
+    const card = await asked(on, 'ready');
+    works(async (input) => {
+      expect(input.prompt).toContain('Also b, please');
+      write('b.txt', 'too\n', input.repositories[0].folder);
+      await answers(input, { text: 'Both.' });
+    });
+    await answer(on, card, { text: 'Also b, please' });
+    await eventually(() => expect(turns).toHaveLength(2));
+    await answer(on, await asked(on, 'ready'));
+    await ended(on);
+    expect(gitIn(repo.git, 'diff', '--name-only', 'warm~1', 'warm').split('\n')).toEqual(['a.txt', 'b.txt']);
+    expect(thread.comments[1]!.body).toContain('Both.');
+  });
+
+  test('what comes in while it waits joins it, with a new question', async () => {
+    const on = await turnedOn('prepare');
+    says('Make it better.');
+    const card = await asked(on, 'ready');
+    works((input) => answers(input, { comment: 2, kind: 'answer', text: 'Because.' }));
+    const second = says('Why?');
+    await eventually(() => expect(cards(on).find(({ id }) => id === card.id)!.state).toBe('dropped'));
+    const next = await asked(on, 'ready');
+    expect(rounds(on)).toHaveLength(1);
+    await answer(on, next);
+    await ended(on);
+    expect(second.comments).toHaveLength(2);
+  });
+
+  test('a no leaves these points, and nothing goes', async () => {
+    const on = await turnedOn('prepare');
+    const thread = says('Make it better.');
+    await answer(on, await asked(on, 'ready'), { goOn: false });
+    await sleep(400);
+    expect([turns.length, commits(), thread.comments.length]).toEqual([1, 1, 1]);
+    await eventually(() => expect(on.one()!.status).toEqual({ is: 'comments', comments: 1 }));
+  });
+});
+
+describe('from before', () => {
+  test.each([true, false])('what was there when it was turned on waits for a yes: %s', async (isYes) => {
+    const old = says('Old one.');
+    const mine = says('Answered already.');
+    replies(mine, 'Yes, I know.', 'sam');
+    pull.runs = [{ name: 'lint', conclusion: 'FAILURE' }];
+    const on = await turnedOn();
+    await eventually(() => expect(on.one()!.status).toEqual({ is: 'before', comments: 1, checks: 1 }));
+    expect(turns).toHaveLength(0);
+    await on.client.call(plugin, 'takeBefore', { url: URL, isYes });
+    if (isYes) {
+      works(async (input) => {
+        write('a.txt', 'better\n', input.repositories[0].folder);
+        await answers(input, { comment: 1 }, { comment: 2 });
+      });
+      await ended(on);
+      expect(old.resolved).toBe(true);
+      expect(turns[0]!.prompt).toContain('lint');
+    } else {
+      await sleep(300);
+      expect(turns).toHaveLength(0);
+      works(fixes);
+      replies(old, 'And now?');
+      await ended(on);
+    }
+    expect(mine.comments).toHaveLength(2);
+    expect(await refusal(on.client.call(plugin, 'takeBefore', { url: URL, isYes }))).toContain('Nothing from before waits');
+  });
+});
+
+describe('checks', () => {
+  const LOG = '2026-12-27T10:00:00.0000000Z ok 1\n2026-12-27T10:00:01.0000000Z \u001b[31mnot ok 2: the pond is empty\u001b[0m\n2026-12-27T10:00:01.0000000Z ##[error]Process completed with exit code 1.\n2026-12-27T10:00:02.0000000Z Cleaning up\n';
+  const fails = (name: string, more: object = {}) => (pull.runs = [...(pull.runs ?? []), { name, conclusion: 'FAILURE', log: LOG, at: now(), of: tip(), ...more }]);
+
+  test('a failed check is a round, with the end of what it printed, and the next failure is the next round', async () => {
+    const on = await turnedOn();
+    works(async (input) => {
+      write('a.txt', `${turns.length}\n`, input.repositories[0].folder);
+      await answers(input, { text: 'It was empty.' });
+    });
+    fails('test');
+    await ended(on);
+    const { prompt } = turns[0]!;
+    expect(prompt).toContain('not ok 2: the pond is empty\n##[error]Process completed with exit code 1.');
+    expect(prompt).not.toMatch(/Cleaning up|U\+001B/);
+    expect(rounds(on)[0]).toMatchObject({ comments: [], answers: [], checks: [{ name: 'test', isOlder: false }], askedAgain: [] });
+    expect([commits(), pull.comments]).toEqual([2, []]);
+    fails('test');
+    await ended(on, 2);
+    expect(rounds(on)[1]).toMatchObject({ round: 2 });
+  });
+
+  test('one that fails without the change too comes to the user, and holds up nothing', async () => {
+    repo.runs = [{ name: 'deploy', conclusion: 'FAILURE' }];
+    const on = await turnedOn();
+    fails('deploy');
+    const card = await asked(on, 'check');
+    expect(card).toMatchObject({ checks: [{ name: 'deploy', isOlder: true }], comments: [] });
+    expect(on.one()!.status).toEqual({ is: 'stopped', why: 'check' });
+    says('Make it better.');
+    await ended(on);
+    expect(turns).toHaveLength(1);
+    expect(turns[0]!.prompt).not.toContain('deploy');
+    await answer(on, card, { goOn: false });
+    fails('deploy');
+    await sleep(400);
+    expect(cards(on).filter(({ state }) => state === 'open')).toEqual([]);
+    expect(turns).toHaveLength(1);
+    // Now it is the change.
+    repo.runs = [{ name: 'deploy', conclusion: 'SUCCESS' }];
+    says('One more.');
+    works(async (input) => {
+      write('a.txt', 'best\n', input.repositories[0].folder);
+      await answers(input, { comment: 1 }, { comment: 2 });
+    });
+    await ended(on, 2);
+    expect(rounds(on)[1]!.checks).toMatchObject([{ name: 'deploy' }]);
+  });
+
+  test('the user can let the agent look at such a check too', async () => {
+    repo.runs = [{ name: 'deploy', conclusion: 'FAILURE' }];
+    const on = await turnedOn();
+    fails('deploy', { isOther: true });
+    await answer(on, await asked(on, 'check'));
+    await ended(on);
+    expect(turns[0]!.prompt).toContain('It broke');
+  });
+
+  test('when the agent cannot solve it, the user hears that, and no words go out', async () => {
+    const on = await turnedOn();
+    works((input) => answers(input, { kind: 'answer', text: 'The machine of GitHub is full.' }));
+    fails('test');
+    expect((await asked(on, 'unclear')).note).toBe('The machine of GitHub is full.');
+    expect(pull.comments).toEqual([]);
+  });
+});
+
+describe('stopping it', () => {
+  const waits = () => {
+    let go!: () => void;
+    const until = new Promise<void>((done) => (go = done));
+    works(async (input) => {
+      if (turns.length === 1) await until;
+      await fixes(input, undefined as never);
+    });
+    return go;
+  };
+
+  test('while everything is paused nothing goes out, also after a restart; after Go on it is judged again', async () => {
+    const on = await turnedOn();
+    const go = waits();
+    const [thread, other] = [says('Make it better.'), says('Not this.')];
+    works(async (input) => {
+      write('a.txt', 'better\n', input.repositories[0].folder);
+      if (turns.length === 1) await on.client.call(plugin, 'pausePulls', { isPaused: true });
+      await answers(input, { comment: 1 }, { comment: 2, kind: 'answer' });
+    });
+    go();
+    await eventually(() => expect(turns).toHaveLength(1));
+    await eventually(() => expect(on.one()!.status).toEqual({ is: 'paused' }));
+    await eventually(() => expect(rounds(on)[0]!.state).toBe('sending')); // Its work is there, and waits.
+    await sleep(300);
+    expect([commits(), thread.comments.length]).toEqual([1, 1]);
+    stop();
+    await run();
+    const client = await online();
+    const one = await follow(client);
+    await eventually(() => expect(one()?.status).toEqual({ is: 'paused' }));
+    await sleep(300);
+    expect(commits()).toBe(1);
+    other.resolved = true;
+    await client.call(plugin, 'pausePulls', { isPaused: false });
+    await client.ask('loadChat', { chatId: one()!.chat!.chatId });
+    await ended({ ...on, client, one });
+    expect([commits(), thread.comments.length, other.comments.length]).toEqual([2, 2, 1]);
+  });
+
+  test('a yes of the user goes out while it is paused', async () => {
+    const on = await turnedOn('prepare');
+    const thread = says('Make it better.');
+    const card = await asked(on, 'ready');
+    await on.client.call(plugin, 'pausePulls', { isPaused: true });
+    await answer(on, card);
+    await ended(on);
+    expect([commits(), thread.comments.length, thread.resolved]).toEqual([2, 2, true]);
+  });
+
+  test('turned off, the agent stops and nothing goes; turned on again, that comment is from before', async () => {
+    const on = await turnedOn();
+    const go = waits();
+    const thread = says('Make it better.');
+    await eventually(() => expect(turns).toHaveLength(1));
+    await on.client.call(plugin, 'setPull', { url: URL, own: 'nothing' });
+    go();
+    await eventually(() => expect(rounds({ ...on, one: () => ({ ...on.one()!, chat: { chatId: homeOf(on), turnId: null, itemId: null } }) })[0]!.state).toBe('stopped'));
+    await sleep(300);
+    expect([commits(), thread.comments.length]).toEqual([1, 1]);
+    await on.client.call(plugin, 'setPull', { url: URL, own: 'by-itself' });
+    await eventually(() => expect(on.one()!.status).toEqual({ is: 'before', comments: 1, checks: 0 }));
+    await sleep(200);
+    expect(turns).toHaveLength(1);
+  });
+  const homeOf = ({ client }: On) => [...client.state.chats.values()].map(({ chat }) => chat.forPull?.chatId).find((id) => id)!;
+
+  test.each([['chat', false], ['chat', true], ['project', false], ['project', true]] as const)('its %s is removed when the push is there and the answers are not: they come (engine starts again: %s)', async (what, isCut) => {
+    const on = await turnedOn();
+    github.fail(/replies/, 'away', 1000);
+    const thread = says('Make it better.');
+    await eventually(() => expect(github.faults[0]!.times).toBeLessThan(1000));
+    const chatId = on.home();
+    if (what === 'chat') await on.client.ask('removeChat', { chatId });
+    else await on.client.ask('removeProject', { projectId: on.projectId });
+    if (isCut) {
+      stop();
+      await run();
+    }
+    github.faults.length = 0;
+    await eventually(() => expect(thread.resolved).toBe(true));
+    const client = isCut ? await online() : on.client;
+    if (what === 'project') await client.ask('restoreProject', { projectId: on.projectId });
+    else await client.ask('restoreChat', { chatId });
+    await client.ask('loadChat', { chatId });
+    // It is in the same chat, and all of it is there once.
+    await eventually(() => expect(client.chat(chatId).items.find(({ kind }) => kind === 'round')).toMatchObject({ state: 'done' }));
+    expect([turns.length, commits(), thread.comments.length]).toEqual([1, 2, 2]);
+    expect([...client.state.chats.values()].filter(({ chat }) => !chat.forPull)).toHaveLength(1);
+  });
+
+  test('a merged one is done, and what waited goes away', async () => {
+    const on = await turnedOn('prepare');
+    says('Make it better.');
+    const card = await asked(on, 'ready');
+    pull.state = 'MERGED';
+    await eventually(() => expect(on.one()!.status).toEqual({ is: 'merged' }));
+    await eventually(() => expect(on.client.chat(card.chatId).items.find(({ id }) => id === card.id)).toMatchObject({ state: 'dropped' }));
+    expect(commits()).toBe(1);
+  });
+});
+
+test('the engine can stop at each step, and all is there once', async () => {
+  for (const at of [/replies/, /^Resolve$/, /requested_reviewers/]) {
+    pull.asked = [];
+    await turnedOn();
+    const before = { commits: commits(), requests: pull.requests?.length ?? 0, turns: turns.length };
+    works(async (input) => {
+      write('a.txt', `${turns.length}\n`, input.repositories[0].folder);
+      await answers(input, {});
+    });
+    let hasStopped = false;
+    github.after = (name) => {
+      if (hasStopped || !at.test(name)) return;
+      hasStopped = true;
+      stop();
+    };
+    const thread = says('Make it better.');
+    await eventually(() => expect(hasStopped).toBe(true));
+    await sleep(100);
+    await run();
+    await eventually(() => expect(thread.resolved).toBe(true));
+    await eventually(() => expect(pull.requests!.length).toBeGreaterThan(before.requests));
+    await sleep(300);
+    expect([commits(), thread.comments.length]).toEqual([before.commits + 1, 2]);
+    github.after = () => {};
+  }
+});
+
+test('somebody new is asked about once in a repository, and counts in all of it after a yes', async () => {
+  const other: Pull = { ...pull, number: 8, head: 'cool', threads: [], comments: [], verdicts: [], reviews: [] };
+  git('push', '-q', 'origin', 'warm:cool');
+  repo.pulls.push(other);
+  const on = await turnedOn();
+  await eventually(() => expect(on.one(8)).toBeDefined());
+  says('Do this.', 'ravi');
+  const card = await asked(on, 'stranger');
+  const there = says('And this.', 'ravi', other);
+  await sleep(300);
+  expect(turns).toHaveLength(0);
+  await answer(on, card, { also: ['ravi'] });
+  await eventually(() => expect(there.comments).toHaveLength(2));
+  expect([...on.client.state.chats.values()].flatMap(({ chat }) => on.client.chat(chat.id).items).filter((item) => item.kind === 'watch' && item.why === 'stranger')).toHaveLength(1);
+});
+
+test('two at a time, and none when the week is for the user', async () => {
+  for (const number of [8, 9]) {
+    git('push', '-q', 'origin', `warm:b${number}`);
+    repo.pulls.push({ ...pull, number, head: `b${number}`, threads: [], comments: [], verdicts: [], reviews: [] });
+  }
+  const on = await turnedOn();
+  await eventually(() => expect(on.one(9)).toBeDefined());
+  await eventually(() => expect(github.calls.filter((name) => name === 'Full').length).toBeGreaterThan(2));
+  const go: (() => void)[] = [];
+  works(async (input) => {
+    await new Promise<void>((done) => go.push(done));
+    await fixes(input, undefined as never);
+  });
+  const threads = repo.pulls.map((one) => says('Make it better.', 'noor', one));
+  const status = () => [7, 8, 9].map((number) => on.one(number)!.status.is).sort();
+  await eventually(() => expect(status()).toEqual(['turn', 'works', 'works']));
+  await eventually(() => expect(turns).toHaveLength(2));
+  await sleep(200);
+  expect(turns).toHaveLength(2);
+  go[0]!();
+  await eventually(() => expect(turns).toHaveLength(3));
+  await on.client.call(plugin, 'setPullsForAll', { leavesPart: true });
+  go[1]!();
+  go[2]!();
+  await eventually(() => expect(threads.every(({ resolved }) => resolved)).toBe(true));
+  replies(threads[0]!, 'More.');
+  await eventually(() => expect(on.one()!.problem?.message).toContain('91% of the week'));
+  expect(turns).toHaveLength(3);
+});

@@ -1,0 +1,285 @@
+import { ProblemError, toProblem, type Problem } from '../../protocol/index.ts';
+import { byGitHub, type Doing, type Place, type Worker } from './all-pulls.ts';
+import type { PullSettings, PullsForAll } from './contract.ts';
+import type { Address } from './github.ts';
+import { IsPaused, Unsure } from './outward.ts';
+import type { Facts } from './pull-facts.ts';
+import { askAccounts, type Accounts, type ReadFile } from './read-facts.ts';
+import type { Reviews } from './review.ts';
+import { notPlain } from './rounds.ts';
+import { keyIn } from './sensitive.ts';
+import { checkPart, projectOf, type AtOnce, type Tools } from './shared.ts';
+import { askShort } from './watch-questions.ts';
+
+// Pull requests of others: an agent reads each new one, and again when its commits change. It works closed off
+// and runs nothing of them. What it says waits for the user, or goes out as comments when they chose that.
+
+const KEY = 'other:';
+/** It looks again so often when new commits come. After that the user decides. */
+const MOST_LOOKS = 3;
+/** So often a look that was broken off begins again. */
+const MOST_CUTS = 2;
+/** Trying costs little until the agent begins, and that happens only a few times. */
+const LONGEST_PAUSE = 10 * 60_000;
+
+export interface Read {
+  url: string;
+  repositoryId: string;
+  at: Address;
+  number: number;
+  /** Null until the first look has its commit. */
+  chatId: string | null;
+  commit: string | null;
+  /** How often it looked again after the first time. */
+  looks: number;
+  cuts: number;
+  /** "begin": a look is due. "stopped": it did not work, and the user hears why. */
+  state: 'begin' | 'reading' | 'read' | 'stopped';
+  itemId: string | null;
+  /** The comments still have to go out by themselves. Kept, so that a pause or a crash does not lose it. */
+  toPost: boolean;
+  /** The user asked for this look, so it counts whatever the settings say. */
+  isByHand: boolean;
+  /** For the rules of what is safe to approve, and to try others on the past: what was read, and what GitHub said then. */
+  facts: { base: string; readAt: number; files: ReadFile[] | null; accounts: Accounts | null; facts: Facts } | null;
+  problem: Problem | null;
+  troubles: number;
+  nextAt: number;
+}
+
+interface Lists {
+  settingsOf(repositoryId: string): PullSettings;
+  forAll(): PullsForAll;
+  /** When agents were turned on for all of others. */
+  sinceReviews(repositoryId: string): number;
+  find(url: string): { place: Place; facts: Facts } | undefined;
+  changed(): void;
+}
+
+export class Others implements Worker {
+  private readonly all = new Map<string, Read>();
+  private readonly busy = new Set<string>();
+  private readonly tools: Tools;
+  private readonly reviews: Reviews;
+  private readonly list: () => Lists;
+  private readonly atOnce: AtOnce;
+  /** After something went wrong, in milliseconds. It doubles each time. */
+  private readonly pause: number;
+  private hasStopped = false;
+
+  constructor(tools: Tools, reviews: Reviews, list: () => Lists, atOnce: AtOnce, pause: number) {
+    this.tools = tools;
+    this.reviews = reviews;
+    this.list = list;
+    this.atOnce = atOnce;
+    this.pause = pause;
+    for (const { value } of tools.host.store.list(KEY)) this.all.set((value as Read).url, value as Read);
+    atOnce.onFree(() => this.goOn());
+    // What was going on when the engine ended.
+    for (const one of this.all.values()) if (one.state === 'reading') this.kick(one);
+    tools.goOn(Promise.resolve().then(() => {
+      // Made right before the engine ended, so nobody waits for it.
+      const known = new Set([...this.all.values()].map(({ chatId }) => chatId));
+      for (const chatId of reviews.alone()) if (!known.has(chatId)) tools.host.chats.remove(chatId);
+      this.goOn();
+    }));
+  }
+
+  stop() {
+    this.hasStopped = true;
+  }
+
+  // ---- For the list ----
+
+  doing(facts: Facts): Doing | null {
+    const one = this.all.get(facts.url);
+    if (!one) return null;
+    const { chats } = this.tools.host;
+    const { chatId, problem, state } = one;
+    const item = one.itemId ? chats.item(one.itemId) : undefined;
+    const isOpen = item?.kind === 'review' && item.state === 'open';
+    const about = { problem, chat: chatId && chats.get(chatId)?.removedAt === null ? { chatId, turnId: (isOpen && item.turnId) || null, itemId: (isOpen && item.id) || null } : null, workId: chatId };
+    if (state === 'stopped') return { ...about, status: { is: 'stopped', why: 'unclear' } };
+    if (state === 'begin' || state === 'reading') {
+      if (problem) return { ...about, status: { is: 'trouble' } };
+      if (this.tools.out.isPaused() && !one.isByHand && state === 'begin') return { ...about, status: { is: 'paused' } };
+      return { ...about, status: { is: state === 'begin' && !this.atOnce.has(one.url) ? 'turn' : 'reviews' } };
+    }
+    if (facts.head !== one.commit && one.looks >= MOST_LOOKS) return { ...about, status: { is: 'changed-often' } };
+    if (isOpen) return { ...about, status: { is: 'reviewed', comments: item.comments.length } };
+    return { ...about, status: byGitHub(facts) };
+  }
+
+  seen({ repositoryId, at }: Place, pulls: Facts[]) {
+    const settings = this.list().settingsOf(repositoryId);
+    for (const facts of pulls) {
+      if (facts.isMine) continue;
+      const { url, number, head } = facts;
+      const known = this.all.get(url);
+      if (!known) {
+        if (this.isWanted(facts, settings, repositoryId)) this.put({ url, repositoryId, at, number, chatId: null, commit: null, looks: 0, cuts: 0, state: 'begin', itemId: null, toPost: false, isByHand: false, facts: null, problem: null, troubles: 0, nextAt: 0 });
+        continue;
+      }
+      if (known.repositoryId !== repositoryId || known.commit === head || known.commit === null) continue;
+      const isOver = known.state === 'read' || known.state === 'stopped';
+      if (isOver && known.looks < MOST_LOOKS && settings.isOn && settings.reviews !== 'nothing' && !facts.isDraft) this.put({ ...known, state: 'begin', toPost: false, looks: known.looks + 1, cuts: 0, isByHand: false, problem: null, troubles: 0, nextAt: 0 });
+    }
+    for (const one of this.all.values()) if (one.repositoryId === repositoryId && !pulls.some(({ url }) => url === one.url)) this.forget(one);
+    this.goOn();
+  }
+
+  judge() {
+    for (const one of this.all.values()) {
+      const { isOn, reviews } = this.list().settingsOf(one.repositoryId);
+      if ((isOn && reviews !== 'nothing') || one.isByHand || (one.state !== 'begin' && one.state !== 'reading')) continue;
+      // It never said anything, so the next time it begins as new.
+      if (one.chatId) this.tools.host.chats.stop(one.chatId);
+      this.forget(one);
+    }
+    this.goOn();
+  }
+
+  /** The user wants it to be read now, whatever the settings say, also while everything is paused. */
+  now(url: string) {
+    const found = this.list().find(url);
+    if (!found) throw new ProblemError('not-found', 'This is not an open pull request in the list any more.');
+    const { facts, place: { repositoryId, at } } = found;
+    if (facts.isMine) throw new ProblemError('invalid', 'This is your own pull request.', 'Start a review of it from its tab.');
+    const known = this.all.get(url);
+    if (known?.state === 'reading') return;
+    this.put({ facts: null, chatId: null, commit: null, itemId: null, toPost: false, repositoryId, at, number: facts.number, ...known, url, looks: 0, cuts: 0, state: 'begin', isByHand: true, problem: null, troubles: 0, nextAt: 0 });
+    this.goOn();
+  }
+
+  /** What asks for the user is read whenever it came. Of all others only what is new since they chose that. */
+  private isWanted({ isDraft, asksYou, createdAt, yours, head }: Facts, { isOn, reviews }: PullSettings, repositoryId: string): boolean {
+    if (!isOn || reviews === 'nothing' || isDraft || yours?.commit === head) return false;
+    return asksYou || (reviews === 'all' && createdAt >= this.list().sinceReviews(repositoryId));
+  }
+
+  // ---- A look ----
+
+  private put(one: Read) {
+    if (this.hasStopped) return;
+    this.all.set(one.url, one);
+    this.tools.host.store.write({ [KEY + one.url]: one });
+    this.list().changed();
+  }
+
+  /** Merged, closed or turned off. The chat stays for two weeks. */
+  private forget(one: Read) {
+    const { host } = this.tools;
+    this.all.delete(one.url);
+    host.store.write({ [KEY + one.url]: undefined });
+    if (one.chatId && host.chats.get(one.chatId)?.removedAt === null) host.chats.remove(one.chatId);
+    this.list().changed();
+  }
+
+  private goOn() {
+    if (this.hasStopped) return;
+    for (const one of this.all.values()) {
+      if (one.nextAt > Date.now() || this.busy.has(one.url)) continue;
+      const isPaused = this.tools.out.isPaused();
+      if (one.state === 'begin' ? isPaused && !one.isByHand : isPaused || !(one.state === 'read' && one.toPost)) continue;
+      if (this.atOnce.take(one.url)) this.kick(one);
+    }
+  }
+
+  private kick({ url }: Read) {
+    this.busy.add(url);
+    this.atOnce.take(url);
+    this.tools.goOn((async () => {
+      try {
+        const one = this.all.get(url)!;
+        if (one.state === 'begin') await this.begin(one);
+        const now = this.all.get(url);
+        if (now?.state === 'reading') await this.finish(now);
+        const read = this.all.get(url);
+        if (read?.state === 'read' && read.toPost) await this.postByItself(read);
+      } catch (error) {
+        this.trouble(url, error);
+      } finally {
+        this.busy.delete(url);
+        this.atOnce.give(url);
+      }
+    })());
+  }
+
+  private trouble(url: string, error: unknown) {
+    const one = this.all.get(url);
+    if (!one || this.hasStopped) return;
+    if (!(error instanceof ProblemError)) this.tools.host.fault('reading a pull request', error);
+    const troubles = one.troubles + 1;
+    this.put({ ...one, problem: toProblem(error), troubles, nextAt: Date.now() + Math.min(LONGEST_PAUSE, this.pause * 2 ** Math.min(troubles, 10)) });
+  }
+
+  private async begin(one: Read) {
+    const { host } = this.tools;
+    const project = projectOf(host.projects(), one.repositoryId);
+    if (!project) throw new ProblemError('invalid', 'No project of yours has this repository any more.');
+    const agent = this.list().forAll().reviewer ?? host.agents.usual((id) => this.reviews.canAlone(id));
+    if (!agent) throw new ProblemError('agent-unavailable', 'No agent on this computer can do this.', 'Install Claude Code or Codex and sign in to it.');
+    if (!one.isByHand) checkPart(host, this.list().forAll(), agent.agentId, agent.modelId);
+    const signedOut = await host.chats.signedOut(agent.agentId);
+    if (signedOut) throw new ProblemError(signedOut.code, signedOut.message, signedOut.fix);
+    const known = this.list().find(one.url);
+    const { chatId, commit, base, files } = await this.reviews.startAlone({ repositoryId: one.repositoryId, number: one.number, projectId: project.id, ...agent });
+    if (this.all.get(one.url) !== one) return host.chats.remove(chatId); // Turned off, or closed, in the meantime.
+    this.put({ ...one, chatId, commit, state: 'reading', problem: null, facts: known ? { base, readAt: Date.now(), files, accounts: null, facts: known.facts } : null });
+    const accounts = await askAccounts(this.tools.github, one.at, one.number);
+    const now = this.all.get(one.url);
+    if (now?.chatId === chatId && now.facts) this.put({ ...now, facts: { ...now.facts, accounts } });
+    if (!one.chatId || host.chats.get(one.chatId)?.removedAt !== null) return;
+    // What the agent said of the commits before is not true any more.
+    if (one.itemId && isOpen(host.chats.item(one.itemId))) host.chats.changeItem(one.itemId, { state: 'dropped' });
+    host.chats.remove(one.chatId);
+  }
+
+  private async finish({ url, chatId }: Read) {
+    const { host } = this.tools;
+    const turn = await host.chats.afterTurn(chatId!);
+    const item = await this.reviews.saidIn(chatId!);
+    const one = this.all.get(url);
+    if (this.hasStopped || one?.chatId !== chatId || one?.state !== 'reading') return;
+    if (item) {
+      return this.put({ ...one, state: 'read', itemId: item.id, toPost: item.comments.length > 0 && this.mayPost(one), problem: null, troubles: 0 });
+    }
+    if (turn.state === 'stopped' && turn.stoppedBy === 'user') return this.put({ ...one, state: 'stopped', problem: null });
+    if (one.cuts < MOST_CUTS && turn.state !== 'done') {
+      this.put({ ...one, state: 'begin', cuts: one.cuts + 1 });
+      throw turn.problem ? new ProblemError(turn.problem.code, turn.problem.message, turn.problem.fix) : new ProblemError('internal', 'The review was broken off.');
+    }
+    this.put({ ...one, state: 'stopped', problem: turn.problem ?? { code: 'invalid', message: 'The agent ended without a review.', fix: 'Let it look again.' } });
+  }
+
+  private mayPost({ url, repositoryId, chatId }: Read): boolean {
+    const { isOn, reviews, comments } = this.list().settingsOf(repositoryId);
+    return !this.hasStopped && isOn && reviews !== 'nothing' && comments === 'post' && this.all.get(url)?.chatId === chatId;
+  }
+
+  /** Only comments, only of what was read, and only when the user chose that. All else waits for them. */
+  private async postByItself(one: Read) {
+    const { host, github, out } = this.tools;
+    const over = () => {
+      const now = this.all.get(one.url);
+      if (now?.chatId === one.chatId && now.toPost) this.put({ ...now, toPost: false });
+    };
+    const item = host.chats.item(one.itemId!);
+    if (item?.kind !== 'review' || item.state !== 'open' || !this.mayPost(one)) return over();
+    const texts = [item.text, ...item.comments.map(({ text }) => text)];
+    const env = await host.env();
+    if (texts.some((text) => keyIn(text, env) !== null || notPlain(withoutCode(text)) !== null)) return over();
+    const [now] = await askShort(github, [{ at: one.at, number: one.number }]);
+    if (now?.state !== 'OPEN' || now.headRefOid !== one.commit) return over(); // The next look at the list comes back to it.
+    if (out.isPaused()) return;
+    await this.reviews.post({ chatId: item.chatId, turnId: item.turnId, itemId: item.id, says: 'comment', text: item.text, comments: item.comments.map(({ id, text }) => ({ id, text })) }, () => this.mayPost(one)).then(over, (error: unknown) => {
+      if (error instanceof IsPaused) return; // After the pause, or never when the user chose otherwise.
+      over(); // It waits for the user, with the reason on its card.
+      if (!(error instanceof Unsure || error instanceof ProblemError)) throw error;
+    });
+  }
+}
+
+const isOpen = (item: { kind: string; state?: unknown } | undefined) => item?.kind === 'review' && item.state === 'open';
+/** Between backticks GitHub acts on nothing. */
+const withoutCode = (text: string) => text.replace(/(`{3,})[\s\S]*?\1/g, '').replace(/`[^`\n]+`/g, '');

@@ -11,7 +11,7 @@ import { copiesOf, git, gitIn, home, project, settled, write } from './worktree-
 // GitHub as Puffin uses it, with a stand-in for `gh` and for GitHub behind it, and with real git.
 
 export const AT = 'garden/greenhouse';
-export const plugin = gitWith({ look: 50, again: 50, pause: 1 });
+export const plugin = gitWith({ look: 50, again: 50, pause: 1, list: { on: 50, seen: 50, again: 50 } });
 export const agentIds = { agentId: 'fake', modelId: 'fake-large', effortId: 'high' };
 export let github: GitHubStandIn;
 export let repo: Repo;

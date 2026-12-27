@@ -6,7 +6,7 @@ import { withoutUnseen } from '../src/ui/lib/theirs.ts';
 
 const pull = (number: number, isMine: boolean, status: PullStatus) => ({ source: { number }, isMine, status }) as unknown as AnyPull;
 const place = (repositoryId: string, more: Partial<PullPlace> = {}): PullPlace => ({ repositoryId, repository: `garden/${repositoryId}`, login: 'sam', settings: PullSettings.parse({}), alsoFrom: [], lookedAt: 0, wrong: null, ...more });
-const offline: PullPlace['wrong'] = { is: 'offline', until: null, problem: { code: 'github-unavailable', message: 'GitHub did not answer.' } };
+const offline: PullPlace['wrong'] = { is: 'offline', until: null, problem: { code: 'github-unavailable', message: 'GitHub did not answer.', fix: null } };
 
 describe('the list of all pull requests', () => {
   test('is by who has the ball, and keeps the order in each group', () => {

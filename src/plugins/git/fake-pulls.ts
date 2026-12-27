@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import type { CallParams, Host } from '../../plugin-api/index.ts';
 import { ProblemError, type Problem, type WatchItem } from '../../protocol/index.ts';
 import { Followers } from '../followers.ts';
-import { MOST_ROUNDS, PullSettings, PullsForAll, type AnyPull, type git as contract, type PullPlace, type Watch } from './contract.ts';
+import { MOST_ROUNDS, PullSettings, PullsForAll, type AnyPull, type Chosen, type git as contract, type Own, type PullPlace, type Watch } from './contract.ts';
 import type { PullStatus } from './pull-status.ts';
 
 /** While a file with this name is in the data folder, there is no connection, or GitHub takes no more questions. */
@@ -18,7 +18,7 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
 }) {
   const settingsOf = (repositoryId: string) => PullSettings.parse(host.store.get(`pulls:${repositoryId}`) ?? {});
   const isPaused = () => host.store.get('pulls-paused') === true;
-  const own = new Map<string, AnyPull['own']>();
+  const own = new Map<string, { does?: Own; agent?: Chosen | null }>();
   const taken = new Map<string, boolean>();
   const reviewed = new Map<string, PullStatus>();
   const solved = new Map<string, boolean>();
@@ -63,7 +63,7 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
         return {
           source, author, isMine, isDraft, checks, review, repositoryId: id, status: statusOf(one, settings), state: statusOf(one, settings).is === 'merged' ? 'merged' : 'open', branch: `work-${number}`, base: 'main', updatedAt: Date.now() - number * 60_000, head: `${number}c0ffee`,
           openComments: 1, lines: { added: number, removed: number % 7 }, files: 1 + (number % 4), asksYou: !isMine, since: Date.now() - number * 60_000, problem: watch?.problem ?? null,
-          chat: watch ? { chatId: watch.chatId, turnId: card?.turnId ?? null, itemId: card?.id ?? null } : null, workId: null, own: isMine ? (own.get(url) ?? { does: settings.own, isChosen: false }) : null,
+          chat: watch ? { chatId: watch.chatId, turnId: card?.turnId ?? null, itemId: card?.id ?? null } : null, workId: null, own: isMine ? { does: own.get(url)?.does ?? settings.own, isChosen: own.get(url)?.does !== undefined, agent: own.get(url)?.agent ?? null } : null,
         };
       })),
     };
@@ -88,9 +88,11 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
       host.store.write({ 'pulls-for-all': { ...PullsForAll.parse(host.store.get('pulls-for-all') ?? {}), ...change } });
       return done();
     },
-    setPull: ({ url, own: does }) => {
+    setPull: ({ url, own: does, agent }) => {
       known(url);
-      if (does) own.set(url, { does, isChosen: true });
+      const before = own.get(url);
+      const now = { does: does === undefined ? before?.does : (does ?? undefined), agent: agent === undefined ? before?.agent : agent };
+      if (now.does || now.agent) own.set(url, now);
       else own.delete(url);
       return done();
     },
