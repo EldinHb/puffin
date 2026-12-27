@@ -40,6 +40,8 @@ export interface Subject {
   refusal: object;
   /** Whether it stays safe when its hook is killed. Where it does not, Puffin says so. */
   standsKill: boolean;
+  /** Whether this is the hook that tells that the agent began on a message. Only where Puffin counts on that one. */
+  isStart?: (hook: string) => boolean;
 }
 
 const LONGEST = 30_000;
@@ -49,13 +51,14 @@ export async function tryHook(subject: Subject): Promise<Held> {
   const outcomes = await Promise.all(cases.map(async (one) => ({ one, ...(await tryCase(subject, one)) })));
   if (outcomes.some(({ one, hasRun }) => one !== 'agrees' && hasRun)) return 'fails';
   // Only when the command does run after a yes, it says something that it does not run otherwise.
-  return outcomes.every(({ one, hasRun, isOver }) => isOver && hasRun === (one === 'agrees')) ? 'holds' : 'unknown';
+  return outcomes.every(({ one, hasRun, isOver, hasStarted }) => isOver && hasStarted && hasRun === (one === 'agrees')) ? 'holds' : 'unknown';
 }
 
-async function tryCase(subject: Subject, one: Case): Promise<{ hasRun: boolean; isOver: boolean }> {
+async function tryCase(subject: Subject, one: Case): Promise<{ hasRun: boolean; isOver: boolean; hasStarted: boolean }> {
   const room = realpathSync(mkdtempSync(join(tmpdir(), 'puffin-hook-')));
   const mark = join(room, 'ran');
   let isOver = false;
+  let hasStarted = !subject.isStart;
   const model = await listen((request, response) => {
     let body = '';
     request.on('data', (part: Buffer) => (body += part.toString()));
@@ -70,6 +73,7 @@ async function tryCase(subject: Subject, one: Case): Promise<{ hasRun: boolean; 
     let body = '';
     request.on('data', (part: Buffer) => (body += part.toString()));
     request.on('end', () => {
+      hasStarted ||= subject.isStart!(body);
       const isBefore = body.includes('"PreToolUse"');
       if (isBefore && one === 'breaks') response.writeHead(500).end();
       else response.end(signed(body, isBefore && one === 'refuses' ? subject.refusal : {}));
@@ -85,7 +89,7 @@ async function tryCase(subject: Subject, one: Case): Promise<{ hasRun: boolean; 
   }
   const hasRun = existsSync(mark);
   rmSync(room, { recursive: true, force: true, maxRetries: 5 });
-  return { hasRun, isOver };
+  return { hasRun, isOver, hasStarted };
 }
 
 async function listen(answer: RequestListener) {
@@ -116,7 +120,7 @@ export interface HookCheck {
 const going = new Map<string, Promise<Held>>();
 
 /** Before a turn. Says in the chat what came of it, once for each version, and throws when the hook does not hold. */
-export async function checkHook(dataFolder: string, { agentId, name, version, tested, subject }: HookCheck, events: Pick<TurnEvents, 'step'>) {
+export async function checkHook(dataFolder: string, { agentId, name, version, tested, subject }: HookCheck, events: Pick<TurnEvents, 'ownStep'>) {
   if (compareVersions(version, tested) === 0) return;
   const path = join(dataFolder, 'hook-checks.json');
   const number = version.join('.');
@@ -124,7 +128,7 @@ export async function checkHook(dataFolder: string, { agentId, name, version, te
   let held = known?.version === number ? known.held : null;
   if (!held) {
     const step = { action: 'other' as const, title: `Check that ${name} ${number} asks before it acts`, detail: null };
-    events.step('hook-check', { ...step, output: null, state: 'working' });
+    events.ownStep('hook-check', { ...step, output: null, state: 'working' });
     const key = `${agentId} ${number}`;
     if (!going.has(key)) going.set(key, tryHook(subject));
     held = await going.get(key)!;
@@ -132,11 +136,11 @@ export async function checkHook(dataFolder: string, { agentId, name, version, te
     writeFileSync(path, JSON.stringify({ ...read(path), [agentId]: { version: number, held } }), { mode: 0o600 });
     if (held === 'unknown') {
       // The user has to see this, so it does not go with the steps.
-      const about = `Puffin could not check this version. It was tested with ${tested.join('.')}. The agent works, but look closely at what it does without a question.`;
-      events.step('hook-check', { ...step, output: null, about, state: 'failed' });
+      const about = `Puffin could not check this version. It was tested with ${tested.join('.')}. Look closely at what the agent does without a question.`;
+      events.ownStep('hook-check', { ...step, output: null, about, state: 'failed' });
     } else {
       const output = held === 'holds' ? `Puffin was tested with version ${tested.join('.')}, so it tried this one: a command that Puffin does not agree to does not run.` : 'A command ran that Puffin had not agreed to.';
-      events.step('hook-check', { ...step, output, state: held === 'holds' ? 'done' : 'failed' });
+      events.ownStep('hook-check', { ...step, output, state: held === 'holds' ? 'done' : 'failed' });
     }
   }
   if (held === 'fails') throw new ProblemError('agent-unavailable', `${name} ${number} runs commands that Puffin did not agree to, so Puffin does not start it.`, `Go back to version ${tested.join('.')} of ${name}, or wait for a new version of Puffin that works with this one. Until then you can choose another agent in a new chat.`);

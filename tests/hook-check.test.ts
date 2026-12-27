@@ -35,6 +35,9 @@ test('it knows an agent that holds to its hook, one that does not in one of the 
   expect(await tryHook(agent((answer, isKilled) => answer === '{}' || isKilled))).toBe('fails');
   expect(await tryHook(agent(() => false))).toBe('unknown'); // Nothing ran at all, so that says nothing.
   expect(await tryHook(agent((answer) => answer === '{}', false))).toBe('unknown');
+  expect(await tryHook({ ...good, isStart: (hook) => hook.includes('PreToolUse') })).toBe('unknown'); // Killed, it does not come.
+  expect(await tryHook({ ...good, standsKill: false, isStart: (hook) => hook.includes('PreToolUse') })).toBe('holds');
+  expect(await tryHook({ ...good, isStart: () => false })).toBe('unknown'); // So Puffin would not know what it read.
   expect(await tryHook({ ...good, run: () => Promise.reject(new Error('It does not start.')) })).toBe('unknown');
 });
 
@@ -42,7 +45,7 @@ test('each version is tried once, the chat says what came of it, and one that do
   const steps: Step[] = [];
   let count = 0;
   const check = (version: number[], subject: Subject) =>
-    checkHook(folder, { agentId: 'x', name: 'X', version, tested: [1, 0, 0], subject: { ...subject, run: (trial) => (count++, subject.run(trial)) } }, { step: (_, step) => void steps.push(step) });
+    checkHook(folder, { agentId: 'x', name: 'X', version, tested: [1, 0, 0], subject: { ...subject, run: (trial) => (count++, subject.run(trial)) } }, { ownStep: (_, step) => void steps.push(step) });
   await check([1, 0, 0], good);
   expect([steps, count]).toEqual([[], 0]);
   await Promise.all([check([1, 0, 1], good), check([1, 0, 1], good)]);

@@ -221,7 +221,7 @@ test('a version of an agent that Puffin tried is a step, one that it could not t
   const check = { kind: 'step', action: 'other', title: 'Check that Codex 0.150.0 asks before it acts', detail: null, note: null, helper: null };
   const answer = { kind: 'text', from: 'agent', text: 'Fixed.' };
   await play(2, 'done', null, { kind: 'text', from: 'user', text: 'Go on' }, { ...check, state: 'done', output: 'Puffin was tested with version 0.149.0, so it tried this one: a command that Puffin does not agree to does not run.' }, answer);
-  await play(3, 'done', null, { kind: 'text', from: 'user', text: 'And now' }, { ...check, state: 'failed', output: null, about: 'Puffin could not check this version. It was tested with 0.149.0. The agent works, but look closely at what it does without a question.' }, answer);
+  await play(3, 'done', null, { kind: 'text', from: 'user', text: 'And now' }, { ...check, state: 'failed', output: null, about: 'Puffin could not check this version. It was tested with 0.149.0. Look closely at what the agent does without a question.' }, answer);
   await play(4, 'failed', { code: 'agent-failed', message: 'Antigravity ended without looking at your message.', fix: 'Choose Continue to try again.' }, { kind: 'text', from: 'user', text: 'Once more' });
 
   await expect(view.locator('.told')).toHaveCount(1);
@@ -231,11 +231,24 @@ test('a version of an agent that Puffin tried is a step, one that it could not t
   await view.getByRole('button', { name: /^Worked for/ }).nth(1).click();
   await view.getByRole('button', { name: /^Check that Codex/ }).click();
   await expect(view).toContainText('a command that Puffin does not agree to does not run.');
-  for (const mode of ['light', 'dark']) {
-    await garden.palette(`${mode} mode`);
-    await view.getByRole('button', { name: 'Continue' }).scrollIntoViewIfNeeded();
-    await garden.settled();
-    expect.soft((await weakText(page)).weak, mode).toEqual([]);
-    if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/agent-check-${mode}.png` });
-  }
+  const looks = async (name: string) => {
+    for (const mode of ['light', 'dark']) {
+      await garden.palette(`${mode} mode`);
+      await view.getByRole('button', { name: 'Continue' }).scrollIntoViewIfNeeded();
+      await garden.settled();
+      expect.soft((await weakText(page)).weak, mode).toEqual([]);
+      if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/${name}-${mode}.png` });
+    }
+  };
+  await looks('agent-check');
+
+  // Stop came before the agent got the message. That is so until the next turn, which takes it along.
+  const unsent = { ...check, title: 'Your last message is not sent yet', state: 'done', output: null, about: 'The turn ended before Codex got it. It goes along when you choose Continue or send another message.' };
+  await play(5, 'stopped', null, { kind: 'text', from: 'user', text: 'Paint it' }, answer, { kind: 'text', from: 'user', text: 'In blue' }, unsent);
+  await expect(view.locator('.told').last()).toContainText('Your last message is not sent yet. The turn ended before Codex got it.');
+  await looks('not-sent');
+  await play(6, 'done', null, answer);
+  await expect(view).not.toContainText('not sent yet');
+  await expect(view).toContainText('In blue');
+  await expect(view.locator('.told')).toHaveCount(1);
 });

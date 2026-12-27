@@ -242,6 +242,7 @@ export class ClaudeAgent implements AgentAdapter {
       await turn.interrupt();
     };
     const stop = () => {
+      messages.hold();
       interrupt().catch(() => {});
       closeSoon();
     };
@@ -288,6 +289,7 @@ export class ClaudeAgent implements AgentAdapter {
       signal.removeEventListener('abort', stop);
       await events.findStarted();
       messages.end();
+      for (const text of messages.left) if (text !== CONTINUE) events.unsent(text);
       turn.close();
     }
   }
@@ -1011,7 +1013,7 @@ function problemFor(error: NonNullable<SDKAssistantMessage['error']>, text: stri
 /** What the user says, as the stream that the SDK reads. */
 class MessageQueue {
   private readonly waiting: string[] = [];
-  private isMaking = false;
+  private isHeld = false;
   private wake = () => {};
   private ended = false;
 
@@ -1019,12 +1021,22 @@ class MessageQueue {
 
   /** `claude` does not have everything yet: a picture takes a moment. */
   get isBusy() {
-    return this.isMaking || this.waiting.length > 0;
+    return this.waiting.length > 0;
   }
 
   add(text: string) {
     this.waiting.push(text);
     this.wake();
+  }
+
+  /** The user stopped the turn: what it does not have now, it does not get. */
+  hold() {
+    this.isHeld = true;
+  }
+
+  /** What it never got. */
+  get left(): readonly string[] {
+    return this.waiting;
   }
 
   end() {
@@ -1044,10 +1056,11 @@ class MessageQueue {
 
   async *stream(): AsyncGenerator<SDKUserMessage> {
     while (!this.ended) {
-      const next = this.waiting.shift();
+      const next = this.isHeld ? undefined : this.waiting[0];
       if (next !== undefined) {
-        this.isMaking = true;
-        const content = await this.contentOf(next).finally(() => (this.isMaking = false));
+        const content = await this.contentOf(next);
+        if (this.isHeld || this.ended) continue;
+        this.waiting.shift();
         yield { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, priority: 'next' };
       } else await new Promise<void>((resolve) => (this.wake = resolve));
     }

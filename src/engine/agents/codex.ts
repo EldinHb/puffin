@@ -344,13 +344,13 @@ class CodexTurn {
       await this.events.findStarted();
       if (!signal.aborted && (await this.events.staysFor())) {
         this.isLeft = true; // A command that is still going on is a child of it.
-        return this.added === null ? null : [this.added, ...this.left].join('\n\n');
+        return this.added === null ? null : [this.added, ...this.left.splice(0)].join('\n\n');
       }
       // Then it writes the last of its memory, and exits.
       this.peer.end();
       closeSoon();
       await this.peer.closed;
-      return this.added === null ? null : [this.added, ...this.left].join('\n\n');
+      return this.added === null ? null : [this.added, ...this.left.splice(0)].join('\n\n');
     } catch (error) {
       if (error instanceof ProblemError) throw error;
       if (error instanceof RpcError) throw new ProblemError('agent-failed', `Codex stopped: ${error.message}`, 'Choose Continue to try again.');
@@ -360,6 +360,7 @@ class CodexTurn {
       clearTimeout(killTimer);
       signal.removeEventListener('abort', stop);
       if (!this.isLeft) await kill();
+      for (const text of this.left) this.events.unsent(text);
       this.server.close();
     }
   }
@@ -558,10 +559,11 @@ class CodexTurn {
     const all = this.turnId ? this.events.takeMessages() : [];
     // During a turn Codex takes only words of the user. What other agents say goes with the next one.
     const messages = all.filter((one) => !apart(one).count);
-    this.left.push(...all.filter((one) => !messages.includes(one)));
+    this.left.push(...all);
     if (!messages.length) return;
     const input = (await Promise.all(messages.map((one) => this.partsOf(one)))).flat();
-    await this.peer.call('turn/steer', { threadId: this.threadId, expectedTurnId: this.turnId, input }).catch(() => this.left.push(...messages));
+    if (this.turn.signal.aborted) return; // It stays in `left`, and the chat says so.
+    await this.peer.call('turn/steer', { threadId: this.threadId, expectedTurnId: this.turnId, input }).then(() => (this.left = this.left.filter((one) => !messages.includes(one))), () => {});
   }
 
   private readonly partsOf = async (text: string, all = text) => {

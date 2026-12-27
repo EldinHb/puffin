@@ -442,6 +442,10 @@ Rules that keep it calm:
 
 It implements `AgentAdapter` in `src/engine/agents/agent.ts`, and is added in `src/engine/main.ts`. `describe` says what the agent can do; the window shows only that. `run` gets `turn.repositories`, each with its folder, access, settings, rules and sandbox switch, and `turn.notes`. Rules and settings of one repository must not count in another. Work in `repositories[0].folder`; that is a copy, and `origin` is the folder of the user. Give the agent `turn.about` before the notes: it says where it works and what is missing there. The instructions that the agent finds in `origin` and not in the copy have to be added. After a rewind `turn.isRewound` is true: go on from `turn.session` in a fork, so tell `events.session` enough to come back to exactly the last message, and again whenever that changes. Also give the agent the instructions of the others when it does not read them itself. For another repository call `events.repository`, which resolves when its copy is ready; `repositoryTool` in `puffin-tools.ts` is a tool for it. From then on `turn.repositories` and `turn.about` have the new one, so read them again. An agent that cannot take a new folder while it runs starts again within the turn: `inParts` in `parts.ts` goes on with the session and adds up the use. `gitTools` takes the repositories as its third argument, and then the agent can say for which one a push is. Tell `events.usage` after each call of the model, because the limit is checked there: then `signal` aborts.
 
+Two things about messages, for each adapter:
+- All that it tells the engine means that the agent has the prompt, so that Continue does not send it again. What Puffin does itself before that is an `ownStep`.
+- What the agent did not get because the turn ended, such as a message whose picture was still being read at Stop, goes to `unsent`. The chat says so, and it goes along with Continue or the next message.
+
 ### Codex
 
 | File in `src/engine/agents` | What it does |
@@ -476,10 +480,10 @@ What to know before you change it:
 | `antigravity-program.ts` | Finding it, its version, its models and the price list |
 
 What to know before you change it:
-- When a hook fails, `agy` goes on as if there was none. So the command of our hook says no by itself, and a call before the first step proves that it is there. Only `kill -9` ends it without a no. For that a second hook says `force_ask`, but not in Auto, where it would take the place of the model that judges. A fixed `ask` does not help, because an allow rule beats it, and `agy --settings` does nothing with `acp`.
+- When a hook fails, `agy` goes on as if there was none. So the command of our hook says no by itself, and a call before the first step proves that it is there. Only `kill -9` ends it without a no. For that a second hook says `force_ask`, but not in Auto. There `agy` 1.6.4 still asks its model that judges, but then asks us whatever that said, and does not tell what it said: `autoReview` is the same after its yes and its no. It also asks us about each command in its sandbox. So we would have to ask the user much more, or agree without knowing what the model found. A fixed `ask` does not help, because an allow rule beats it, and `agy --settings` does nothing with `acp`.
 - Our hook has another name in each turn. A project can turn off a hook that has the same name.
 - The answer `ask` leaves the user's deny rules alone; `force_ask` overrules them, and it is needed when a hook of the project could rewrite the command. So `antigravity-rules.ts` judges all rules itself, deny rules before anything else and again after a rewrite.
-- `agy` can say `end_turn` without having asked its model, for instance when a hook ended it. So `finish` sends a message again that got no `PreInvocation`, once, and then says that nobody looked at it. A turn is never done without that.
+- `agy` can say `end_turn` without having asked its model, for instance when a hook ended it. So `finish` sends a message again without a sign that the model worked on it, once, and then says that nobody looked at it. A turn is never done without that. The sign is `PreInvocation` of the main conversation, or, when that call did not reach us, a step of that conversation or new text. It counts for what was sent by then, and not for a message of which Puffin still reads the files.
 - Rules can be in `antigravity-cli/settings.json`, in `config/config.json` (`userSettings.globalPermissionGrants`) and in `config/projects/*.json`.
 - A “no” to a question of `agy` itself ends its work, so Puffin sends a message after it to go on.
 - `session/new` leaves an empty conversation in the user's list. So the models come from `agy models`.

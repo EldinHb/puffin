@@ -1611,6 +1611,17 @@ export class Chats {
       }
     };
 
+    const showStep: TurnEvents['step'] = (key, given) => {
+      flush();
+      if (given.state !== 'working') running.doing.delete(key);
+      else if (!running.doing.has(key)) running.doing.set(key, { command: given.action === 'command' ? (given.detail ?? given.title) : null, title: visible(given.title), since: Date.now() });
+      if (given.action === 'command') followCommand(key, given.state === 'working');
+      const step = { ...given, title: visible(given.title), detail: given.detail && visible(given.detail), note: given.note ? visible(given.note) : null, helper: given.helper ? visible(given.helper) : null };
+      const before = store.item(itemIds.get(key) ?? '');
+      if (before?.kind === 'step') store.putItem({ ...before, ...step });
+      else itemIds.set(key, this.addItem(turn, { kind: 'step', ...step }).id);
+    };
+
     return {
       flush,
       alive: () => {
@@ -1630,14 +1641,11 @@ export class Chats {
       },
       step: (key, given) => {
         begun();
-        flush();
-        if (given.state !== 'working') running.doing.delete(key);
-        else if (!running.doing.has(key)) running.doing.set(key, { command: given.action === 'command' ? (given.detail ?? given.title) : null, title: visible(given.title), since: Date.now() });
-        if (given.action === 'command') followCommand(key, given.state === 'working');
-        const step = { ...given, title: visible(given.title), detail: given.detail && visible(given.detail), note: given.note ? visible(given.note) : null, helper: given.helper ? visible(given.helper) : null };
-        const before = store.item(itemIds.get(key) ?? '');
-        if (before?.kind === 'step') store.putItem({ ...before, ...step });
-        else itemIds.set(key, this.addItem(turn, { kind: 'step', ...step }).id);
+        showStep(key, given);
+      },
+      ownStep: (key, given) => {
+        running.aliveAt = Date.now();
+        showStep(key, given);
       },
       approve: async ({ title, detail, reason, note, helper, address, always, repositoryId = store.chat(turn.chatId)!.repositories[0]!.repositoryId }) => {
         if (isAlone) return false; // Also not an address that the user allowed the project.
@@ -1761,6 +1769,14 @@ export class Chats {
         running.hasShown = true;
         if (messages.length) this.deliver(turn, messages);
         return [...messages.map((one) => this.forAgent(chat, one)), ...others.map((text) => fromAgents(this.files?.passOn(text, chat) ?? text))];
+      },
+      unsent: (text) => {
+        if (!store.isOpen) return;
+        const kept = store.prompt(turn.chatId);
+        if (kept === text) return; // It never began on the prompt, so that is still here.
+        store.setPrompt(turn.chatId, [kept, text].filter((one) => one !== null).join('\n\n'));
+        const { name } = this.agent(store.chat(turn.chatId)!.agentId).agent;
+        showStep('unsent', { action: 'other', title: 'Your last message is not sent yet', detail: null, about: `The turn ended before ${name} got it. It goes along when you choose Continue or send another message.`, output: null, state: 'done' }); // One line, also for several.
       },
     };
   }

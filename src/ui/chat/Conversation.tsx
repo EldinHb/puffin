@@ -134,7 +134,7 @@ const isOpen = (item: Item) => waitsForUser(item) || ((item.kind === 'limit' || 
 
 const TurnBlock = memo(function TurnBlock({ view: { turn, items }, canContinue, canRewind }: { view: TurnView; canContinue: boolean; canRewind: boolean }) {
   const all = items.filter((item): item is StepItem => item.kind === 'step');
-  const doings = all.filter(isTold);
+  const doings = all.filter((step) => isTold(step) && (canContinue || step.title !== NOT_SENT));
   const steps = all.filter((step) => !isTold(step));
   const first = canRewind && turn.startedBy !== 'team' && items.find((item) => item.kind === 'text' && item.from === 'user');
   const isWatched = turn.startedBy === 'watch';
@@ -225,6 +225,8 @@ const unseenIn = ({ state, isUnseen, problem }: Turn): Problem | null => (state 
 
 /** Why Puffin could not look has its own place, for as long as that is so. Removing the chat asks about commits that it keeps, and the plan of a team says that nobody in it gets Auto. */
 const HAS_OWN_PLACE = /^(Look at what|Keep commits on|Work in) /;
+/** It goes along with the next turn, and then this is not true any more. */
+const NOT_SENT = 'Your last message is not sent yet';
 /** What Puffin itself did or left out, such as putting files of the user away: that must not stay folded. */
 const isTold = ({ about, title }: StepItem) => about !== undefined && !HAS_OWN_PLACE.test(title);
 
