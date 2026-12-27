@@ -19,6 +19,7 @@ const S = {
   own: 'self', reviews: 'mine', comments: 'ask', approve: 'trial', merge: 'ask', isOn: true, kept: { 'greenhouse-api': { own: 'self', reviews: 'mine', comments: 'ask', approve: 'self', merge: 'self', isOn: true } }, keep: true, summaries: ['09:00', '14:00'], watchHere: 'self', consent: null, project: 'garden-planner',
   rules: { lines: 100, kinds: ['docs', 'text'], people: ['mila', 'noor', 'ravi', 'tom'], paths: [], most: 10 },
   solved: new Set(['t2']), replies: {}, key: 'none', dialog: null, bundleAt: null,
+  asks: [], asksOpen: false, askAt: 0, pinned: false, settled: {}, words: {}, beside: false, isOver: false,
 };
 
 // ---- What floats ----
