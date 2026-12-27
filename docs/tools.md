@@ -208,7 +208,9 @@ We assume that a comment can talk the agent into anything, so what it *can do* i
 - The setup of the project runs outside the sandbox, on the user's own commit from when the watch began. Never on what others or the agent pushed, also when the user has that in their branch by now.
 - Comments go along as data, each with its author and a limit in length. That helps; we do not rely on it.
 - **Answers** go through a tool that only takes the ids of this round. They are short and plain: no links, HTML, pictures, names with an @, or words that close an issue.
-- Before the push, Puffin itself checks the answers, the commit message and the changes for keys, and the changes for places that start something, such as workflows, hooks and install scripts (`src/plugins/git/sensitive.ts`). Then it stops, and the user can send it as it is.
+- Before the push, Puffin itself checks the answers, the commit message and the changes for keys, and the changes for places that start something, such as workflows, hooks and install scripts (`src/plugins/git/sensitive.ts`). Then it stops, and the user can send it as it is. In words, also `password=…` and the like count; in code only the shape of a known key, because code uses such names all the time.
+- **Keys in the log of a check** are taken out before the agent gets it (`withoutKeys`).
+- **What the user sends by hand** is checked in the same way: a reply, a review, the title and text of a pull request, the answers that they changed, and the messages of the commits that go along. It is refused with "has-key", and goes when they say that they mean it (`isMeant`). When an agent asks to push, the question says it.
 - The push starts no hook of the project.
 - Merging, force, another branch and another pull request do not exist in the code.
 
@@ -218,7 +220,12 @@ It works while the engine runs, and a watch keeps the engine running. What came 
 
 ### The user's own, from the list of all
 With agents on for a repository (`setPulls`), the same machine works on each open pull request of the user, without a chat that they start for it. `watch.ts` has it under "In the list of all pull requests"; `rounds.ts` has the shapes, `checks.ts` the checks. All rules above hold. What differs:
-- **The user's own chat stays the place.** The rounds, the cards and Needs you are in the chat that made the pull request, or in one that Puffin makes for it at the first round. The work itself is in a closed chat (`forPull`), which is removed with that one. A chat for a pull request that was not made in Puffin begins on the user's own commit, not on the branch of the pull request.
+- **The user's own chat stays the place.** The rounds, the cards and Needs you are in the chat that made the pull request, or in one that Puffin makes for it at the first round. The work itself is in a closed chat (`forPull`), which is removed with that one.
+- **A chat for a pull request that was not made in Puffin** (`onPull`) begins on the newest commit that its branch has when the user first writes there, and Accept brings the work into the user's branch of that name.
+  - Others can have pushed there. So the setup runs on the user's own commit, and the newer ones come in after it. The hooks, allow rules and MCP servers of the project stay off in that chat and its team; what the project forbids counts. What the agent itself runs asks as in every chat.
+  - When the user does not have that branch, Accept makes it. When theirs lacks commits on which the work was made, Accept refuses and says to pull first, so commits of others never come along unseen.
+  - A round and the chat cannot overwrite each other. A round pushes only on top of what GitHub has, and never touches a branch of the user. A push of the user is refused while GitHub has commits that they lack. After a round the copy of the chat stays where it was, and its agent hears which commit was pushed.
+  - When the branch is gone, it begins on the user's own commit, as every chat.
 - **"Prepare, then ask me"** is how it begins: the round stops with everything ready, and nothing is sent before the yes. "By itself" sends at once. A comment that comes before the push joins the round; one that was solved or answered in the meantime leaves it.
 - **Three rounds**, and then the one point that is left, with three choices: as it was asked, leave it as it is, or the user does it. The answer gives three new rounds. "Leave it" is about that point only, and it comes back only when something changes in it. The agent stops for the whole pull request with "Nothing" in its menu.
 - **What was there before** agents were turned on waits for a yes (`takeBefore`).

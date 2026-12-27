@@ -323,7 +323,7 @@ export class Watching {
     if (!project) throw new ProblemError('invalid', 'No project of yours has this repository any more.');
     const usual = agents.usual();
     if (!usual) throw noAgent();
-    own.homeId = chats.open({ projectId: project.id, ...usual, repositories: [{ repositoryId, access: 'change' }], text: `Pull request ${one.number}`, source });
+    own.homeId = chats.open({ projectId: project.id, ...usual, repositories: [{ repositoryId, access: 'change' }], text: `Pull request ${one.number}`, source }, one.branch ? { onPull: { number: one.number, remote: one.remote, branch: one.branch } } : {});
     // The chat of the rounds says it itself when another one works in them.
     if (!this.chosenFor(one)) this.tellAgent(own.homeId, `${nameIn(host, usual)} works on this pull request, as in your newest chat. You can choose another agent for it in the pull request.`);
     return own.homeId;
@@ -1154,6 +1154,8 @@ export class Watching {
       return false;
     }
     const checks = await this.checksNow(one, pull);
+    // A chat that Puffin makes for it begins there. When no remote goes there, the round says so.
+    if (!own.homeId) await this.checkPlace(one, pull).catch(() => {});
     const now = Date.now();
     Object.assign(one, { lookedAt: now, fullAt: now, problem: null, troubles: 0 });
     this.sortBefore(one, own, pull, checks);

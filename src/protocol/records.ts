@@ -299,6 +299,12 @@ export const ChatRepository = ProjectRepository.extend({
    * `base` is where that work began. Nothing of the project starts in it: no setup command, settings or hooks.
    */
   ofOthers: z.object({ commit: z.string(), base: z.string() }).optional(),
+  /**
+   * Its copy begins on the newest commit of this pull request of the user, and Accept brings the work into
+   * their branch of that name. Others can have pushed there, so the hooks, allow rules and MCP servers of the
+   * project stay off in it, and the setup runs before those commits come in. `isPlaced`: the copy has them.
+   */
+  onPull: z.object({ number: z.number().int(), remote: z.string(), branch: z.string(), isPlaced: z.boolean() }).optional(),
   /** Null until the first turn with this repository has made the copy, and always when `chat.worksInFolder`. */
   worktree: Worktree.nullable(),
 });

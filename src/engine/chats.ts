@@ -564,8 +564,9 @@ export class Chats {
   }
 
   /** A chat in which no agent worked yet: its first turn only holds this text. */
-  openChat(params: Params<'startChat'>, byItself?: Chat['byItself'], forPull?: Chat['forPull'], ofOthers?: ChatRepository['ofOthers']): string {
+  openChat(params: Params<'startChat'>, byItself?: Chat['byItself'], forPull?: Chat['forPull'], ofOthers?: ChatRepository['ofOthers'], onPull?: Omit<NonNullable<ChatRepository['onPull']>, 'isPlaced'>): string {
     const chat = { ...this.newChat(params, ofOthers), ...(forPull && { forPull }) };
+    if (onPull) chat.repositories = chat.repositories.map((one) => ({ ...one, onPull: { ...onPull, isPlaced: false } }));
     if (byItself) {
       const { adapter, agent } = this.agent(chat.agentId);
       if (!adapter.worksAlone) throw new ProblemError('invalid', `${agent.name} cannot work by itself in a way that is safe enough.`, 'Choose another agent.');
@@ -1440,11 +1441,11 @@ export class Chats {
 
   /** What the agent has to know about these repositories together. */
   private around(turn: Turn, repositories: TurnRepository[], running: RunningTurn): Pick<TurnInput, 'about' | 'innerProjects'> {
+    const chat = this.store.chat(turn.chatId)!;
     const innerProjects = this.store.repositories().flatMap((one) => {
       const outer = repositories.find(({ id, origin }) => id !== one.id && isInside(origin, one.folder));
-      return outer ? [{ folder: join(outer.folder, relative(outer.origin, one.folder)), settings: settingsIfTrusted(this.store, one) }] : [];
+      return outer ? [{ folder: join(outer.folder, relative(outer.origin, one.folder)), settings: this.isOnPull(chat, outer.id) ? settingsIfTrusted(this.store, one).map(onlyForbids) : settingsIfTrusted(this.store, one) }] : [];
     });
-    const chat = this.store.chat(turn.chatId)!;
     const about = [aboutCopies(chat, repositories, running.subjects), this.maySee(chat) ? aboutPrograms(this.programs.of(chat.id), this.agent(chat.agentId).adapter.leavesRunning ?? IN_BACKGROUND) : 'What you leave running in the background is ended when your turn ends.'];
     return { about: about.filter((text) => text !== null).join('\n\n'), innerProjects };
   }
@@ -1452,13 +1453,19 @@ export class Chats {
   /** One repository as the agent gets it, with its copy made and set up. */
   private async prepare(turn: Turn, given: Repository, settings: ProjectSettings, hasCheckpoint: boolean, running: RunningTurn, isFresh = false): Promise<TurnRepository> {
     const { worksInFolder } = this.store.chat(turn.chatId)!;
+    const head = worksInFolder ? null : await this.headOfPull(turn, given.id, running.stop.signal);
     const copy = worksInFolder ? null : await this.copyOf(turn.chatId, given, running.stop.signal, (step) => this.showStep(turn, step), isFresh);
+    if (head) {
+      await this.copies!.beginOn(this.store.chat(turn.chatId)!, given.id, head);
+      this.setOnPull(turn.chatId, given.id, (onPull) => ({ ...onPull, isPlaced: true }));
+    }
     // A copy is the top of a repository of its own.
     if (copy) running.subjects.set(given.id, await newestSubjects(copy.top, subjectsOf(this.store)));
     const top = copy ? null : await findRepository(this.store, given).catch(() => null);
     const { agentId, repositories, byItself } = this.store.chat(turn.chatId)!;
     const { id, name, folder, sandbox, allowed } = repository(this.store, given.id);
     const { access, ofOthers } = repositories.find((one) => one.repositoryId === id)!;
+    const isOnPull = this.isOnPull(this.store.chat(turn.chatId)!, id);
     return {
       id,
       name,
@@ -1471,10 +1478,45 @@ export class Chats {
       hasCheckpoint: copy !== null || hasCheckpoint,
       sandbox: sandbox || byItself !== undefined,
       // What the user trusted and allowed was for their own files. Those of others can do something else.
-      settings: ofOthers ? [] : byItself ? settings.texts.map(onlyForbids) : settings.texts,
-      servers: ofOthers || byItself ? [] : settings.servers,
+      settings: ofOthers ? [] : byItself || isOnPull ? settings.texts.map(onlyForbids) : settings.texts,
+      servers: ofOthers || byItself || isOnPull ? [] : settings.servers,
       allowRules: ofOthers || byItself ? [] : rulesFor(allowed, agentId),
     };
+  }
+
+  /** The commit on which a copy begins that is about a pull request of the user. Null when it is no such copy, or has begun. */
+  private async headOfPull(turn: Turn, repositoryId: string, signal: AbortSignal): Promise<string | null> {
+    const chat = this.store.chat(turn.chatId)!;
+    const onPull = chat.repositories.find((one) => one.repositoryId === repositoryId)?.onPull;
+    if (!onPull || onPull.isPlaced) return null;
+    const doing = { kind: 'step' as const, action: 'other' as const, title: `Get the newest commits of pull request ${onPull.number}`, detail: onPull.branch, note: null, helper: null, output: null };
+    const show = this.showStep(turn, { ...doing, state: 'working' });
+    const head = await this.copies!.fetchPull(chat, repositoryId, signal).catch((error: unknown) => {
+      show({ ...doing, state: signal.aborted ? 'stopped' : 'failed' });
+      throw error;
+    });
+    show({ ...doing, about: head ? 'The copy begins on those. Others can have pushed there, so the hooks, allow rules and MCP servers of the project stay off in this chat.' : 'Its branch is not there any more, so the copy begins on your own commit, as in every chat.', state: 'done' });
+    if (!head) this.setOnPull(turn.chatId, repositoryId, () => undefined);
+    return head;
+  }
+
+  /** The copies of a team begin with what its lead has. */
+  private isOnPull({ lead, repositories }: Chat, repositoryId: string) {
+    return (lead ? this.store.chat(lead.chatId)!.repositories : repositories).some((one) => one.repositoryId === repositoryId && one.onPull !== undefined);
+  }
+
+  private setOnPull(chatId: string, repositoryId: string, change: (onPull: NonNullable<ChatRepository['onPull']>) => ChatRepository['onPull']) {
+    const chat = this.store.chat(chatId)!;
+    this.store.putChat({
+      ...chat,
+      repositories: chat.repositories.map((one) => {
+        if (one.repositoryId !== repositoryId || !one.onPull) return one;
+        const { onPull, worktree, ...rest } = one;
+        const next = change(onPull);
+        // Without it the work goes where that of every chat goes.
+        return next ? { ...one, onPull: next } : { ...rest, worktree: worktree && { ...worktree, target: null } };
+      }),
+    });
   }
 
   /** The chat's own copy of a repository, made in the first turn with it. */
@@ -1509,18 +1551,20 @@ export class Chats {
     }
     showCopy({ ...making, detail: copy.folder, state: 'done' });
     signal.throwIfAborted();
+    // After a setup that failed, no agent worked in it yet.
+    const isFirst = !known || !this.copies!.hasBegun(chat, id);
     if (setup !== null && !ofOthers) {
       const title = `Set up the copy${ofWhich}`;
       const doing = { kind: 'step' as const, action: 'command' as const, title, detail: setup, note: null, helper: null };
       const showSetup = show({ ...doing, output: null, state: 'working' });
       const { hasWorked, output } = await this.copies!.run(copy, setup, false, signal, chat.lead && this.teams!.quiet(chat, 'setup'));
-      const changed = hasWorked && (!known || chat.byItself) ? await this.copies!.afterSetup(this.store.chat(chatId)!, id) : [];
+      const changed = hasWorked && (isFirst || chat.byItself) ? await this.copies!.afterSetup(this.store.chat(chatId)!, id) : [];
       const about = changed.length ? visible(`This changed ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ` and ${changed.length - 5} more` : ''}. ${chat.byItself ? 'The agent begins without that, with the files as they are in the pull request.' : 'That stays in the copy. Only a file that the agent changes too goes into the result, and then as a whole, with what the setup changed in it.'}`) : undefined;
       showSetup({ ...doing, ...(about && { about }), output: visible(output), state: hasWorked ? 'done' : 'failed' });
       if (!hasWorked) throw new ProblemError('setup-failed', `The setup command of ${name} did not work, so the agent did not start with it.`, 'Look at what it printed, correct it, then choose Continue.');
     }
     // The setup runs with only what the user committed. What the agent made comes after it.
-    if (known && !isFresh) await this.copies!.refill(this.store.chat(chatId)!, id);
+    if (!isFirst && !isFresh) await this.copies!.refill(this.store.chat(chatId)!, id);
     return put({ ...copy, isReady: true });
   }
 
@@ -2084,14 +2128,15 @@ function aboutCopies(chat: Chat, repositories: TurnRepository[], subjects: Map<s
   if (chat.byItself && theirs) return aboutReading(repositories[0]!, theirs);
   if (chat.byItself) return aboutAlone(repositories[0]!);
   const lines = repositories.flatMap(({ id, folder, origin, access }) => {
-    const { worktree, ofOthers } = chat.repositories.find((one) => one.repositoryId === id)!;
+    const { worktree, ofOthers, onPull } = chat.repositories.find((one) => one.repositoryId === id)!;
     if (!worktree) return [];
     const { branch, target, uncommitted, missing } = worktree;
+    const from = onPull ? `, made from pull request ${onPull.number} of the user as it was on GitHub, with the branch ${onPull.branch}` : target ? `, made from ${target}` : '';
     if (ofOthers) return [aboutOthers(folder, origin, ofOthers)];
     const place = `- ${folder} is a copy of ${origin}`;
     if (access === 'read') return [`${place}, only to read. The user does not want anything in it to change, and Puffin leaves out what does.`];
     return [
-      `${place}, on its own branch ${branch}${target ? `, made from ${target}` : ''}.`,
+      `${place}, on its own branch ${branch}${from}.`,
       ...(subjects.get(id)?.length ? [`  Its newest commits are called: ${subjects.get(id)!.map((one) => `“${one}”`).join(', ')}.`] : []),
       ...(uncommitted ? [`  The user had ${uncommitted === 1 ? 'one file' : `${uncommitted} files`} there with changes that are not committed. Your copy does not have those.`] : []),
       ...(missing.length ? [`  These are there and not in your copy, because git ignores them: ${missing.join(', ')}. When you need one, make it again in your copy (such as with an install) or ask the user.`] : []),

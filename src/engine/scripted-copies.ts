@@ -174,6 +174,18 @@ export class ScriptedCopies implements Copies {
     return Promise.resolve();
   }
 
+  fetchPull() {
+    return Promise.resolve('c0ffee1'.repeat(6).slice(0, 40));
+  }
+
+  hasBegun() {
+    return true;
+  }
+
+  beginOn() {
+    return Promise.resolve();
+  }
+
   commitWork() {
     return Promise.resolve({ commit: 'c0ffee1'.repeat(6).slice(0, 40), asks: [] });
   }

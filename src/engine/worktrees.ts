@@ -25,6 +25,7 @@ import { Queue } from './queue.ts';
 import { repository as repositoryWith } from './repositories.ts';
 import { MADE_AGAIN } from './risks.ts';
 import { cannotOpenPort, portOf } from './ports.ts';
+import { fetchTip, tipOf } from './push.ts';
 import { cannotOpen } from './private.ts';
 import { runCommand, type Closed } from './run-command.ts';
 import { withWorkOfSetup } from './setup-notes.ts';
@@ -205,7 +206,7 @@ export class Worktrees implements Copies {
 
   async create(chat: Chat, given: Repository, signal: AbortSignal): Promise<Worktree> {
     const { folder, copies } = given;
-    const { worktree: known, ofOthers } = chat.repositories.find(({ repositoryId }) => repositoryId === given.id)!;
+    const { worktree: known, ofOthers, onPull } = chat.repositories.find(({ repositoryId }) => repositoryId === given.id)!;
     const repository = await repositoryOf(folder);
     const short = shortOf(chat);
     const mine = this.all(chat).find(({ repositoryId }) => repositoryId === given.id);
@@ -215,7 +216,7 @@ export class Worktrees implements Copies {
     const branch = known?.branch ?? ((await commitAt(repository, 'refs/heads/puffin')) ? `puffin-${short}` : `puffin/${short}`);
     const inside = relative(realPath(repository), realPath(folder));
     // Their branch can have what an agent made by itself meanwhile, and the setup runs outside the sandbox.
-    const first = chat.byItself && known ? await this.firstOf(chat, given.id) : null;
+    const first = (chat.byItself || onPull) && known ? await this.firstOf(chat, given.id) : null;
     const head = await commitAt(repository, ofOthers?.commit ?? first ?? 'HEAD');
     if (!head && ofOthers) throw new ProblemError('not-found', 'The commit that this chat is about is not in your repository any more.', 'Start a new review.');
     if (!head) throw new ProblemError('no-commits', 'This repository has no commit yet, so there is nothing to copy.', 'Make a first commit, then choose Continue.');
@@ -226,8 +227,8 @@ export class Worktrees implements Copies {
     const making = { kind: 'remove' as const, id: `making-${chat.id}-${given.id}`, top, identity };
     this.store.putJob(making);
     try {
-      // Of a chat that Puffin runs by itself, others can have pushed what it works on. The setup only gets what the user has.
-      const last = known && !chat.byItself && this.store.checkpointIn(given.id, chat.id);
+      // Of a chat that Puffin runs by itself, or on a pull request, others can have pushed what it works on. The setup only gets what the user has.
+      const last = known && !chat.byItself && !onPull && this.store.checkpointIn(given.id, chat.id);
       // The setup comes first, outside the sandbox, so what the agent committed may not be there yet.
       const from = last ? { branch: null, head: await this.baseOf(chat, given.id, known, (await parentsOf(repository, last.commit))[0]!) } : { branch, head };
       await makeRepository(repository, top, { ...from, kept: keptOf(chat), isOfOthers: ofOthers !== undefined }, signal);
@@ -238,7 +239,7 @@ export class Worktrees implements Copies {
       else if (chat.byItself?.withLeftOut !== false) await this.copyFiles(folder, place, copies, signal);
       signal.throwIfAborted();
       if (!known || chat.byItself) await this.keep(chat.id, given.id, `began-${chat.id}`, await hiddenCommit(repository, await treeOf(repository, head), [head], withListed('Puffin', [])));
-      const about = known ?? { branch, ...(ofOthers ? { target: null, uncommitted: 0, missing: [] } : { target: await branchOf(repository), ...(await this.leftOut(repository, folder, place)) }), kept: [] };
+      const about = known ?? { branch, ...(ofOthers ? { target: null, uncommitted: 0, missing: [] } : { target: onPull?.branch ?? (await branchOf(repository)), ...(await this.leftOut(repository, folder, place)) }), kept: [] };
       const made = { ...about, folder: place, top, identity, isReady: false };
       await this.remember(chat, given.id, made);
       // It is no work of the agent, so it counts as what the setup changed.
@@ -321,6 +322,11 @@ export class Worktrees implements Copies {
     return { uncommitted: found?.changed.length ?? 0, missing: missing.sort((a, b) => depth(a) - depth(b) || (a < b ? -1 : 1)).slice(0, MOST_MISSING) };
   }
 
+  hasBegun(chat: Chat, repositoryId: string) {
+    const last = this.store.checkpointIn(repositoryId, chat.id);
+    return last !== null && ![`began-${chat.id}`, `setup-${chat.id}`].includes(last.id);
+  }
+
   async refill(chat: Chat, repositoryId: string) {
     await this.finishPut(chat);
     const { worktree } = this.mine(chat, repositoryId);
@@ -383,6 +389,30 @@ export class Worktrees implements Copies {
     // The copy is new, so what is different in it is of the setup and not of someone.
     const { commit: from } = await this.keepNow(chat, one, `now-${chat.id}`);
     await this.putAll({ kind: 'put', id: `put-${chat.id}`, chatId: chat.id, puts: [{ repositoryId, top, branch, head: commit, tree: await treeOf(repository, commit), isOnto: true, from }] });
+  }
+
+  async fetchPull(chat: Chat, repositoryId: string, signal: AbortSignal) {
+    const place = chat.repositories.find((one) => one.repositoryId === repositoryId)!.onPull!;
+    const repository = await this.repositoryOf(repositoryId);
+    return this.queue.run([repository], () =>
+      fetchTip(repository, place, `refs/puffin/chats/${chat.id}`, signal).catch(async (error: unknown) => {
+        signal.throwIfAborted();
+        if ((await tipOf(repository, place, signal)) === null) return null;
+        throw error;
+      }),
+    );
+  }
+
+  async beginOn(chat: Chat, repositoryId: string, commit: string) {
+    const one = this.mine(chat, repositoryId);
+    const { top, branch } = one.worktree;
+    const { commit: from, tree, repository } = await this.keepNow(chat, one, `now-${chat.id}`);
+    // After a crash it can be on an earlier commit of the pull request already.
+    const base = await this.baseOf(chat, repositoryId, one.worktree, (await parentsOf(repository, from))[0]!);
+    const newer = await treeOf(repository, commit);
+    const merged = await mergeFrom(repository, base, newer, await this.belowNewer(chat, repositoryId, tree, await treeOf(repository, base), newer));
+    await this.putAll({ kind: 'put', id: `put-${chat.id}`, chatId: chat.id, puts: [{ repositoryId, top, branch, head: commit, ...(await clashesOf(repository, merged)), isOnto: true, from }] });
+    await git(repository, ['update-ref', '-d', `refs/puffin/chats/${chat.id}`]); // The copy is on it, and that is kept.
   }
 
   async commitWork(chat: Chat, result: ResultItem, message: string) {
@@ -963,8 +993,9 @@ export class Worktrees implements Copies {
     return { before: sides[0]!, after: sides[1]!, omitted: null };
   }
 
-  async accept(chat: Chat, result: ResultItem, newBranch?: string) {
+  async accept(chat: Chat, result: ResultItem, asked?: string) {
     const left = this.store.jobs().find((job) => job.kind === 'accept' && job.id === result.id);
+    const newBranch = asked ?? (await this.branchOfPull(chat, result, left?.kind === 'accept' ? [...left.takes, ...(left.done ?? [])] : []));
     // Something is half done. The same again finishes it, unless the user went on from there.
     if (left?.kind === 'accept') {
       const states = await Promise.all(left.takes.map(stateOfTake));
@@ -980,6 +1011,22 @@ export class Worktrees implements Copies {
     const job = { ...(await this.planAccept(chat, result, newBranch)), ...(left?.kind === 'accept' && left.done && { done: left.done }) };
     this.store.putJob(job);
     return this.carryOut(job);
+  }
+
+  /** Whether the branch of the user lacks commits of their pull request on which this work is made. Those come in when the user pulls, and not along with the work. */
+  private async isBeforePull(chat: Chat, repositoryId: string, there: string | null, base: string) {
+    if (!there || there === base || !chat.repositories.some((one) => one.repositoryId === repositoryId && one.onPull)) return false;
+    return isAncestor(await this.repositoryOf(repositoryId), there, base);
+  }
+
+  /** The user need not have the branch of their pull request on this computer. Then Accept makes it, with its commits. */
+  private async branchOfPull(chat: Chat, { repositories: [one, ...others] }: ResultItem, begun: { branch: string; isNewBranch?: boolean }[]) {
+    if (!one || others.length) return undefined;
+    const { onPull, worktree } = chat.repositories.find(({ repositoryId }) => repositoryId === one.repositoryId)!;
+    const branch = onPull?.branch;
+    if (!branch || worktree?.target !== branch) return undefined;
+    if (begun.length) return begun.some((it) => it.isNewBranch && it.branch === branch) ? branch : undefined;
+    return (await commitAt(await this.repositoryOf(one.repositoryId), `refs/heads/${branch}`)) ? undefined : branch;
   }
 
   /** The agent may have worked on since it was broken off. `or` is for when its copy cannot be read now: what is in there is saved first. */
@@ -1054,7 +1101,10 @@ export class Worktrees implements Copies {
     const branch = worktree.target ?? (await branchOf(repository));
     if (!branch && !newBranch) throw cannot('Your folder is on no branch, so Puffin does not know where this belongs. Nothing was changed.', 'Go to a branch, for example with `git switch main`, then accept again.');
     // A new branch can also begin where this work began, such as after a pull request that was merged and whose branch is gone.
-    const from = (await commitAt(repository, `refs/heads/${branch}`)) ?? (newBranch ? base : null);
+    const there = await commitAt(repository, `refs/heads/${branch}`);
+    const isOlder = await this.isBeforePull(chat, repositoryId, there, base);
+    if (isOlder && !newBranch) throw beforePull(branch!);
+    const from = isOlder ? base : (there ?? (newBranch ? base : null));
     if (!from) throw cannot(`The branch ${branch} is not there any more. Nothing was changed.`, `Accept into a new branch, or make it again, for example with \`git branch ${branch}\`.`);
     // After another message for the same commit the files are the same, and that is all that counts.
     const isSame = (await treeOf(repository, from)) === (await treeOf(repository, base));
@@ -1518,6 +1568,7 @@ export class Worktrees implements Copies {
       }
       const now = await this.keepAsItIs(chat, this.mine(chat, repositoryId), `update-${result.id}`);
       const { base: shown } = await this.resultOf(chat, result, repositoryId);
+      if (await this.isBeforePull(chat, repositoryId, head, shown)) throw beforePull(name);
       isBehind ||= head !== shown;
       const base = await this.beganAt(chat, repositoryId, worktree, now.commit, shown);
       let clashes = now.clashes.filter(isOpen);
@@ -1566,7 +1617,9 @@ export class Worktrees implements Copies {
       });
       const repository = await this.repositoryOf(repositoryId);
       const [own] = await parentsOf(repository, commit);
-      const head = (worktree.target && (await commitAt(repository, `refs/heads/${worktree.target}`))) || (await this.baseOf(chat, repositoryId, worktree, own!));
+      const there = worktree.target && (await commitAt(repository, `refs/heads/${worktree.target}`));
+      const base = await this.baseOf(chat, repositoryId, worktree, own!);
+      const head = !there || (await this.isBeforePull(chat, repositoryId, there, base)) ? base : there;
       puts.push({ repositoryId, top: worktree.top, branch: worktree.branch, head, tree: await treeOf(repository, head), isOnto: true, from: commit });
     }
     this.decide(chat, puts, () => decide(isWhole));
@@ -1863,6 +1916,7 @@ async function isUntouched({ takes, done }: Extract<Job, { kind: 'accept' }>): P
   const states = await Promise.all(takes.map(stateOfTake));
   return !done?.length && states.every((state) => state === 'before');
 }
+const beforePull = (branch: string) => cannot(`Your branch ${branch} does not have the newest commits of its pull request, and this work is made on those. Nothing was changed.`, `Pull ${branch} first, or accept into a new branch.`);
 /** Nobody gets an Accept that was asked for in another way: into another branch, or with other messages. */
 function checkSame({ takes, messages, done = [] }: Extract<Job, { kind: 'accept' }>, { repositories }: ResultItem, newBranch: string | undefined) {
   const { branch, isNewBranch } = [...takes, ...done][0]!;

@@ -38,6 +38,8 @@ export interface Copies {
    */
   create(chat: Chat, repository: Repository, signal: AbortSignal): Promise<Worktree>;
   refill(chat: Chat, repositoryId: string): Promise<void>;
+  /** Whether something was in this copy after its setup, such as an agent. Before that there is nothing to `refill`, and a setup that runs again is the first one that counts. */
+  hasBegun(chat: Chat, repositoryId: string): boolean;
   /** Call it after the first setup of a copy: what that changed does not count as work of the agent. Returns those files. */
   afterSetup(chat: Chat, repositoryId: string): Promise<string[]>;
   markSaid(chat: Chat, turn: Turn, unsaid: Unsaid[]): Promise<void>;
@@ -51,6 +53,10 @@ export interface Copies {
   checkOpen(path: string): Promise<void>;
   /** Makes the copy a clean one of this commit, which is in the repository of the user. From here on only what changes after it is work of the agent. */
   placeAt(chat: Chat, commit: string): Promise<void>;
+  /** The newest commit of the branch of a pull request, now in the repository of the user, on no branch of theirs. Null when that branch is gone. */
+  fetchPull(chat: Chat, repositoryId: string, signal: AbortSignal): Promise<string | null>;
+  /** Puts a copy that no agent worked in yet on this commit. What the setup changed stays, where the commit has nothing else. */
+  beginOn(chat: Chat, repositoryId: string, commit: string): Promise<void>;
   /** What this result of the first repository holds, as one commit on where its work began, in the name of the user. It is on no branch. Null when that is nothing. `asks` names what was in the copy before the agent began and is in it all the same. Null when nobody looked. */
   commitWork(chat: Chat, result: ResultItem, message: string): Promise<{ commit: string; asks: string[] | null } | null>;
   /** Keeps how the copies are before the agent works in this turn. Returns what is not covered. */

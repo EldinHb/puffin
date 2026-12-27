@@ -572,7 +572,7 @@ export class Plugins {
         atWork: () => this.chats.atWork(),
         start: (params, { said, ofOthers, title, schedule, mayStart } = {}) => this.chats.startChat(params, { ofOthers, title, schedule, mayStart, ...(said !== undefined && { read: () => Promise.resolve(said) }) }),
         cannotCopy: (projectId) => this.chats.cannotCopy(projectId),
-        open: (params, { alone, forPull, ofOthers } = {}) => this.chats.openChat(params, alone, forPull, ofOthers),
+        open: (params, { alone, forPull, ofOthers, onPull } = {}) => this.chats.openChat(params, alone, forPull, ofOthers, onPull),
         remove: (chatId) => this.chats.removeChat(chatId),
         rest: (chatId) => this.chats.rest(chatId),
         tellOfRound: (chatId, facts) => this.chats.tellOfRound(chatId, facts),

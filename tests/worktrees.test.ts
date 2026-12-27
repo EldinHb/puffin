@@ -189,6 +189,15 @@ test('a copy that could not be set up again keeps the work, and Accept still wor
   expect([read('n.txt'), read('n.txt', place), gitIn(place, 'status', '--porcelain')]).toEqual(['1\n', '1\n', '?? m.txt']);
 });
 
+test('what the setup makes is there and is no work of the agent, also when it worked only the second time', async () => {
+  const begun = await begin('echo 1 > n.txt', { setup: 'ls > listed.txt; exit 1' });
+  expect(problemOf(begun)?.code).toBe('setup-failed');
+  await begun.client.ask('updateRepository', { repositoryId: begun.client.chat(begun.chatId).chat.repositories[0]!.repositoryId, setup: 'ls > listed.txt' });
+  await begun.client.ask('continueChat', { chatId: begun.chatId });
+  await eventually(() => expect(filesIn(begun)).toEqual(['added n.txt']));
+  expect(existsSync(join(copy(begun).folder, 'listed.txt'))).toBe(true);
+});
+
 test('after a crash in a turn, the result shows what the agent did until then', async () => {
   const client = await online();
   await eventually(() => expect(client.state.agents).toHaveLength(1));

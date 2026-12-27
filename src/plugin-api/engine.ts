@@ -175,7 +175,7 @@ export interface Host {
     /** Why a new chat in this project would work in the user's own folder. Null when each repository can have a copy. */
     cannotCopy(projectId: string): Promise<Problem | null>;
     /** A chat that begins without its agent, with this as its first message. For what the user follows and may never need an agent. */
-    open(params: Params<'startChat'>, more?: { /** Only `goOn` lets the agent work in it, always in the sandbox and with nobody to ask. Refused for an agent that cannot. */ alone?: Chat['byItself']; forPull?: Chat['forPull']; /** As with `start`. With `alone` the agent then only reads: whatever could run something is refused. */ ofOthers?: NonNullable<ChatRepository['ofOthers']> }): string;
+    open(params: Params<'startChat'>, more?: { /** Only `goOn` lets the agent work in it, always in the sandbox and with nobody to ask. Refused for an agent that cannot. */ alone?: Chat['byItself']; forPull?: Chat['forPull']; /** As with `start`. With `alone` the agent then only reads: whatever could run something is refused. */ ofOthers?: NonNullable<ChatRepository['ofOthers']>; /** For a pull request of the user: its copy begins on what that branch has when the user first writes. */ onPull?: Omit<NonNullable<ChatRepository['onPull']>, 'isPlaced'> }): string;
     /** As when the user does it: its agent stops, and for 14 days it can come back. Only for one that `open` made. */
     remove(chatId: string): void;
     /** What the user writes in this chat waits until the function that this returns is called, or the engine stops. A turn that is going on ends as it would. */
