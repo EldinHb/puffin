@@ -13,7 +13,7 @@ import { linkProps } from '../../shell/links.ts';
 import { accounts } from './github.ts';
 import { KeyNotice } from './KeyNotice.tsx';
 import { Facts, usePull, Which } from './PullFacts.tsx';
-import { drop, editPull, editReview, forget, openPulls, postReview, pullEdits, pullKey, reviewEdits, reviewOf, useCall, waitingDrafts, type Says } from './proposals.ts';
+import { drop, editPull, editReview, forget, isOutdated, openPulls, postReview, pullEdits, pullKey, reviewEdits, reviewOf, useCall, waitingDrafts, type Says } from './proposals.ts';
 
 const itemOf = (about: string, state = engineState()): Item | undefined => {
   const [chatId, itemId] = partsOf(about);
@@ -199,6 +199,7 @@ function Review({ item, isInView }: { item: ReviewItem; isInView: boolean }) {
   }
   const count = comments.filter(({ isTicked }) => isTicked).length;
   const wrong = problem ?? item.problem;
+  const cannot = says === 'approve' && isOutdated(wrong);
   const tick = (id: string, isTicked: boolean) => editReview(item.id, { left: comments.filter((one) => (one.id === id ? !isTicked : !one.isTicked)).map((one) => one.id) });
   return (
     <>
@@ -247,7 +248,7 @@ function Review({ item, isInView }: { item: ReviewItem; isInView: boolean }) {
         <button type="button" className="text" aria-disabled={isBusy || undefined} onClick={() => void drop(item)}>
           Put away
         </button>
-        <button type="button" className="filled" aria-disabled={isBusy || undefined} onClick={() => void postReview(item)}>
+        <button type="button" className="filled" aria-disabled={isBusy || cannot || undefined} onClick={() => !cannot && void postReview(item)}>
           {isBusy ? 'Posting…' : sends(says, count, login)}
         </button>
       </div>

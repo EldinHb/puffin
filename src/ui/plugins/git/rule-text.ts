@@ -15,11 +15,11 @@ export function inTrial({ counts: { all, would, agreed, missed }, hasNoChecks }:
   return `In the trial these rules would have approved ${would} of ${all}. ${saw.length ? `You ${saw.join(', and ')}.` : 'You did not look at any of those yet.'}`;
 }
 
-/** A yes is also for what is there already. `today` of `perDay` went out before it. */
+/** A yes is also for what is there already. `today` of `perDay` went out in the day before it. */
 export function startOf(count: number, { today = 0, rules: { perDay } }: { today?: number | undefined; rules: { perDay: number } }): string {
   if (!count) return 'None of those that are open now meets your rules, so it starts with the next one.';
   const rest = Math.max(0, perDay - today);
-  return `This starts with the ${count} that ${count === 1 ? 'is' : 'are'} open now${count > rest ? `, today with ${rest || 'none'} of them` : ''}.`;
+  return `This starts with the ${count} that ${count === 1 ? 'is' : 'are'} open now${count > rest ? `: ${rest || 'none'} of them at once, because not more than ${perDay} go out in a day` : ''}.`;
 }
 export const startOfMerges = (count: number) => (count ? `This can start at once, with the ${count} that ${count === 1 ? 'is' : 'are'} ready now.` : 'None of yours is ready to merge now.');
 

@@ -15,7 +15,7 @@ import { listed, plural } from '../../lib/text.ts';
 import { linkProps } from '../../shell/links.ts';
 import { allPulls } from './all-pulls.ts';
 import { canRead, nameOf } from './github.ts';
-import { approve, DRAFT, drop, openProposal, putAway, REVIEW, reviewEdits, useCall, waitingDrafts } from './proposals.ts';
+import { approve, DRAFT, drop, isOutdated, openProposal, putAway, REVIEW, reviewEdits, useCall, waitingDrafts } from './proposals.ts';
 import { loginOf } from './pull-list.ts';
 import { AllOfIt, useWholeChange } from './WholeChange.tsx';
 
@@ -110,7 +110,10 @@ export function ReviewCard({ item, saysWhich = true }: { item: ReviewItem; saysW
   const all = allPulls.use({}, isAsked);
   const login = loginOf(all.value?.places ?? []);
   const isEdited = useStore(reviewEdits, (all) => item.id in all);
-  const change = read?.value;
+  const wrong = own ?? problem;
+  // What was shown is not what is there now. The card says so, and waits for what the agent says next.
+  const isOld = isOutdated(wrong);
+  const change = isOld ? undefined : read?.value;
   const yes = change?.files && change.commit && !isEdited && (all.value || all.state?.is === 'refused') ? { login, commit: change.commit } : null;
   if (state !== 'open') {
     return (
@@ -162,11 +165,11 @@ export function ReviewCard({ item, saysWhich = true }: { item: ReviewItem; saysW
       ))}
       {comments.length > MOST_COMMENTS && <p className="dim">And {comments.length - MOST_COMMENTS} more.</p>}
       {change?.files && <AllOfIt files={change.files} />}
-      {(own ?? problem) && <Notice problem={(own ?? problem)!} />}
+      {wrong && <Notice problem={wrong} />}
       <Buttons item={item} kind={REVIEW} yes={yes} />
     </Entering>
   );
-  if (!read) return card;
+  if (!read || isOld) return card;
   return (
     <>
       {card}

@@ -72,7 +72,7 @@ describe('what a yes to "by itself" starts with', () => {
   test('is said with its number, and with the most in a day', () => {
     const rules = { perDay: 10 };
     expect([startOf(3, { rules }), startOf(1, { rules }), startOf(0, { rules })]).toEqual(['This starts with the 3 that are open now.', 'This starts with the 1 that is open now.', 'None of those that are open now meets your rules, so it starts with the next one.']);
-    expect([startOf(3, { today: 8, rules }), startOf(3, { today: 10, rules })]).toEqual(['This starts with the 3 that are open now, today with 2 of them.', 'This starts with the 3 that are open now, today with none of them.']);
+    expect([startOf(3, { today: 8, rules }), startOf(3, { today: 10, rules })]).toEqual(['This starts with the 3 that are open now: 2 of them at once, because not more than 10 go out in a day.', 'This starts with the 3 that are open now: none of them at once, because not more than 10 go out in a day.']);
     expect([startOfMerges(1), startOfMerges(0)]).toEqual(['This can start at once, with the 1 that is ready now.', 'None of yours is ready to merge now.']);
   });
 });

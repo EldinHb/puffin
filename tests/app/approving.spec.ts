@@ -212,6 +212,29 @@ test('when somebody does not agree with an approval it stops, and says why in th
   await expect(choice(garden, 'Approve what is safe').getByRole('button', { name: 'Try it out first' })).toHaveAttribute('aria-pressed', 'true');
 });
 
+for (const [is, words] of [
+  ['dismissed', 'Puffin approved this, and ravi took that approval back. It approves nothing here until you look.'],
+  ['not-read', 'Puffin approved this, and so much came into the default branch after it that it is not sure whether it was taken back. It approves nothing here until you look.'],
+] as const)
+  test(`it stops approving and says why: ${is}`, async ({ garden }) => {
+    const { view } = garden;
+    await start(garden);
+    await openSettings(garden);
+    await approveByItself(garden);
+    await expect(settings(garden)).toContainText('0 approvals went out in the last day, of at most 10.');
+    writeFileSync(file(garden, 'github-disagrees'), is);
+    const note = view.getByRole('region', { name: 'Puffin stopped approving' });
+    await expect(note).toContainText(words);
+    await shoot(garden, `stopped settings ${is}`);
+    await garden.openPull(CLEAN);
+    await expect(note).toContainText(words);
+    await garden.palette('inbox');
+    await garden.waiting.locator('.inrow').filter({ hasText: 'Puffin stopped approving' }).click();
+    await expect(view.locator('.card.ask')).toContainText(words);
+    await both(garden, `stopped ${is}`);
+    expect((await weakText(garden.page)).weak).toEqual([]);
+  });
+
 test('what changed after an approval comes first of its kind', async ({ garden }) => {
   await start(garden);
   await openSettings(garden);
@@ -414,6 +437,45 @@ test('a review is approved on its card only with the whole change on it, for tha
   await garden.category('Projects and chats').click();
   await page.locator('[data-chat]').filter({ hasText: 'Review pull request 38' }).click();
   await expect(view).toContainText('You posted a review of pull request 38.'); // And no comment went with it.
+});
+
+test('when it changed meanwhile nothing is approved, and the card says so and waits', async ({ garden }) => {
+  const { page, view } = garden;
+  const refused = 'This changed while you looked, so nothing was approved. The agent looks again.';
+  await reviewed(garden);
+  writeFileSync(file(garden, 'github-changed'), '');
+  const review = await openReview(garden);
+  const approve = review.getByRole('button', { name: 'Approve as sam' });
+  const waits = async () => {
+    await expect(review.getByRole('alert')).toHaveText(new RegExp(refused));
+    await expect(review.getByRole('button')).toHaveText(['Put away', 'Look at it']);
+    // What was read is not what is there, so it is not shown as that.
+    await expect(review.getByRole('region', { name: 'The whole change' })).toHaveCount(0);
+    await expect(view).not.toContainText('so you can judge it here');
+    await expect(garden.waiting.locator('.inrow').filter({ hasText: OTHERS })).toHaveCount(1);
+  };
+  await expect(approve).toBeVisible();
+  await garden.asked(review);
+  await approve.press('Enter');
+  await waits();
+  expect(await page.evaluate(() => document.activeElement?.closest('.inbox') !== null && document.activeElement?.tagName !== 'BUTTON')).toBe(true);
+  await page.keyboard.press('Enter'); // A second one does nothing.
+  await waits();
+  await both(garden, 'changed');
+  expect((await weakText(page)).weak).toEqual([]);
+  await page.reload();
+  await expect(view).toBeVisible();
+  await openReview(garden);
+  await waits();
+
+  // Its tab does not approve it either, and comments can still go.
+  await garden.asked(review);
+  await review.getByRole('button', { name: 'Look at it' }).click();
+  await expect(view.getByRole('alert')).toContainText(refused);
+  await view.getByRole('group', { name: 'What the review says' }).getByRole('button', { name: 'Approve' }).click();
+  await expect(view.getByRole('button', { name: /^Approve as sam/ })).toHaveAttribute('aria-disabled', 'true');
+  await view.getByRole('group', { name: 'What the review says' }).getByRole('button', { name: 'Only comment' }).click();
+  await expect(view.getByRole('button', { name: /^Post 2 comments as/ })).not.toHaveAttribute('aria-disabled', 'true');
 });
 
 test('without the whole change, or with words of the user in its tab, there is no Approve on the card', async ({ garden }) => {

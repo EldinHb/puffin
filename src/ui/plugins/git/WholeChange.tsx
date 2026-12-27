@@ -19,7 +19,7 @@ interface Read {
 export function useWholeChange(item: ReviewItem, isAsked: boolean): Omit<Read, 'key'> | undefined {
   const pull = usePull(item.source.url, null, isAsked);
   const head = pull?.head;
-  const key = JSON.stringify([item.id, item.commit, head]);
+  const key = JSON.stringify([item.id, item.commit, head, pull?.base]);
   const [read, setRead] = useState<Read | null>(null);
   const { id, chatId, turnId } = item;
   useEffect(() => {

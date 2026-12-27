@@ -107,7 +107,7 @@ function ByItself({ trial: { counts, isProven, rules, today = 0 }, place }: { tr
           </button>
         )}
         <span className="dim">
-          {isOn ? `${plural(today, 'approval')} went out today, of at most ${rules.perDay}.` : isProven ? `You looked at ${counts.agreed} of them, and agreed with each.` : `You looked at ${counts.agreed + counts.missed} of them so far. After ten, all agreed, you know more.`}
+          {isOn ? `${plural(today, 'approval')} went out in the last day, of at most ${rules.perDay}.` : isProven ? `You looked at ${counts.agreed} of them, and agreed with each.` : `You looked at ${counts.agreed + counts.missed} of them so far. After ten, all agreed, you know more.`}
         </span>
       </div>
       {isAsking && !isOn && <SayYesFor asks="approve" place={place} onNo={close} onYes={() => void setPlace(repositoryId, { approve: 'by-itself' }).then(close)} />}

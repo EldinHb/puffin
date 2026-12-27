@@ -17,6 +17,11 @@ export const REPLIED = 'github-replied';
 /** The same for a repository whose rules do not allow a merge, for somebody who asks for changes in what Puffin approved, and for a newer commit in it. */
 const PROTECTED = 'github-protected';
 const DISAGREES = 'github-disagrees';
+/** It can have what happened in it, such as "dismissed". */
+function disagreement(): Pick<WentBack, 'is' | 'who'> {
+  const is = WentBack.shape.is.catch('changes-asked').parse(readFileSync(DISAGREES, 'utf8').trim());
+  return { is, who: is === 'changes-asked' || is === 'dismissed' ? 'ravi' : null };
+}
 const NEWER = 'github-newer';
 /** What of the merge is something else now, as JSON. */
 const MOVED = 'github-moved';
@@ -136,7 +141,7 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
     for (const { id } of host.repositories().slice(0, 1)) {
       const source = list().find(({ source: { url } }) => approved.has(url))?.source;
       const settings = settingsOf(id);
-      if (source && settings.approve === 'by-itself') host.store.write({ [`pulls:${id}`]: { ...settings, approve: 'try' }, [`back:${id}`]: { is: 'changes-asked', who: 'ravi', source, at: Date.now() } satisfies WentBack });
+      if (source && settings.approve === 'by-itself') host.store.write({ [`pulls:${id}`]: { ...settings, approve: 'try' }, [`back:${id}`]: { ...disagreement(), source, at: Date.now() } satisfies WentBack });
     }
   };
   // A file in the data folder says what is wrong, and nobody tells when it comes.

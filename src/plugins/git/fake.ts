@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { EngineHalf, Host } from '../../plugin-api/index.ts';
 import { ProblemError, type Problem, type PullRequestItem, type ReviewItem, type RoundItem, type Source, type WatchItem } from '../../protocol/index.ts';
 import { Followers } from '../followers.ts';
-import { fakeChange } from './fake-change.ts';
+import { changedMeanwhile, fakeChange, isChanged } from './fake-change.ts';
 import { fakePulls, REPLIED } from './fake-pulls.ts';
 import { git as contract, manifest, type Commit, type GitFile, type GitState, type PullRequest, type Thread, MEANS, NOT_WITH, type Watch, SIGNATURE } from './contract.ts';
 import { Otherwise } from './outward.ts';
@@ -476,11 +476,16 @@ export const fakeGit = (pace = 15) => ({
           });
           return { chatId };
         },
-        postReview: async ({ itemId, commit, comments }) => {
+        postReview: async ({ itemId, says, commit, comments }) => {
           signedIn();
           const { source, ...item } = openItem(itemId, 'review');
           mustName({ commit, ids: comments.map(({ id }) => id) }, { commit: item.commit, ids: item.comments.map(({ id }) => id) });
           await wait(40);
+          if (says === 'approve' && isChanged()) {
+            const error = changedMeanwhile();
+            host.chats.changeItem(itemId, { problem: error.problem });
+            throw error;
+          }
           openItem(itemId, 'review'); // Not twice, also when it was asked again meanwhile.
           const url = `${source.url}#review-1`;
           host.chats.changeItem(itemId, { posted: { url, comments: comments.flatMap(({ id, text }) => (text === null ? [] : [id])) }, state: 'done' });

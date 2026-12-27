@@ -1,10 +1,15 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { ReviewItem } from '../../protocol/index.ts';
+import { ProblemError, type ReviewItem } from '../../protocol/index.ts';
 import { NOT_WHOLE, type DiffLine, type WholeChange } from './contract.ts';
 
 /** While a file with this name is in the data folder, no change of someone else can be shown whole. It can have the reason in it, such as "moved". With "later" the answer comes when the file is gone. */
 const PART = 'github-not-whole';
+
+/** While this one is there, it goes into another branch than the agent read, and the list does not know it yet. */
+const CHANGED = 'github-changed';
+export const isChanged = () => existsSync(CHANGED);
+export const changedMeanwhile = () => new ProblemError('outdated', 'This changed while you looked, so nothing was approved. The agent looks again.');
 
 const line = (kind: DiffLine['kind'], old: number | null, now: number | null, text: string): DiffLine => ({ kind, old, new: now, text });
 

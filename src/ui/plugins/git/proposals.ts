@@ -5,8 +5,8 @@ import { openChat } from '../../chat/actions.ts';
 import { lastChoice, resolve } from '../../chat/drafts.ts';
 import { engineState, onBack } from '../../client.ts';
 import { isRecord } from '../../lib/check.ts';
-import { inbox, openNext } from '../../inbox/inbox.ts';
-import { focusInside } from '../../lib/focus.ts';
+import { focusCard, inbox, openNext } from '../../inbox/inbox.ts';
+import { drawNow, focusInside } from '../../lib/focus.ts';
 import { isOver } from '../../lib/problems.ts';
 import { savedStore } from '../../lib/saved.ts';
 import { createStore, useStore } from '../../lib/store.ts';
@@ -113,10 +113,15 @@ export async function openPulls(item: PullRequestItem, isMeant = false) {
   say(drafts.length === 1 ? 'The pull request is open' : 'The pull requests are open');
 }
 
+/** GitHub has something else now than what the agent read, so a yes to this item would only be refused again. */
+export const isOutdated = (problem: Problem | null) => problem?.code === 'outdated';
+
 /** From the card with the whole change: only the yes, for exactly the commit that is shown. What the agent wrote does not go with it. */
 export async function approve(item: ReviewItem, commit: string): Promise<boolean> {
   const works = await act(item.id, () => link.call('postReview', { ...naming(item), says: 'approve', commit, text: '', comments: item.comments.map(({ id }) => ({ id, text: null })) }));
   if (works) forget(item.id);
+  drawNow();
+  if (!works && document.activeElement === document.body) focusCard(); // The button is gone when this is outdated.
   return works;
 }
 

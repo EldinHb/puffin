@@ -231,7 +231,7 @@ function Approve({ place: { repositoryId, settings: { approve: now } }, onChoose
   const about: Record<Settings['approve'], string> = {
     never: 'Each one waits for you.',
     try: `Puffin approves nothing yet.${all ? ` It would have approved ${would} of ${all}, and you did not agree with ${missed || 'none'}.` : ' It shows you what it would have approved.'}`,
-    'by-itself': `Only when all your rules hold.${value ? ` ${plural(value.today ?? 0, 'approval')} went out today, of at most ${value.rules.perDay}.` : ''}`,
+    'by-itself': `Only when all your rules hold.${value ? ` ${plural(value.today ?? 0, 'approval')} went out in the last day, of at most ${value.rules.perDay}.` : ''}`,
   };
   return (
     <Choice
