@@ -190,7 +190,7 @@ All as recommended below, in *italics*. For 3: neither at first. For 5: without 
 
 A plugin names the keys of services in `keys` of `plugin.json` (API 1.1). You type one once on the page of the plugin, and Puffin adds it to requests to that one site. Without it, what needs no key still works.
 
-`{ "id": "weather", "host": "api.example.com", "header": "Authorization", "prefix": "Bearer " }`, or `"query": "appid"` in the place of `header`. The host has to be in the right `network` too. The plugin then asks `fetch` with `{ key: 'weather', url: '/v1/forecast' }`: it names the key, and Puffin fills in `https`, the site and the key. From API 1.2 on, sending something with a key needs a click of yours, or a tool or command that you allowed (section 13, "Sending needs you").
+`{ "id": "weather", "host": "api.example.com", "header": "Authorization", "prefix": "Bearer " }`, or `"query": "appid"` in the place of `header`. The host has to be in the right `network` too. The plugin then asks `fetch` with `{ key: 'weather', url: '/v1/forecast' }`: it names the key, and Puffin fills in `https`, the site and the key. Sending something with a key needs, for every plugin and whatever version it names, a click of yours, or a tool or command that you allowed (section 13, "Sending needs you").
 
 **Where it is.** Encrypted in `plugin-keys.json` in Puffin's data folder, with a key that only Puffin's app can get from the Keychain (`safeStorage`). The app opens it when it connects, and the engine has it in memory. So the engine works on with the window closed, and nothing touches the Keychain while you have no such key. **Measured** in Electron 45.8.2:
 
