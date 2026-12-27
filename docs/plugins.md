@@ -105,6 +105,27 @@ This is looked at in each call: a lead whose team begins during its turn is refu
 - **Puffin without added plugins** (after two crashes, or with Shift) counts in the engine too: `leaveOutPlugins`. No agent gets anything of them until Puffin is opened as usual.
 - **Words of a plugin never widen a mode**, and none can choose a mode.
 
+### You decide for each tool
+
+**A design, not built yet.** On the page of the plugin each tool has one of these choices. It holds in every chat and every scheduled run, for all plugins.
+
+| Choice | Only reads | All others | In Plan |
+| --- | --- | --- | --- |
+| As the chat's mode says (at first) | As in the table above | As in the table above, with section 13 for accounts and keys | As above |
+| Ask every time | Asks | Asks, **also in Full access** | Only what only reads, and that asks |
+| Ask once per chat | Asks once | Asks once, in every mode | Only what only reads, and that asks once |
+| Don't ask | Free | Free, also in Ask and in a scheduled run | Only what only reads |
+| Off | Agents do not see it | Agents do not see it | Agents do not see it |
+
+- **From the question itself:** the card of such a tool has, beside Yes and No, a menu with "Don't ask again for this tool". That is a yes and this choice in one. The page of the plugin shows it, and turns it back.
+- **Only you set it,** there or on that card. No plugin, panel, tool, agent or file in a repository can set it, read it or suggest one. `plugin.json` has no field for it, and the checker refuses one. The name of the tool on the card comes from what you agreed to, and not from the call.
+- **"Don't ask" for a tool that can send or change something** has one line with it, on the page and in the menu: "Agents can then send as you without asking, also when something that they read tells them to". There is no second question.
+- **It counts at each call.** A change holds at once, also in a turn that goes on. With "Ask every time" an earlier yes for the chat does not count any more. After a no it does not ask again in that turn, as always.
+- **An update puts "Don't ask" and "Ask once per chat" back** to the first choice when it changes the words, the input, `onlyReads` or `fetches` of the tool, or the rights, hosts, accounts, keys or scopes of the plugin. An earlier yes for a chat goes too. The window for the update says for which tools. "Ask every time" and "Off" stay. Going back to another version counts as an update.
+- **It belongs to the plugin and where it came from.** Removing the plugin for good deletes it, and another plugin with the same id does not get it. A removed plugin that comes back with Undo has it again.
+- **What stays:** a worker, a lead until its team is done and a watch get no tools of plugins. The code of a plugin sends nothing outside an allowed call or a click. Each call is a step in the chat, and one that sent something is in the record of what was done.
+- **What this does not see:** an update that only changes the code of a plugin, within the same rights and words. "Don't ask" stays then, and the window for the update names the tools that have it.
+
 ## 5. Install, update, go back
 
 1. **Look.** From a folder, or a git address after your click (HTTPS or SSH). Puffin fetches one commit, and nothing of it runs. Its git is protected as for a push (`push.ts`): only HTTPS and SSH, no `insteadOf`, no `ext::`, no name or password in the address. For a private repository git's or `gh`'s own helper signs in, and Puffin never reads that. At most 20 MB and 2,000 files, no links or submodules. The checker (section 6) reads it.
@@ -348,11 +369,11 @@ In `plugin-accounts.json` in Puffin's data folder, encrypted. A key of section 1
 | From | It may send |
 | --- | --- |
 | A panel | Within 5 seconds after your own click or key in that panel, and one request for each. The app sees the click, as for copying to the clipboard, and a plugin cannot make one. Moving the mouse and scrolling do not count |
-| Its code, in a tool for agents | While a call of that tool goes on that you allowed, or that the mode allows, such as Full access |
+| Its code, in a tool for agents | While a call of that tool goes on that you allowed, or that the mode or your choice for this tool allows (section 4), such as Full access or "Don't ask" |
 | Its code, in a command | While a command goes on that you chose |
 | Its code at any other time, a tool that only reads or only fetches | Never. It gets: "Puffin only sends something with your account after you did something" |
 
-A service that wants a POST only to look something up, such as with GraphQL, falls under this too: Puffin cannot tell the difference. A right to send while you are away does not exist.
+A service that wants a POST only to look something up, such as with GraphQL, falls under this too: Puffin cannot tell the difference. A plugin cannot ask for a right to send while you are away. Only you can let a tool do that, with "Don't ask" for a tool that a scheduled run uses, or with Full access.
 
 ### Tools that only fetch
 
@@ -392,7 +413,7 @@ Its answer goes to the agent, as words of others. When the agent then wants to s
 | An update wants more scopes, another site or another host | The window with rights comes with what is new, and the tokens are deleted. Also when you go back to another version |
 | Another plugin, or a swapped file | As in section 12: what is encrypted says what it is for |
 | A plugin or an agent starts a sign-in, to surprise you | Only a click on the page of the plugin can. The browser shows the real site, with its address |
-| An agent sends something in your name through a tool | The rules of section 4 hold. A tool that uses an account has the network, so it never counts as one that only reads in the sense of section 4. Plan refuses it and Ask asks each time. **In Accept edits and Auto it asks each time when an account of the plugin is marked,** and once per chat when all of them only read. This is for each tool of that plugin, because Puffin cannot know beforehand which account a tool will use, except one that only fetches (above). Full access asks nothing |
+| An agent sends something in your name through a tool | The rules of section 4 hold. A tool that uses an account has the network, so it never counts as one that only reads in the sense of section 4. Plan refuses it and Ask asks each time. **In Accept edits and Auto it asks each time when an account of the plugin is marked,** and once per chat when all of them only read. This is for each tool of that plugin, because Puffin cannot know beforehand which account a tool will use, except one that only fetches (above). Full access asks nothing. Your own choice for a tool comes before all of this (section 4) |
 | It is in a log, an error or the record | Errors have the name of the site and a known code. The address with the code or the `state` is never logged |
 
 ### In the Studio
@@ -401,6 +422,7 @@ Its documents and the checker know `accounts`. The checker refuses a secret in `
 
 ### What is left
 
+- **"Don't ask" for a tool that sends** lets words of others reach further. An agent that reads your messages can find one in there that tells it to send something, and then nobody is asked. The step in the chat and the record show it afterwards.
 - **A click says that you did something, and not what.** A panel can send something else than its button says, once for each click. And while an allowed tool or command goes on, the code of the plugin can send more than that was for, because all of it runs in one process.
 - **The plugin can do all that the scopes allow, on the sites that you agreed to.** It never has the token, but it has the answers, and can use them in its panels and tools, and send them to its other sites. The window with rights says so.
 - **A token can do more than was asked.** A site can put rights in it that you gave the same app before. When the site says so in its answer, the page of the plugin shows it.
