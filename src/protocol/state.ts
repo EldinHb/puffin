@@ -2,7 +2,7 @@ import type { BridgeEvent } from './bridge.ts';
 import type { Change, Snapshot } from './messages.ts';
 import type { Problem } from './problem.ts';
 import type { Plugin } from './plugins.ts';
-import type { Agent, AgentMessage, ApprovalItem, AskItem, Chat, Item, LimitItem, LowRoom, Program, Project, Prompt, PullRequestItem, Repository, ResultItem, ReviewItem, Task, Turn, Usage, WatchItem } from './records.ts';
+import type { Agent, AgentMessage, ApprovalItem, AskItem, Chat, Item, Later, LimitItem, LowRoom, Program, Project, Prompt, PullRequestItem, Repository, ResultItem, ReviewItem, Task, Turn, Usage, WatchItem } from './records.ts';
 import { isSeenLater, statusOf, testsOf, type Status } from './status.ts';
 
 /** A chat as the window knows it. */
@@ -43,6 +43,8 @@ export interface ClientState {
   chats: ReadonlyMap<string, ChatState>;
   /** The disk is nearly full, and what Puffin keeps takes a part of it. Say it, and offer the list of `listKept`. */
   lowRoom: LowRoom | null;
+  /** What the user put away in the Inbox. */
+  later: Later[];
 }
 
 export const emptyState: ClientState = {
@@ -55,6 +57,7 @@ export const emptyState: ClientState = {
   prompts: [],
   chats: new Map(),
   lowRoom: null,
+  later: [],
 };
 
 /** The next state after an event. Everything that did not change keeps its identity, so React can skip it. */
@@ -126,13 +129,6 @@ export function addUsage(one: Usage, other: Usage): Usage {
 
 export type NeedsYouItem = AskItem | LimitItem | ResultItem | PullRequestItem | ReviewItem | WatchItem;
 
-/** Everything that waits for the user, oldest first. What a worker of a team asks is with the chat of its lead; `workerOf` says who. */
-export function needsYou(state: Pick<ClientState, 'chats'>): { chat: Chat; item: NeedsYouItem }[] {
-  return [...state.chats.values()]
-    .flatMap((chat) => needsOf(chat).map((item) => ({ chat: chat.chat, item })))
-    .sort((a, b) => a.item.createdAt - b.item.createdAt);
-}
-
 /** The worker of the team of this chat that an item is from. Undefined for the agent of the chat itself. */
 export const workerOf = ({ team }: ChatState, item: Item): Chat | undefined => team?.workers.find(({ chat }) => chat.id === item.chatId)?.chat;
 
@@ -140,8 +136,9 @@ export const workerOf = ({ team }: ChatState, item: Item): Chat | undefined => t
 export const teamAsks = ({ team }: ChatState): ApprovalItem[] =>
   (team?.workers ?? []).flatMap(({ items }) => items.filter((item): item is ApprovalItem => item.kind === 'approval' && item.state === 'open')).sort((a, b) => a.createdAt - b.createdAt);
 
-/** A result only asks for attention when the work is over: not while an agent or the tests run, and not after a stop. */
-function needsOf(chat: ChatState): NeedsYouItem[] {
+/** What waits for the user in one chat and its team. A result only asks for attention when the work is over: not while an agent or the tests run, and not after a stop. */
+/** What a chat asks the user. What a worker of a team asks is with the chat of its lead; `workerOf` says who. For all chats together there is `inboxOf`. */
+export function needsOf(chat: ChatState): NeedsYouItem[] {
   const { turns, items } = chat;
   const last = turns.at(-1);
   const isOver = (last?.state === 'done' || isSeenLater(last)) && chat.chat.team?.state !== 'working';
@@ -160,7 +157,7 @@ export function waitsForUser(item: Item): item is AskItem {
 
 function fromSnapshot(snapshot: Snapshot): ClientState {
   const chats = new Map(snapshot.chats.map((chat) => [chat.id, withRecords(chat, snapshot)]));
-  return { ...emptyState, projects: snapshot.projects, repositories: snapshot.repositories, agents: snapshot.agents, plugins: snapshot.plugins, prompts: snapshot.prompts, chats, lowRoom: snapshot.lowRoom };
+  return { ...emptyState, projects: snapshot.projects, repositories: snapshot.repositories, agents: snapshot.agents, plugins: snapshot.plugins, prompts: snapshot.prompts, chats, lowRoom: snapshot.lowRoom, later: snapshot.later };
 }
 
 /** A chat of which only the last things are known, with its team. */
@@ -194,6 +191,8 @@ function applyChange(state: ClientState, change: Change): ClientState {
       return { ...state, prompts: state.prompts.filter(({ id }) => id !== change.promptId) };
     case 'low-room':
       return { ...state, lowRoom: change.lowRoom };
+    case 'later':
+      return { ...state, later: change.later };
     case 'programs':
       return updateChat(state, change.chatId, (chat) => {
         const next = { ...chat, programs: change.programs };

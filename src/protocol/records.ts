@@ -374,6 +374,8 @@ export const Chat = z.object({
   limit: z.number().positive().nullable().default(null),
   /** What the finished turns used together, also those that were rewound. `usedBy` adds the turn that is going on. */
   used: Usage.nullable().default(null),
+  /** The turn that ended without the user having seen how, with `seeChat`. It only counts while that is the last one. Not for what nobody waits for, such as a scheduled run that went well. */
+  unread: id.optional(),
   /** When the user rewound it. Until the next message, undoRewind brings back what was taken away. */
   rewoundAt: time.nullable().default(null),
   /** When the user removed it. Windows never see removed chats. */
@@ -1001,3 +1003,7 @@ export const Prompt = z.object({
   projectId: id.nullable(),
 });
 export type Prompt = z.infer<typeof Prompt>;
+
+/** Something in the Inbox that the user wants to see again at a later time. It comes back sooner when its version is another one. */
+export const Later = z.object({ id, version: z.string(), until: time });
+export type Later = z.infer<typeof Later>;

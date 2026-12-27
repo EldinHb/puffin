@@ -581,7 +581,7 @@ export class Plugins {
   /** Only when something is different, because it is asked after each call. */
   private tell(one: EnginePlugin) {
     const plugin = this.shown(one);
-    const now = JSON.stringify([plugin.isOn, plugin.running, plugin.outside]);
+    const now = JSON.stringify([plugin.isOn, plugin.running, plugin.waits, plugin.outside]);
     if (this.told.get(plugin.id) === now) return;
     this.told.set(plugin.id, now);
     this.store.announce({ type: 'plugin', plugin });
@@ -589,7 +589,9 @@ export class Plugins {
 
   private shown({ manifest }: EnginePlugin): Plugin {
     const half = this.halves.get(manifest.id);
-    return { id: manifest.id, manifest, isOn: !!half, running: half?.running?.() ?? [], outside: this.outsideOf(manifest.id) };
+    const outside = this.outsideOf(manifest.id);
+    const waits = outside ? [] : (half?.waits?.() ?? []); // The Inbox is one list that nobody from outside writes in.
+    return { id: manifest.id, manifest, isOn: !!half, running: half?.running?.() ?? [], ...(waits.length && { waits }), outside };
   }
 
   private outsideOf(id: string): Outside | null {

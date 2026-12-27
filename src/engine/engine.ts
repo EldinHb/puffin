@@ -248,6 +248,14 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
         chats.answerPlan(ask, { modeId, text });
         return {};
       },
+      seeChat: ({ chatId, turnId }) => {
+        chats.see(chatId, turnId);
+        return {};
+      },
+      putLater: ({ all, until }) => {
+        store.putLater(all, until);
+        return {};
+      },
       savePrompt: ({ id = randomUUID(), ...prompt }) => {
         store.putPrompt({ id, ...prompt });
         return { id };

@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { Job } from './jobs.ts';
 import type { AgentProcess } from './leftovers.ts';
 import { PluginVersion, type OutsidePlugin } from './outside-plugins.ts';
-import { AgentMessage, Attachment, Change, Chat, Item, KEEP_WITH_PROJECT, Problem, Project, Prompt, Repository, Task, Turn, type Checkpoint, type NumberedChange, type Snapshot, ProblemError } from '../protocol/index.ts';
+import { AgentMessage, Attachment, Change, Chat, Item, KEEP_WITH_PROJECT, Later, Problem, Project, Prompt, Repository, Task, Turn, type Checkpoint, type NumberedChange, type Snapshot, ProblemError } from '../protocol/index.ts';
 import { privateFile } from '../system/data-folder.ts';
 import { damaged, explained } from '../system/problems.ts';
 import { repositoryIn, upgradeChat, upgradeItem, upgradeProject, upgradeTurn } from './upgrade.ts';
@@ -134,6 +134,8 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   delete from prompt where chatId in (select id from chat where body ->> 'rewoundAt' is not null);
   `,
   // Nothing is different in the tables. A project can be removed, and an older app would show it again without its chats.
+  '',
+  // Nothing is different in the tables. The changes that are kept can tell what was put away in the Inbox.
   '',
 ];
 
@@ -632,6 +634,21 @@ export class Store {
     });
   }
 
+  later(): Later[] {
+    return Later.array().parse(JSON.parse(this.setting('later') ?? '[]'));
+  }
+
+  /** What had its time is not kept. */
+  putLater(all: Pick<Later, 'id' | 'version'>[], until: number | null) {
+    const ids = new Set(all.map(({ id }) => id));
+    const others = this.later().filter((one) => !ids.has(one.id) && one.until > Date.now());
+    const later = [...others, ...(until === null ? [] : all.map((one) => ({ ...one, until })))];
+    this.write(() => {
+      this.setSetting('later', JSON.stringify(later));
+      this.announce({ type: 'later', later });
+    });
+  }
+
   setting(name: string): string | null {
     const row = this.db.prepare('select value from setting where name = ?').get(name);
     return row ? String(row.value) : null;
@@ -817,6 +834,7 @@ export class Store {
       turns: this.read(Turn, `from turn where (chatId, number) in (select chatId, max(number) from turn where ${NOT_REMOVED} group by chatId)`),
       items: this.read(Item, `from item where ${LAST_ITEMS} order by number`),
       prompts: this.prompts(),
+      later: this.later(),
     };
   }
 

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { FieldValue, From, Plugin, PluginProposal } from './plugins.ts';
 import { Problem } from './problem.ts';
-import { Access, Agent, AgentMessage, Attachment, Brought, Chat, FileDiff, Item, Kept, LowRoom, MOST_FILES, Pointed, Program, Project, ProjectRepository, Prompt, Repository, Source, Task, Turn, WorkerMode } from './records.ts';
+import { Access, Agent, AgentMessage, Attachment, Brought, Chat, FileDiff, Item, Kept, Later, LowRoom, MOST_FILES, Pointed, Program, Project, ProjectRepository, Prompt, Repository, Source, Task, Turn, WorkerMode } from './records.ts';
 import { LARGEST_PASTED, fileSize } from './sizes.ts';
 
 /** Raise this when messages change in a way an older client or engine cannot follow. */
@@ -269,6 +269,10 @@ export const requests = {
     result: nothing,
   },
   /** A new one without an id. */
+  /** The user has seen how this turn ended, or leaves it. Then it is not in the Inbox any more. */
+  seeChat: { params: z.strictObject({ chatId: id, turnId: id }), result: nothing },
+  /** Puts something in the Inbox away until a time, or with null back in the list. */
+  putLater: { params: z.strictObject({ all: z.array(z.strictObject({ id, version: z.string() })).min(1).max(1000), until: z.number().nullable() }), result: nothing },
   savePrompt: { params: z.strictObject({ id: id.optional(), name: z.string().trim().min(1, 'A prompt needs a name.').max(100), text, projectId: id.nullable() }), result: z.object({ id }) },
   removePrompt: { params: z.strictObject({ id }), result: nothing },
   /** What the agent itself can do by name in this project, such as its skills. `text` is what to put in the reply box. */
@@ -374,6 +378,7 @@ export const Snapshot = z.object({
   lowRoom: LowRoom.nullable().default(null),
   /** Of all chats, what their agents left running. */
   programs: z.array(Program).default([]),
+  later: z.array(Later).default([]),
 });
 export type Snapshot = z.infer<typeof Snapshot>;
 
@@ -390,6 +395,8 @@ export const Change = z.discriminatedUnion('type', [
   z.object({ type: z.literal('prompt'), prompt: Prompt }),
   z.object({ type: z.literal('prompt-removed'), promptId: id }),
   z.object({ type: z.literal('low-room'), lowRoom: LowRoom.nullable() }),
+  /** All that the user put away in the Inbox. */
+  z.object({ type: z.literal('later'), later: z.array(Later) }),
   /** All that the agent of this chat left running, now that something in it changed: one more, one less, or another port. */
   z.object({ type: z.literal('programs'), chatId: id, programs: z.array(Program) }),
   z.object({ type: z.literal('chat'), chat: Chat }),
