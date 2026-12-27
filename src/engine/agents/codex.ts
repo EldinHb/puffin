@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { disk } from '../../platform/index.ts';
+import { disk, processes } from '../../platform/index.ts';
 import { ProblemError, toProblem, type Agent, type AgentMode, type AgentModel } from '../../protocol/index.ts';
 import { settleBranches } from '../git-tool.ts';
 import { killAfterLook, spawnRecorded } from '../leftovers.ts';
@@ -163,7 +163,7 @@ export class CodexAgent implements AgentAdapter {
   private async ask<T>(program: AgentProgram, process: (pid: number) => void, question: (peer: LinePeer) => Promise<T>): Promise<T> {
     const child = spawnRecorded(program.path, ['app-server'], { cwd: this.dataFolder, env: program.env }, process);
     const peer = new LinePeer(child, () => {}, () => Promise.resolve(undefined));
-    const timer = setTimeout(() => child.kill('SIGKILL'), 20_000);
+    const timer = setTimeout(() => processes.endNow(child), 20_000);
     try {
       await greet(peer);
       return await question(peer);
@@ -171,7 +171,7 @@ export class CodexAgent implements AgentAdapter {
       clearTimeout(timer);
       peer.end();
       await Promise.race([peer.closed, new Promise((resolve) => setTimeout(resolve, STOP_TIME).unref())]);
-      child.kill('SIGKILL');
+      processes.endNow(child);
     }
   }
 
@@ -228,7 +228,7 @@ export const codexSubject = ({ path, env }: AgentProgram, model: string, process
       await peer.call('turn/start', { threadId: thread.id, input: [{ type: 'text', text: 'Go.' }] });
       await Promise.race([done, peer.closed]);
     } finally {
-      child.kill('SIGKILL');
+      processes.endNow(child);
     }
   },
 });

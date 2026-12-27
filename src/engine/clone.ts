@@ -1,6 +1,6 @@
 import { chmod, copyFile, link, lstat, mkdir, readdir, unlink, utimes } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { copies, type Batch } from '../platform/index.ts';
+import { copies, disk, type Batch } from '../platform/index.ts';
 import { ifMissing } from './kept.ts';
 
 // Copies that share their room on the disk with the original, until one of the two changes.
@@ -40,9 +40,10 @@ async function isMissing(from: string, to: string): Promise<string[]> {
 async function namesOf(folder: string, paths: string[]) {
   const names = new Map<string, { paths: string[]; hasMore: boolean }>();
   for (const path of paths) {
-    const { dev, ino, nlink } = await lstat(join(folder, path));
-    const known = [...(names.get(`${dev} ${ino}`)?.paths ?? []), path];
-    names.set(`${dev} ${ino}`, { paths: known, hasMore: nlink > known.length });
+    const stat = await lstat(join(folder, path));
+    const file = `${stat.dev} ${disk.idOf(stat)}`;
+    const known = [...(names.get(file)?.paths ?? []), path];
+    names.set(file, { paths: known, hasMore: stat.nlink > known.length });
   }
   return names;
 }

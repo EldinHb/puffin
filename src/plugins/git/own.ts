@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { processes } from '../../platform/index.ts';
 import type { Host } from '../../plugin-api/index.ts';
 import { ProblemError } from '../../protocol/index.ts';
 
@@ -50,13 +51,7 @@ export class OwnGit {
   }
 
   stop() {
-    for (const { pid } of this.running) {
-      try {
-        process.kill(-pid!, 'SIGTERM');
-      } catch {
-        // It just ended.
-      }
-    }
+    processes.end([...this.running].flatMap(({ pid }) => pid ?? []), [], 'ask');
   }
 }
 

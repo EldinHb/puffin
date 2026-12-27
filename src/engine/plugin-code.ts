@@ -157,7 +157,7 @@ class Code {
     if (this.hasEnded) return;
     this.hasEnded = true;
     this.child.stdout.removeAllListeners('data').resume();
-    this.child.kill('SIGKILL');
+    processes.endNow(this.child);
     for (const stop of [...this.watches.values()]) stop();
     this.isReady.reject(this.over(message));
     for (const { reject } of this.asked.values()) reject(this.over(message));

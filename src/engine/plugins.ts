@@ -3,7 +3,7 @@ import { constants } from 'node:fs';
 import { copyFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { core, type AgentTool, type Contract, type EngineHalf, type EnginePlugin, type Host, type ToolTurn, type TopicValue } from '../plugin-api/index.ts';
-import { ports, processes } from '../platform/index.ts';
+import { ports, processes, shell } from '../platform/index.ts';
 import { CORE, fieldValues, fitsField, ProblemError, type Change, type FieldValue, type From, type Item, type Manifest, type Outside, type Place, type Plugin, type Source, type Turn } from '../protocol/index.ts';
 import { git, gitFoldersOf, repositoryOf, withOwnSettings } from './git.ts';
 import { isWithin, keptInGit, keptPlaceOf, moveAside } from './kept.ts';
@@ -479,7 +479,7 @@ export class Plugins {
       folderOf: (place) => this.chats.folderOf(place),
       inTurn: (repositoryId, work) => this.moves.inTurn(repositoryId, work),
       moves: this.moves,
-      git: (folder, args, { looksAtFiles, isUtf8, ...options } = {}) => (looksAtFiles ? lookAtFiles(folder, args, options) : git(folder, args, { ...options, isWhole: true, ...(isUtf8 && { env: { LC_ALL: process.platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8' } }) })),
+      git: (folder, args, { looksAtFiles, isUtf8, ...options } = {}) => (looksAtFiles ? lookAtFiles(folder, args, options) : git(folder, args, { ...options, isWhole: true, ...(isUtf8 && { env: { LC_ALL: shell.utf8 } }) })),
       takeAway: (folder, path) => takeAway(folder, path, one.manifest.name, this.kept),
       remote: {
         tip: (id, at) => topOf(id).then((top) => tipOf(top, at, stopping.signal)),

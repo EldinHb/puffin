@@ -1,11 +1,9 @@
-import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
-import { constants, platform, setPriority } from 'node:os';
-import { createInterface } from 'node:readline';
+import { constants, setPriority } from 'node:os';
 import type { Readable, Writable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { promisify } from 'node:util';
+import { processes, type Listed, type Process, type Start } from '../platform/index.ts';
 import type { Store } from './store.ts';
 import { logFault } from './log.ts';
 
@@ -13,15 +11,7 @@ import { logFault } from './log.ts';
 // engine writes down which processes belong to a turn while it runs. They are ended when the turn
 // ends, or else by the next engine, so that nothing runs twice when the user chooses Continue.
 
-/** What has to be the same before a process is ended: its number can belong to another one by now. */
-export interface AgentProcess {
-  pid: number;
-  /** Its process group. An agent and what it starts have groups of their own. */
-  group: number;
-  /** When it started, as an ISO date: see `startOf`. */
-  started: string;
-  /** Only the program: its arguments may hold a password. */
-  program: string;
+export interface AgentProcess extends Process {
   /** Only of what the engine started itself: everything that comes from it has this in its environment. */
   mark?: string | null;
 }
@@ -33,10 +23,8 @@ const marks = new Map<number, string>();
 const LONGEST_LOOK = 3000;
 
 const LOOK_EVERY = 500;
-const COLUMNS = ['-o', 'pid=,ppid=,pgid=,lstart=,comm='];
-const PS = { encoding: 'utf8', env: { LC_ALL: 'C', TZ: 'UTC', PATH: '/usr/bin:/bin' }, maxBuffer: 16 * 1024 * 1024 } as const;
 
-export type Listed = AgentProcess & { parent: number };
+export const { identify, startOf } = processes;
 
 /** A command of the agent, and from when until when it went on. */
 export interface Command {
@@ -47,55 +35,11 @@ export interface Command {
   isCut?: boolean;
 }
 
-/**
- * Before, a start was written down as `ps` says it, in the time zone of that moment. Then the same process seemed to be
- * another one when the user travelled. What is not a date stays as it is, and fits no process.
- */
-export function startOf(started: string): string {
-  const at = Date.parse(started);
-  return Number.isNaN(at) ? started : new Date(at).toISOString();
-}
-
-function readList(output: string, read = (started: string) => startOf(`${started} UTC`)): Listed[] {
-  return output.split('\n').flatMap((line) => {
-    const [, pid, parent, group, started, program] = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+(.*)$/.exec(line) ?? [];
-    return pid ? [{ pid: Number(pid), parent: Number(parent), group: Number(group), started: read(started!), program: program!.trim() }] : [];
-  });
-}
-
-/**
- * What has one of these marks. A program with a group of its own whose parent is gone cannot be found in
- * another way. macOS does not show the environment of its own programs, such as `sleep`, so this is no
- * substitute for looking in time. The text holds passwords, so nothing of it is kept.
- */
+/** What has one of these marks. A program with a group of its own whose parent is gone cannot be found in another way. */
 async function markedWith(wanted: string[]): Promise<AgentProcess[]> {
-  if (!wanted.length || platform() !== 'darwin') return [];
-  // It has the environment of every program, so it can be very large, just when very many run.
-  const ps = spawn('ps', ['-axwwE', '-o', 'pid=,command='], { env: PS.env, stdio: ['ignore', 'pipe', 'ignore'] });
-  const found = new Set<number>();
-  const read = async () => {
-    for await (const line of createInterface({ input: ps.stdout.setEncoding('latin1') })) if (wanted.some((mark) => line.includes(`${MARK}=${mark}`))) found.add(Number.parseInt(line, 10));
-  };
-  const [[code]] = await Promise.all([once(ps, 'close') as Promise<[number | null]>, read()]);
-  if (code !== 0) throw new Error('The list of processes was cut off.');
-  return found.size ? (await listAll()).filter(({ pid }) => found.has(pid)).map(withoutParent) : [];
-}
-
-export const listAll = async () => readList((await promisify(execFile)('ps', ['-ax', ...COLUMNS], PS)).stdout);
-
-export function identify(pid: number): AgentProcess | null {
-  try {
-    const [found] = readList(execFileSync('ps', ['-p', String(pid), ...COLUMNS], PS));
-    return found ? withoutParent(found) : null;
-  } catch {
-    return null; // There is no such process.
-  }
-}
-
-/** When it started as versions before UTC read it, which can work beside this one: in the time zone of now, just as `ps` says it. */
-export function localStartOf(pid: number): string {
-  const { LC_ALL, PATH } = PS.env;
-  return readList(execFileSync('ps', ['-p', String(pid), ...COLUMNS], { ...PS, env: { LC_ALL, PATH } }), (started) => started)[0]!.started;
+  if (!wanted.length) return [];
+  const found = await processes.marked(wanted.map((mark) => `${MARK}=${mark}`));
+  return found.size ? (await processes.list()).filter(({ pid }) => found.has(pid)).map(withoutParent) : [];
 }
 
 /**
@@ -103,14 +47,14 @@ export function localStartOf(pid: number): string {
  * down: it first waits for a line on an extra pipe, and leaves when the engine dies before that.
  */
 export function spawnRecorded(command: string, args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv; signal?: AbortSignal }, record: (pid: number) => void) {
-  const { child, gate } = start('read -r go <&3 && exec "$0" "$@" 3<&-', command, args, options, record);
+  const { child, gate } = start(processes.heldBack(command, args), options, record);
   gate.end('go\n');
   return child;
 }
 
-function start(script: string, command: string, args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv; signal?: AbortSignal }, record: (pid: number) => void, more: 'pipe'[] = []) {
+function start([shell, held]: Start, options: { cwd?: string; env?: NodeJS.ProcessEnv; signal?: AbortSignal }, record: (pid: number) => void, more: 'pipe'[] = []) {
   const mark = randomUUID();
-  const child = spawn('/bin/sh', ['-c', script, command, ...args], {
+  const child = spawn(shell, held, {
     ...options,
     env: { ...(options.env ?? process.env), [MARK]: mark },
     detached: true,
@@ -134,7 +78,7 @@ function start(script: string, command: string, args: string[], options: { cwd?:
  * `code` is that of the command, or null when the shell was ended.
  */
 export function spawnWatched(command: string, args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv }, record: (pid: number) => void) {
-  const { child, gate } = start('read -r go <&3 || exit; trap : TERM INT HUP; "$0" "$@" 3<&- 4>&-; echo $? >&4; exec 4>&- >/dev/null </dev/null; read -r go <&3', command, args, options, record, ['pipe']);
+  const { child, gate } = start(processes.heldBack(command, args, true), options, record, ['pipe']);
   gate.write('go\n');
   let told = '';
   const code = new Promise<number | null>((resolve, reject) => {
@@ -185,11 +129,11 @@ export function makeQuiet(pid: number) {
  */
 export async function killAfterLook(child: Pick<ChildProcess, 'kill' | 'exitCode' | 'signalCode'>, look: () => Promise<void>) {
   if (child.exitCode !== null || child.signalCode !== null) return;
-  child.kill('SIGSTOP');
+  processes.freeze(child);
   try {
     await look();
   } finally {
-    child.kill('SIGKILL');
+    processes.endNow(child);
   }
 }
 
@@ -237,7 +181,7 @@ export class ProcessTree {
   async leave(commands: Command[]): Promise<boolean> {
     clearInterval(this.timer);
     await this.lookWell();
-    const all = await listAll();
+    const all = await processes.list();
     if (!this.store.isOpen) return false;
     const alive = all.filter((one) => this.isKnown(one));
     this.staying = new Set(alive.filter(({ pid }) => this.stays(pid, commands)).map(({ pid }) => pid));
@@ -253,7 +197,7 @@ export class ProcessTree {
   /** What the agent began in a command and would end with the agent itself. */
   async underAgent(commands: Command[]): Promise<Listed[]> {
     await this.lookNow();
-    const all = (await listAll()).filter((one) => this.isKnown(one));
+    const all = (await processes.list()).filter((one) => this.isKnown(one));
     return all.filter(({ pid }) => this.stays(pid, commands) && this.isHeld(all, [pid]));
   }
 
@@ -295,7 +239,7 @@ export class ProcessTree {
   }
 
   private look(): Promise<void> {
-    return (this.looking ??= listAll()
+    return (this.looking ??= processes.list()
       .then((all) => (this.store.isOpen ? this.take(all) : clearInterval(this.timer)))
       .catch((error: unknown) => logFault('looking for processes', error))
       .finally(() => (this.looking = null)));
@@ -372,18 +316,10 @@ export class ProcessTree {
  * Nothing else leads to that but the folder in which it runs. A program in a terminal of the user has a parent.
  */
 export async function endLooseIn(store: Store, folder: string, since: number) {
-  if (platform() !== 'darwin') return;
-  // It answers with an error when it may not look at some of them.
-  const listed = await new Promise<string>((done) => execFile('/usr/sbin/lsof', ['-nP', '-u', String(process.getuid!()), '-d', 'cwd', '-Fpn'], { maxBuffer: 64 << 20, timeout: 30_000 }, (_, output) => done(output)));
-  const there = new Set<number>();
-  let pid = 0;
-  for (const line of listed.split('\n')) {
-    if (line.startsWith('p')) pid = Number(line.slice(1));
-    else if (line.startsWith('n') && `${line.slice(1)}/`.startsWith(`${folder}/`)) there.add(pid);
-  }
+  const there = await processes.workingIn(folder);
   if (!there.size) return;
   // The system tells whole seconds.
-  const loose = (await listAll()).filter((one) => there.has(one.pid) && one.parent === 1 && Date.parse(one.started) > since - 1000).map(withoutParent);
+  const loose = (await processes.list()).filter((one) => there.has(one.pid) && processes.isLoose(one) && Date.parse(one.started) > since - 1000).map(withoutParent);
   if (!store.isOpen) return;
   for (const one of loose) store.addProcess(one);
   await endProcesses(store, loose);
@@ -401,10 +337,10 @@ export async function endLeftBehind(store: Store, stay: AgentProcess[] = []) {
 
 /** Ends these processes with everything in their groups, but for a group with something that has to stay, and forgets each one only when it is gone. */
 export async function endProcesses(store: Store, records: AgentProcess[], stay: AgentProcess[] = []) {
-  for (const { name, wait } of [{ name: 'SIGTERM', wait: 2000 }, { name: 'SIGKILL', wait: 2000 }] as const) {
+  for (const { how, wait } of [{ how: 'ask', wait: 2000 }, { how: 'now', wait: 2000 }] as const) {
     let left = await stillThere(records);
     if (left.length) {
-      signal(left, records, name, stay);
+      end(left, records, how, stay);
       for (let waited = 0; waited < wait && left.length; waited += 100) {
         await sleep(100);
         left = await stillThere(records);
@@ -417,7 +353,7 @@ export async function endProcesses(store: Store, records: AgentProcess[], stay: 
 }
 
 async function stillThere(records: AgentProcess[]): Promise<AgentProcess[]> {
-  const all = await listAll();
+  const all = await processes.list();
   return records.filter((record) =>
     all.some(({ pid, group, started, program }) => pid === record.pid && group === record.group && started === record.started && program === record.program),
   );
@@ -427,16 +363,9 @@ async function stillThere(records: AgentProcess[]): Promise<AgentProcess[]> {
  * A group number is not used again while a process is in it. So when one of ours is still there, the
  * whole group is ours, also when the one that started it is gone.
  */
-function signal(left: AgentProcess[], records: AgentProcess[], name: NodeJS.Signals, stay: AgentProcess[]) {
+function end(left: AgentProcess[], records: AgentProcess[], how: 'ask' | 'now', stay: AgentProcess[]) {
   const groups = new Set(left.map(({ group }) => group).filter((group) => records.some(({ pid }) => pid === group) && !stay.some((one) => one.group === group)));
-  const targets = [...[...groups].map((group) => -group), ...left.filter(({ group }) => !groups.has(group)).map(({ pid }) => pid)];
-  for (const target of targets) {
-    try {
-      process.kill(target, name);
-    } catch {
-      // It ended just now.
-    }
-  }
+  processes.end([...groups], left.filter(({ group }) => !groups.has(group)).map(({ pid }) => pid), how);
 }
 
 const withoutParent = ({ pid, group, started, program }: Listed): AgentProcess => ({ pid, group, started, program });

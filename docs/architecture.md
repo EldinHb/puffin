@@ -257,6 +257,9 @@ One package; a test guards which folder may import which.
 - What starts a program gives the program and its arguments, and does not start it (`sandbox.around`, `sandbox.sealed`, `shell.run`). Only `leftovers.ts` starts what can outlive the engine, because it writes each one down first.
 - `processes` has a question for each thing (`folderOf`, `useOf`, …) and no single `about`: each is a program of the system that takes its time, and nobody needs them all at once.
 - `sandbox.reports` reads what was refused in parts, because the lines have to be read while they come.
+- `disk.idOf` is a number and not a text, because the index of git and the records of chats have it as one. On macOS a number is not given again. Where it is, `idOf` has to say more, and those records get a new field.
+- `pictures` is a part of its own: the system's readers of images and PDFs.
+- What is the same on every system with an engine stays where it is: rights of files, second names, flushing, and ending one child. The hook of an agent keeps `curl` until a script of our own takes its place.
 
 | Library | Why |
 | --- | --- |

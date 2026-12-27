@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { Rules, Sandbox } from '../types.ts';
@@ -15,6 +16,12 @@ export const sandbox: Sandbox = {
   },
 
   sealed: (program, args) => [PROGRAM, ['-p', sealing(program), program, ...args]],
+
+  // They always make files with a UUID as name among the temporary ones too.
+  reading: ([program, args], room) => [
+    PROGRAM,
+    ['-p', String.raw`(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (subpath ${JSON.stringify(realpathSync(room))}) (regex #"^/private/var/folders/[^/]+/[^/]+/T/[^/]*[0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F]-[0-9A-F][0-9A-F][0-9A-F][0-9A-F]-[^/]*$") (literal "/dev/null"))`, program, ...args],
+  ],
 
   // macOS keeps these lines nowhere, so they have to be read while they come. That costs the system about a quarter
   // of one core, so it is only for a run that can end in a question.

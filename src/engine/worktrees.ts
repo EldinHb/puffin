@@ -4,7 +4,7 @@ import { availableParallelism, loadavg } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { ports } from '../platform/index.ts';
+import { disk, ports } from '../platform/index.ts';
 import { ProblemError, visible, type ChangedFile, type Chat, type ChatRepository, type FileDiff, type Item, type Kept, type Problem, type Repository, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
 import { branchOf, commitAsUser, commitAt, hiddenCommit, isAncestor, mergeFrom, nullIfNone, parentsOf, pathsBetween, treeOf, type Merged } from './commits.ts';
 import { cloneFiles, cloneFolder } from './clone.ts';
@@ -1477,7 +1477,7 @@ export class Worktrees implements Copies {
       if (ofLead.commit && !isDeepStrictEqual(next, ofLead.listed)) await this.keepListed(lead, repositoryId, ofLead.repository, ofLead.commit, next);
     }
     const has = finder(listed);
-    const moved = await Promise.all(left.filter(({ path }) => path.endsWith('/') && !has(path)).map(async (one) => ({ ...one, number: (await lstat(join(top, one.path.slice(0, -1)))).ino })));
+    const moved = await Promise.all(left.filter(({ path }) => path.endsWith('/') && !has(path)).map(async (one) => ({ ...one, number: disk.idOf(await lstat(join(top, one.path.slice(0, -1)))) })));
     if (moved.length) {
       const names = moved.map(({ path }) => nameIn(worktree, path));
       const [it, these] = moved.length === 1 ? ['it', 'this folder'] : ['them', 'these folders'];

@@ -1,9 +1,21 @@
-import { chmodSync, existsSync, realpathSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import type { Disk } from '../types.ts';
 
+const DISKS = '/Volumes';
+const userId = process.getuid!();
+
 export const disk: Disk = {
-  isMine: (stat) => stat.uid === process.getuid!(),
+  userId,
+  isMine: (stat) => stat.uid === userId,
+  // Here a number is not given again. On other systems it is, and then this needs the time of birth too.
+  idOf: (stat) => stat.ino,
+  idInGit: (id) => id % 2 ** 32,
+  madeAt: (stat) => stat.birthtimeMs,
+  identityOf: (stat) => `${stat.ino}-${stat.birthtimeNs}`,
+  disks: () => (lstatSync(DISKS, { throwIfNoEntry: false }) ? readdirSync(DISKS).map((name) => join(DISKS, name)) : []),
+  diskOf: (path) => /^\/Volumes\/[^/]+/.exec(path)?.[0] ?? null,
   isPrivate: (stat) => !(stat.mode & 0o077),
   canOthersWrite: (stat) => (stat.mode & 0o022) !== 0,
   setRights: (path, mode) => chmodSync(path, mode),
@@ -12,6 +24,24 @@ export const disk: Disk = {
   ofSystem: new Set(['.file', '.nofollow', '.resolve', '.vol', 'Applications', 'Library', 'System', 'bin', 'boot', 'cores', 'dev', 'etc', 'lib', 'lib64', 'nix', 'opt', 'private', 'proc', 'run', 'sbin', 'sys', 'usr', 'var']),
   systemPlaces: () => ['/Applications', '/Library', '/System', '/bin', '/dev', '/nix', '/opt', '/private/etc', '/private/var/db', '/private/var/select', '/sbin', '/usr'].filter((path) => existsSync(path)),
   ofUser: ['/Users', '/Volumes', '/private/tmp', '/private/var/tmp', '/private/var/folders', '/opt/homebrew/var', '/usr/local/var'],
+  temporary: ['/private/tmp', '/tmp'],
+  keyPlaces: [
+    '.ssh', '.aws', '.azure', '.gnupg', '.kube', '.config/gcloud', '.config/gh', '.config/git/credentials', '.docker/config.json', '.netrc',
+    '.git-credentials', '.npmrc', '.pypirc', '.claude/.credentials.json', '.claude.json', 'Library/Keychains', 'Library/Application Support',
+  ],
+  howToOpen: 'Give yourself that permission, with Get Info in Finder or `chmod u+rx` in a terminal. If macOS holds it back, allow Puffin in System Settings, Privacy & Security, Files & Folders',
+
+  keepMark(from, to) {
+    const xattr = (args: string[]) => execFileSync('/usr/bin/xattr', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 });
+    let mark: string;
+    try {
+      mark = xattr(['-p', 'com.apple.quarantine', from]).trim();
+    } catch {
+      return; // It has none.
+    }
+    xattr(['-w', 'com.apple.quarantine', mark, to]);
+  },
+
   tools: [
     '.volta', '.nvm', '.fnm', '.local/share/fnm', '.nodenv', '.bun/bin', '.bun/install/cache', '.deno/bin', 'Library/Caches/deno', '.yarn/berry/cache', '.asdf/installs', '.asdf/shims', '.local/share/mise/installs', '.local/share/mise/shims',
     '.pyenv', '.local/share/uv/python', '.rbenv', '.rvm/rubies', '.rvm/gems', '.rvm/bin', '.rvm/scripts', '.rustup', '.cargo/bin', '.cargo/registry', '.cargo/git', 'go/bin', 'go/pkg/mod', '.sdkman/candidates', '.m2/repository', '.m2/wrapper', '.gradle/wrapper',

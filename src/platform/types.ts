@@ -14,7 +14,53 @@ export interface Reason {
 
 // The engine's half.
 
+/** What has to be the same before a process is ended: its number can belong to another one by now. */
+export interface Process {
+  pid: number;
+  /** Its process group. An agent and what it starts have groups of their own. */
+  group: number;
+  /** When it started, as an ISO date. */
+  started: string;
+  /** Only the program: its arguments may hold a password. */
+  program: string;
+}
+export type Listed = Process & { parent: number };
+
+/** What of a child is needed to end it. */
+interface Child {
+  kill(signal: NodeJS.Signals): boolean;
+}
+
 export interface Processes {
+  /**
+   * The same program, held back: it does nothing until it can read a line on pipe 3, and leaves when that closes before.
+   * With `isWatched` the shell that began it stays until that pipe closes, or gives a second line, and says its exit code on pipe 4.
+   */
+  heldBack(command: string, args: string[], isWatched?: boolean): Start;
+  list(): Promise<Listed[]>;
+  identify: (pid: number) => Process | null;
+  /** A start as an earlier version wrote it down. What is not a date stays as it is, and fits no process. */
+  startOf: (started: string) => string;
+  /** When it started as versions before UTC read it, which can work beside this one. */
+  localStartOf(pid: number): string;
+  /**
+   * What has one of these texts in its environment. The system does not show that of its own programs, so this is no
+   * substitute for looking in time.
+   */
+  marked(texts: string[]): Promise<Set<number>>;
+  /** What works in this folder now, or below it. */
+  workingIn(folder: string): Promise<Set<number>>;
+  /** Whether what started it is gone. */
+  isLoose(one: Listed): boolean;
+  /** Asks these groups and programs to end, or ends them at once. One that is gone is no fault. */
+  end(groups: number[], pids: number[], how: 'ask' | 'now'): void;
+  endNow(child: Child): void;
+  /** So that it cannot start more, until it is ended. */
+  freeze(child: Child): void;
+  /** The command line of each. */
+  commandsOf(pids: number[]): Promise<Map<number, string>>;
+  /** On which ports each of these waits for a browser or another program. */
+  portsOf(pids: number[]): Promise<Map<number, number[]>>;
   /** Changes with every start of the computer. Empty when the system does not tell. */
   bootId(): string;
   /** The folder that a program works in now. Null when it is gone, or not of this user. */
@@ -49,6 +95,10 @@ export interface Copies {
   clone(batches: Batch[], signal?: AbortSignal): Promise<boolean>;
   /** A file that the user locked must not be locked in a copy. */
   unlock(folder: string, signal?: AbortSignal): Promise<void>;
+  /** One file, with its rights and with what the system keeps with it, such as tags. */
+  file(from: string, to: string): Promise<void>;
+  /** What copies a folder with all that is in it, when the two folders are added. With the mark that a file came from the internet. */
+  folder: Start;
 }
 
 /** What a command can do. It always reaches only this computer, and has no other program do something outside its sandbox. */
@@ -92,6 +142,8 @@ export interface Sandbox {
   around(command: Start, rules: Rules, file?: string): Promise<Start>;
   /** A program that sees nothing but itself, and only talks over its pipes. */
   sealed(program: string, args: string[]): Start;
+  /** For the system's own readers of files of others: no network, and it writes only in this folder. */
+  reading(command: Start, room: string): Start;
   reports: Reports;
 }
 
@@ -100,6 +152,16 @@ export interface Shell {
   environment(): Promise<{ env: NodeJS.ProcessEnv; umask: string }>;
   /** Runs what the user wrote, with one output for all that it says, and nothing to read. */
   run(command: string): Start;
+  /** Runs a script, with these as `$0`, `$1` and so on. */
+  script(text: string, ...args: string[]): Start;
+  /** When nothing says which one the user has. */
+  fallback: string;
+  /** For `LC_ALL`. */
+  utf8: string;
+  /** Where people install programs, beside what is on the path. */
+  programFolders(): string[];
+  /** Whether nothing else runs in the terminal of this shell. True when nobody can tell. */
+  isInFront(pid: number): Promise<boolean>;
 }
 
 /** What the system tells of a file. */
@@ -107,9 +169,28 @@ interface Owned {
   uid: number;
   mode: number;
 }
+interface Numbered {
+  ino: number;
+}
+
+/** Another one for another file. It is a number, because the index of git has it too, and chats keep it. */
+export type FileId = number;
 
 export interface Disk {
+  /** For names of files that others must not have. */
+  userId: number;
   isMine(stat: Owned): boolean;
+  idOf(stat: Numbered): FileId;
+  /** What the index of git keeps of that. */
+  idInGit(id: FileId): FileId;
+  /** When it was made, wherever it was moved since. */
+  madeAt(stat: { birthtimeMs: number }): number;
+  /** Of a folder, for as long as it exists: another one in its place gets another text. */
+  identityOf(stat: { ino: bigint; birthtimeNs: bigint }): string;
+  /** The tops of the disks that were connected. */
+  disks(): string[];
+  /** The top of the connected disk on which this is, also when it is not there now. */
+  diskOf(path: string): string | null;
   /** Whether others can do nothing with it. */
   isPrivate(stat: Owned): boolean;
   canOthersWrite(stat: Owned): boolean;
@@ -122,6 +203,14 @@ export interface Disk {
   systemPlaces(): string[];
   /** In those, where data of the user can be. */
   ofUser: string[];
+  /** Where programs put what nobody misses. The first is as the system itself names it. */
+  temporary: string[];
+  /** Where people keep keys, from their home folder. */
+  keyPlaces: string[];
+  /** How a user gives themselves a right that a folder lacks. */
+  howToOpen: string;
+  /** That it came from the internet. Without it the system opens a copy with no question, for instance from a preview. */
+  keepMark(from: string, to: string): void;
   /**
    * In the home folder: versions of languages, and packages that were downloaded. Only to read. Not the
    * folders around them, because those hold keys too, such as `.cargo/credentials.toml`.
@@ -131,6 +220,18 @@ export interface Disk {
   forRoom(env: Record<string, string | undefined>): Record<string, string>;
 }
 
+/** The system's own readers of images and PDFs. What is in those can come from others, so each runs closed off, and writes only in `room`. */
+export interface Pictures {
+  /** Null when the system cannot read it as an image. */
+  sizeOf(path: string, room: string): Promise<{ width: number; height: number } | null>;
+  /** With `most` it gets at most so many pixels along the longest side. */
+  convert(from: string, to: string, room: string, how: { format: 'png' | 'jpeg'; most?: number }): Promise<void>;
+  /** Turns and mirrors an image in its place. */
+  turn(path: string, room: string, how: { by?: 90 | 180 | 270; mirror?: 'horizontal' | 'vertical' }): Promise<void>;
+  /** Writes its text in one file, or without any the first pages as pictures: `<page>01.jpg` and so on. Fails when it cannot be read. */
+  openPdf(path: string, room: string, to: { text: string; page: string; most: number; size: number }): Promise<{ pages?: number; hasText?: boolean; letters?: number }>;
+}
+
 export interface EngineHalf {
   processes: Processes;
   ports: Ports;
@@ -138,6 +239,7 @@ export interface EngineHalf {
   sandbox: Sandbox;
   shell: Shell;
   disk: Disk;
+  pictures: Pictures;
 }
 
 // The window's half.

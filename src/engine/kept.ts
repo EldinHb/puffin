@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream, lstatSync, readFileSync, readlinkSync, mkdirSync, readdirSync, statSync, type Stats } from 'node:fs';
+import { createReadStream, lstatSync, readFileSync, readlinkSync, mkdirSync, statSync, type Stats } from 'node:fs';
 import { chmod, link, lstat, mkdir, open, readdir, readFile, readlink, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, sep } from 'node:path';
+import { disk, type FileId } from '../platform/index.ts';
 import type { KeptCommit } from '../protocol/index.ts';
 import { A_DAY, type Days } from './days.ts';
 import { git } from './git.ts';
@@ -18,7 +19,7 @@ export const KEEP_DAYS = 14;
 /** Of a folder, for as long as it exists: another one in its place has another number or another time. */
 export function identityOf(folder: string): string | null {
   const stat = lstatSync(folder, { throwIfNoEntry: false, bigint: true });
-  return stat?.isDirectory() ? `${stat.ino}-${stat.birthtimeNs}` : null;
+  return stat?.isDirectory() ? disk.identityOf(stat) : null;
 }
 
 /** Whether this is the very folder that Puffin made there, with no link on the way from `root` to it. */
@@ -45,7 +46,7 @@ export async function digestOf(path: string): Promise<string | null> {
   if (!stat || stat.isDirectory()) return null;
   const hash = createHash('sha256');
   if (stat.isSymbolicLink()) return `link ${hash.update(readlinkSync(path)).digest('hex')}`;
-  if (!stat.isFile()) return `other ${stat.ino}`;
+  if (!stat.isFile()) return `other ${disk.idOf(stat)}`;
   if (stat.size < SMALL) hash.update(readFileSync(path));
   else for await (const part of createReadStream(path)) hash.update(part as Buffer);
   return `${(stat.mode & 0o777).toString(8)} ${hash.digest('hex')}`;
@@ -54,6 +55,12 @@ export async function digestOf(path: string): Promise<string | null> {
 export function ifMissing(error: unknown): null {
   if (!['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
   return null;
+}
+
+/** Which file is there, whatever its name. Undefined when none is. */
+export function idAt(path: string): FileId | undefined {
+  const stat = statOf(path);
+  return stat ? disk.idOf(stat) : undefined;
 }
 
 /** Waits until it is on the disk itself, so that a power cut cannot take it back. */
@@ -125,9 +132,8 @@ async function letGo({ repository, ref, commit }: Held) {
   if (now === commit) await git(repository, ['update-ref', '--no-deref', '-d', ref, commit]);
 }
 
-const uid = process.getuid!();
 /** On a disk where Puffin's data folder is not. */
-const ON_OTHER_DISK = `.puffin-kept-${uid}`;
+const ON_OTHER_DISK = `.puffin-kept-${disk.userId}`;
 /** Where that disk lets nobody make a folder at its top. */
 const IN_GIT = 'puffin-kept';
 
@@ -147,7 +153,7 @@ export function keptPlaceOf(home: string, folder: string): string | null {
     mkdirSync(place, { mode: 0o700, recursive: true });
     const stat = lstatSync(place);
     // Someone else can have made it, to read along.
-    return stat.isDirectory() && stat.uid === uid && !(stat.mode & 0o077) ? place : null;
+    return stat.isDirectory() && disk.isMine(stat) && disk.isPrivate(stat) ? place : null;
   } catch {
     return null;
   }
@@ -157,7 +163,7 @@ export const keptInGit = (gitFolder: string) => join(gitFolder, IN_GIT);
 
 /** The kept places outside the data folder, which agents may not see either. */
 export function otherKeptPlaces(folders: string[]): string[] {
-  const disks = lstatSync('/Volumes', { throwIfNoEntry: false }) ? readdirSync('/Volumes').map((name) => join('/Volumes', name, ON_OTHER_DISK)) : [];
+  const disks = disk.disks().map((one) => join(one, ON_OTHER_DISK));
   return [...disks.filter((one) => lstatSync(one, { throwIfNoEntry: false })), ...folders.map((folder) => keptInGit(join(folder, '.git')))];
 }
 export const namesKeptPlace = (text: string) => /\/\.puffin-kept-\d+\b|\.git\/puffin-kept\b/.test(text);

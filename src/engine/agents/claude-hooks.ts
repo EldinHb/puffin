@@ -4,6 +4,7 @@ import { basename, dirname, extname, isAbsolute, join, parse, relative, resolve,
 import { RESERVED, RUNNERS, SHELLS } from '../guard.ts';
 import { isInside, realPath } from '../paths.ts';
 import { readScript, type Command, type Word } from '../shell.ts';
+import { shell } from '../../platform/index.ts';
 
 // Hooks in Claude settings run outside the sandbox. This finds the files in the project that they
 // start, so that an agent cannot change those without a question. It reads the command of a hook and
@@ -67,7 +68,8 @@ export function hooksIn(folder: string, hooks: Hooks, only: Only | null = null):
     if (Array.isArray(args)) {
       const words = [command, ...args.map(String)].map((word) => word.replaceAll('${CLAUDE_PROJECT_DIR}', folder));
       const start = 'cd "$0" && export CLAUDE_PROJECT_DIR="$0" && exec "$@"';
-      return { ...hook, command: '/bin/sh', args: ['-c', only ? filtered(only, start) : start, folder, ...words] };
+      const [program, given] = shell.script(only ? filtered(only, start) : start, folder, ...words);
+      return { ...hook, command: program, args: given };
     }
     if (hook.shell === 'powershell') {
       const quoted = `'${folder.replaceAll("'", "''")}'`;

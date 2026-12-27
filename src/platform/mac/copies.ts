@@ -1,4 +1,5 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import type { Batch, Copies } from '../types.ts';
 
 // Node has a setting for a copy that shares its room, but on a Mac it makes a full copy without saying so. `cp` does
@@ -6,7 +7,10 @@ import type { Batch, Copies } from '../types.ts';
 
 const inShell = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 
-export const copiesWith = (cp: string): Pick<Copies, 'clone'> => ({
+/** `cp` for many files, and what it needs for one and for a folder. */
+export const copiesWith = (cp: string, forFile: string, forFolder: string): Omit<Copies, 'unlock'> => ({
+  file: async (from, to) => void (await promisify(execFile)('/bin/cp', [forFile, from, to])),
+  folder: ['/bin/cp', [forFolder]],
   clone(batches: Batch[], signal) {
     const lines = batches.map(({ from, to }) => `${cp} ${from.map(inShell).join(' ')} ${inShell(`${to}/`)} || bad=1\n`);
     return runs(`bad=0\n${lines.join('')}exit $bad\n`, signal);
@@ -14,7 +18,7 @@ export const copiesWith = (cp: string): Pick<Copies, 'clone'> => ({
 });
 
 export const copies: Copies = {
-  ...copiesWith('/bin/cp -cfP'),
+  ...copiesWith('/bin/cp -cfP', '-cp', '-cpR'),
   unlock: async (folder, signal) => void (await runs(`/usr/bin/chflags -R nouchg ${inShell(folder)}\n`, signal)),
 };
 

@@ -5,7 +5,7 @@ import { expect, test } from 'vitest';
 // What belongs to one system is in src/platform, so that another system needs a folder there and nothing else.
 
 /** Words that only make sense on some systems, or that hide an assumption about them. */
-const OF_A_SYSTEM = /process\.platform|\bplatform\(\)|navigator\.platform|getuid|process\.kill|detached:|\.ino\b|birthtime|chmod|\/bin\/|\/usr\/|\/dev\/null|\/Volumes|\/private\/|\bSIG(?:TERM|KILL|STOP|CONT|INT|HUP|QUIT|USR[12])\b|127\.0\.0\.1/g;
+const OF_A_SYSTEM = /process\.platform|\bplatform\(\)|navigator\.platform|getuid|process\.kill|detached:|\bino\b|birthtime|chmod|\/bin\/|\/usr\/|\/dev\/null|\/Volumes|\/private\/|\bSIG(?:TERM|KILL|STOP|CONT|INT|HUP|QUIT|USR[12])\b|127\.0\.0\.1/g;
 
 /**
  * What is still outside of it, by file. A number may only go down: move it to src/platform, and lower the number here.
@@ -23,40 +23,27 @@ const STILL: Record<string, number> = {
   'src/engine/agents/agent-guard.ts': 1,
   'src/engine/agents/agent.ts': 1,
   'src/engine/agents/antigravity-rules.ts': 1,
-  'src/engine/agents/antigravity.ts': 1,
-  'src/engine/agents/claude-hooks.ts': 2,
+  'src/engine/agents/claude-hooks.ts': 1,
   'src/engine/agents/claude-rules.ts': 1,
-  'src/engine/agents/claude.ts': 3,
   'src/engine/agents/codex-commands.ts': 1,
-  'src/engine/agents/codex.ts': 3,
   'src/engine/agents/fake.ts': 4,
   'src/engine/agents/hook-check.ts': 2,
-  'src/engine/agents/program.ts': 1,
   'src/engine/agents/turn-server.ts': 9,
   'src/engine/clone.ts': 2,
-  'src/engine/files.ts': 12,
-  'src/engine/folder.ts': 1,
-  'src/engine/from-before.ts': 9,
-  'src/engine/git.ts': 5,
-  'src/engine/kept.ts': 9,
-  'src/engine/leftovers.ts': 14,
+  'src/engine/files.ts': 3,
+  'src/engine/folder.ts': 2,
+  'src/engine/git.ts': 1,
+  'src/engine/kept.ts': 2,
+  'src/engine/leftovers.ts': 1,
   'src/engine/main.ts': 1,
   'src/engine/own-repository.ts': 2,
-  'src/engine/own-work.ts': 2,
-  'src/engine/plugin-code.ts': 1,
   'src/engine/plugin-inside.ts': 2,
-  'src/engine/plugins.ts': 1,
-  'src/engine/programs.ts': 2,
-  'src/engine/push.ts': 1,
   'src/engine/risks.ts': 2,
   'src/engine/scripted-copies.ts': 1,
-  'src/engine/server.ts': 2,
-  'src/engine/take.ts': 13,
-  'src/engine/worktrees.ts': 1,
-  'src/plugins/files/engine.ts': 6,
-  'src/plugins/git/own.ts': 3,
-  'src/plugins/glance.ts': 1,
-  'src/plugins/terminal/engine.ts': 4,
+  'src/engine/take.ts': 7,
+  'src/plugins/files/engine.ts': 4,
+  'src/plugins/git/own.ts': 1,
+  'src/plugins/terminal/engine.ts': 2,
   'src/ui/commands/prefix.ts': 1,
 };
 
