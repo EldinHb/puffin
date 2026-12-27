@@ -350,17 +350,25 @@ test('the agent proposes the commit message, and Accept uses it', async ({ real 
   expect(execFileSync('git', ['log', '-1', '--format=%B'], { cwd: real.project, encoding: 'utf8' }).trim()).toBe('Add new.js\n\nIt was missing.');
 });
 
-test('the settings of Node in the environment of the user reach the agent and the setup', async ({ real }) => {
+test('the settings of Node in the environment of the user reach the agent and the setup, and a debugger in them does not stop an agent that runs on Node', async ({ real }) => {
+  const claude = execFileSync('/bin/sh', ['-c', 'command -v claude'], { encoding: 'utf8' }).trim();
+  // As npm installs a program: Node starts it.
+  writeFileSync(join(standInsOf(real.home), 'claude'), `#!${process.execPath}
+const child = require('node:child_process').spawn('${claude}', process.argv.slice(2), { stdio: 'inherit' });
+child.on('exit', (code) => process.exit(code ?? 1));
+process.on('SIGTERM', () => child.kill());
+`, { mode: 0o755 });
+  const options = '--no-warnings --inspect-brk=127.0.0.1:0';
   real.loads = join(real.home, 'settings.cjs'); // Playwright opens the app without this one.
-  writeFileSync(real.loads, "process.env.NODE_OPTIONS = '--no-warnings';");
-  await real.openScripted([[bash('echo "agent $NODE_OPTIONS"')]]);
+  writeFileSync(real.loads, `process.env.NODE_OPTIONS = '${options}';`);
+  await real.openScripted([[bash('echo "agent [$NODE_OPTIONS]"')]]);
   const { projectId } = await real.ask('addProject', { folder: real.project });
-  await real.ask('updateRepository', { repositoryId: real.repository(projectId).id, setup: 'echo "setup $NODE_OPTIONS" > by-setup.txt' });
+  await real.ask('updateRepository', { repositoryId: real.repository(projectId).id, setup: 'echo "setup [$NODE_OPTIONS]" > by-setup.txt' });
   await real.start('Go.');
   await real.answerAll(true);
   await real.until('Done');
-  expect(real.output('echo "agent')).toContain('agent --no-warnings');
-  expect(real.read('by-setup.txt')).toBe('setup --no-warnings\n');
+  expect(real.output('echo "agent')).toContain('agent [--no-warnings]');
+  expect(real.read('by-setup.txt')).toBe(`setup [${options}]\n`);
 });
 
 test('the settings of a project cannot send the conversation elsewhere', async ({ real }) => {

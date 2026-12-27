@@ -2,6 +2,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
+import { withoutDebugger } from '../src/engine/agents/program.ts';
 import { withoutNodeSettings } from '../src/system/node-settings.ts';
 
 // The engine runs without the settings of Node in the user's environment, and the programs of the user with them.
@@ -53,4 +54,15 @@ for (const [when, shell, level] of [
 test('what the profile of the user sets goes before what Puffin was opened with', async () => {
   const { env } = await given(script('sets', `export NODE_OPTIONS=--from-the-profile\n${PASSES}`));
   expect(env).toMatchObject({ NODE_OPTIONS: '--from-the-profile', NODE_DEBUG: 'http' });
+});
+
+test.each([
+  ['--max-old-space-size=4096 --inspect', '--max-old-space-size=4096'],
+  ['--inspect-brk=127.0.0.1:0  --no-warnings', '--no-warnings'],
+  ['"--inspect-wait=[::1]:9229" --require "./a b.js"', '--require "./a b.js"'],
+  ['--inspect-port 9230 --inspect-publish-uid=http --debug-port=1 --title=--inspect-me', '--title=--inspect-me'],
+  ['--inspect', undefined],
+  [undefined, undefined],
+])('an agent does not get what opens a debugger: %s', (options, kept) => {
+  expect(withoutDebugger({ A: '1', ...(options !== undefined && { NODE_OPTIONS: options }) })).toEqual({ A: '1', ...(kept !== undefined && { NODE_OPTIONS: kept }) });
 });
