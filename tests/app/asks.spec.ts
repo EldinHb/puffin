@@ -135,6 +135,7 @@ test('a question that the agent does not wait for says what it does meanwhile, a
   await expect(garden.view.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0, { timeout: 60_000 });
   await garden.finished();
   await expect(garden.category('Inbox, 1 waiting for you')).toBeVisible();
+  await garden.category('Projects and chats').click();
   await expect(row(garden)).toContainText('Needs you');
   await expect(card).toContainText('The agent went on without it');
   await expect(card).toContainText('An answer starts the agent again.');
@@ -265,8 +266,8 @@ test('a question of long ago is found, also where the chat is not drawn yet', as
 test('Accept says what the agent chose while its question is open, and settles that', async ({ garden }) => {
   await garden.repository();
   await garden.newChat();
-  await garden.say('ask later');
-  await garden.say('A job');
+  await garden.say('A job, and ask later');
+  await garden.say('More of the job');
   const result = inChat(garden, 'Result');
   await expect(result).toContainText('1 question still open. This was made with “I keep them for 30 days.” Accept agrees with that.');
   await shoot(garden, 'asks-result-light');
