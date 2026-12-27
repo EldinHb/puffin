@@ -133,6 +133,15 @@ export class Outward {
     this.settle(id, this.noteOf(id), more, known?.state === 'sending' ? { [KEY + id]: { ...known, state: 'done', result } satisfies Entry } : {});
   }
 
+  /** GitHub shows that this one did not come and will not, such as after somebody else merged it. `why` is for the record, where it is already as not known. */
+  missed(id: string, why: string) {
+    if (this.going.has(id)) return; // That one finds it itself.
+    const note = this.noteOf(id);
+    const none = { [KEY + id]: undefined, [NOTE + id]: undefined };
+    if (note?.isTold) this.host.did({ ...note.one, facts: [...(note.one.facts ?? []), why], corrects: true }, none);
+    else this.host.store.write(none);
+  }
+
   /** It was tried before, with other words. */
   hadOthers(id: string, words: string | undefined): boolean {
     const known = this.get(id)?.words;

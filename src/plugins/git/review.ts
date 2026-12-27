@@ -10,7 +10,7 @@ import { isAsSent, NoRoom, notSure, Otherwise, sourceOf } from './outward.ts';
 import { askAboutKeys } from './sensitive.ts';
 import { askOne, asText, noRepository } from './questions.ts';
 import { byItselfMark } from './pull-facts.ts';
-import { filesRead, onlyBase } from './read-facts.ts';
+import { basesOf, filesRead, onlyBase } from './read-facts.ts';
 import { findItem, mustName, OnePerItem, openItem, signed, type ItemId, type Tools } from './shared.ts';
 import { ask, type Git } from './state.ts';
 import { askShort } from './watch-questions.ts';
@@ -143,7 +143,7 @@ export class Reviews {
       this.tools.goOn(host.chats.afterTurn(chatId).then(async () => {
         if (host.chats.get(chatId)?.repositories[0]?.worktree) for (const [index, ref] of refs.entries()) await ask(git, 'update-ref', '-d', ref, [commit, tip][index]!);
       }));
-      return { chatId, commit: commit!, files };
+      return { chatId, commit: commit!, into: pull.base, base: only, files };
     });
   }
 
@@ -231,8 +231,8 @@ export class Reviews {
     }
   }
 
-  /** What a merge of this commit brings as the trunk is now, and null when that is too much or not sure. */
-  filesNow({ repositoryId, number, base, commit }: { repositoryId: string; number: number; base: string; commit: string }) {
+  /** Where this commit left the branch that it goes into, as both are now. None when it is not the newest one. `then` still has both of them. */
+  private leftNow<T>({ repositoryId, number, into, commit }: { repositoryId: string; number: number; into: string; commit: string }, then: (left: string[], top: string) => Promise<T>): Promise<T> {
     const { host, own, topOf } = this.tools;
     return this.tools.during('looking at a pull request again', async () => {
       const top = await topOf(repositoryId);
@@ -240,17 +240,24 @@ export class Reviews {
       const { base: { remote } } = await placesOf(host, top);
       const refs = ['head-now', 'base-now'].map((name) => `refs/puffin/pulls/${number}/${name}`);
       const [head, tip] = await host.inTurn(repositoryId, async () => {
-        await own.run(top, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', remote, `+refs/pull/${number}/head:${refs[0]!}`, `+refs/heads/${base}:${refs[1]!}`]);
+        await own.run(top, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', remote, `+refs/pull/${number}/head:${refs[0]!}`, `+refs/heads/${into}:${refs[1]!}`]);
         return (await git('rev-parse', ...refs.map((ref) => `${ref}^{commit}`))).trim().split('\n');
       });
       try {
-        const left = head === commit ? await onlyBase(git, tip!, commit) : null;
-        return left === null ? null : await filesRead(host, top, left, commit);
+        return await then(head === commit ? await basesOf(git, tip!, commit) : [], top);
       } finally {
         for (const ref of refs) await ask(git, 'update-ref', '-d', ref);
       }
     });
   }
+
+  /** What a merge of this commit brings as the branch is now, and from where. Null when that is not sure. */
+  filesNow = (of: { repositoryId: string; number: number; into: string; commit: string }) =>
+    this.leftNow(of, async (left, top) => (left.length === 1 ? { base: left[0]!, files: await filesRead(this.tools.host, top, left[0]!, of.commit) } : null));
+
+  /** The commit can be the same and bring something else, when the branch that it goes into is another one or has other commits. */
+  private isAsRead = ({ repositoryId, commit, base, isWhole }: Record, number: number, into: string) =>
+    this.leftNow({ repositoryId, number, into, commit }, (left) => Promise.resolve(isWhole ? left.length === 1 && left[0] === base : left.includes(base)));
 
   /** The rules let Puffin approve exactly this commit: approvals.ts. No word of the agent goes along, and its card is done after it. */
   approveByItself({ url, number, commit, at, facts, may, ...id }: ItemId & { url: string; number: number; commit: string; at: Address; facts: string[]; may: () => boolean }): Promise<string> {
@@ -306,8 +313,11 @@ export class Reviews {
       try {
         // An approval counts for exactly what was read.
         if (says === 'approve' && before === undefined) {
-          const [now] = await askShort(github, [{ at, number }]);
-          if (now?.headRefOid !== commit || (record.into !== undefined && now.baseRefName !== record.into)) {
+          const short = async () => (await askShort(github, [{ at, number }]))[0];
+          const into = record.into ?? (await short())?.baseRefName;
+          const isAsRead = into !== undefined && (await this.isAsRead(record, number, into));
+          const now = await short();
+          if (!isAsRead || now?.headRefOid !== commit || now.baseRefName !== into) {
             this.lookAgain(record.source.url);
             throw new ProblemError('outdated', 'This changed while you looked, so nothing was approved. The agent looks again.');
           }

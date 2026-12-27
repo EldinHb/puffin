@@ -111,9 +111,10 @@ export async function filesRead(host: Host, top: string, base: string, commit: s
 
 /** Where this commit left the trunk. Null when there are more of those places: then what a merge brings can be more than what differs from one of them. */
 export async function onlyBase(git: Git, trunk: string, commit: string): Promise<string | null> {
-  const all = ((await ask(git, 'merge-base', '--all', trunk, commit)) ?? '').split('\n').filter(Boolean);
+  const all = await basesOf(git, trunk, commit);
   return all.length === 1 ? all[0]! : null;
 }
+export const basesOf = async (git: Git, trunk: string, commit: string): Promise<string[]> => ((await ask(git, 'merge-base', '--all', trunk, commit)) ?? '').split('\n').filter(Boolean);
 
 /** The lines that came in, for each file. Null when that is too much, or when it is not sure which file they are of. */
 async function addedIn(git: Git, files: ReadFile[], states: string[], base: string, commit: string): Promise<string[][] | null> {

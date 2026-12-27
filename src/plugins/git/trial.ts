@@ -78,9 +78,9 @@ export class Trial implements Worker {
   // ---- What came in ----
 
   /** An agent begins with this commit. */
-  began({ url, repositoryId, commit, files, facts }: { url: string; repositoryId: string; commit: string; files: ReadFile[] | null; facts: Facts }) {
+  began({ url, repositoryId, commit, into, base, files, facts }: { url: string; repositoryId: string; commit: string; into: string; base: string | null; files: ReadFile[] | null; facts: Facts }) {
     const known = this.all.get(url);
-    const look: Look = { commit, at: Date.now(), said: null, files, accounts: null, facts, settledAt: null, hasActed: false, you: null };
+    const look: Look = { commit, into, base, at: Date.now(), said: null, files, accounts: null, facts, settledAt: null, hasActed: false, you: null };
     // Read again, it counts by what the agent says now.
     const before = (known?.looks ?? []).filter((one) => one.commit !== commit);
     this.put({ url, repositoryId, number: facts.number, title: facts.title, author: facts.author, state: 'open', looks: [...before, look].slice(-MOST_LOOKS), isAsked: false });
@@ -117,12 +117,12 @@ export class Trial implements Worker {
       const one = this.all.get(facts.url);
       if (one?.repositoryId !== repositoryId || facts.asOf) continue;
       const { yours } = facts;
-      const you = yours && yours.is !== 'comment' && !yours.isByItself ? yours.is : null;
+      const you = yours && (yours.is === 'approved' || yours.is === 'changes-asked') && !yours.isByItself ? yours.is : null;
       if (you === 'approved') this.approves(repositoryId, { login: facts.author.login, at: yours!.at, url: facts.url });
       this.put({ ...one, state: 'open', isAsked: false, title: facts.title, looks: one.looks.map((look) => {
         const isOfThis = yours?.commit === look.commit;
         const next = { ...look, hasActed: look.hasActed || isOfThis, you: (isOfThis && later(look.you, you)) || look.you };
-        if (look.settledAt || facts.head !== look.commit) return next;
+        if (look.settledAt || facts.head !== look.commit || facts.base !== (look.into ?? facts.base)) return next;
         // What the user wrote themselves would be in the way of their own rules. The checks go on.
         return settled({ ...next, facts: next.hasActed ? { ...look.facts, checks: facts.checks, hasRun: facts.hasRun } : facts });
       }) });
@@ -221,10 +221,10 @@ export class Trial implements Worker {
 
   /** What is in the way of approving the commit that is there now. Null when no agent is done with it, or the user does not want to hear it. */
   stopsOf = (facts: Facts, repositoryId: string): Stop[] | null => {
-    const { url, head, yours } = facts;
+    const { url, head, base, yours } = facts;
     const settings = this.settingsOf(repositoryId);
     if (!settings.isOn || settings.approve === 'never') return null;
-    const look = this.lookAt(url, head);
+    const look = this.lookAt(url, head, base);
     if (!look?.said) return null;
     if (settings.approve === 'try') return this.verdicts(repositoryId).get(url)?.each.get(head) ?? null;
     // Here it is no trial any more: what counts is how it is now, and how many Puffin really approved.
@@ -233,8 +233,8 @@ export class Trial implements Worker {
     return stops.length || (yours?.isByItself && yours.commit === head) || approvedToday(this.tools.out, url) < rules.perDay ? stops : [dayIsFull(rules)];
   };
 
-  /** What an agent said of this commit, and what the rules need to know of it. */
-  lookAt = (url: string, commit: string) => this.all.get(url)?.looks.find((look) => look.commit === commit);
+  /** What an agent said of this commit as it goes into this branch, and what the rules need to know of it. */
+  lookAt = (url: string, commit: string, into: string) => this.all.get(url)?.looks.find((look) => look.commit === commit && (look.into ?? into) === into);
 
   /** Asked again right before an approval, so that the list says the same as what stopped it. */
   renewed = (url: string, commit: string, { files, accounts }: Pick<Look, 'files' | 'accounts'>) => this.change(url, commit, (look) => ({ ...look, files, accounts }));
@@ -263,11 +263,11 @@ export class Trial implements Worker {
   }
 }
 
-/** How many Puffin approved by itself in this repository on the user's own day. Those that are on their way count. */
+/** How many Puffin approved by itself in this repository on the user's own day, and in the last 24 hours, so that another clock or time zone gives no room. Those that are on their way count. */
 export function approvedToday(out: Outward, url: string): number {
   const repository = url.slice(0, url.lastIndexOf('/') + 1).toLowerCase();
-  const today = new Date().toDateString();
-  return out.sent('approve', (one) => one.toLowerCase().startsWith(repository)).filter(({ at, isByHand }) => !isByHand && new Date(at).toDateString() === today).length;
+  const [today, since] = [new Date().toDateString(), Date.now() - 24 * 60 * 60_000];
+  return out.sent('approve', (one) => one.toLowerCase().startsWith(repository)).filter(({ at, isByHand }) => !isByHand && (at > since || new Date(at).toDateString() === today)).length;
 }
 
 const lastOf = ({ looks }: Tried) => looks.at(-1)!.at;

@@ -13,6 +13,9 @@ import { startsWhat } from './sensitive.ts';
 /** One commit of a pull request that an agent read, with all that the rules need to know of it. */
 export interface Look {
   commit: string;
+  /** The branch that it went into when the agent read it, and where it left that. Null when that was not one place. Absent for one of an earlier version. */
+  into?: string;
+  base?: string | null;
   at: number;
   /** Null until the agent is done. */
   said: { isClean: boolean; comments: number } | null;

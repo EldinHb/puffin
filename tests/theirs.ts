@@ -45,9 +45,11 @@ export async function follow(client: TestClient, repositoryId: string): Promise<
   const trial = () => last(values)!;
   return { client, repositoryId, trial, one: (number) => trial().pulls.find(({ source }) => source.number === number), row: (number) => last(all)?.pulls.find(({ source }) => source.number === number) };
 }
-export async function turnedOn(more: Partial<PullSettings> = {}): Promise<On> {
-  // Long ago, and merged.
+/** Long ago, and merged, so that noor is somebody whom the user knows. */
+export const old = () =>
   repo.pulls.push({ number: 1, title: 'Old', body: '', state: 'MERGED', head: 'old', headOid: 'a'.repeat(40), base: 'main', from: AT, draft: false, author: 'noor', at: new Date(Date.now() - 30 * 24 * 60 * 60_000).toISOString(), reviews: [{ url: 'x', body: '', author: 'sam', event: 'APPROVE', commit: 'a'.repeat(40), comments: [] }] });
+export async function turnedOn(more: Partial<PullSettings> = {}): Promise<On> {
+  old();
   const { client, repositoryId } = await opened();
   await client.call(plugin, 'setPullsForAll', { leavesPart: false, reviewer: agentIds });
   await client.call(plugin, 'setPulls', { repositoryId, isOn: true, own: 'nothing', ...more });

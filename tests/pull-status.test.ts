@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { ballOf, inWords, PullStatus, waitOf } from '../src/plugins/git/pull-status.ts';
+import { backInWords, ballOf, inWords, PullStatus, waitOf } from '../src/plugins/git/pull-status.ts';
 
 const at1312 = new Date().setHours(13, 12, 0, 0);
 test.each<[PullStatus, string, string]>([
@@ -43,4 +43,12 @@ test('everything under "Waits for you" without a card in a chat waits in the Inb
   expect(ready()).not.toHaveProperty('blocked');
   expect(ready({ blocked: 'Not yet.' })).toMatchObject({ title: 'Cannot be merged yet', blocked: 'Not yet.', group: 'to-merge' });
   expect(ready({ blocked: 'Not yet.' }).version).not.toBe(ready().version); // The user hears it when it can be merged.
+});
+
+test.each([
+  [{ is: 'dismissed', who: 'ravi' }, 'ravi took that approval back'],
+  [{ is: 'dismissed', who: null }, 'somebody took that approval back'],
+  [{ is: 'not-read', who: null }, 'it is not sure whether it was taken back'],
+] as const)('why Puffin stopped approving: %o', (why, words) => {
+  expect(backInWords({ ...why, source: null, at: 5 })).toContain(words);
 });

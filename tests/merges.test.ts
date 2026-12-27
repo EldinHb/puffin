@@ -1,9 +1,11 @@
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test } from 'vitest';
 import type { AnyPull, PullSettings } from '../src/plugins/git/contract.ts';
 import { judgeMerge } from '../src/plugins/git/merges.ts';
 import type { Now } from '../src/plugins/git/pull-facts.ts';
-import { eventually, online, stop, type TestClient } from './engine-client.ts';
+import { eventually, folder, online, stop, type TestClient } from './engine-client.ts';
 import { AT, last, opened, refusal } from './github-client.ts';
 import type { Pull } from './github.ts';
 import { github, held, plugin, pull, pushByOther, repo, run, tip } from './watch-client.ts';
@@ -43,6 +45,15 @@ async function nothing() {
   await eventually(() => expect(looks()).toBeGreaterThan(before + 3));
   expect([sent(), pull.state]).toEqual([0, 'OPEN']);
 }
+
+test('merging stays off until the user chooses it, also when the rest is on', async () => {
+  ready();
+  const on = await turnedOn({});
+  await eventually(() => expect(on.one()?.status.is).toBe('to-merge'));
+  await nothing();
+  expect(on.one()?.merge).toBeUndefined();
+  expect(await wentOut(on.client)).toEqual([]);
+});
 
 test('it asks, and merges exactly what the user saw', async () => {
   ready();
@@ -232,6 +243,38 @@ test.each<[string, (on: On) => Promise<unknown>]>([
   await stops(on);
   holds.go();
   await nothing();
+});
+
+test.each(['merged by somebody else', 'closed', 'another commit'])('a merge that nobody knows about, and then %s: it is over, and nothing says that Puffin did it', async (how) => {
+  ready();
+  const on = await turnedOn({ merge: 'ask' });
+  await eventually(() => expect(on.one()?.merge?.stops).toEqual([]));
+  const kept = () => {
+    const db = new DatabaseSync(join(folder, 'puffin.db'), { readOnly: true });
+    const all = db.prepare(`select name from setting where name like '%out:merge:%' or name like '%note:merge:%'`).all();
+    db.close();
+    return all.length;
+  };
+  github.fail(PUT, 'away');
+  expect(await click(on)).toContain('GitHub did not say whether it took the merge');
+  expect(kept()).toBe(2);
+  if (how === 'another commit') pushByOther();
+  else Object.assign(pull, how === 'closed' ? { state: 'CLOSED' } : { state: 'MERGED', mergedBy: 'noor', merged: { oid: 'd'.repeat(40), way: 'squash' } });
+  await eventually(() => expect(kept()).toBe(0));
+  expect(await wentOut(on.client)).toEqual([]);
+});
+
+test('the project was removed while GitHub is asked: nothing is merged, and it is no fault', async () => {
+  ready();
+  const on = await turnedOn({ merge: 'ask' });
+  await eventually(() => expect(on.one()?.merge?.stops).toEqual([]));
+  const holds = held('Now');
+  const answer = click(on);
+  await holds.isThere;
+  await on.client.ask('removeProject', { projectId: on.client.state.projects[0]!.id });
+  holds.go();
+  expect(await answer).toBe('Look at it again, it changed.');
+  expect(sent()).toBe(0);
 });
 
 const now: Now = {

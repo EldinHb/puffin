@@ -292,9 +292,9 @@ export type AnyPull = z.infer<typeof AnyPull>;
 /** One repository of the user that is on GitHub. Its pull requests stay as they were while something is wrong. */
 /** Approving by itself went back to the trial. It stays there until the user turns it on again. */
 export const WentBack = z.object({
-  /** "changes-asked" and "reverted": of something that Puffin approved. "rules": the user changed the rules. */
-  is: z.enum(['changes-asked', 'reverted', 'rules']),
-  /** Who asked for changes. */
+  /** "changes-asked", "dismissed" and "reverted": of something that Puffin approved. "not-read": too much came after it to know whether it was reverted. "rules": the user changed the rules. */
+  is: z.enum(['changes-asked', 'dismissed', 'reverted', 'not-read', 'rules']),
+  /** Who asked for changes, or took the approval back. */
   who: z.string().nullable(),
   source: Source.nullable(),
   at: z.number(),
@@ -347,7 +347,7 @@ export const TrialValue = z.object({
   /** Null: none yet. */
   since: z.number().nullable(),
   counts: z.object({ all: z.number().int(), would: z.number().int(), agreed: z.number().int(), missed: z.number().int() }),
-  /** How many Puffin approved there today, of `perDay` in the rules. */
+  /** How many Puffin approved there today and in the last 24 hours, of `perDay` in the rules. */
   today: z.number().int().optional(),
   /** The user looked at ten of them or more, and agreed with each. */
   isProven: z.boolean(),
