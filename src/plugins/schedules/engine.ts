@@ -162,9 +162,9 @@ class Schedules {
       const about = { id, projectId, about: name.trim() || text.trim().split('\n')[0]!.slice(0, 60) || 'New schedule', opens: { tabId: 'schedule', about: id } };
       const waits = this.waits.get(id);
       if (offBecause !== null) return [{ ...about, version: `off ${offBecause}`, since: offAt ?? createdAt, title: 'Puffin turned it off', problem: { code: 'invalid', message: offBecause, fix: null }, note: null }];
-      if (waits?.kind !== 'problem') return [];
       const due = this.dueNow(one);
-      return [{ ...about, version: waits.problem.message, since: waits.since, title: 'Cannot start', problem: waits.problem, note: due && `Meant for ${due.slice(11)}${due.slice(0, 10) === momentOf(this.wall()).slice(0, 10) ? '' : ` on ${dateInWords(due)}`}.` }];
+      if (waits?.kind !== 'problem' || due === null) return []; // As in `shown`, so that both change at the same moment.
+      return [{ ...about, version: waits.problem.message, since: waits.since, title: 'Cannot start', problem: waits.problem, note: `Meant for ${due.slice(11)}${due.slice(0, 10) === momentOf(this.wall()).slice(0, 10) ? '' : ` on ${dateInWords(due)}`}.` }];
     });
   }
 

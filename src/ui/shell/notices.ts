@@ -2,7 +2,7 @@ import type { Notice } from '../../protocol/index.ts';
 import { goToAsk, openChat } from '../chat/actions.ts';
 import { engineState, onBack, request, subscribe } from '../client.ts';
 import { isRecord } from '../lib/check.ts';
-import { isFront } from '../lib/front.ts';
+import { isFront, wakes } from '../lib/front.ts';
 import { savedStore } from '../lib/saved.ts';
 import { createStore } from '../lib/store.ts';
 import { isInView, openTab, workspace } from '../panes/workspace.ts';
@@ -78,6 +78,8 @@ export function followNotices() {
         if (event.isFront && !isFront.get()) tellInView(true);
         isFront.set(event.isFront);
         return follow();
+      case 'awake':
+        return wakes.set((now) => now + 1);
       case 'notice-shown':
         return areRefused.set(!event.isShown);
       case 'notice-clicked':

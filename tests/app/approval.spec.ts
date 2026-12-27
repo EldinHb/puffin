@@ -80,6 +80,7 @@ test('a push names the address, the branch and the commits', async ({ garden }) 
     await expect(card.locator('pre')).toContainText(part);
   }
   await expect(card).not.toContainText('secret');
+  await garden.asked();
   await card.getByRole('button', { name: 'Don’t allow' }).click();
   await expect(view).toContainText('You did not allow this: Push to a remote');
   await expect(view).not.toContainText(commit);
@@ -98,6 +99,7 @@ test('answered approvals take one line at every width; several in a row are one,
   };
   const answer = async (name: string) => {
     const text = await card.locator('pre').textContent();
+    await garden.asked();
     await card.getByRole('button', { name, exact: true }).click();
     await expect(card.locator('pre').filter({ hasText: text! })).toHaveCount(0);
   };
@@ -129,6 +131,40 @@ test('answered approvals take one line at every width; several in a row are one,
   await isOneLine();
 });
 
+test('a second click after a yes does not allow the next command, which came in the same place', async ({ garden }) => {
+  const { page, view } = garden;
+  const card = view.getByRole('region', { name: 'Approval' });
+  await garden.send('Three approvals');
+  await expect(card).toBeVisible();
+  await garden.settled();
+  await page.waitForTimeout(450);
+  const first = await card.locator('pre').textContent();
+  // Wherever the next one comes, the pointer is on its yes as soon as it is there.
+  await page.evaluate(() => {
+    const press = (button: Element, detail: number) => {
+      for (const type of ['mousedown', 'mouseup', 'click']) button.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, detail }));
+    };
+    const old = document.querySelector('.approval .yes')!;
+    const watcher = new MutationObserver(() => {
+      const now = document.querySelector('.approval .yes');
+      if (!now || now === old) return;
+      watcher.disconnect();
+      press(now, 1);
+      document.body.dataset.pressed = 'yes';
+    });
+    watcher.observe(document.body, { childList: true, subtree: true });
+    press(old, 1);
+  });
+  await expect(page.locator('body[data-pressed]')).toHaveCount(1);
+  await page.waitForTimeout(500);
+  await expect(card).toBeVisible();
+  await expect(card.locator('pre')).not.toHaveText(first!);
+  await expect(view.locator('.answered')).toHaveCount(1);
+  await garden.asked();
+  await card.getByRole('button', { name: 'Allow', exact: true }).click();
+  await expect(view.locator('.answered')).toHaveText([/You allowed 2 commands$/]);
+});
+
 test('a push with force names what the remote loses', async ({ garden }) => {
   makeRepository(join(garden.home, 'garden-planner'), { isAhead: true });
   await garden.turnOnSandbox();
@@ -152,9 +188,11 @@ test('without a checkpoint the user decides whether the agent goes on', async ({
     await expect(card.getByRole('heading')).toHaveText('Go on without a checkpoint');
     await expect(card.locator('pre')).toContainText('Puffin could not save the folder as it is now.');
     await expect(card).toContainText('you cannot get back what the agent changes');
+    await garden.asked();
     await card.getByRole('button', { name: 'Don’t allow' }).click();
     await expect(view.getByRole('alert')).toContainText('The agent did not start, because there is no checkpoint.');
     await view.getByRole('button', { name: 'Continue' }).click();
+    await garden.asked();
     await card.getByRole('button', { name: 'Allow', exact: true }).click();
     await garden.finished();
     await expect(view).toContainText('You asked: “Hello”.');
@@ -173,11 +211,13 @@ test('a network address is allowed once or for the project, and the settings tak
   const card = view.getByRole('region', { name: 'Approval' });
   await garden.send('Use the network');
   await expect(card).toContainText('every command in this project can use it without a question, until you take it back');
+  await garden.asked();
   await card.getByRole('button', { name: 'Allow once' }).click();
   await garden.finished();
   await expect(view).toContainText('You allowed this: Connect to a network address · registry.npmjs.org');
 
   await garden.send('The network again');
+  await garden.asked();
   await card.getByRole('button', { name: 'Allow for this project' }).click();
   await expect(view).toContainText('You allowed this for the project: Connect to a network address');
   await expect(view.getByText('I can reach it.')).toHaveCount(2);
@@ -202,12 +242,14 @@ test('always allow says exactly what it allows, and the settings take it back', 
   await garden.send('Ask for approval, long');
   await expect(card).toBeVisible();
   await expect(card.getByRole('button', { name: 'Always allow' })).toHaveCount(0); // Only where the engine offers it.
+  await garden.asked();
   await card.getByRole('button', { name: 'Don’t allow' }).click();
   await garden.finished();
 
   await garden.send('Ask for approval');
   await expect(card).toContainText('“Always allow” covers any single npm install … command, in this project');
   await expect(card.getByRole('button')).toHaveText(['Don’t allow', 'Allow once', 'Always allow', 'Allow, and switch this chat to Auto']);
+  await garden.asked();
   await card.getByRole('button', { name: 'Always allow' }).press('Enter');
   await expect(view).toContainText('You always allow this in the project: Run a command · npm install date-fns');
   await expect(view.getByText('Installed. You can use it now.')).toBeVisible();
@@ -231,6 +273,7 @@ test('a helper agent is named at its steps and at what it asks', async ({ garden
   const { view } = garden;
   await garden.send('Ask a helper for approval');
   await expect(view.getByRole('region', { name: 'Approval' })).toContainText('Puffin asks for your approval, for the helper agent Explore');
+  await garden.asked();
   await view.getByRole('button', { name: 'Allow', exact: true }).click();
   await garden.finished();
   await view.getByRole('button', { name: /^Worked for/ }).click();

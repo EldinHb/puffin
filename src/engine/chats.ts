@@ -784,15 +784,21 @@ export class Chats {
   goesOnIn(projectId: string): { stops: string[]; waits: string[] } {
     const all = this.chatsIn(projectId);
     const agents = all.reduce((sum, { id }) => sum + [id, ...this.store.workers(id).map((one) => one.id)].filter((one) => this.running.has(one)).length, 0);
+    // Between two turns, such as while its work is tested or comes in.
+    const teams = all.filter(({ id }) => this.now(id) !== 'still' && ![id, ...this.store.workers(id).map((one) => one.id)].some((one) => this.running.has(one))).length;
+    const busy = all.filter(({ id }) => this.changing.has(id) && this.now(id) === 'still');
     const programs = all.reduce((sum, { id }) => sum + this.programs.of(id).length, 0);
     const open = all.filter(({ id }) => this.store.lastItems(id).some((item) => item.kind === 'result' && (item.state === 'open' || item.state === 'partly-accepted')));
     const [one] = open;
     return {
       stops: [
         ...(agents ? [agents === 1 ? '1 agent is at work. It stops.' : `${agents} agents are at work. They stop.`] : []),
+        ...(teams ? [teams === 1 ? '1 team is at work. It stops.' : `${teams} teams are at work. They stop.`] : []),
         ...(programs ? [programs === 1 ? '1 program is running. It stops.' : `${programs} programs are running. They stop.`] : []),
       ],
       waits: [
+        // Such as an Accept, which is never cut off.
+        ...busy.map(({ title }) => `Puffin is still busy with the files of “${title}”. It finishes that.`),
         ...(one ? [open.length === 1 ? `“${one.title}” has work that you did not accept.` : `${open.length} chats have work that you did not accept.`] : []),
         ...all.flatMap(({ title, repositories }) => {
           const names = repositories.flatMap(({ worktree }) => (worktree?.kept ?? []).map(({ name }) => name));
@@ -1576,7 +1582,7 @@ export class Chats {
   /** After a finished turn, what the agent could not take during it becomes the next one. */
   private sendHeld(chatId: string) {
     const chat = this.store.chat(chatId);
-    if (!chat?.waiting.length) return;
+    if (!chat?.waiting.length || chat.removedAt !== null) return; // In a removed chat they wait until the user brings it back.
     try {
       this.startTurn(chat, chat.waiting);
     } catch (error) {
@@ -1956,7 +1962,7 @@ export class Chats {
       const chat = this.store.chat(turn.chatId)!;
       // A chat from before this was counted starts with all its turns.
       const used = !now.usage ? chat.used : chat.used ? addUsage(chat.used, now.usage) : this.store.turns(chat.id).flatMap((one) => one.usage ?? []).reduce(addUsage);
-      const isUnread = isForUser(chat, now, end.state);
+      const isUnread = isForUser(chat, now, end);
       if (now.usage || isUnread) this.store.putChat({ ...chat, used, ...(isUnread && { unread: turn.id }) });
       if (end.state === 'done' && chat.schedule && now.number === 1) {
         const hasWork = this.store.itemsOfTurn(turn.id).some(({ kind }) => kind === 'result');
@@ -2132,9 +2138,9 @@ function onlyForbids(text: string): string {
 
 const NO_SETTINGS: ProjectSettings = { texts: [], servers: [], digest: '' };
 
-/** Whether somebody waits to hear how this turn ended. A run that began by itself only when it failed: what it did otherwise is no question to anyone. */
-const isForUser = ({ lead, byItself, schedule }: Chat, { number }: Turn, state: Turn['state']) =>
-  !lead && !byItself && (state === 'failed' || (state === 'done' && (!schedule || number > 1)));
+/** Whether somebody waits to hear how this turn ended. A run that began by itself only when it did not come to its end: what it did otherwise is no question to anyone. */
+const isForUser = ({ lead, byItself, schedule }: Chat, { number }: Turn, { state, stoppedBy }: Partial<Turn>) =>
+  !lead && !byItself && (state === 'failed' || stoppedBy === 'engine' || (state === 'done' && (!schedule || number > 1)));
 
 const failed = (error: unknown) => ({ state: 'failed' as const, problem: toProblem(explained(error)) });
 
