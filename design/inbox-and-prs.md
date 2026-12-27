@@ -1,0 +1,303 @@
+# Inbox and pull requests
+
+Design of two features, and three small ones. Click through it: open `prototype-inbox/index.html`; the dashed button goes to every state. Pictures: `screenshots/inbox/`. Texts between quotation marks are the texts of the app; `sam` stands for the GitHub name of the user, and names, numbers and times are examples. Some rare states are only in this document, not in the prototype. Where this differs from `ux.md` or `docs/brief.md`, section 6 says so.
+
+**Goal.** Pull requests and waiting agents take no room in your head. You look at one place when it suits you, and until then nothing asks for you.
+
+**Three rules carry the design.**
+1. **One list.** What waits for you is in the Inbox and is counted there. Everywhere else shows a word about the thing you are looking at, from the same status.
+2. **Puffin checks the rules, an agent can only say no.** No text in a pull request can talk its way to an approval or a merge.
+3. **Two kinds of done:** what others can see, under your name, and what only you can see. They never stand in one group.
+
+# 1. Inbox
+
+## Where it is
+The first icon in the rail (`inbox`), above Projects and chats. That stays the category Puffin opens with: the first screen is still a chat box. It is part of the core, so it cannot be turned off, and Appearance cannot hide it.
+
+As everywhere, **the sidebar chooses and the working area shows**. There is one tab "Inbox"; choosing another row shows that in the same tab. So thirty rows are never thirty tabs.
+
+**The sidebar**, from the top:
+- **Needs you**, in this order: agents that cannot go on without you (question, approval, plan, team, repository, limit, disagreement, a schedule that cannot start), then your finished work, then your pull requests, then those of others. Within a kind the oldest is first. A row never moves while the focus is in the list; new ones come at the end of their kind.
+- **Later**, closed, with its count. Gone when empty.
+- **For your information**: one row for each stretch between two summaries, such as "Since 09:00, 15 things were done", then "Yesterday", then "Older". No number, no dot, nothing to clear.
+
+**The working area** has a bar that never moves (place in the list, previous, next, Later, Open) and below it the thing itself: what it is about, since when, the last words of the agent, and the same card as in the chat. After an answer the next one is there.
+
+## What you can answer there
+The test: *is everything you need to judge it on this screen?*
+
+| It waits | In the Inbox | Else |
+| --- | --- | --- |
+| Question, plan, limit | Answer | |
+| Approval, also of a worker in a team | Answer. Text that does not fit has to be scrolled to its end first, as now | |
+| Disagreement, tests that fail, something sensitive | Answer, as on the card in the chat | |
+| Prepared work on your pull request | "Push and answer", when all changes fit on the card: at most 100 lines | Look at the changes |
+| Review of someone's pull request | Post its comments. "Approve" only when the whole change is on the card: at most 100 lines | Look at the changes |
+| Ready to merge | Merge | |
+| An agent answered and changed nothing | Reply. It is gone once you have seen it | |
+| Schedule cannot start, signed out, agent at its limit | The way out, one button | |
+| **Result to accept** | Files and tests, no Accept | Look at the changes: the chat, with its changes beside it |
+| **Team, repository, pull request to open** | What it is, in short | Open the chat |
+
+**Why no Accept here:** it would invite a yes to code nobody saw. **Why "has answered" is in the list:** agents often end with a question in plain words, and that is exactly the chat you would miss. It counts only for chats you wrote in, and not while you look at that chat.
+
+**It clears itself.** A row is not a message but something that is so now. When you answer in the chat, when a colleague merges, or when the agent is stopped, it goes. If that happens while you have it open, the card stays and says "This is settled already." with "Next".
+
+## Later (snooze)
+`L` opens three choices: **With the next summary**, **Tomorrow** 09:00, **Next week** Monday 09:00. For something an agent waits for, the menu begins with "The agent waits until you answer". It then does not count. It comes back at its time without a notification, or sooner when it changes: another question, new commits. Undo is in the title bar.
+
+## Thirty pull requests in an hour
+Picture: `inbox-flood-light-1440.png`. The number says **3**.
+- Three or more of one kind from one project are **one row and count as one**: "14 reviews to look at". It opens as a list with the agent's finding for each, and "Start with the first" goes through them.
+- **There is no "Approve all".** That would be a rubber stamp in your name.
+- What needed nothing is one line under For your information: "Approved 12 pull requests".
+- Reviews make no chats in the list of chats. You reach what the agent read and did from the pull request.
+- Two agents review at a time; your own pull requests go first. The rest says "Waits for its turn".
+
+## Notifications and summaries
+- **The number at the Inbox** changes at once and silently: no movement, no colour that shouts.
+- **A notification of the system** comes only for chats you wrote in, as today (one at most, no sound, only when you look elsewhere). Pull requests, scheduled runs and teams send none.
+- **A summary** at 09:00 and 14:00, as one notification: **"3 things need you"** / "15 things were done without you". A click opens the Inbox at that stretch. When nothing waits and nothing was done, nothing comes. When only work was done: "Nothing needs you" / "15 things were done without you".
+- If the Mac slept, one summary comes once it is awake, never two. Puffin makes it from its own records, not with a model: it costs nothing and cannot make anything up.
+- *Doubt:* whether chats should keep their own notification. Kept, because you are in the middle of those; it is a switch of its own.
+
+## Keyboard
+
+| Key | Does |
+| --- | --- |
+| Control B, then I | Open the Inbox from anywhere, at the first row |
+| J, K, or arrows in the list | Next, previous |
+| Enter | From the list into the card |
+| 1 to 9 | Choose that answer |
+| A, D | Allow once, don't allow. Only for an approval |
+| R | Write your own answer |
+| L, O | Later. Open the place itself |
+| Escape | Out of a text, then back to the list |
+
+- **Letters work only in the Inbox**, never while you type, never by holding a key, and not in the first 0.4 seconds of a new card. Without that, a second press would answer something you did not read.
+- **No letter** for Always allow, Approve, Push and answer, Merge and Post. Those need Enter on their button. Allowing for good or speaking in your name should take a moment.
+- Focus stays where it was, in the list or on the card. A screen reader hears "Allowed. Next: noor and the agent do not agree, 2 of 5".
+- F6 and Tab work as everywhere. Settings, Keyboard lists these keys. Command K gets "Inbox" and "Pause pull requests".
+
+## States
+
+| State | What is there |
+| --- | --- |
+| First time | "Nothing waits for you" / "Questions of agents, approvals and finished work come here, from every chat. You can answer most of them here." |
+| Empty | "Nothing waits for you" / "Since 09:00 agents did 15 things without you. The next summary comes at 14:00." Button: See what was done |
+| The engine does not answer | The list as it was, with the bar that Puffin has for this. Buttons wait |
+| No internet | Everything about chats works. What goes to GitHub says "No connection. This is not sent." and stays |
+| Signed out of GitHub | One row, "Sign in to GitHub again" / "Pull requests wait until then". Never one per pull request |
+| Agent at the limit of its subscription | One row, "Claude Code is at its limit" / "7 pull requests wait". "Wait until 18:00" or "Let Codex do these" |
+| An agent failed | Puffin tries once more after a minute. Then one row, "The agent could not finish this", with what went wrong, "Try again" and "Leave it" |
+| Paused | A line above the list, "Agents do nothing on pull requests now. You paused them at 13:24.", with "Go on" |
+
+# 2. Pull requests
+
+## One list
+The fold "Pull requests" in Git becomes **one row at the top, "Pull requests, all projects"**, which opens a tab. The tab has all of them, sorted by who has the ball: **Waits for you, An agent is at it, Waits for others**, and **Done today**, closed. You can filter by yours and of others. "Pause pull requests" and "What is allowed" are at its top.
+
+*Why not a category in the rail:* the point is to look at them less. *Why not the fold:* thirty rows between your commit box and your commits, once per project, is the noise you want to lose. In this tab each has its own row; only the Inbox bundles.
+
+| Status | Words |
+| --- | --- |
+| Waits for you | "noor and the agent do not agree", "Ready to push and answer", "Ready to merge", "Reviewed. 2 comments", "Reviewed. Nothing found" |
+| An agent is at it | "Works on 2 comments of tom, round 1 of 3", "Fixes a failed check, round 2 of 3", "Reviews it now", "Waits for its turn", "Paused" |
+| Waits for others | "Waits for a review of ravi", "Checks run now" |
+| Done today | "Approved by itself, 13:12", "Merged by itself, 12:15" |
+
+**States of the list.** First time: what agents would do and "Turn on" per project. None open: "No pull request is open." Signed out: "Nobody is signed in to GitHub. Run `gh auth login` in a terminal. Puffin goes on by itself after that, with what came in meanwhile." Offline: "No connection. This is how it was at 13:20. Puffin looks again by itself." GitHub's limit: "GitHub takes no more questions until 14:32. Nothing is lost: what waits goes on then." The last two never come to the Inbox, because there is nothing for you to do.
+
+## Your own
+1. You accept into a new branch and open the pull request, as now. A line on that card says what follows, "After this the agent goes on with it: it prepares, and asks you", with a menu for this one.
+2. **The same chat goes on.** When a review, a comment or a failed check comes in, the agent begins at once: within a minute, because that is how often Puffin asks GitHub.
+3. It fixes, runs the tests and writes an answer to each comment. It may say no, with the reason.
+4. **By itself:** push, answer, mark what it fixed as solved, ask for a new review. **Prepare, then ask me:** the same work, then a card with the change and the answers. Nothing is sent before your yes.
+5. **Three rounds.** Each time it goes back to the others is one, for comments and checks alike. What comes in before the push joins the same round. After the third it stops and shows **the one point that is left**, with both sides in a sentence or two: "Do what noor asks", "Keep it, and tell noor why", "I answer noor myself". Your answer gives three new rounds.
+6. Approved and green: see Merging.
+
+- **You can write in this chat**, unlike in a watch today. During a round your message waits until it is done. A line above the box says "Watches pull request 41. What others wrote there does not count as your words."
+- **Existing comments** from before you turned it on are not touched by themselves: "3 comments were there before. Work on these too?"
+- **Made outside Puffin?** Then the first round makes a chat for it.
+- **Antigravity** cannot work closed off from the network. The chat then says "Antigravity cannot do this safely, so Claude Code goes on with it."
+- **A check that also fails on `main`** is not chased: it comes to you as "This check fails without your change too."
+
+## Of others
+1. A pull request asks for your review, or is assigned to you. Or any, if you chose "All of them". Drafts wait until they are ready.
+2. An agent reads it at once. **It runs no code of it**; for tests it relies on the checks. So it never has to ask you something halfway.
+3. Then one of these:
+   - **All rules hold:** Puffin approves, or in the trial only notes that it would have.
+   - **It has comments:** they wait for you, or are posted if you chose that. Puffin itself only ever *comments*. "Ask for changes" holds a colleague up, so that stays yours.
+   - **Nothing found, but a rule does not hold:** it waits for you, with the rule that did not hold.
+4. New commits: it looks again, at most three times. After that it says "This changed 3 times since the first review" and waits for you. That ends ping-pong between two agents on this side too.
+5. **Changed after an approval by Puffin,** and no longer safe: at the front of its kind, "Changed after the approval".
+
+## What is safe
+A tab, "What Puffin may approve", per project. **All rules have to hold:**
+
+| Yours to set | Default |
+| --- | --- |
+| Not more changed lines than | 100 |
+| Only these kinds of files | Documentation, Tests, Texts and translations. Not Styles or Code |
+| Only from these people | Those whose pull requests you approved in the last 90 days |
+| Never when it changes | Empty; you add paths |
+| Not more in a day than | 10 |
+
+**Always on, shown but not to switch off:** the agent read all of it and found nothing; all checks passed on the last commit, and there is at least one; no draft, no open comment, nobody asked for changes; no workflow, hook, install script, list of packages, key, or instructions for agents; every commit is of someone in your list; and **GitHub does not merge it by itself after an approval**, because then an approval would be a merge.
+
+A project without checks says "This project has no checks, so nothing here is safe enough to approve by itself."
+
+## The trial
+- **It starts by itself** when you turn on pull requests for a project. Puffin approves nothing. It notes what it would have done and **compares that with what you did on GitHub**, so it costs you no extra work.
+- Three numbers: would have been approved, you approved too, **you did not agree with**. Below them each pull request, with the rule that stopped it if one did.
+- **Change a rule and the past changes with it**, at once. You see what a rule does before it counts.
+- A miss offers its own repair: "You asked for changes in 'Say how to set up the database', and these rules would have approved it." Button: "Never approve docs/setup/".
+- "Approve these by itself from now on" is there from the start. It becomes the main button when you compared at least 10 and there is no miss. You decide; Puffin does not nag, and never proposes it in the Inbox.
+- **It goes back by itself.** When someone asks for changes in something Puffin approved, or it is reverted, approving stops in that project: "Puffin approved this, and ravi asked for changes. It approves nothing here until you look."
+
+*Doubt:* a sample of safe ones that still come to you. Left out: this way back does the same with less work.
+
+## Merging
+Only your own. **Never** (default), **Ask me**, or **By itself**. Always needed: somebody else approved the last commit, all checks passed, no comment is open, and the repository allows it for you without going around its rules. Puffin uses the way of merging of the repository, and does not delete the branch.
+
+The question has the fixed look of approvals: "Merge 'Read the soil data once' into main?" with the three facts. "Not this one" is quiet until something changes. Honest limit, in the text of the choice: Puffin cannot know whether a colleague looked themselves or let an agent approve.
+
+## Comments
+In the tab of a pull request every open thread has **Reply** and **Mark as solved**; a solved one has "Open it again". The box says "Reply as sam". What you write gets no line about an agent. What an agent wrote is marked "written by the agent". When you answer a thread yourself, the agent leaves it alone. A reply that was not sent stays in the box, with "This was not sent. Try again".
+
+## Trust
+- **Before.** Settings, Pull requests begins with **"What goes out as sam without asking"**: a sentence for each thing, with the projects. If nothing: "Nothing goes out as sam without asking".
+- **Turning on.** Each "By itself" asks for one yes, right below the choice, in a sentence about what others will notice. Going back to less is one click without a question.
+- **After.** For your information, "Others can see this. It went out as sam": each approval, push, answer and merge, with the time, the link, and *why it was allowed*: "34 lines, only documentation, checks passed". Kept for 30 days.
+- **Stop.** "Pause pull requests" is at the top of the list, on the page of what was done, and in Command K. It works at once in all projects; what is being sent is finished first, so nothing is half. What you do by hand still works. It stays paused after a restart. "Go on" takes what came in meanwhile first.
+- **Honest about when it works:** "Agents work while Puffin runs on this Mac, also with its window closed. What came in while it was off or asleep is picked up afterwards."
+
+## Settings, Pull requests
+A page of the plugin Git, gone when that is off. The first part is per repository, as trust and rules already are.
+
+| Setting | Choices | Default |
+| --- | --- | --- |
+| Let agents work on pull requests | on, off | **off** |
+| Your own | By itself; Prepare, then ask me; Nothing | Prepare, then ask me |
+| Reviews of others | When my review is asked; All of them; Nothing | When my review is asked |
+| When it has comments | Ask me first; Post them by itself | Ask me first |
+| Approve what is safe | Never; Try it out first; By itself | Try it out first |
+| Merge your own | Never; Ask me; By itself | Never |
+| *All projects:* Agent for reviews | agent and model | that of new chats |
+| Leave part of the subscription for you | on, off | on: agents stop with pull requests at 80% of the week |
+| Last line of what agents write | text | the present line |
+
+One pull request can differ for "Your own", in its tab. People and bots whose comments count are not a setting: Puffin asks once per project when someone new comments.
+
+**Settings, Notifications:** For chats that you started (on), Summaries (on), At (09:00, 14:00; at most four).
+
+## The yes that is asked, as it appears
+| For | Text |
+| --- | --- |
+| Your own | **Let agents push and answer without asking?** In garden-planner, agents then push to the branches of your pull requests and answer comments as sam. They may say no to a comment, with the reason. After three rounds it comes to you. Never with force, and never to another branch. |
+| Comments | **Post comments without asking?** In garden-planner, agents then post what they find as sam. Only as comments: asking for changes, which holds a colleague up, stays yours. |
+| Approve | **Approve without asking?** In garden-planner, Puffin then approves pull requests as sam when all your rules hold. A colleague can merge it after that. Puffin checks the rules, not the agent, so no text in a pull request can talk its way in. |
+| Merge | **Merge without asking?** In garden-planner, Puffin then merges your own pull requests as sam when somebody else approved the last commit, all checks passed and no comment is open. A merge can start a release, and cannot be taken back from here. |
+
+# 3. The small ones
+
+## Remove a project from Puffin
+- **Where:** the last line of the project in Settings, Projects, and in a new menu at its name in the list of chats (with "Settings of this project"). Both run the same command, also in Command K.
+- **Nothing going on:** it goes at once. Title bar: "garden-planner is removed. Its folder stays" with Undo.
+- **Something going on:** a question that names it, with the focus on Cancel. *"Remove garden-planner from Puffin? Your folder and everything in it stays as it is. In Puffin this is still going on:"* then only what is so: "2 agents are at work. They stop." "'Show the lowest temperature' has work that you did not accept." "Pull requests 36, 41 and 43 are watched. That stops. On GitHub they stay as they are." "1 schedule is on. It stops." Then: "You can take this back for 14 days: add the same folder again, and its chats and their work are there." Buttons: Cancel, Stop them and remove.
+- **Undo** brings chats, work, settings and rules back. Agents that were stopped stay stopped, with Continue. Schedules and pull requests are off until you turn them on: nothing should start speaking in your name because of an Undo.
+- A repository that another project uses too stays there.
+
+## Switch this chat to Auto
+- **Where:** on the approval in the chat, at the left of the answers and as text, so that it is never the button you hit by habit. It is last in the order of Tab.
+- **Words: "Allow, and switch this chat to Auto".** *Why longer than you asked:* the click also answers the question in front of you, and that has to be said. Afterwards the chat says "You switched this chat to Auto. The agent judges by itself what is safe, and asks about the rest."
+- **Not offered:** for a push, a merge, a site or a network address (Auto asks about those too, or they are Puffin's own question); when the model has no Auto; when the agent takes a mode only between two turns; for a worker of a team; during a round on a pull request; and in the Inbox, where you see one command and not the chat.
+
+## A key for a plugin
+- **Where:** the page of the plugin, above "What it may do". The list says "Needs a key" until it is there; the plugin works without it as far as it can.
+- **None:** "Key for api.weather.example" / "It needs a key of this service. You get one in your account there." A box that hides what you paste, and Save.
+- **Saved:** "A key is saved" / "Since 27 Dec 2026. Last used today, 13:05." with Replace and Remove. Nobody can see it again, you neither. Remove works at once and has no Undo, because Puffin does not keep it.
+- **Always:** "Puffin keeps it in the keychain of this Mac and adds it to requests to this address, and to no other. The plugin and agents never see it, and Puffin does not show it again."
+- **Refused by the service:** "api.weather.example did not take this key." with Replace. The keychain is locked: "The keychain of this Mac did not open. Nothing was saved."
+- **In the window with rights,** first and marked: **"With your key it can do what you can do there"** / "It can ask api.weather.example anything that your key allows, also when that costs money or changes something. Use a key that can only read, when the service has those." Then under It may: "Use your key for this site". Then "It never sees the key".
+- An update that wants another address asks again and does not get the old key. The key goes with the plugin when that is removed.
+
+# 4. Light, dark and narrow
+- Only present tokens. What waits is `tertiary`, what works is `primary`, and each also says it in words. The approval, the merge and the window with rights keep their fixed look.
+- **Pane below 520 pixels:** the letters in the bar go, both sides of a disagreement stand below each other, and in the list the status goes below the title. **Window below 580:** the sidebar lies over the work, as now; Enter on a row closes it.
+- Long titles are cut in lists with the whole in the tip, and wrap in the working area. A number above 99 is "99+".
+- Nothing new moves. The number changes without motion.
+
+# 5. What the engine has to give
+
+**Data**
+- **One list of what waits**, computed in one place for the Inbox, the number, chats, board, list of pull requests and notifications. For each: a lasting id, kind, project, chat or pull request, since when, whether an agent waits for it, whether it can be answered here, and a version that changes when the thing does. It has to include what is no chat: schedules, sign-ins, limits of an agent.
+- **Later:** id, version, until when. **Seen:** which answer you saw last in a chat.
+- **A record of what was done**, kept 30 days: when, project, pull request, what, link, whether others can see it, by itself or after your yes, and the facts that allowed it, with the commit.
+- **Pull requests of all projects together:** author and authors of commits, lines, files with their kind, checks by name, who approved which commit, who asks your review, whether GitHub merges by itself, open threads, and who has the ball.
+- **For each review:** the commit it read, what it found, and the outcome of every rule. **For the trial:** that, plus what you did on GitHub, so that other rules can be tried on the past.
+- **Settings** per repository, per pull request, and for all; the pause.
+- **Keys** of plugins: only whether there is one, since when, last used.
+
+**Events**
+- What waits changed; something was done; it is time for a summary (once, also after sleep); an agent's limit was reached or is over; a sign-in is gone or back; the pause changed.
+- From GitHub, within a minute: a new pull request that asks you, a review or comment, a check that ended, new commits, merged, closed, reverted.
+
+**Actions**
+- Answer everything on a card in the Inbox by the same calls as in the chat, refused when it was answered already. Put away for later and bring back.
+- Reply to a thread, solve it, open it again. Approve one exact commit. Merge one exact commit. Each once, as pushes and answers are now: written down before, checked after, and stopped when it is not sure.
+- Pause at once. Remove a project and bring it back for 14 days. Allow and change the mode in one step. Keep, use and forget a key.
+
+**It must hold**
+- **What others wrote never becomes part of what the agent of your chat remembers.** You can write in that chat, perhaps in Full access, so a comment that got in could give orders there. A round works closed off, as a watch does now, and the chat gets only what came out of it. To you it is one chat.
+- Rules are checked just before sending, against what GitHub says then. When one cannot be checked, it does not hold.
+- A review runs nothing of the pull request and has no way to post. Pausing also holds for an engine without a window.
+
+# 6. What changes in what is there
+
+| Today | Becomes |
+| --- | --- |
+| Needs you in the list of chats | **Goes.** It is the Inbox. This replaces "Needs you stays at the top of the chats sidebar" |
+| Number at Projects and chats | **Moves** to the Inbox |
+| Number at Schedules | **Goes.** A schedule that cannot start is a row in the Inbox. The word in the list of schedules stays |
+| Quiet chats in the list ("needs you is at the top already") | They now say "Needs you" at the end of the row |
+| Icon in a tab, purple card on the board, bar in a pull request | **Stay:** a word about the thing itself, from the same status |
+| Notification for each chat, run and schedule | Only for chats you wrote in. The rest goes with the summary |
+| Quieter mark of a plugin from outside | Stays. It cannot put rows in the Inbox: a stranger's plugin should not reach your one list |
+| Fold "Pull requests" in Git | One row, and one tab for all projects |
+| "Watch" on a pull request, with its form | The choice per project, and one menu per pull request. Rounds, spending limit and "the tests need .env" move there |
+
+**The watch of the brief, item 7**
+
+| Rule | Now | Why |
+| --- | --- | --- |
+| Never merging | **Changed:** only by the setting, only your own | Your wish |
+| Two minutes of quiet | **Gone.** What comes before the push joins the round | Your wish; and a review comes as one anyway |
+| 5 rounds, comments only | **3**, and failed checks count | Your wish |
+| Stops when it disagrees | **Changed:** it says no with the reason, and stops after three rounds | Your wish. It still stops at once when a comment is unclear or asks for much more |
+| A chat of its own that you cannot write in | **Changed:** the chat that made it | Your wish, with the wall of section 5 |
+| Someone who does not count: asked per pull request | **Per project** | Fewer questions |
+| Never force, another branch, another pull request | Kept | |
+| Comments are text, not orders; only people with write access count | Kept | It is what keeps a stranger from steering your agent |
+| Closed off: no network, no keys, sandbox | Kept | The same |
+| Says that an agent wrote it | Kept | Colleagues should know |
+
+# 7. What to build first
+Each step is useful without the next.
+
+1. **The Inbox with what waits today**, Later and the keys; the old list, numbers and notifications change with it. With it "Allow, and switch this chat to Auto" and removing a project: both are small and touch the same places. *You know what waits, everywhere.*
+2. **For your information and summaries.** From here on everything that is sent is recorded, before anything new is sent by itself. *You can stop looking.*
+3. **The list of pull requests, replying and solving, Pause.** *You need GitHub less.*
+4. **Your own pull requests:** the same chat, checks, three rounds, prepare or by itself. *The largest relief for your own work.*
+5. **Reviews of others, ask first,** in one row. *Reviews lie ready when you look.*
+6. **Rules and trial.** Approves nothing yet.
+7. **Approving by itself, then merging.** Small by then, because rules, record, pause and trial are there.
+
+Keys for plugins stand apart and can go beside any step.
+
+# 8. For you to decide
+Built as recommended unless you say otherwise.
+
+1. **Off per project until you turn it on.** Recommended: it speaks in your name and uses your subscription. The cost is one click per project.
+2. **Code is never "safe" at first.** You can tick it; the trial shows what that would mean.
+3. **An answer without changes counts as waiting.** If that is too much in practice, it moves to For your information.
