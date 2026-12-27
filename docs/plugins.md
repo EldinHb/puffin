@@ -336,7 +336,7 @@ In `plugin-accounts.json` in Puffin's data folder, encrypted. A key of section 1
 | An update wants more scopes, another site or another host | The window with rights comes with what is new, and the tokens are deleted. Also when you go back to another version |
 | Another plugin, or a swapped file | As in section 12: what is encrypted says what it is for |
 | A plugin or an agent starts a sign-in, to surprise you | Only a click on the page of the plugin can. The browser shows the real site, with its address |
-| An agent sends something in your name through a tool | The rules of section 4 hold: a tool that `sends` asks first, except in Full access. A tool that does not say that it sends is a fault of the author. When an account has a marked scope and no tool says `sends`, the checker warns |
+| An agent sends something in your name through a tool | The rules of section 4 hold. A tool that uses an account has the network, so it never counts as one that only reads: Plan refuses it, Ask asks each time, and **Accept edits and Auto ask once per chat**. After that yes it can send more than once without a question. Full access asks nothing |
 | It is in a log, an error or the record | Errors have the name of the site and a known code. The address with the code or the `state` is never logged |
 
 ### In the Studio
@@ -359,3 +359,4 @@ Against a sign-in server of our own, on this computer: signing in, a wrong `stat
 
 1. **The path in the address to come back to.** *Recommended: yes.* It stops mixed-up sites and the use of a known app's client ID. It costs one address more in an app registration that exists already, and is not proven at Microsoft.
 2. **May `token` be on another site than `authorize`?** *Recommended: yes, marked,* since Google does that. Refusing it is safer, and leaves Google out.
+3. **Ask each time, also in Accept edits and Auto, for a tool of a plugin with a marked scope?** *Recommended: yes.* One yes per chat is little for messages in your name. It is stricter than the rules of section 4, so it is not in the design until you say so.
