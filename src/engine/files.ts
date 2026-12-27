@@ -515,7 +515,8 @@ export function cleanName(name: string): string {
   const start = [...clean.slice(0, clean.length - extname(clean).length)];
   // In bytes, because the disk counts those.
   while (Buffer.byteLength(start.join('')) > LONGEST_NAME) start.pop();
-  return start.join('') + end === 'made' || !start.length ? `file${end}` : start.join('') + end;
+  const isOurs = (start.join('') + end).toLowerCase() === 'made'; // Our own folder beside it, and most disks see no difference in capitals.
+  return isOurs || !start.length ? `file${end}` : start.join('') + end;
 }
 
 async function copyIn(from: string, to: string, name: string) {

@@ -167,17 +167,22 @@ test('a stop while the copy is made ends it at once, leaves nothing, and the nex
   git('commit', '-qm', 'many');
   const client = await online();
   const projectId = await openTrusted(client, project);
-  const { chatId } = await client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: 'high', text: 'true' });
+  const { chatId } = await client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: 'high', text: 'echo first' });
   const top = join(copiesRoot, chatId.replaceAll('-', '').slice(0, 10), 'garden');
   while (!existsSync(join(top, 'many'))) await new Promise((done) => setTimeout(done, 2));
   await client.ask('stopTurn', { chatId });
   await settled(client, chatId, 1);
   expect(client.chat(chatId).turns[0]).toMatchObject({ state: 'stopped', stoppedBy: 'user' });
-  expect(client.chat(chatId).items.filter(({ kind }) => kind === 'step')).toMatchObject([{ title: 'Make a copy to work in', state: 'stopped' }]);
+  expect(client.chat(chatId).items.filter(({ kind }) => kind === 'step')).toMatchObject([{ title: 'Make a copy to work in', state: 'stopped' }, { title: 'Your last message is not sent yet', state: 'done' }]);
   expect(existsSync(top)).toBe(false);
+  expect(inputs).toEqual([]);
   await client.ask('sendMessage', { chatId, text: 'ls many/*/* | wc -l' });
   await settled(client, chatId, 2);
-  expect(Number(client.texts(chatId).at(-1))).toBe(2000);
+  expect(client.texts(chatId).at(-1)!.trim().split(/\s+/)).toEqual(['first', '2000']);
+  await client.ask('sendMessage', { chatId, text: 'true' });
+  await settled(client, chatId, 3);
+  // The first message went along, once.
+  expect(inputs.map(({ prompt }) => prompt)).toEqual(['echo first\n\nls many/*/* | wc -l', 'true']);
 });
 
 test('what is kept can become branches of the user, and none of theirs moves', async () => {

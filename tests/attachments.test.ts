@@ -116,7 +116,7 @@ test('a link gives a copy of what it leads to, and a name cannot lead elsewhere'
 });
 
 test.each([
-  ['a/b:c.png', 'a-b-c.png'], ['', 'file'], ['..', 'file'], ['.png', '.png'], ['.env', '.env'], ['.env.local', '.env.local'], ['.', 'file'], ['...', 'file'], ['-rf .env', 'rf .env'], ['--.env', '.env'], ['../.env', '.env'], ['made', 'file'], ['gpj\u202e.exe', 'gpj.exe'], ['a\nb\u0000.txt', 'ab.txt'], ['Schermafbeelding 2026\u202f10.png', 'Schermafbeelding 2026 10.png'], ['e\u0301.md', 'é.md'], [`${'é'.repeat(300)}.pdf`, `${'é'.repeat(60)}.pdf`],
+  ['a/b:c.png', 'a-b-c.png'], ['', 'file'], ['..', 'file'], ['.png', '.png'], ['.env', '.env'], ['.env.local', '.env.local'], ['.', 'file'], ['...', 'file'], ['-rf .env', 'rf .env'], ['--.env', '.env'], ['../.env', '.env'], ['made', 'file'], ['Made', 'file'], ['MADE', 'file'], ['Made.txt', 'Made.txt'], ['gpj\u202e.exe', 'gpj.exe'], ['a\nb\u0000.txt', 'ab.txt'], ['Schermafbeelding 2026\u202f10.png', 'Schermafbeelding 2026 10.png'], ['e\u0301.md', 'é.md'], [`${'é'.repeat(300)}.pdf`, `${'é'.repeat(60)}.pdf`],
 ])('the name %j becomes %j', (name, clean) => expect(cleanName(name)).toBe(clean));
 
 test.each([
