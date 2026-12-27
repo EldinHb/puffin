@@ -98,3 +98,15 @@ test('exactly at the limits it is still there', async () => {
   write('b.md', `${'x'.repeat(100)}\n`.repeat(99) + `${'y'.repeat(400)}\n`, top);
   expect((await change()).files![0]!.hunks[0]).toHaveLength(100);
 });
+
+test.each<[string, (diff: string) => string]>([
+  ['a file', (diff) => diff.slice(0, diff.indexOf('diff --git a/gone.md'))],
+  ['a line', (diff) => diff.replace('+two\n', '')],
+  ['a line that was moved out of the change', (diff) => diff.replace('+two\n', ' two\n')],
+])('when git leaves out %s, nothing is shown', async (_, cut) => {
+  write('a.md', 'one\ntwo\nthree\n', top);
+  write('gone.md', 'other\n', top);
+  commit();
+  const broken = { ...host, git: async (folder: string, args: string[]) => host.git(folder, args).then((text) => (args.includes('--unified=3') ? cut(`${text}\n`) : text)) };
+  expect(await wholeChange(broken, top, 'HEAD~1', 'HEAD')).toEqual({ files: null, not: 'not-read' });
+});

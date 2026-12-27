@@ -106,6 +106,19 @@ test('sent when the engine ended: found after it, or sent again, it is there onc
   }
 });
 
+test.each(['approve', 'merge'] as const)('%s, and the engine ended when GitHub had it: the next one looks first, and it goes once', async (what) => {
+  const { all, start } = fresh();
+  const one = (more: object = {}) => ({ ...solve(more), id: `${what}:${url}:c1`, thing: undefined, what, by: 'itself' as const });
+  void start().send(one({ go: () => {
+    sent++;
+    isThere = true;
+    return new Promise(() => {});
+  } }));
+  await eventually(() => expect(sent).toBe(1));
+  await start().send(one());
+  expect([sent, all.length]).toEqual([1, 1]);
+});
+
 test('when nobody knows whether it came, the record says so after a while, also after a restart', async () => {
   const { all, start } = fresh();
   await expect(start().send(solve(never))).rejects.toThrow('No answer.');
@@ -159,5 +172,17 @@ test('what was told as not known says that it did not arrive, once Puffin looked
     await out.send(answer(next)).catch(() => {});
     expect(all[0]!.facts).toEqual(['You said yes to it.', 'It did not arrive: Puffin looked, and GitHub does not show it.']);
     expect(all).toHaveLength('go' in next ? 1 : 2);
+  }
+});
+
+test('what somebody else settled is corrected in the record, or never comes in it', async () => {
+  for (const isTold of [true, false]) {
+    const { all, data, start } = fresh();
+    const out = start(isTold ? 20 : NEVER);
+    await expect(out.send(answer(never))).rejects.toThrow('No answer.');
+    if (isTold) await eventually(() => expect(all).toHaveLength(1));
+    out.missed('answer:1', 'Somebody else did.');
+    expect(all.map(({ facts }) => facts)).toEqual(isTold ? [['You said yes to it.', 'Somebody else did.']] : []);
+    expect([...data.keys()]).toEqual([]);
   }
 });

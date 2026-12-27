@@ -135,10 +135,15 @@ export class Merges implements Worker {
   private async after(at: Address, pulls: Facts[]) {
     const { github, out } = this.tools;
     for (const { id, url } of out.sent('merge', (one) => one.toLowerCase().startsWith(`https://${at.host}/${named(at)}/pull/`.toLowerCase())).filter(({ isDone }) => !isDone)) {
-      if (this.settling.has(url) || pulls.some((one) => one.url === url)) continue;
+      const commit = id.slice(id.lastIndexOf(':') + 1);
+      const shown = pulls.find((one) => one.url === url);
+      // It is open with another commit, so this one can never be merged any more.
+      if (shown && !shown.asOf && shown.head !== commit) out.missed(id, 'It was not merged: another commit came.');
+      if (this.settling.has(url) || shown) continue;
       this.settling.add(url);
       const now = await askNow(github, at, Number(url.slice(url.lastIndexOf('/') + 1))).catch(() => null);
-      if (now && isMerged(now, id.slice(id.lastIndexOf(':') + 1))) out.arrived(id, true);
+      if (now && isMerged(now, commit)) out.arrived(id, true);
+      else if (now && now.state !== 'OPEN') out.missed(id, now.state === 'MERGED' ? 'Puffin did not merge it: somebody else did.' : 'It was not merged: it was closed.');
       else if (!now) this.settling.delete(url); // The next look asks again.
     }
   }
@@ -204,13 +209,19 @@ export class Merges implements Worker {
 
   private async send(url: string, { login, facts }: Now, { commit, base, way, approvedBy }: Merge, by: 'itself' | 'yes', may: () => boolean) {
     const { host, github, out, during } = this.tools;
-    const { place: { at, repositoryId } } = this.list().find(url)!;
+    const found = this.list().find(url);
+    const project = found && projectOf(host.projects(), found.place.repositoryId);
+    if (!project) { // It was removed while GitHub was asked.
+      if (by === 'yes') throw lookAgain();
+      return;
+    }
+    const { at } = found.place;
     const { number, repository } = facts;
     const chatId = this.list().homeOf(url);
     await during('merging a pull request', () => out.send({
       id: `merge:${url}:${commit}`, what: 'merge', url, by, may,
       about: {
-        projectId: projectOf(host.projects(), repositoryId)?.id ?? null, chatId, source: sourceOf({ url, repository, number }), url, commit,
+        projectId: project.id, chatId, source: sourceOf({ url, repository, number }), url, commit,
         facts: [`${listed(approvedBy)} approved exactly this commit.`, 'All checks passed on it, and no comment was open.', `It went into ${base}, ${WAYS[way]}.`, `It went out as ${login}.`],
       },
       find: async () => {

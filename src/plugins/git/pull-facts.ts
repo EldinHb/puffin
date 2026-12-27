@@ -99,7 +99,7 @@ export interface Facts {
   asked: string[];
   asksYou: boolean;
   /** Of the user themselves, the last one. */
-  yours: { is: 'approved' | 'changes-asked' | 'comment'; commit: string | null; at: number; url: string; /** Puffin approved it, and nobody was asked. */ isByItself: boolean } | null;
+  yours: { is: 'approved' | 'changes-asked' | 'comment' | /** Somebody or GitHub took it back. */ 'dismissed'; commit: string | null; at: number; url: string; /** Puffin approved it, and nobody was asked. */ isByItself: boolean } | null;
   /** Who said yes or no last, each to one commit. One that was taken back is not here. */
   verdicts: { login: string; isBot: boolean; isYes: boolean; canWrite: boolean; commit: string | null; at: number }[];
   /** There are more than Puffin reads, so one of those can be a no. */
@@ -117,7 +117,7 @@ export interface Found {
 }
 
 const CHECKS: Record<string, PullRequest['checks']> = { SUCCESS: 'passed', PENDING: 'running', EXPECTED: 'running', FAILURE: 'failed', ERROR: 'failed' };
-const YOURS: Record<string, 'approved' | 'changes-asked'> = { APPROVED: 'approved', CHANGES_REQUESTED: 'changes-asked' };
+const YOURS: Record<string, 'approved' | 'changes-asked' | 'dismissed'> = { APPROVED: 'approved', CHANGES_REQUESTED: 'changes-asked', DISMISSED: 'dismissed' };
 /** At the end of an approval by Puffin itself, with its commit. It is no word of the user, so it never counts as one. */
 export const byItselfMark = (commit: string) => `<!-- puffin: approved by itself ${commit} -->`;
 export const isByItself = (body: string) => body.includes('<!-- puffin: approved by itself ');
@@ -163,7 +163,7 @@ function factsOf(one: Node, { nameWithOwner: repository, defaultBranchRef }: { n
   const last = one.commits.nodes[0]?.commit;
   // Of another commit they say nothing of this one.
   const rollup = last?.oid === one.headRefOid ? last.statusCheckRollup : null;
-  const verdicts = (one.latestOpinionatedReviews?.nodes ?? []).flatMap((it) => (it && YOURS[it.state] ? [{ ...person(it.author), isYes: it.state === 'APPROVED', canWrite: it.authorCanPushToRepository, commit: it.commit?.oid ?? null, at: Date.parse(it.submittedAt ?? '') || 0 }] : []));
+  const verdicts = (one.latestOpinionatedReviews?.nodes ?? []).flatMap((it) => (it && DECIDED[it.state] ? [{ ...person(it.author), isYes: it.state === 'APPROVED', canWrite: it.authorCanPushToRepository, commit: it.commit?.oid ?? null, at: Date.parse(it.submittedAt ?? '') || 0 }] : []));
   return {
     repository, number: one.number, url: one.url, title: visible(one.title.replace(/\s+/g, ' ').trim()), author: person(one.author), isMine: one.viewerDidAuthor, isDraft: one.isDraft, createdAt: Date.parse(one.createdAt), updatedAt: Date.parse(one.updatedAt),
     branch: one.headRefName, base: one.baseRefName, trunk: defaultBranchRef?.name ?? null, head: one.headRefOid, from: one.headRepository?.nameWithOwner ?? null, lines: { added: one.additions, removed: one.deletions }, files: one.changedFiles,

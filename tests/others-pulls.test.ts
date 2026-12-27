@@ -123,6 +123,22 @@ describe('reading', () => {
     expect(turns).toHaveLength(1);
   });
 
+  test('one that goes into another branch is read again, and what was said of it before does not go out', async () => {
+    const pull = theirs();
+    reviews('Why glass?');
+    const on = await turnedOn();
+    await is(on, 'reviewed');
+    const before = await item(on);
+    pull.base = 'warm';
+    await eventually(() => expect(turns).toHaveLength(2));
+    await is(on, 'reviewed');
+    const after = await item(on);
+    expect([after.id === before.id, after.commit === before.commit]).toEqual([false, true]);
+    expect(await refusal(posts(on.client, before))).toBe('This was already answered.');
+    await aMoment();
+    expect(turns).toHaveLength(2);
+  });
+
   test('new commits are read again three times, and then the user hears that it changes often', async () => {
     const pull = theirs();
     reviews('Why glass?');
@@ -282,11 +298,14 @@ describe('what goes out', () => {
     expect([pull.reviews, turns.length]).toEqual([[], 1]);
   });
 
-  test('a comment about commits that are not the newest any more does not go out', async () => {
+  test.each<[string, (pull: Pull) => void]>([
+    ['commits that are not the newest any more', (pull) => commits(pull, 'other glass\n')],
+    ['how it went into another branch', (pull) => (pull.base = 'warm')],
+  ])('a comment about %s does not go out', async (_, change) => {
     const pull = theirs();
     works(async (input) => {
       await callTool(input, 'propose_review', { text: 'I read it.', comments: [comment(`Look ${turns.length}`)] });
-      if (turns.length === 1) commits(pull, 'other glass\n');
+      if (turns.length === 1) change(pull);
     });
     const on = await turnedOn({ comments: 'post' });
     await is(on, 'posted');

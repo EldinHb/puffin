@@ -140,8 +140,11 @@ export function inWords(status: PullStatus): string {
   }
 }
 
-export const backInWords = ({ is, who }: WentBack): string =>
-  is === 'rules' ? 'You changed the rules, so Puffin approves nothing by itself here until you turn it on again.' : `Puffin approved this, and ${is === 'reverted' ? 'it was taken back' : `${who ?? 'somebody'} asked for changes`}. It approves nothing here until you look.`;
+export function backInWords({ is, who }: WentBack): string {
+  if (is === 'rules') return 'You changed the rules, so Puffin approves nothing by itself here until you turn it on again.';
+  const what = { 'changes-asked': `${who ?? 'somebody'} asked for changes`, dismissed: `${who ?? 'somebody'} took that approval back`, reverted: 'it was taken back', 'not-read': 'so much came into the default branch after it that it is not sure whether it was taken back' }[is];
+  return `Puffin approved this, and ${what}. It approves nothing here until you look.`;
+}
 
 /** For the Inbox, when that was because of a pull request. */
 export function backOf(repositoryId: string, { source, at, ...back }: WentBack, projectId: string | null): PluginWait | null {

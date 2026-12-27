@@ -431,7 +431,7 @@ export class AllPulls {
 }
 
 /** Puffin approved an earlier commit by itself, and said nothing of this one. */
-export const isChangedAfter = ({ yours, head }: Facts) => yours !== null && yours.isByItself && yours.commit !== head;
+export const isChangedAfter = ({ yours, head }: Facts) => yours !== null && yours.isByItself && yours.is === 'approved' && yours.commit !== head;
 
 /** Who has the ball when no agent has anything to do with it. */
 export function byGitHub(facts: Facts): PullStatus {
@@ -439,7 +439,8 @@ export function byGitHub(facts: Facts): PullStatus {
   if (isDraft) return { is: 'draft' };
   if (!isMine) {
     if (isChangedAfter(facts)) return { is: 'changed-after' };
-    if (asksYou) return { is: 'asks-review' };
+    // One that was taken back is as if Puffin never gave it.
+    if (asksYou || (yours?.isByItself && yours.is === 'dismissed')) return { is: 'asks-review' };
     return yours && new Date(yours.at).toDateString() === new Date().toDateString() ? (yours.isByItself ? { is: 'approved', at: yours.at } : { is: 'posted' }) : { is: 'others' };
   }
   if (openThreads) return { is: 'comments', comments: openThreads };

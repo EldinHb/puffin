@@ -189,6 +189,7 @@ test('the card has the whole change of the commit that was read, for the window 
 test.each<[string, () => void]>([
   ['another commit', () => (repo.pulls[0]!.headOid = 'a'.repeat(40))],
   ['another branch to go into', () => (repo.pulls[0]!.base = 'warm')],
+  ['other commits in that branch, so that it brings something else', () => gitIn(join(home, 'other'), 'push', '-q', 'origin', 'glass:main')],
 ])('a yes is refused with %s that Puffin did not know of yet', async (_, change) => {
   const { client, item } = await reviewed();
   const approve = () => refusal(client.call(plugin, 'postReview', { ...naming(item), says: 'approve', commit: item.commit!, text: '', comments: named(item, []) }));

@@ -4,14 +4,15 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { describe, expect, test } from 'vitest';
 import { takesBack } from '../src/plugins/git/approvals.ts';
-import type { PullSettings } from '../src/plugins/git/contract.ts';
+import { PullSettings } from '../src/plugins/git/contract.ts';
 import type { ReviewItem } from '../src/protocol/index.ts';
 import { eventually, folder, online, stop, type TestClient } from './engine-client.ts';
-import { AT, last, refusal } from './github-client.ts';
+import { agentIds, AT, callTool, last, opened, refusal } from './github-client.ts';
 import type { Pull } from './github.ts';
-import { commits, follow, is, reads, review, theirs, turnedOn, type On } from './theirs.ts';
-import { github, plugin, repo, run } from './watch-client.ts';
+import { commits, follow, is, old, reads, review, theirs, turnedOn, type On } from './theirs.ts';
+import { github, plugin, repo, run, works } from './watch-client.ts';
 import { doneOf, wentOut } from './went-out.ts';
+import { gitIn, home, write } from './worktree-client.ts';
 
 // Approving by itself: exactly what the agent read, only when all rules hold right before, once, and never past the limit of a day.
 
@@ -87,6 +88,80 @@ test.each<[string, (one: Pull) => void, string?]>([
   expect(one.reviews.length - before).toBeLessThanOrEqual(1);
 });
 
+test('nothing is read or approved until the user turns it on, and then approving is only tried', async () => {
+  old();
+  const one = theirs(38);
+  let turns = 0;
+  works((input) => {
+    turns++;
+    return callTool(input, 'propose_review', { text: 'I read it.', comments: [], isFine: true });
+  });
+  const { client, repositoryId } = await opened();
+  await client.call(plugin, 'setPullsForAll', { leavesPart: false, reviewer: agentIds });
+  const at = await place(client);
+  await eventually(() => expect(at().settings).toMatchObject({ isOn: false, approve: 'try', merge: 'never', comments: 'ask', own: 'prepare' }));
+  await nothing(one);
+  expect(turns).toBe(0);
+  // What is not stored is the careful choice, also of an older version.
+  expect([PullSettings.parse({}), PullSettings.parse({ isOn: true })]).toMatchObject([{ isOn: false, approve: 'try', merge: 'never' }, { isOn: true, approve: 'try', merge: 'never' }]);
+  await client.call(plugin, 'setPulls', { repositoryId, isOn: true });
+  const on = await follow(client, repositoryId);
+  await is(on, 38, 'alone');
+  await nothing(one);
+  expect(await wentOut(client)).toEqual([]);
+});
+
+/** One that goes into a side branch with this text, or into main. The first reading is over, and the second one waits for `go`. */
+function readInto(base: string, unread: string | null) {
+  theirs(37); // For the folder of the other person.
+  const other = join(home, 'theirs');
+  gitIn(other, 'switch', '-qC', 'side', 'origin/main');
+  if (unread !== null) {
+    write('docs/setup/unread.md', unread, other);
+    gitIn(other, 'add', '.');
+    gitIn(other, 'commit', '-qm', 'Side');
+  }
+  gitIn(other, 'push', '-q', 'origin', 'side');
+  repo.pulls.length = 0;
+  gitIn(other, 'switch', '-qC', 'work-38', 'side');
+  const one: Pull = { number: 38, title: 'Work 38', body: '', state: 'OPEN', head: 'work-38', headOid: '', base, from: AT, draft: false, author: 'noor', asked: ['sam'], checks: 'SUCCESS', reviews: [] };
+  commits(one, 'one\n');
+  repo.pulls.push(one);
+  let readings = 0;
+  let go = () => {};
+  works(async (input) => {
+    if (++readings > 1) await new Promise<void>((over) => (go = over));
+    return callTool(input, 'propose_review', { text: 'I read it.', comments: [], isFine: true });
+  });
+  return { one, other, readings: () => readings, go: () => go() };
+}
+
+test.each<[string, string | null, number]>([['brings more there', 'one\ntwo\n', 3], ['brings the same there', null, 1]])('one that goes into another branch after it was read is read again first, also when it %s', async (_, unread, lines) => {
+  const { one, readings, go } = readInto('side', unread);
+  const on = await byItself();
+  await is(on, 38, 'target');
+  one.base = 'main';
+  await eventually(() => expect(readings()).toBe(2));
+  await nothing(one);
+  go();
+  await eventually(() => expect(approvals(one)).toHaveLength(1));
+  await eventually(async () => expect((await doneOf(on.client))[0]?.facts[0]).toBe(`${lines} ${lines === 1 ? 'line' : 'lines'}, only documentation.`));
+  expect(readings()).toBe(2);
+});
+
+test('one that leaves its branch at another place now is read again first, although it is the same commit and the same branch', async () => {
+  const { one, other, readings, go } = readInto('main', 'one\n');
+  const on = await turnedOn();
+  await is(on, 38, 'alone');
+  gitIn(other, 'push', '-q', 'origin', 'side:main');
+  await set(on, { approve: 'by-itself' });
+  await eventually(() => expect(readings()).toBe(2));
+  await nothing(one);
+  go();
+  await eventually(() => expect(approvals(one)).toHaveLength(1));
+  await eventually(async () => expect((await doneOf(on.client))[0]?.facts[0]).toBe('1 line, only documentation.'));
+});
+
 test('what cannot be asked does not hold', async () => {
   const one = theirs(38);
   reads();
@@ -117,12 +192,25 @@ test('no more in a day than the rules allow, also after a restart, and with what
   await sleep(300);
   expect(all.flatMap(approvals)).toHaveLength(2);
   expect(await wentOut(again.client)).toEqual(['itself: approve', 'itself: approve']);
-  // Another day of the user.
+  const sentAt = (at: number) => {
+    const db = new DatabaseSync(join(folder, 'puffin.db'));
+    const { changes } = db.prepare(`update setting set value = json_set(value, '$.at', ?) where name like '%out:approve:%'`).run(at);
+    expect(changes).toBe(2);
+    db.close();
+  };
+  const HOUR = 60 * 60_000;
+  // Another day by the clock, but not a day later. And a clock that was set back.
+  for (const at of [Date.now() - 23.9 * HOUR, Date.now() + 48 * HOUR]) {
+    stop();
+    sentAt(at);
+    await run();
+    const later = await follow(await online(), on.repositoryId);
+    await eventually(() => expect(later.trial()?.today).toBe(2));
+    await sleep(300);
+    expect(all.flatMap(approvals)).toHaveLength(2);
+  }
   stop();
-  const db = new DatabaseSync(join(folder, 'puffin.db'));
-  const { changes } = db.prepare(`update setting set value = json_set(value, '$.at', ?) where name like '%out:approve:%'`).run(Date.now() - 24 * 60 * 60_000);
-  expect(changes).toBe(2);
-  db.close();
+  sentAt(Date.now() - 24 * HOUR);
   await run();
   await eventually(() => expect(all.flatMap(approvals)).toHaveLength(3));
 });
@@ -168,7 +256,7 @@ test.each(['paused', 'turned off', 'other rules', 'another choice'])('%s while i
   expect(await wentOut(on.client)).toEqual([]);
 });
 
-test('GitHub took it and the engine ended: it is not sent again, and it is in the record', async () => {
+test.each([false, true])('GitHub took it and the engine ended: it is not sent again, and it is in the record. The list does not show it yet: %s', async (isBehind) => {
   const one = theirs(38);
   reads();
   const on = await turnedOn();
@@ -181,9 +269,11 @@ test('GitHub took it and the engine ended: it is not sent again, and it is in th
   await set(on, { approve: 'by-itself' });
   await eventually(() => expect(approvals(one)).toHaveLength(1));
   await sleep(100);
+  repo.isBehind = isBehind;
   await run();
   const again = await follow(await online(), on.repositoryId);
   await eventually(async () => expect(await wentOut(again.client)).toEqual(['itself: approve']));
+  repo.isBehind = false;
   await eventually(() => expect(again.row(38)?.status.is).toBe('approved'));
   await sleep(300);
   expect([approvals(one).length, sent()]).toEqual([1, 1]);
@@ -238,6 +328,62 @@ describe('it goes back to the trial', () => {
     expect(at().settings.approve).toBe('by-itself');
     repo.history = ['Something else (#12)', how === 'by its number' ? `Undo it (#44)\n\nReverts ${AT}#38` : `Revert "x"\n\nThis reverts commit ${'d'.repeat(40)}.`];
     await eventually(() => expect(at()).toMatchObject({ settings: { approve: 'try' }, wentBack: { is: 'reverted', source: { number: 38 } } }));
+  });
+
+  const dismissed = (on: On, at: Awaited<ReturnType<typeof place>>, who: string | null) => eventually(() => {
+    expect(at()).toMatchObject({ settings: { approve: 'try' }, wentBack: { is: 'dismissed', who, source: { number: 38 } } });
+    expect(on.row(38)?.status.is).not.toBe('approved');
+  });
+  test.each(['nobody can say who', 'the user wrote a comment after it', 'as it is'])('when somebody takes the approval back: %s', async (how) => {
+    const [one, on, at] = await approved();
+    if (how === 'nobody can say who') github.fail(/^Dismissed$/, 'away', 99);
+    if (how === 'the user wrote a comment after it') one.reviews.push({ url: 'later', body: 'Nice.', author: 'sam', event: 'COMMENT', commit: one.headOid, at: new Date(Date.now() + 1000).toISOString(), comments: [] });
+    one.reviews[0]!.dismissed = { by: 'ravi' };
+    await dismissed(on, at, how === 'nobody can say who' ? null : 'ravi');
+    // The user can turn it on again, and this commit is not approved a second time.
+    await set(on, { approve: 'by-itself' });
+    await sleep(300);
+    expect(at().settings.approve).toBe('by-itself');
+    expect(one.reviews.filter(({ event }) => event === 'APPROVE')).toHaveLength(1);
+  });
+
+  test('but not when GitHub takes it back because of a new commit: then only the row is another one', async () => {
+    const [one, on, at] = await approved();
+    one.draft = true; // So that nobody reads it again now.
+    commits(one, 'x\n', 'src/b.ts');
+    one.reviews[0]!.dismissed = { commit: one.headOid };
+    await eventually(() => expect(github.calls).toContain('Dismissed'));
+    one.draft = false;
+    await eventually(() => expect(on.row(38)).toMatchObject({ head: one.headOid, stops: [{ rule: 'kinds' }] }));
+    expect(on.row(38)?.status.is).toBe('reviewed');
+    expect(at()).toMatchObject({ settings: { approve: 'by-itself' }, wentBack: null });
+    expect(github.calls.filter((name) => name === 'Dismissed')).toHaveLength(1);
+  });
+
+  test('when so much came in after it that nobody can say whether it was taken back', async () => {
+    const [one, on, at] = await approved();
+    Object.assign(repo, { isEndless: true, history: ['Something else (#12)'] });
+    Object.assign(one, { state: 'MERGED', mergedBy: 'noor', merged: { oid: 'd'.repeat(40), way: 'squash' } });
+    await eventually(() => expect(at()).toMatchObject({ settings: { approve: 'try' }, wentBack: { is: 'not-read', source: { number: 38 } } }));
+    const looks = () => github.calls.filter((name) => name === 'Lately').length;
+    const before = looks();
+    await set(on, { approve: 'by-itself' });
+    await sleep(300);
+    expect([looks(), at().settings.approve]).toEqual([before, 'by-itself']);
+  });
+
+  test('one that is open and further down than Puffin reads is not asked about at every look', async () => {
+    const [, on, at] = await approved();
+    stop();
+    repo.tooFar = [38];
+    await run();
+    const again = await follow(await online(), on.repositoryId);
+    github.calls.length = 0;
+    await sleep(1000);
+    expect(github.calls.filter((name) => name === 'Open').length).toBeGreaterThan(5);
+    expect(github.calls.filter((name) => name === 'Now').length).toBeLessThanOrEqual(1);
+    expect(again.trial()).toBeDefined();
+    expect(at().settings.approve).toBe('by-itself');
   });
 
   test('when it was merged and taken back while Puffin was off', async () => {
@@ -295,6 +441,9 @@ test('Puffin starts with trying it out, and only the user turns more on', async 
 test.each([
   ['Revert "Work 38" (#40)\n\nReverts garden/greenhouse#38', true],
   ['Revert "Work 38"', true],
+  ['Revert "Work 38 (#38)"', true],
+  ['Revert "Work 38 degrees"', false],
+  ['Revert "Work 38 (#381)"', false],
   [`Undo\n\nThis reverts commit ${'d'.repeat(40)}.`, true],
   ['Reverts #38', true],
   ['Reverts garden/greenhouse#381', false],
