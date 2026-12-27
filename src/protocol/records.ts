@@ -316,6 +316,8 @@ export const Team = z.object({
   state: z.enum(['working', 'stopped', 'done']),
   /** Why it stopped by itself. Null when the user stopped it. */
   problem: Problem.nullable(),
+  /** When it stopped last. Not known of what an older version stopped. */
+  stoppedAt: time.optional(),
   /** How many messages the agents wrote to each other. */
   messages: z.number().int(),
   /** Repositories of which the tests failed at the last check, and just as much without the task that was checked. So they hold no task back. Say so. */

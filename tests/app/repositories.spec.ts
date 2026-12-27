@@ -97,6 +97,7 @@ test('the agent asks for a repository: one yes gives it and trusts its folder', 
   await expect(card).toContainText('The agent says: “The API that gives the time zone is there.”');
   await expect(card).toContainText('.claude/settings.json');
   await puffin.waits('Asks for a repository');
+  await puffin.asked();
   await card.getByRole('checkbox', { name: 'Also for new chats in garden-planner' }).check();
   await card.getByRole('button', { name: 'Only read' }).click();
   await expect(view.getByText('You added greenhouse-api, only to read, also for new chats in this project.')).toBeVisible();
@@ -167,12 +168,14 @@ test('at its limit a chat stops and asks; you allow more, or stop there', async 
   await garden.waits('Stopped at its limit');
   await expect(view.getByRole('button', { name: 'Continue' })).toHaveCount(0); // The card is the way on.
   await expect(view.getByText('You stopped this.')).toHaveCount(0);
+  await garden.asked();
   await card.getByRole('button', { name: 'Allow $5 more' }).click();
   await expect(view.getByText('You allowed $5 more.')).toBeVisible();
   await garden.finished();
   await expect(view.locator('.use')).toHaveText(/of \$10$/);
 
   await garden.send('An expensive one again');
+  await garden.asked();
   await card.getByRole('button', { name: 'Stop here' }).click();
   await expect(view.getByText('You stopped it here. The work so far is kept.')).toBeVisible();
   await view.locator('.use').click();
@@ -192,6 +195,7 @@ test('no limit can be chosen at the limit, in the menu of the cost, and while th
   const cost = view.locator('.use');
   await garden.palette('limit: stop at $5');
   await garden.send('An expensive one');
+  await garden.asked();
   await card.getByRole('button', { name: 'Go on without a limit' }).press('Enter');
   await expect(view.getByText('You took the limit away.')).toBeVisible();
   await garden.wrote('Everything is finished now.');

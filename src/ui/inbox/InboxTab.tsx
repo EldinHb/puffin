@@ -32,6 +32,7 @@ export function InboxTab({ tab }: { tab: Tab }) {
 
   const scroller = useRef<HTMLDivElement>(null);
   const id = found && (found.one?.id ?? found.row.id);
+  const isBusy = useStore(dealing, (all) => all[id ?? '']?.isBusy ?? false);
   useLayoutEffect(() => {
     if (scroller.current) scroller.current.scrollTop = 0;
   }, [id]);
@@ -42,8 +43,8 @@ export function InboxTab({ tab }: { tab: Tab }) {
       <div ref={scroller} className={cx('scroll', !found && 'empty')} tabIndex={0} role="region" aria-label="What waits for you" data-first>
         {found ? (
           <AnsweringContext value={answering}>
-            <div className="col page" key={id}>
-              {found.one ? <One one={found.one} row={found.row} isInView={isInView} /> : <Line row={found.row} />}
+            <div className="col page" key={id} aria-busy={isBusy}>
+              {found.one ? <One one={found.one} row={found.row} isInView={isInView} tabId={tab.id} /> : <Line row={found.row} />}
               <End id={id!} isGone={found.isGone} />
             </div>
           </AnsweringContext>
@@ -64,7 +65,7 @@ function Bar({ found }: { found: Found }) {
   const { one, place, rows, isLater, isGone } = found;
   const button = one && placeButton(one);
   return (
-    <div className="inbar" role="toolbar" aria-label="What is shown">
+    <div className="inbar" role="toolbar" data-steps aria-label="What is shown">
       <span>{isLater ? 'Later' : isGone ? 'Settled' : `${place + 1} of ${rows.length}`}</span>
       <button type="button" className="icon" aria-label="Previous" data-tip="Previous (K)" onClick={() => go(-1)}>
         <Icon name="arrow_upward" />
@@ -94,7 +95,7 @@ function Bar({ found }: { found: Found }) {
 }
 
 /** What it is about, since when, and the thing itself. */
-function One({ one, row, isInView }: { one: Waiting; row: WaitingRow; isInView: boolean }) {
+function One({ one, row, isInView, tabId }: { one: Waiting; row: WaitingRow; isInView: boolean; tabId: string }) {
   const now = useNow();
   const title = useEngine(() => aboutOf(one)) || nameOf(one);
   const project = useEngine(() => projectName(one.projectId));
@@ -108,7 +109,7 @@ function One({ one, row, isInView }: { one: Waiting; row: WaitingRow; isInView: 
         </h2>
         <p className="dim">{[what, project, longWait(one.since, now), isLine(row) && `${at + 1} of ${row.all.length} in this line`].filter(Boolean).join(' · ')}</p>
       </div>
-      <Card one={one} isInView={isInView} />
+      <Card one={one} isInView={isInView} tabId={tabId} />
       {isLine(row) && (
         <div className="row">
           <button type="button" className="text" onClick={() => openInLine(null)}>
@@ -184,7 +185,7 @@ const SOON = 300;
 
 /** Below the card: what went wrong with the answer, or that there is nothing to answer any more. */
 function End({ id, isGone }: { id: string; isGone: boolean }) {
-  const problem = useStore(dealing, (now) => (now?.id === id ? now.problem : null));
+  const problem = useStore(dealing, (all) => all[id]?.problem);
   if (isGone) return <Settled />;
   return problem && <Notice problem={problem} />;
 }
@@ -201,7 +202,7 @@ function Settled() {
       {isShown && (
         <>
           <span>This is settled already.</span>
-          <button type="button" className="tonal" onClick={() => go(1)}>
+          <button type="button" className="tonal" data-steps onClick={() => go(1)}>
             Next
           </button>
         </>

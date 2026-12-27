@@ -21,6 +21,9 @@
 .lastwords > div { max-height: 220px; overflow-y: auto; }
 .inbox .settled { justify-content: space-between; }
 
+/* An answer on its way. Mostly it is through before this shows. */
+.inbox .page[aria-busy=true] :is(.card, .approval, .reply) button { opacity: .5; transition: opacity .2s .3s; }
+
 /* The number that chooses an answer */
 .inbox .options kbd { background: color-mix(in srgb, currentColor 12%, transparent); border-radius: 5px; min-width: 20px; margin-left: auto; text-align: center; font-size: 12px; }
 .inbox .reply { display: flex; gap: 8px; }

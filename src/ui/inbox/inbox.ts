@@ -1,7 +1,8 @@
-import { inboxOf, toProblem, type Inbox, type Problem, type Waiting, type WaitingRow } from '../../protocol/index.ts';
+import { inboxOf, needsOf, toProblem, type Inbox, type Problem, type Waiting, type WaitingRow } from '../../protocol/index.ts';
 import { engineState, loadChat, request, subscribe } from '../client.ts';
+import { forgetAnswered } from '../chat/answering.ts';
 import { drawNow, focusInside, panelElement } from '../lib/focus.ts';
-import { isFront } from '../lib/front.ts';
+import { isFront, wakes } from '../lib/front.ts';
 import { createStore } from '../lib/store.ts';
 import { moment } from '../lib/text.ts';
 import { activeTab, findTab, isInView, isTabInView, openTab, workspace } from '../panes/workspace.ts';
@@ -24,14 +25,14 @@ export const chosen = createStore<Choice | null>(null);
 
 const keyOf = ({ id, version }: Pick<Waiting, 'id' | 'version'>) => `${id} ${version}`;
 
-/** When another thing came in view, or the same one changed. A letter that was meant for what was there before does nothing to it. */
+/** When another thing came in view, or the same one changed, by the clock of `event.timeStamp`. */
 let shownAt = 0;
 let shownKey = '';
-export const isJustShown = () => Date.now() - shownAt < 400;
+export const shownSince = () => shownAt;
 function lookAtShown() {
   const found = foundNow();
   const key = found ? (found.one ? [found.one] : found.row.all).map(keyOf).join() : '';
-  if (key !== shownKey) shownAt = Date.now();
+  if (key !== shownKey) shownAt = performance.now();
   shownKey = key;
 }
 
@@ -48,7 +49,7 @@ export function holdInbox(held: boolean) {
 const done = new Set<string>();
 
 /** They have the chat in front of them, so it is no news that it answered. */
-const isSeen = ({ kind, chatId }: Waiting) => (kind === 'answer' || kind === 'failed') && isFront.get() && isInView('chat', chatId!);
+const isSeen = ({ kind, chatId }: Waiting) => ['answer', 'failed', 'cut'].includes(kind) && isFront.get() && isInView('chat', chatId!);
 
 const isSameOne = (one: Waiting, other: Waiting | undefined) =>
   one === other || (one.id === other?.id && one.version === other.version && one.since === other.since && one.item === other.item && JSON.stringify(one.wait) === JSON.stringify(other.wait));
@@ -59,7 +60,7 @@ const isSame = (rows: WaitingRow[], others: WaitingRow[]) => rows.length === oth
 let timer: ReturnType<typeof setTimeout> | undefined;
 /** The lines in the list. One that was there stays one, or the number would go up while the user works through it. */
 let lines: ReadonlySet<string> = new Set();
-const LONGEST = 24 * 60 * 60_000; // A timer cannot be much longer than some weeks, and one a day costs nothing.
+const LONGEST = 60_000; // Not longer, because a timer stands still while the computer sleeps.
 
 function refresh() {
   const state = engineState();
@@ -106,6 +107,8 @@ export function followInbox() {
   subscribe(follow);
   workspace.subscribe(follow);
   isFront.subscribe(follow);
+  wakes.subscribe(follow);
+  forgetAnswered(new Set([...engineState().chats.values()].flatMap((chat) => needsOf(chat).map(({ id }) => id))));
   follow();
 }
 
@@ -114,7 +117,7 @@ export function followInbox() {
 export function choose(next: Choice | null) {
   chosen.set(next);
   lookAtShown();
-  shownAt = Date.now();
+  shownAt = performance.now();
 }
 
 /** What is chosen, as it is now. */
@@ -211,30 +214,32 @@ export function go(by: 1 | -1) {
 // ---- What the user does with it ----
 
 interface Dealing {
-  /** What it is about. */
-  id: string;
   isBusy: boolean;
   problem: Problem | null;
 }
-export const dealing = createStore<Dealing | null>(null);
+/** By what it is about. Who answers one thing can go on with the next before the first is through. */
+export const dealing = createStore<Record<string, Dealing | undefined>>({});
+const setDealing = (id: string, one: Dealing | undefined) => dealing.set((all) => ({ ...all, [id]: one }));
 
 /**
  * Does something with what is shown, and then the next one is there. `said` is for a screen reader. When it goes
- * wrong, that stands below the card. Who went to something else meanwhile stays there.
+ * wrong, that stands below the card, or in it when `work` gives false. Who went to something else meanwhile stays there.
  */
 export async function deal(work: () => Promise<unknown>, said: string, place: Place = placeNow()): Promise<boolean> {
   const was = foundNow();
-  if (!was || dealing.get()?.isBusy) return false;
+  if (!was) return false;
   const id = was.one?.id ?? was.row.id;
+  if (dealing.get()[id]?.isBusy) return false; // The card says that it is busy.
   const choice = chosen.get();
-  dealing.set({ id, isBusy: true, problem: null });
+  setDealing(id, { isBusy: true, problem: null });
   try {
-    await work();
+    const isDone = (await work()) !== false;
+    setDealing(id, undefined);
+    if (!isDone) return false;
   } catch (error) {
-    dealing.set({ id, isBusy: false, problem: toProblem(error) });
+    setDealing(id, { isBusy: false, problem: toProblem(error) });
     return false;
   }
-  dealing.set(null);
   for (const one of was.one ? [was.one] : was.row.all) done.add(keyOf(one));
   refresh();
   if (chosen.get() !== choice) return true;
@@ -286,6 +291,6 @@ export async function backInList() {
     say('Back in the list');
     focusPlace('card');
   } catch (error) {
-    dealing.set({ id: found.one?.id ?? found.row.id, isBusy: false, problem: toProblem(error) });
+    setDealing(found.one?.id ?? found.row.id, { isBusy: false, problem: toProblem(error) });
   }
 }

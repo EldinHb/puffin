@@ -54,6 +54,13 @@ export class Puffin {
     await expect.poll(isStill).toBe(true);
   }
 
+  /** Until this asks something and stands there long enough to be read. An answer before that would be meant for what was there before. */
+  async asked(card = this.view.locator('.approval, .card.ask').last()) {
+    await expect(card).toBeVisible({ timeout: 30_000 });
+    await this.settled();
+    await this.page.waitForTimeout(450);
+  }
+
   /** The fake agent stops writing after these words, until they change or `goOn`. */
   holdAfter(words: string) {
     writeFileSync(join(this.home, 'hold'), words);

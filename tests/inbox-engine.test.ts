@@ -1,7 +1,9 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { inboxOf } from '../src/protocol/index.ts';
+import { Store } from '../src/engine/store.ts';
+import { inboxOf, type Item } from '../src/protocol/index.ts';
+import { aChat, aProject, aRepository, aTurn } from './records.ts';
 import { eventually, folder, online, openTrusted, start, stop, until, type TestClient } from './engine-client.ts';
 
 const HOUR = 3600_000;
@@ -50,6 +52,45 @@ test('a turn that the user stopped does not wait', async () => {
   await client.ask('stopTurn', { chatId });
   await until(client, chatId, 'Stopped');
   expect(now(client)).toEqual([]);
+});
+
+test('a turn that Puffin itself cut off waits, also in the middle of a question, until the user goes on or leaves it', async () => {
+  let client = await online();
+  const projectId = await openTrusted(client, garden());
+  const asks = await chatIn(client, projectId, 'approval');
+  const writes = await chatIn(client, projectId, 'long');
+  await until(client, asks, 'Asks for approval');
+  await until(client, writes, 'Working');
+  client.close();
+  stop();
+  await start();
+  client = await online();
+  expect(now(client).map(({ kind, chatId }) => [kind, chatId]).sort()).toEqual([['cut', asks], ['cut', writes]].sort());
+  await client.ask('seeChat', { chatId: writes, turnId: now(client).find(({ chatId }) => chatId === writes)!.version });
+  expect(now(client)).toMatchObject([{ kind: 'cut', chatId: asks }]);
+  await client.ask('continueChat', { chatId: asks });
+  await until(client, asks, 'Done');
+  expect(now(client)).toMatchObject([{ kind: 'answer', chatId: asks }]);
+});
+
+test('who decided about what a turn left behind has seen that turn, also for a window that opens later', () => {
+  const path = join(folder, 'settled');
+  mkdirSync(path);
+  const store = new Store(path);
+  store.putRepository(aRepository('p', { folder: path }));
+  store.putProject(aProject('p'));
+  const left = { result: 'thrown-away', limit: 'answered', 'pull-request': 'dropped', review: 'dropped' };
+  const put = (kind: string, state: string) => store.putItem({ id: `${kind}-i`, chatId: kind, turnId: `${kind}-t`, number: 1, createdAt: 1, kind, state } as unknown as Item);
+  for (const kind of Object.keys(left)) {
+    store.putChat(aChat(kind, 'p', { unread: `${kind}-t` }));
+    store.putTurn(aTurn(`${kind}-t`, kind, { state: 'done', endedAt: 2 }));
+    put(kind, 'open');
+  }
+  store.putChat({ ...store.chat('review')!, unread: 'another' });
+  expect(Object.keys(left).map((kind) => store.chat(kind)!.unread)).toEqual(['result-t', 'limit-t', 'pull-request-t', 'another']);
+  for (const [kind, state] of Object.entries(left)) put(kind, state);
+  expect(Object.keys(left).map((kind) => store.chat(kind)!.unread)).toEqual([undefined, undefined, undefined, 'another']);
+  store.close();
 });
 
 test('Later is kept over a restart, comes back by itself, and Undo brings it back at once', async () => {

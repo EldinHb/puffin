@@ -337,6 +337,7 @@ test('a task of a team shows the files that go with it: in the plan and in its t
   await expect(plan).toBeVisible({ timeout: 20_000 });
   const look = plan.getByRole('button', { name: 'Look at beds in spring.png' });
   await expect(look).toHaveCount(0);
+  await garden.asked();
   await plan.getByRole('button', { name: /^Make the links/ }).press('Enter');
   await expect(look).toBeVisible();
   await expect(plan).toContainText('Use beds in spring.png');

@@ -20,6 +20,7 @@ async function propose(garden: Puffin, text = 'Share a garden with a team') {
 
 async function begin(garden: Puffin, text?: string) {
   await propose(garden, text);
+  await garden.asked();
   await plan(garden).getByRole('button', { name: 'Approve and start' }).click();
 }
 
@@ -29,6 +30,7 @@ test('the plan: who does what, how much they ask and the limit can be chosen, an
   const { page } = garden;
   await propose(garden);
   const pick = async (button: string | RegExp, choice: string | RegExp) => {
+    await garden.asked();
     await plan(garden).getByRole('button', { name: button }).click();
     await page.getByRole('menuitemradio', { name: choice }).click();
   };
@@ -37,6 +39,7 @@ test('the plan: who does what, how much they ask and the limit can be chosen, an
   await expect(plan(garden).getByRole('button', { name: 'Limit: No limit' })).toBeVisible();
   await expect(plan(garden)).toContainText('3 agents work, each in a copy of its own.');
 
+  await garden.asked();
   await plan(garden).getByRole('button', { name: /^Make the links/ }).click();
   await expect(plan(garden)).toContainText('Give every garden a link that shows it to others.');
   await pick(/^Backend:/, 'Fake Codex');
@@ -68,6 +71,7 @@ test('the plan: who does what, how much they ask and the limit can be chosen, an
 test('a team to its end, by keyboard: what agents say, one task, one result, and the board', async ({ garden }) => {
   const { page } = garden;
   await propose(garden, 'Share a garden with a team: message, finding, asks the lead');
+  await garden.asked();
   await plan(garden).getByRole('button', { name: 'Approve and start' }).press('Enter');
   await expect(garden.box).toBeFocused();
   await expect(card(garden).getByRole('progressbar')).toHaveAttribute('aria-valuemax', '4');
@@ -129,6 +133,7 @@ test('a team at work can get more workers: the card says so, has no review to ch
     await garden.settled();
     await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/team-more.png` });
   }
+  await garden.asked();
   await more.getByRole('button', { name: 'Add to the team' }).press('Enter');
   await page.getByRole('button', { name: 'You added to the team: 1 task, 1 agent' }).press('Enter');
   await expect(page.getByText('Writer: Fake agent, Fake Large')).toBeVisible();
@@ -141,6 +146,7 @@ test('a team at work can get more workers: the card says so, has no review to ch
 test('no to more workers leaves the team at work', async ({ garden }) => {
   const { page } = garden;
   await begin(garden, 'Share it with a team: more hands');
+  await garden.asked();
   await page.getByRole('region', { name: 'Plan for more workers' }).getByRole('button', { name: 'No more workers' }).click({ timeout: 30_000 });
   await expect(page.getByText('You wanted no more workers.')).toBeVisible();
   await isOver(garden);
@@ -159,6 +165,7 @@ test('what a worker may do is asked in the chat of the lead, by name, and the bo
   await expect(waiting).toHaveCount(1);
   await waiting.click();
   await expect(asked.getByRole('button', { name: 'Don’t allow' })).toBeFocused();
+  await garden.asked();
   await asked.getByRole('button', { name: 'Allow', exact: true }).click();
   await expect(asked).toHaveCount(0);
   await expect(garden.box).toBeFocused();
@@ -309,6 +316,7 @@ for (const part of ['plan', 'light mode', 'dark mode', 'ledger']) {
       for (const theme of ['light mode', 'dark mode', 'ledger']) await everywhere(theme, look);
       return;
     }
+    await garden.asked();
     await plan(garden).getByRole('button', { name: 'Approve and start' }).click();
     await expect(page.getByRole('region', { name: 'Approval' })).toBeVisible({ timeout: 20_000 });
     await card(garden).getByRole('button', { name: /^Read what the agents say/ }).click();
