@@ -122,7 +122,7 @@ export function tabsInView(): Tab[] {
 }
 
 /** Whether it is on screen, in any pane. */
-export const isInView = (kind: string, about: string) => tabsInView().some((tab) => tab.kind === kind && tab.about === about);
+export const isInView = (kind: string, about: string | null) => tabsInView().some((tab) => tab.kind === kind && tab.about === about);
 
 /** Whether this tab can be seen now. */
 export const isTabInView = (id: string) => {

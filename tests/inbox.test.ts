@@ -178,12 +178,18 @@ test('a line opens on its list, then goes through its things and on to the next 
   expect(after({ ...was, row: { ...was.row, all: [a!, ...left.flatMap(({ all }) => all)] } }, of(left))?.one?.chatId).toBe('b');
 });
 
-test('Later is the next summary, tomorrow at nine or Monday at nine, on the clock of here', () => {
+test('Later is the next summary, tomorrow at nine or Monday at nine, on the clock of here, and one moment has one name', () => {
   const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute).getTime();
+  const all = (from: number, next: number, isOn = true) => laterTimes(from, { isOn, next }).map(({ text, until }) => [text, until]);
   // Friday 25 December 2026.
-  expect(laterTimes(at(25, 8))).toEqual({ summary: at(25, 9), tomorrow: at(26, 9), week: at(28, 9) });
-  expect(laterTimes(at(25, 9)).summary).toBe(at(25, 14));
-  expect(laterTimes(at(25, 14, 1)).summary).toBe(at(26, 9));
-  expect(laterTimes(at(28, 8)).week).toBe(at(35, 9)); // On a Monday it is the next one.
+  expect(all(at(25, 8), at(25, 9))).toEqual([['With the next summary', at(25, 9)], ['Tomorrow', at(26, 9)], ['Next week', at(28, 9)]]);
+  expect(all(at(25, 15), at(26, 9))).toEqual([['Tomorrow', at(26, 9)], ['Next week', at(28, 9)]]);
+  expect(all(at(25, 15), at(26, 7))[0]).toEqual(['With the next summary', at(26, 7)]);
+  expect(all(at(27, 15), at(28, 9))).toEqual([['Tomorrow', at(28, 9)]]); // On a Sunday.
+  expect(all(at(28, 8), at(28, 9)).at(-1)).toEqual(['Next week', at(35, 9)]); // On a Monday it is the next one.
+  // Without summaries it is only a time of today.
+  expect(all(at(25, 8), at(25, 9), false)[0]).toEqual(['Later today', at(25, 9)]);
+  expect(all(at(25, 15), at(26, 7), false)).toHaveLength(2);
+  expect(laterTimes(at(25, 8), null)).toHaveLength(2);
   expect([at(25, 14), at(28, 9), at(35, 9)].map((time) => timeBack(time, at(25, 8)))).toEqual(['Today, 14:00', 'Monday, 09:00', 'Monday 4 January, 09:00']);
 });
