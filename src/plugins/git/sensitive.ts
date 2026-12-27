@@ -39,10 +39,28 @@ export async function askAboutKeys(host: Host, texts: string[], isMeant = false)
   if (found) throw new ProblemError('has-key', `There is ${found} in it. Nothing was sent.`, 'Take it out, or send it as it is when that is what you mean.');
 }
 
-/** Code gives things a name like "token" all the time, so there only the shape of a key counts. */
+/** A value that stands behind a name for a secret in a file, or behind "Bearer". */
+const VALUES = [
+  /\b(?:Bearer|Basic)\s+([\w.~+/=-]{16,})/gi,
+  /[\w.-]*(?:passw(?:or)?d|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential)[\w.-]*["'`]?\s*(?::|=>?|:=)\s*["'`]([^\s"'`]{12,})["'`]/gi,
+  /^\s*(?:export\s+)?[\w.-]*(?:passw(?:or)?d|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential)[\w.-]*(?:=|:\s+)([\w.~+/=!@#%^&*-]{16,})\s*$/gim,
+];
+const MADE_UP = /example|sample|dummy|fake|mock|test|your|change|placeholder|replace|x{4}|0{4}|\*{3}|1234|abcd|\$\{|\{\{|<|process\.env/i;
+/** Each different character counts, so that a word or a name with a number is none. */
+const DIFFERENT = 10;
+const looksReal = (value: string) => /[a-z]/i.test(value) && /\d/.test(value) && new Set(value).size >= DIFFERENT && !MADE_UP.test(value) && !/^[a-z]+([-_./][a-z]+)*[-_./]?\d{0,3}$/i.test(value);
+
+/**
+ * For files. In a comment every value behind "password" counts, and `keyIn` is for that. In code that would stop nearly every
+ * round: forms, tests and examples are full of `password: 'secret'`, `token: string` and `Bearer ${token}`, and somebody who
+ * is asked about those each time says yes without looking. So here a value counts when it has the shape of a known key, when
+ * it is one of the user's own, or when it stands behind such a name or behind "Bearer" and is as random as only a real one is:
+ * long, letters and digits, and without the words with which people mark one that is made up. A short password that somebody
+ * thought of is not found. The user sees the change on the card, unless they chose that it goes by itself.
+ */
 export function keyInCode(text: string, env: Record<string, string | undefined>): string | null {
   const plain = text.replace(/\s+/g, '');
-  if (KEYS.some((one) => one.test(text))) return LIKE_A_KEY;
+  if (KEYS.some((one) => one.test(text)) || VALUES.some((one) => [...text.matchAll(one)].some(([, value]) => looksReal(value!)))) return LIKE_A_KEY;
   const found = Object.entries(env).find(([name, value]) => value && value.length >= SHORTEST_SECRET && SECRET_NAME.test(name) && !/^[/~]|^\d+$|^(true|false)$/i.test(value) && [value, Buffer.from(value).toString('base64').replace(/=+$/, '')].some((one) => plain.includes(one.replace(/\s+/g, ''))));
   return found ? `the value of ${found[0]} on your computer` : null;
 }
