@@ -186,6 +186,7 @@ test('a round that is ready is changed and sent, or given back to the agent', as
   const answer = card.getByRole('textbox', { name: /^Answer to / }).first();
   const send = card.getByRole('button', { name: /^Push and answer/ });
   await answer.fill('');
+  await garden.asked();
   await send.click();
   await expect(card).toContainText('An answer is empty.');
   await answer.fill('Done, in my own words.');
@@ -193,6 +194,7 @@ test('a round that is ready is changed and sent, or given back to the agent', as
   await say.fill('Shorter');
   await expect(card.getByRole('button', { name: 'Work on it again' })).toBeVisible();
   await say.fill('');
+  await garden.asked();
   await send.click();
   await expect(view).toContainText('Ready to push and answer. You answered this.');
   await view.getByRole('button', { name: 'Round 1: Pushed and answered 1 comment' }).press('Enter');
@@ -208,6 +210,7 @@ test('the point that is left shows both sides as quotations, in the chat, the In
   await garden.waits('noor and the agent do not agree');
   await garden.openPull('One pump for all beds');
   await expect(card).toBeVisible();
+  await garden.asked();
   await card.getByRole('button', { name: 'Keep it, and tell noor why' }).click();
   await expect(card).toHaveCount(0);
 });
@@ -218,6 +221,7 @@ test('a check that fails without the change says so, and can be left', async ({ 
   const card = view.getByRole('region', { name: 'This check fails without your change too' });
   await expect(card).toContainText('“integration”');
   await expect(card.getByRole('group', { name: 'What the check said' })).toContainText('the test garden did not answer');
+  await garden.asked();
   await card.getByRole('button', { name: 'Leave it' }).click();
   await expect(view).toContainText('This check fails without your change too. You answered this.');
 });

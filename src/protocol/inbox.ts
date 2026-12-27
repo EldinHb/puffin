@@ -7,13 +7,13 @@ import { resultStatus, statusOf } from './status.ts';
 // this. It is worked out from the state each time, so nothing in it can be old.
 
 /** In the order of the Inbox: agents that cannot go on without you, then finished work, then pull requests, first your own. */
-const KINDS = ['question', 'approval', 'plan', 'team', 'repository', 'limit', 'watch', 'stuck', 'failed', 'plugin', 'result', 'answer', 'pull-request', 'review'] as const;
+const KINDS = ['question', 'approval', 'plan', 'team', 'repository', 'limit', 'watch', 'stuck', 'failed', 'cut', 'plugin', 'result', 'answer', 'pull-request', 'review'] as const;
 export type WaitingKind = (typeof KINDS)[number];
 
 export interface Waiting {
   /** Stays the same for as long as it is about the same thing, also after a restart. */
   id: string;
-  /** Another one when the thing itself changed, so that what was put away for later comes back. */
+  /** Another one when the thing itself changed or happened again, so that what was put away for later comes back. */
   version: string;
   kind: WaitingKind;
   /** Null for what is of no project, such as a sign-in. */
@@ -23,13 +23,13 @@ export interface Waiting {
   since: number;
   /** An agent stands still in the middle of its work until there is an answer. */
   agentWaits: boolean;
-  /** What asks, for everything in a chat but an answer, a failure and a team that got stuck. */
+  /** What asks, for everything in a chat but how a turn ended and a team that got stuck. */
   item?: NeedsYouItem;
   /** What a plugin that comes with Puffin waits for. */
   wait?: PluginWait & { pluginId: string };
 }
 
-/** One line in the Inbox. Three or more of a kind in one project share one, and count as one. */
+/** One line in the Inbox. Three or more of a kind in one project share one, and count as one, also when fewer are left. */
 export interface WaitingRow {
   id: string;
   kind: WaitingKind;
@@ -62,7 +62,8 @@ const waitsOfItem = (chat: Chat, item: NeedsYouItem): Waiting => ({
 });
 
 const AFTER_TURN = ['result', 'limit', 'pull-request', 'review'];
-const isSettled = (item: Item) => 'state' in item && AFTER_TURN.includes(item.kind) && !['open', 'shown', 'replaced', 'partly-accepted'].includes(item.state);
+/** The user decided about what a turn left behind, and so has seen how that turn ended. */
+export const isSettled = (item: Item) => 'state' in item && AFTER_TURN.includes(item.kind) && !['open', 'shown', 'replaced', 'partly-accepted'].includes(item.state);
 
 /** By the state of a chat, which is another one with each change. So streaming in one chat does not look through all of them. */
 const known = new WeakMap<ChatState, Waiting[]>();
@@ -73,7 +74,7 @@ function waitsOfChat(state: ChatState): Waiting[] {
   return waits;
 }
 
-/** Everything in one chat. Also what is no item: an answer, a failure, and a team that got stuck. */
+/** Everything in one chat. Also what is no item: how the last turn ended, and a team that got stuck. */
 function lookAt(state: ChatState): Waiting[] {
   const { chat, turns, items } = state;
   const needs = needsOf(state);
@@ -81,28 +82,29 @@ function lookAt(state: ChatState): Waiting[] {
   const turn = turns.at(-1);
   if (!turn || chat.forPull) return []; // What went wrong there is told with the pull request.
   const status = statusOf({ turn, need: undefined, result: items.findLast((item) => item.kind === 'result'), team: chat.team }).state;
-  const one = (kind: WaitingKind): Waiting[] => [{ id: `${kind}:${chat.id}`, version: turn.id, kind, projectId: chat.projectId, chatId: chat.id, since: turn.endedAt ?? turn.startedAt, agentWaits: false }];
-  if (status === 'needs-you') return one('stuck');
-  // Who accepted its work, or answered what it left behind, has seen it.
-  if (chat.unread !== turn.id || items.some((item) => item.turnId === turn.id && isSettled(item))) return [];
+  const one = (kind: WaitingKind, version = turn.id, since = turn.endedAt ?? turn.startedAt): Waiting[] => [{ id: `${kind}:${chat.id}`, version, kind, projectId: chat.projectId, chatId: chat.id, since, agentWaits: false }];
+  // It can get stuck again while no turn of the lead came between.
+  if (status === 'needs-you') return one('stuck', `${turn.id} ${chat.team?.stoppedAt ?? ''}`, chat.team?.stoppedAt);
+  if (chat.unread !== turn.id) return [];
+  if (status === 'stopped') return turn.stoppedBy === 'engine' ? one('cut') : [];
   return status === 'failed' ? one('failed') : status === 'done' ? one('answer') : [];
 }
 
 const waitsOfPlugins = (plugins: ClientState['plugins']): Waiting[] =>
   plugins
     .filter(({ isOn, outside }) => isOn && !outside)
-    .flatMap(({ id: pluginId, waits = [] }) => waits.map((wait) => ({ id: `${pluginId}:${wait.id}`, version: wait.version, kind: 'plugin' as const, projectId: wait.projectId, chatId: null, since: wait.since, agentWaits: false, wait: { ...wait, pluginId } })));
+    .flatMap(({ id: pluginId, waits = [] }) => waits.map((wait) => ({ id: `${pluginId}:${wait.id}`, version: `${wait.since} ${wait.version}`, kind: 'plugin' as const, projectId: wait.projectId, chatId: null, since: wait.since, agentWaits: false, wait: { ...wait, pluginId } })));
 
-/** `isSeen` leaves out what the user has in front of them at this moment. */
-export function inboxOf(state: State, now: number, isSeen: (one: Waiting) => boolean = () => false): Inbox {
+/** `isSeen` leaves out what the user has in front of them at this moment. `lines`: the ids of the shared lines that were there already. Those stay one line until one thing is left in them. */
+export function inboxOf(state: State, now: number, isSeen: (one: Waiting) => boolean = () => false, lines: ReadonlySet<string> = new Set()): Inbox {
   const later = new Map(state.later.filter(({ until }) => until > now).map((one) => [one.id, one.version]));
   const all = [...[...state.chats.values()].flatMap(waitsOfChat), ...waitsOfPlugins(state.plugins)].filter((one) => !isSeen(one));
   const isLater = ({ id, version }: Waiting) => later.get(id) === version;
-  return { now: rowsOf(all.filter((one) => !isLater(one))), later: rowsOf(all.filter(isLater), 'later:') };
+  return { now: rowsOf(all.filter((one) => !isLater(one)), lines), later: rowsOf(all.filter(isLater), lines, 'later:') };
 }
 
 /** `where` keeps the ids of shared lines apart. */
-function rowsOf(all: Waiting[], where = ''): WaitingRow[] {
+function rowsOf(all: Waiting[], lines: ReadonlySet<string>, where = ''): WaitingRow[] {
   const groups = new Map<string, Waiting[]>();
   for (const one of all.sort((a, b) => a.since - b.since || (a.id < b.id ? -1 : 1))) {
     const key = `${where}many:${one.kind}:${one.projectId ?? ''}`;
@@ -110,6 +112,6 @@ function rowsOf(all: Waiting[], where = ''): WaitingRow[] {
   }
   const rowOf = (id: string, members: Waiting[]): WaitingRow => ({ id, kind: members[0]!.kind, projectId: members[0]!.projectId, since: members[0]!.since, all: members });
   return [...groups]
-    .flatMap(([key, members]) => (members.length >= ENOUGH ? [rowOf(key, members)] : members.map((one) => rowOf(one.id, [one]))))
+    .flatMap(([key, members]) => (members.length >= ENOUGH || (members.length > 1 && lines.has(key)) ? [rowOf(key, members)] : members.map((one) => rowOf(one.id, [one]))))
     .sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || a.since - b.since);
 }

@@ -11,9 +11,10 @@ import { openMenu } from '../../shell/state.ts';
 import { Slow } from '../Refused.tsx';
 import { whereNow } from '../where.ts';
 import { AgentChips } from './AgentChips.tsx';
-import { allPulls, FOR_ALL, loginOf, nameOfPlace, setForAll, setPlace } from './all-pulls.ts';
+import { allPulls, FOR_ALL, nameOfPlace, setForAll, setPlace } from './all-pulls.ts';
 import { useCall } from './proposals.ts';
 import { OWN } from './PullPart.tsx';
+import { loginOf } from './pull-list.ts';
 
 /** What agents may do with pull requests: first what goes out without asking, then the choices of one project, then those of all. */
 export function PullSettings() {

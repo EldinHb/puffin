@@ -33,7 +33,7 @@ function nameOfItem(item: NeedsYouItem): string {
 }
 
 export const nameOf = ({ kind, item, wait }: Waiting): string =>
-  item ? nameOfItem(item) : wait ? wait.title : kind === 'stuck' ? 'The team got stuck' : kind === 'failed' ? 'The agent could not finish this' : 'Has answered';
+  item ? nameOfItem(item) : wait ? wait.title : kind === 'stuck' ? 'The team got stuck' : kind === 'failed' ? 'The agent could not finish this' : kind === 'cut' ? 'Stopped, because Puffin restarted' : 'Has answered';
 
 /** Of three or more. */
 const MANY: Record<WaitingKind, string> = {
@@ -46,6 +46,7 @@ const MANY: Record<WaitingKind, string> = {
   watch: 'pull requests that need you',
   stuck: 'teams that got stuck',
   failed: 'chats that could not finish',
+  cut: 'chats were cut off',
   plugin: 'schedules that cannot go on',
   result: 'results to look at',
   answer: 'answers',
@@ -63,7 +64,7 @@ export const placeOf = (row: WaitingRow) => (isLine(row) ? projectName(row.proje
 
 const ICONS: Record<Exclude<WaitingKind, 'result' | 'plugin'>, IconName> = {
   question: 'help', approval: 'shield', plan: 'checklist', team: 'checklist', repository: 'folder', limit: 'pause_circle', watch: 'error',
-  stuck: 'error', failed: 'error', answer: 'forum', 'pull-request': 'arrow_upward', review: 'checklist',
+  stuck: 'error', failed: 'error', cut: 'pause_circle', answer: 'forum', 'pull-request': 'arrow_upward', review: 'checklist',
 };
 export function iconOf({ kind, item, wait }: Waiting): IconName {
   if (kind === 'result') return item?.kind === 'result' && resultStatus(item).icon === 'problem' ? 'error' : 'check_circle';

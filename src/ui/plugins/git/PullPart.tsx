@@ -10,12 +10,13 @@ import { Icon } from '../../components/Icon.tsx';
 import { focusInside } from '../../lib/focus.ts';
 import { openMenu } from '../../shell/state.ts';
 import { AgentChips } from './AgentChips.tsx';
-import { allPulls, isOnIn, reviewPull, setOwn, takeBefore } from './all-pulls.ts';
+import { allPulls, reviewPull, setOwn, takeBefore } from './all-pulls.ts';
 import { ReviewCard } from './Cards.tsx';
 import { canRead, openSource } from './github.ts';
 import { useItem } from './ProposalTabs.tsx';
 import { useCall } from './proposals.ts';
 import { WatchCard } from './WatchCards.tsx';
+import { isOnIn } from './pull-list.ts';
 
 export const OWN: Record<Own, string> = { 'by-itself': 'By itself', prepare: 'Prepare, then ask me', nothing: 'Nothing' };
 

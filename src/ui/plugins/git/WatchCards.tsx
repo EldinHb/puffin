@@ -160,8 +160,9 @@ const OFF = <p className="dim">The plugin Git is off. Turn it on under Plugins t
 function useAnswer(item: WatchItem) {
   const { isInbox, give } = useAnswering();
   return async (answer: Parameters<typeof answerWatch>[1], said: string) => {
-    const works = await answerWatch(item, answer);
-    if (works && isInbox) await give(item.chatId, () => Promise.resolve(), said);
+    let works = false;
+    const work = async () => (works = await answerWatch(item, answer)); // What went wrong stands in the card.
+    await (isInbox ? give(item.chatId, work, said) : work());
     return works;
   };
 }

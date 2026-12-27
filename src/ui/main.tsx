@@ -17,6 +17,7 @@ import { engineState, subscribe } from './client.ts';
 import { resumeSending } from './chat/actions.ts';
 import { resumeAdding } from './chat/add-files.ts';
 import { followFiles } from './chat/kept-files.ts';
+import { holdEarlyClicks } from './inbox/early.ts';
 import { listenToKeys } from './commands/keys.ts';
 import { followInbox } from './inbox/inbox.ts';
 import { focusInside } from './lib/focus.ts';
@@ -68,6 +69,7 @@ const start = () => {
   followEngine();
   followNotices();
   followInbox();
+  holdEarlyClicks();
   listenToKeys();
   followFiles();
   resumeSending();

@@ -328,6 +328,7 @@ if (app.requestSingleInstanceLock()) {
     // A locked screen can leave the window in front.
     powerMonitor.on('lock-screen', () => setFront(false));
     powerMonitor.on('unlock-screen', () => setFront(window?.isFocused() ?? false));
+    powerMonitor.on('resume', () => tell({ type: 'awake' }));
     setMenu();
     await starts.ask(isHidden ? () => Promise.resolve(process.env.PUFFIN_TEST_SHIFT === '1') : () => desktop.isShiftHeld());
     openWindow();

@@ -1985,7 +1985,7 @@ export class Chats {
       const chat = this.store.chat(turn.chatId)!;
       // A chat from before this was counted starts with all its turns.
       const used = !now.usage ? chat.used : chat.used ? addUsage(chat.used, now.usage) : this.store.turns(chat.id).flatMap((one) => one.usage ?? []).reduce(addUsage);
-      const isUnread = isForUser(chat, now, end.state);
+      const isUnread = isForUser(chat, now, end);
       if (now.usage || isUnread) this.store.putChat({ ...chat, used, ...(isUnread && { unread: turn.id }) });
       if (end.isUnseen) this.results?.tellUnseen(turn.chatId);
       if (end.isUnseen && end.problem && end.state === 'stopped') this.sayUnseen(turn, end.problem);
@@ -2162,9 +2162,9 @@ function onlyForbids(text: string): string {
 
 const NO_SETTINGS: ProjectSettings = { texts: [], servers: [], digest: '' };
 
-/** Whether somebody waits to hear how this turn ended. A run that began by itself only when it failed: what it did otherwise is no question to anyone. */
-const isForUser = ({ lead, byItself, schedule }: Chat, { number }: Turn, state: Turn['state']) =>
-  !lead && !byItself && (state === 'failed' || (state === 'done' && (!schedule || number > 1)));
+/** Whether somebody waits to hear how this turn ended. A run that began by itself only when it did not come to its end: what it did otherwise is no question to anyone. */
+const isForUser = ({ lead, byItself, schedule }: Chat, { number }: Turn, { state, stoppedBy }: Partial<Turn>) =>
+  !lead && !byItself && (state === 'failed' || stoppedBy === 'engine' || (state === 'done' && (!schedule || number > 1)));
 
 const failed = (error: unknown) => ({ state: 'failed' as const, problem: toProblem(explained(error)) });
 

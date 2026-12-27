@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { PullSettings, type AnyPull, type PullPlace } from '../src/plugins/git/contract.ts';
 import type { PullStatus } from '../src/plugins/git/pull-status.ts';
-import { grouped, loginOf, troubles } from '../src/ui/plugins/git/all-pulls.ts';
+import { grouped, loginOf, troubles } from '../src/ui/plugins/git/pull-list.ts';
 import { withoutUnseen } from '../src/ui/lib/theirs.ts';
 
 const pull = (number: number, isMine: boolean, status: PullStatus) => ({ source: { number }, isMine, status }) as unknown as AnyPull;
@@ -18,8 +18,8 @@ describe('the list of all pull requests', () => {
   });
 
   test('says once what is wrong everywhere', () => {
-    expect(troubles([place('a', { wrong: offline, lookedAt: null }), place('b', { wrong: offline, lookedAt: null })])).toEqual([{ is: 'offline', text: 'No connection. Puffin looks again by itself.' }]);
-    expect(troubles([place('a'), place('b')])).toEqual([]);
+    expect(troubles([place('a', { wrong: offline, lookedAt: null }), place('b', { wrong: offline, lookedAt: null })], String)).toEqual([{ is: 'offline', text: 'No connection. Puffin looks again by itself.' }]);
+    expect(troubles([place('a'), place('b')], String)).toEqual([]);
   });
 
   test('names the account only when there is one', () => {

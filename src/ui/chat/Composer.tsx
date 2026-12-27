@@ -149,7 +149,7 @@ function About({ tabId }: { tabId: string }) {
 }
 
 /** What the message points at in the browser. */
-function PointsAt({ tabId, draftKey }: { tabId: string; draftKey: string }) {
+export function PointsAt({ tabId, draftKey }: { tabId: string; draftKey: string }) {
   const pointed = useStore(points, (all) => all[draftKey]);
   if (!pointed) return null;
   return (

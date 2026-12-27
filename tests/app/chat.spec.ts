@@ -47,6 +47,7 @@ test('an approval and a question are answered in place, and wait in the Inbox un
   await garden.view.getByRole('button', { name: 'Open the chat' }).click();
   // An Enter too many must not say yes.
   await expect(card.getByRole('button', { name: 'Don’t allow' })).toBeFocused();
+  await garden.asked();
   await page.keyboard.press('Tab');
   await page.keyboard.press('Enter');
   await expect(garden.box).toBeFocused();
@@ -56,10 +57,12 @@ test('an approval and a question are answered in place, and wait in the Inbox un
   await expect(view).toContainText('Installed. You can use it now.');
 
   await garden.send('Now a question');
+  await garden.asked();
   await view.getByRole('button', { name: 'The whole week' }).click();
   await garden.wrote('Clear, I go with this: The whole week.');
   await garden.send('One more question');
   await view.getByRole('textbox', { name: 'Your own answer' }).fill('Only on Mondays');
+  await garden.asked();
   await page.keyboard.press('Enter');
   await garden.wrote('Clear, I go with this: Only on Mondays.');
 });

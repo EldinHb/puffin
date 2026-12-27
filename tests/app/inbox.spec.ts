@@ -8,8 +8,14 @@ const shoot = async (garden: Puffin, name: string) => {
   await garden.settled();
   if (process.env.PUFFIN_SHOTS) await garden.page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/${name}.png` });
 };
-/** A letter does nothing to a card that has only just come. */
-const readIt = (garden: Puffin) => garden.page.waitForTimeout(450);
+const theCard = (garden: Puffin) => garden.view.getByRole('region', { name: 'What waits for you' });
+const said = (garden: Puffin) => garden.page.locator('.sr[aria-live]');
+/** An answer does nothing to a card that has only just come. That can be a moment after its heading. */
+async function readIt(garden: Puffin) {
+  await expect(garden.view.locator('.inbox .page').locator('.card, .approval, .bundle, .reply').first()).toBeVisible();
+  await garden.settled();
+  await garden.page.waitForTimeout(450);
+}
 
 /** Chats that each ask for the same approval, or whatever the text says. The first is the oldest. */
 async function chats(garden: Puffin, ...texts: string[]) {
@@ -133,16 +139,224 @@ test('three of a kind are one line that counts as one, and there is no yes to al
   await garden.palette('inbox');
   await rows(garden).filter({ hasText: '3 approvals' }).click();
   await expect(heading(garden)).toHaveText('3 approvals');
-  await expect(garden.view.locator('.bundle .rowbtn')).toHaveCount(3);
+  await expect(garden.view.locator('.bundle .rowbtn b')).toHaveText(['approval one', 'approval two', 'approval three']);
+  await expect(garden.view.locator('.bundle .rowbtn small').first()).toHaveText('npm install date-fns');
   await expect(garden.view.getByRole('button', { name: /allow/i })).toHaveCount(0);
   await shoot(garden, 'inbox-line-light-1440');
+  await readIt(garden);
   await garden.view.getByRole('button', { name: 'Start with the first' }).press('Enter');
   await expect(heading(garden)).toHaveText('approval one');
   await expect(garden.view).toContainText('1 of 3 in this line');
+  await expect(theCard(garden)).toBeFocused();
+  await expect(said(garden)).toContainText('Approve: Run a command, 1 of 3 in this line');
+  await readIt(garden);
+  await garden.view.getByRole('button', { name: 'Back to the line' }).press('Enter');
+  await expect(theCard(garden)).toBeFocused();
+  await expect(said(garden)).toContainText('3 approvals, 2 of 2');
+  await readIt(garden);
+  await garden.view.locator('.bundle .rowbtn').first().press('Enter');
+  await expect(theCard(garden)).toBeFocused();
   await readIt(garden);
   await page.keyboard.press('d');
   await expect(heading(garden)).toHaveText('approval two');
-  await count(garden, 3); // Two are no line any more.
+  await expect(garden.view).toContainText('1 of 2 in this line');
+  await expect(rows(garden).filter({ hasText: '2 approvals' })).toHaveCount(1); // It stays one line, so the number does not go up.
+  await readIt(garden);
+  await page.keyboard.press('d');
+  await expect(heading(garden)).toHaveText('approval three');
+  await expect(garden.view).not.toContainText('in this line');
+  await expect(rows(garden).filter({ hasNotText: 'Has answered' })).toHaveText([/Which days/, /Approve/]);
+});
+
+test('Enter goes to the button that only opens something, and never to one that answers', async ({ garden }) => {
+  const { page } = garden;
+  await chats(garden, 'approval one', 'A question', 'A job in the garden');
+  await count(garden, 3);
+  await garden.palette('inbox');
+  for (const name of [/Which days/, /Approve/]) {
+    await rows(garden).filter({ hasText: name }).press('Enter');
+    await expect(theCard(garden)).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(rows(garden)).toHaveCount(3);
+  }
+  await rows(garden).filter({ hasText: 'Ready to accept' }).press('Enter');
+  await expect(garden.view.getByRole('button', { name: 'Look at the changes' })).toBeFocused();
+});
+
+test('when the thing itself changes while it is shown, a letter for what was there before does nothing', async ({ garden }) => {
+  const [chatId] = await chats(garden, 'An error');
+  const goOn = () => garden.ask('sendMessage', { chatId: chatId!, text: 'An error again' });
+  await count(garden, 1);
+  await garden.palette('inbox');
+  await expect(garden.view).toContainText('The agent could not finish this');
+  await readIt(garden);
+  // As quick as it can be: the key comes in the moment that the new one is drawn.
+  await garden.page.evaluate(() => {
+    let wasGone = false;
+    const watcher = new MutationObserver(() => {
+      const isThere = document.querySelector('.inbar [data-letter=L]') !== null;
+      wasGone ||= !isThere;
+      if (!wasGone || !isThere) return;
+      watcher.disconnect();
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true, cancelable: true }));
+      setTimeout(() => (document.body.dataset.pressed = 'l'), 100);
+    });
+    watcher.observe(document.body, { childList: true, subtree: true });
+  });
+  await goOn();
+  await expect(garden.page.locator('body[data-pressed]')).toHaveCount(1, { timeout: 25_000 });
+  await expect(garden.page.locator('.menu')).toHaveCount(0);
+  await readIt(garden);
+  await garden.page.keyboard.press('l');
+  await expect(garden.page.locator('.menu')).toBeVisible();
+});
+
+test('a second click does nothing to the card that came under the pointer, however slow a double click is here', async ({ garden }) => {
+  const { page } = garden;
+  await chats(garden, 'approval one', 'approval two', 'approval three', 'approval four');
+  await garden.palette('inbox');
+  await rows(garden).filter({ hasText: '4 approvals' }).click();
+  await readIt(garden);
+  await garden.view.getByRole('button', { name: 'Start with the first' }).click();
+  const answer = async (from: string, to: string, again: () => Promise<void>) => {
+    await expect(heading(garden)).toHaveText(from);
+    await garden.settled();
+    await readIt(garden);
+    const { x, y, width, height } = (await approval(garden).getByRole('button', { name: /^Allow once/ }).boundingBox())!;
+    await page.mouse.click(x + width / 2, y + height / 2);
+    await again();
+    await page.waitForTimeout(500);
+    await expect(heading(garden)).toHaveText(to);
+    await expect(approval(garden)).toBeVisible();
+  };
+  const click = async (clickCount: number) => {
+    await page.mouse.down({ clickCount });
+    await page.mouse.up({ clickCount });
+  };
+  await answer('approval one', 'approval two', () => page.waitForTimeout(120).then(() => click(1)));
+  await answer('approval two', 'approval three', () => page.waitForTimeout(300).then(() => click(1)));
+  // The system takes these for one double click.
+  await answer('approval three', 'approval four', () => page.waitForTimeout(700).then(() => click(2)));
+  await click(1);
+  await expect(rows(garden).filter({ hasText: 'Approve' })).toHaveCount(0);
+});
+
+test('an answer that is slow holds up no other one, and none is lost', async ({ garden }) => {
+  const { page } = garden;
+  await chats(garden, 'approval one', 'approval two');
+  await count(garden, 2);
+  await garden.palette('inbox');
+  await readIt(garden);
+  const engine = garden.enginePid;
+  process.kill(engine, 'SIGSTOP');
+  try {
+    await page.keyboard.press('a');
+    await expect(garden.view.locator('.page')).toHaveAttribute('aria-busy', 'true');
+    await page.keyboard.press('j');
+    await expect(heading(garden)).toHaveText('approval two');
+    await readIt(garden);
+    await page.keyboard.press('a');
+    await expect(garden.view.locator('.page')).toHaveAttribute('aria-busy', 'true');
+  } finally {
+    process.kill(engine, 'SIGCONT');
+  }
+  await expect(approval(garden)).toHaveCount(0);
+  await expect(rows(garden).filter({ hasText: 'Approve' })).toHaveCount(0);
+});
+
+test('a letter does nothing while another row has the focus than the one that is shown', async ({ garden }) => {
+  const { page } = garden;
+  await chats(garden, 'approval one', 'approval two');
+  await count(garden, 2);
+  await garden.palette('inbox');
+  await expect(rows(garden).first()).toBeFocused();
+  await readIt(garden);
+  await page.keyboard.press('Tab');
+  await expect(rows(garden).nth(1)).toBeFocused();
+  await page.keyboard.press('a');
+  await page.waitForTimeout(500);
+  await count(garden, 2);
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('a');
+  await count(garden, 1);
+  await expect(heading(garden)).toHaveText('approval two');
+});
+
+test('what is typed at an answer and not sent is the draft of that chat, keeps it here, and comes back after a restart', async ({ garden }) => {
+  await garden.inFront();
+  const [chatId] = await chats(garden, 'Give me a long reply');
+  await count(garden, 1);
+  await garden.palette('inbox');
+  const reply = () => garden.view.getByRole('textbox', { name: 'Reply' });
+  await reply().fill('Half a thought');
+  await expect(garden.view).toContainText('It stays here until you send this or take it out.');
+  await garden.page.waitForTimeout(1300);
+  await garden.newChat();
+  await garden.page.waitForTimeout(300);
+  await count(garden, 1);
+  await garden.app.close();
+  await garden.open();
+  await garden.palette('inbox');
+  await expect(reply()).toHaveValue('Half a thought');
+  await garden.category(/^Projects and chats/).click();
+  await garden.page.locator(`[data-chat="${chatId}"]`).click();
+  await expect(garden.box).toHaveValue('Half a thought');
+  await garden.box.press('Enter');
+  await expect(garden.view.locator('.bubble').last()).toHaveText('Half a thought');
+  await expect(garden.box).toHaveValue('');
+});
+
+test('what Puffin itself cut off is there, and several are one line', async ({ garden }) => {
+  await chats(garden, 'approval one', 'approval two', 'approval three');
+  await count(garden, 1);
+  await garden.newChat();
+  const engine = garden.enginePid;
+  process.kill(engine, 'SIGKILL');
+  await expect.poll(() => garden.enginePid).not.toBe(engine);
+  await garden.palette('inbox');
+  await expect(garden.view).toContainText('3 chats were cut off');
+  await readIt(garden);
+  await garden.view.getByRole('button', { name: 'Start with the first' }).click();
+  await expect(garden.view).toContainText('Stopped, because Puffin restarted');
+  await shoot(garden, 'inbox-cut-light-1440');
+  await readIt(garden);
+  await garden.view.getByRole('button', { name: 'Leave it' }).click();
+  await expect(heading(garden)).toHaveText('approval two');
+  await readIt(garden);
+  await garden.view.getByRole('button', { name: 'Continue' }).click();
+  await expect(rows(garden)).toHaveText([/Stopped, because/, /Has answered/]);
+});
+
+test('what was put away is back as soon as the computer wakes up', async ({ garden }) => {
+  await chats(garden, 'approval one');
+  await count(garden, 1);
+  await garden.palette('inbox');
+  await readIt(garden);
+  await garden.page.keyboard.press('l');
+  await garden.page.locator('.menu').getByText('Tomorrow').click();
+  await count(garden, 0);
+  // It slept for two days: the clock went on, and the timers of the window did not.
+  await garden.page.evaluate(() => {
+    const now = Date.now;
+    Date.now = () => now() + 48 * 60 * 60_000;
+  });
+  await garden.page.waitForTimeout(300);
+  await count(garden, 0);
+  await garden.app.evaluate(({ powerMonitor }) => powerMonitor.emit('resume'));
+  await count(garden, 1);
+});
+
+test('in a narrow window a click on a row closes the list that lies over the card', async ({ garden }) => {
+  await chats(garden, 'approval one');
+  await count(garden, 1);
+  await garden.palette('inbox');
+  // The window itself cannot be that narrow, but its text can be large. The pointer misses then, so this is the click itself.
+  await garden.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.setZoomFactor(2));
+  await garden.size(1100, 1200);
+  await rows(garden).first().evaluate((row) => row.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })));
+  await expect(garden.page.locator('#side')).toHaveAttribute('inert');
+  await expect(theCard(garden)).toBeFocused();
+  await expect(approval(garden).getByRole('button', { name: /^Allow/ }).first()).toBeInViewport();
 });
 
 test('what is settled in its chat meanwhile says so here, with the way on, and nothing in the list jumps', async ({ garden }) => {
@@ -170,6 +384,7 @@ test('an answer waits until it was seen: in its chat, or here once you go on', a
   await count(garden, 2);
   await rows(garden).filter({ hasText: 'Approve' }).click();
   await count(garden, 1);
+  await expect(rows(garden)).toHaveText([/Approve/]); // Also while the focus is in the list.
 
   // In its own chat.
   const [other] = await chats(garden, 'Another long reply');
@@ -188,7 +403,8 @@ test('work to accept shows its files here, and is accepted beside its changes; a
   await readIt(garden);
   await garden.view.getByRole('button', { name: 'Leave it' }).click();
   await count(garden, 2);
-  await garden.view.getByRole('button', { name: 'Try again' }).click();
+  await readIt(garden);
+  await garden.view.getByRole('button', { name: 'Continue' }).click();
   await rows(garden).filter({ hasText: 'Ready to accept' }).click();
   const result = garden.view.getByRole('region', { name: 'Result' });
   await expect(result).toContainText('src/frost/warning.ts');
@@ -249,6 +465,9 @@ test('it is empty at first, fits a narrow window, and all of it can be read in l
   await garden.palette('inbox');
   await expect(garden.view).toContainText('Nothing waits for you');
   await shoot(garden, 'inbox-empty-light-1440');
+  await garden.palette('dark mode');
+  await shoot(garden, 'inbox-empty-dark-1440');
+  await garden.palette('light mode');
   await chats(garden, 'A question', 'approval one', 'A job in the garden', 'An error');
   await count(garden, 4);
   await garden.palette('inbox');

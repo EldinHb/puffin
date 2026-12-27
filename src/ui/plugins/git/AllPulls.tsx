@@ -13,9 +13,10 @@ import { openTab } from '../../panes/workspace.ts';
 import { Slow } from '../Refused.tsx';
 import { pluginsOn } from '../registry.ts';
 import { openTerminalFor } from '../terminal/terminals.ts';
-import { allPulls, FOR_ALL, grouped, GROUPS, isAtWork, nameOfPlace, pause, setPlace, troubles, type Whose } from './all-pulls.ts';
+import { allPulls, FOR_ALL, nameOfPlace, pause, setPlace } from './all-pulls.ts';
 import { nameOfAuthor, openSource } from './github.ts';
 import { useCall } from './proposals.ts';
+import { grouped, GROUPS, isAtWork, troubles, type Whose } from './pull-list.ts';
 
 const WHOSE: Record<Whose, string> = { all: 'All', mine: 'Yours', others: 'Of others' };
 const NONE: Record<Whose, string> = { all: 'No pull request is open.', mine: 'None of yours is open.', others: 'None of others is open.' };
@@ -39,7 +40,7 @@ function Shown({ isPaused, places, pulls }: { isPaused: boolean; places: PullPla
   const [whose, setWhose] = useState<Whose>('all');
   const [showsDone, setShowsDone] = useState(false);
   const isOn = places.some(({ settings }) => settings.isOn);
-  const wrong = troubles(places);
+  const wrong = troubles(places, nameOfPlace);
   if (!places.length) {
     return (
       <>

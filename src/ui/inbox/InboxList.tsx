@@ -4,9 +4,10 @@ import { useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { createStore, useStore } from '../lib/store.ts';
 import { useNow } from '../lib/useNow.ts';
-import { cx, moment } from '../lib/text.ts';
+import { cx } from '../lib/text.ts';
 import { SideScroll, useIsShown } from '../shell/Sidebar.tsx';
-import { chosen, enterCard, holdInbox, inbox, openRow } from './inbox.ts';
+import { chosen, enterCard, holdInbox, inbox, isOverCard, openRow } from './inbox.ts';
+import { timeBack } from './later.ts';
 import { iconOf, placeOf, shortWait, titleOf } from './words.ts';
 
 const isLaterOpen = createStore(false);
@@ -68,7 +69,7 @@ function Row({ row, rows, isLater = false }: { row: WaitingRow; rows: WaitingRow
       aria-current={isShown || undefined}
       onClick={({ detail }) => {
         openRow(rows, row);
-        if (!detail) enterCard(); // Enter, and not a click.
+        if (!detail || isOverCard()) enterCard(); // Enter, or a click where the list would lie over the card.
       }}
     >
       <Icon name={iconOf(row.all[0]!)} />
@@ -78,7 +79,7 @@ function Row({ row, rows, isLater = false }: { row: WaitingRow; rows: WaitingRow
         </b>
         <small className="sub">
           <bdi>{place}</bdi>
-          <time>{isLater && Number.isFinite(until) ? moment(until) : shortWait(row.since, now)}</time>
+          <time>{isLater && Number.isFinite(until) ? timeBack(until) : shortWait(row.since, now)}</time>
         </small>
       </span>
     </button>
