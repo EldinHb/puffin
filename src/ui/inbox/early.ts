@@ -7,7 +7,7 @@ import { card, shownSince } from './inbox.ts';
 // that only goes from one thing to another, and stands where no answer does.
 
 const LONG_ENOUGH = 400;
-const ASKS = '.approval, .card.ask';
+const ASKS = '.approval, .card.ask, .teamplan';
 
 /** `at` is when the user pressed, and `from` when that began: the first of two or more quick clicks. */
 function isEarly(target: Element, at: number, from = at): boolean {

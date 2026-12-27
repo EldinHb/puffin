@@ -21,6 +21,7 @@ test('a second repository from the folder choice of a new chat: only for this ch
 
   // The new folder is asked about by itself, and can be left out again.
   await expect(view.locator('.trust')).toContainText('greenhouse-api');
+  await puffin.asked();
   await view.getByRole('button', { name: 'Leave it out' }).click();
   await expect(several(view)).toHaveCount(0);
   await expect(puffin.box).toBeFocused();
@@ -28,6 +29,7 @@ test('a second repository from the folder choice of a new chat: only for this ch
   // By name, and now the folder is known.
   await puffin.palette('add a repo');
   await item(puffin, 'greenhouse-api').click();
+  await puffin.asked();
   await view.getByRole('button', { name: 'Trust this folder' }).click();
   await expect(view.locator('.trust')).toHaveCount(0);
   await several(view).click();
@@ -60,6 +62,7 @@ test('a running chat gets another repository from its own menu, by keyboard', as
   await expect(page.getByRole('menu', { name: 'Add a repository' })).toBeVisible();
   await page.keyboard.press('Enter');
   await expect(several(view)).toBeVisible();
+  await puffin.asked();
   await view.getByRole('button', { name: 'Trust this folder' }).click();
   await expect(view.locator('.trust')).toHaveCount(0);
   await puffin.say('Both now');

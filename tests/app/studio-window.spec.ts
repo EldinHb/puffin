@@ -272,6 +272,7 @@ test('one that others made becomes a copy, after the question whether to trust i
   await garden.send('Show megabytes');
   await expect(view.locator('.trust')).toBeVisible();
   await expect(garden.box).toHaveValue('Show megabytes');
+  await garden.asked();
   await view.getByRole('button', { name: 'Trust this folder' }).click();
   await expect(view.locator('.trust')).toHaveCount(0);
   await garden.box.press('Enter');

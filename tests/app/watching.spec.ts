@@ -95,6 +95,7 @@ test('when it stops it says why, and goes on with the words of the user', async 
   // It stays after a restart, and so does the way to it from the pull request.
   await garden.page.reload();
   await card.getByRole('textbox', { name: 'What the agent should know' }).fill('Keep the check.');
+  await garden.asked();
   await garden.page.keyboard.press('Enter');
   await expect(garden.view).toContainText('The agent does not agree. You answered this.');
   await expect(garden.view.getByRole('button', { name: /^Round 1: Pushed/ })).toBeVisible();
@@ -149,6 +150,7 @@ test('what the tests asked for is opened only when the user ticks it', async ({ 
   await expect(card).toContainText('It can end up in the pull request.');
   for (const box of await card.getByRole('checkbox').all()) await expect(box).not.toBeChecked();
   await expect(card.getByRole('button', { name: 'Go on', exact: true })).toBeVisible();
+  await garden.asked();
   await card.getByRole('checkbox', { name: '/data/soil.csv' }).press(' ');
   await garden.asked();
   await card.getByRole('button', { name: 'Open it and go on' }).click();
