@@ -53,7 +53,7 @@ for (const { name, call, open } of agents) {
         expect(asked[0]!.reason).toContain('not one that runs the code of this chat');
         const steps = real.chat.items.filter((item): item is StepItem => item.kind === 'step' && item.turnId === real.turn.id);
         expect(steps.map(({ title, state }) => `${title}: ${state}`)).toEqual(['Open a page: done', `Click on the page: ${mode ? 'failed' : 'done'}`, 'Look at the page: done', `Run a script in the page: ${mode ? 'failed' : 'done'}`, 'Look at the styles of an element: done', 'Open a page: failed']);
-        expect(steps[3]).toMatchObject({ detail: 'const beds = 6;\nbeds * 7 + document.title', output: mode ? expect.stringContaining('You are planning') : '"42Garden"' });
+        expect(steps[3]).toMatchObject({ detail: 'const beds = 6;\nbeds * 7 + document.title', output: mode ? expect.stringContaining('You are planning') : 'From Puffin: scripts can also read the cookies that all servers on this computer share.\n\n"42Garden"' });
         const last = requests.at(-1)!;
         expect(last).toContain(mode ? 'You are planning, so you can only look at pages' : 'Grown');
         expect(last).toMatch(/Box: 200 x 80/);
