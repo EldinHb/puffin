@@ -314,7 +314,7 @@ test('what Puffin itself cut off is there, and several are one line', async ({ g
   process.kill(engine, 'SIGKILL');
   await expect.poll(() => garden.enginePid).not.toBe(engine);
   await garden.palette('inbox');
-  await expect(garden.view).toContainText('3 chats that stopped when Puffin restarted');
+  await expect(garden.view).toContainText('3 chats were cut off');
   await readIt(garden);
   await garden.view.getByRole('button', { name: 'Start with the first' }).click();
   await expect(garden.view).toContainText('Stopped, because Puffin restarted');

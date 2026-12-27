@@ -45,7 +45,7 @@ const MANY: Record<WaitingKind, string> = {
   watch: 'pull requests that need you',
   stuck: 'teams that got stuck',
   failed: 'chats that could not finish',
-  cut: 'chats that stopped when Puffin restarted',
+  cut: 'chats were cut off',
   plugin: 'schedules that cannot go on',
   result: 'results to look at',
   answer: 'answers',
