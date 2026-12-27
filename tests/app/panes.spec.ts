@@ -161,6 +161,17 @@ test('panes, tabs, sizes, drafts and the look are back after a restart', async (
   await expect(garden.view).toContainText('You asked: “Hello”');
 });
 
+test('the window itself never scrolls, whatever has to come in view', async ({ garden }) => {
+  await garden.palette('keyboard');
+  expect(await garden.page.evaluate(() => {
+    const top = document.documentElement;
+    const room = [top.scrollHeight - top.clientHeight, top.scrollWidth - top.clientWidth];
+    for (const one of document.querySelectorAll('.sr')) one.scrollIntoView();
+    top.scrollTop = document.body.scrollTop = 50;
+    return [...room, top.scrollTop, document.body.scrollTop, document.body.getBoundingClientRect().top];
+  })).toEqual([0, 0, 0, 0, 0]);
+});
+
 test('a small window: panes that do not fit are not offered', async ({ garden }) => {
   await garden.size(900, 600);
   await garden.box.fill('x');

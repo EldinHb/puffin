@@ -18,12 +18,14 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
+html { overflow: hidden; }
 body {
+  position: relative; /* With clip: what stands outside the window, such as words for a screen reader, cannot make it scroll. */
   background: var(--surface-container);
   color: var(--on-surface);
   font: 400 var(--t-body) / var(--lh) var(--font);
   font-variation-settings: 'ROND' var(--rond);
-  overflow: hidden;
+  overflow: clip;
 }
 button, input, textarea { font: inherit; font-variation-settings: inherit; color: inherit; letter-spacing: inherit; }
 button { border: 0; background: none; cursor: pointer; padding: 0; text-align: left; }
