@@ -1,6 +1,7 @@
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
+import { purgeProjects } from '../src/engine/projects.ts';
 import { Store } from '../src/engine/store.ts';
 import { manifest, schedules as contract } from '../src/plugins/schedules/contract.ts';
 import { schedulesPlugin } from '../src/plugins/schedules/engine.ts';
@@ -150,12 +151,34 @@ test('after two weeks it is forgotten with its chats and what the user allowed t
   store.purgeRemoved(now);
   expect(['with', 'alone'].map((id) => store.chat(id)?.id)).toEqual(['with', undefined]);
   const [gone] = store.allProjects();
-  expect(store.purgeProject(gone!)).toBe(false);
+  expect(store.purgeProject(gone!, () => false)).toBe(false);
 
   store.purgeRemoved(now + 2 * DAY);
   expect(store.chat('with')).toBeUndefined();
-  expect(store.purgeProject(gone!)).toBe(true);
+  expect(store.purgeProject(gone!, () => false)).toBe(true);
   expect(store.allProjects().map(({ id }) => id)).toEqual(['stays']);
   expect(store.repositories().map(({ id, trustedAt, addresses }) => [id, trustedAt, addresses.length])).toEqual([['own', null, 0], ['shared', 1, 1]]);
+  store.close();
+});
+
+test('after two weeks a project whose folder is gone is forgotten too, with its trust, and one that cannot be looked at waits', () => {
+  const store = new Store(place('data'));
+  const shut = place('shut');
+  const folders = { gone: join(folder, 'gone'), hidden: join(shut, 'garden'), there: place('there') };
+  for (const [name, path] of Object.entries(folders)) {
+    store.putRepository({ ...aRepository(name, { trustedAt: 1, addresses: [{ address: 'garden.example', allowedAt: 1 }] }), folder: path });
+    store.setTrust(name, 'digest');
+    store.putProject(aProject(name, { repositories: [{ repositoryId: name, access: 'change' }], removedAt: Date.now() - 15 * DAY }));
+    store.addCheckpoint({ id: `of-${name}`, chatId: 'deleted', commit: 'c0ffee', createdAt: 1 }, name, path);
+  }
+  chmodSync(shut, 0);
+  try {
+    purgeProjects(store);
+  } finally {
+    chmodSync(shut, 0o700);
+  }
+  expect(store.allProjects().map(({ id }) => id)).toEqual(['hidden', 'there']);
+  expect(store.repositories().map(({ id, trustedAt, addresses }) => [id, trustedAt, addresses.length, store.trust(id)])).toEqual([['gone', null, 0, null], ['hidden', 1, 1, 'digest'], ['there', 1, 1, 'digest']]);
+  expect(store.oldCheckpoints().map(({ id }) => id)).toEqual(['of-hidden', 'of-there']);
   store.close();
 });

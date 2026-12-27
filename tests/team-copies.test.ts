@@ -475,6 +475,47 @@ test('a link by full path into the project leads into the copy of each agent, an
   expect(['old', 'new'].map((path) => git('show', `main:${path}`))).toEqual([join(project, 'a.txt'), join(project, 'b.txt')]);
 });
 
+test.each(['project', 'chat'])('a message that waits while a task comes in stays when the %s is removed, and starts nothing', async (what) => {
+  stop();
+  let atTake = () => Promise.resolve();
+  let isTaken = false;
+  await start(0, teamAgent, undefined, (store) => {
+    const copies = Object.assign(copiesOf(store), { isBusy: () => false });
+    const takeIn = copies.takeIn.bind(copies);
+    copies.takeIn = async (...given) => {
+      await atTake();
+      return takeIn(...given).finally(() => (isTaken = true));
+    };
+    return copies;
+  });
+  const { client, projectId } = await openProject();
+  const { closed, open } = gate();
+  const team = await together(client, projectId, { One: `${closed}; echo one > one.txt`, Two: 'echo two > two.txt' }, { after: { Two: ['One'] } });
+  const { chatId } = team;
+  const lead = team.copy('Lead');
+  const turns = client.chat(chatId).turns.length;
+  const said: unknown[] = [];
+  atTake = async () => {
+    said.push(await client.ask('lookAtProject', { projectId }));
+    await client.ask('stopTurn', { chatId });
+    said.push(await client.ask('lookAtProject', { projectId }));
+    await client.ask('sendMessage', { chatId, text: 'echo later > later.txt' });
+    if (what === 'project') await client.ask('removeProject', { projectId });
+    else await client.ask('removeChat', { chatId });
+  };
+  open();
+  await eventually(() => expect(isTaken).toBe(true), 60_000);
+  expect(said).toEqual([
+    { goesOn: ['1 team is at work. It stops.'], stops: true },
+    { goesOn: [expect.stringMatching(/^Puffin is still busy with the files of “.*”\. It finishes that\.$/)], stops: false },
+  ]);
+  if (what === 'project') await client.ask('restoreProject', { projectId });
+  else await client.ask('restoreChat', { chatId });
+  expect(client.chat(chatId).chat.waiting).toMatchObject([{ text: 'echo later > later.txt' }]);
+  expect(client.chat(chatId).turns).toHaveLength(turns);
+  expect(existsSync(join(lead, 'later.txt'))).toBe(false);
+});
+
 test('after Stop and a take that fails late, the board says that the task is in as soon as the card has it', async () => {
   stop();
   let stopNow = () => Promise.resolve();
