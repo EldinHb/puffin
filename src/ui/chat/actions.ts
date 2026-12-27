@@ -17,7 +17,7 @@ import { modesFor, type ModeChoice } from './modes.ts';
 import { addPoint, points, setPoint } from './pointed.ts';
 import { isWorking } from './turns.ts';
 import { programCount } from './programs.ts';
-import { answerOf, askedIn } from './answers.ts';
+import { answerOf, askedIn, beginDraft } from './answers.ts';
 import { carryOut, isStarting, putOnItsWay, sending, type Sending } from './sending.ts';
 import { addToDraft, choices, choose, drafts, forgetDraft, lastChoice, resolve, setDraft, type Choice, type Start } from './drafts.ts';
 
@@ -341,7 +341,7 @@ export function startPointed(projectId: string, text: string, pointed: Pointed) 
 
 /** Waits until the engine has the message, and does what follows from that. */
 async function deliver(message: Sending) {
-  const { key, text, start, pointed, files } = message;
+  const { key, text, start, pointed, files, repliesTo } = message;
   const isFirst = engineState().chats.size === 0;
   try {
     const chatId = await carryOut(message);
@@ -360,7 +360,9 @@ async function deliver(message: Sending) {
       putInNewChat(message, null);
       showSnack('A message could not be sent. It is in a new chat.');
     } else if (!start) {
+      const isEmpty = !drafts.get()[key];
       addToDraft(key, text);
+      if (isEmpty) beginDraft(key, repliesTo ?? null);
       addPoint(key, pointed);
       returnFiles(key, files);
     }
