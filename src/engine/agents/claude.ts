@@ -11,6 +11,7 @@ import {
   type Query,
   type SDKAssistantMessage,
   type SDKPartialAssistantMessage,
+  type SDKMessage,
   type SDKResultMessage,
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
@@ -19,6 +20,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { disk, shell } from '../../platform/index.ts';
 import { ProblemError, toProblem, type Agent, type AgentModel, type Usage } from '../../protocol/index.ts';
 import { settleBranches } from '../git-tool.ts';
 import { sendsSomething } from '../guard.ts';
@@ -42,6 +44,7 @@ import {
 import { inBase64, isGiven, refusesCommand, refusesFile } from './given-files.ts';
 import { inParts, type Next } from './parts.ts';
 import { gitPlaces, withoutFollowing, type GitPlaces } from './places.ts';
+import { AutoCheck, UNCHECKED } from './auto-check.ts';
 import { ONLY_MAIN, answer, copyTools, gitTools, isMember, type PuffinTool } from './puffin-tools.ts';
 import { claudeSubscription, type Subscription } from './subscription.ts';
 
@@ -166,12 +169,13 @@ export class ClaudeAgent implements AgentAdapter {
     /** Words of the user that go to `claude` as the answer of a tool. */
     const inAnswers: string[] = [];
     const options = optionsFor(program, this.dataFolder, (pid) => events.process(pid), { ...input, modeId: mode.id, extras, places, alone });
+    const autoCheck = new AutoCheck(events);
     const guard = new Guard({ ...input, modeId: mode.id }, this.dataFolder, places, events, mode, {
       hasToken: hasToken && input.sandbox,
       plans: join(settingsFolder(program.env), 'plans'),
       say: (text) => messages.add(text),
       told: (text) => inAnswers.push(text),
-    }, program.env);
+    }, autoCheck, program.env);
     const afterCommand: HookCallback = async (hook) => {
       const command = 'tool_name' in hook && hook.tool_name === 'Bash' ? (hook.tool_input as ToolInput).command : undefined;
       if (hook.hook_event_name !== 'PostToolUse' && hook.hook_event_name !== 'PostToolUseFailure') return {};
@@ -257,6 +261,8 @@ export class ClaudeAgent implements AgentAdapter {
     if (signal.aborted) stop();
 
     let isFinished = false;
+    /** Its last report called itself an error, and was none. Its exit code says the same again. */
+    let isExitExpected = false;
     let isDeaf = false;
     let deafTimer: NodeJS.Timeout | undefined;
     let wasCut = false;
@@ -268,7 +274,7 @@ export class ClaudeAgent implements AgentAdapter {
       const chosen = this.modelNames.get(input.modelId);
       if (chosen !== undefined) events.chosenModel(chosen);
       messages.add(input.prompt ?? CONTINUE, ofUser);
-      for await (const message of turn) {
+      for await (const message of untilExit(turn, () => isFinished && isExitExpected)) {
         events.alive();
         if (message.type === 'user' && 'isReplay' in message) {
           // One of our messages: it is in its memory now.
@@ -288,7 +294,9 @@ export class ClaudeAgent implements AgentAdapter {
         if (message.type !== 'result') continue;
 
         wasCut ||= signal.aborted; // Not when this report itself reaches the limit: then the work is done.
+        autoCheck.refusedByItself(message.permission_denials.filter((one) => one.auto_mode_unchecked).length);
         reader.result(message, events);
+        isExitExpected = message.is_error;
         // A message that arrived too late for this answer starts another one by itself.
         if (!signal.aborted && (message.queued_turn_count || messages.isBusy)) continue;
         if (!signal.aborted && added === null && events.takeMessages().map((text) => messages.add(text)).length) continue;
@@ -318,6 +326,15 @@ export class ClaudeAgent implements AgentAdapter {
       messages.end();
       turn.close();
     }
+  }
+}
+
+/** Its messages, and the error it ends with, unless that one is expected. */
+async function* untilExit(messages: AsyncIterable<SDKMessage>, isExpected: () => boolean) {
+  try {
+    yield* messages;
+  } catch (error) {
+    if (!isExpected()) throw error;
   }
 }
 
@@ -379,8 +396,8 @@ function serversOf([main, ...others]: TurnRepository[]): Record<string, unknown>
     const inFolder = JSON.stringify(folder).slice(1, -1);
     const placed = JSON.parse(JSON.stringify(serversIn(servers)).replaceAll(/\$\{CLAUDE_PROJECT_DIR(:-[^}]*)?\}/g, () => inFolder)) as ReturnType<typeof serversIn>;
     for (const [key, server] of Object.entries(placed)) {
-      const args = ['-c', 'cd "$0" && exec "$@"', folder, server.command, ...(Array.isArray(server.args) ? (server.args as unknown[]) : [])];
-      all[key in all ? `${key}-${name}` : key] = typeof server.command === 'string' ? { ...server, command: '/bin/sh', args } : server;
+      const [command, args] = shell.script('cd "$0" && exec "$@"', folder, server.command as string, ...(Array.isArray(server.args) ? (server.args as string[]) : []));
+      all[key in all ? `${key}-${name}` : key] = typeof server.command === 'string' ? { ...server, command, args } : server;
     }
   }
   return all;
@@ -426,7 +443,7 @@ async function placesFor(env: Record<string, string>, input: Work, extras: Extra
   };
 }
 
-type OfTurn = Pick<Work, 'repositories' | 'folder' | 'origin' | 'about' | 'notes' | 'hasCheckpoint' | 'sandbox' | 'modeId' | 'isAlone' | 'files'> & { extras: Extras; places: Places; alone?: Alone };
+type OfTurn = Pick<Work, 'repositories' | 'folder' | 'origin' | 'about' | 'notes' | 'hasCheckpoint' | 'sandbox' | 'modeId' | 'isAlone' | 'nobodyAnswers' | 'files'> & { extras: Extras; places: Places; alone?: Alone };
 
 function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (pid: number) => void, turn?: OfTurn, extras = turn?.extras): Options {
   const [main, ...others] = turn?.repositories ?? [];
@@ -466,7 +483,7 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
     },
     permissionMode: claudeMode(modeId), // Whatever the settings say.
     allowDangerouslySkipPermissions: !isAlone, // Or the user could not go to Full access during a turn.
-    askWhenAutoModeCannotCheck: true,
+    askWhenAutoModeCannotCheck: turn !== undefined && !turn.nobodyAnswers, // Where nobody answers it refuses, and tells the agent why.
     strictMcpConfig: !turn || isAlone, // Asking for the models needs no servers.
     settingsDelivery: 'initialize',
     // These two are needed for the project's CLAUDE.md. That comes from the folder itself. A copy with the work of
@@ -523,7 +540,7 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
 }
 
 /** After each command `claude` has it write there in which folder it ended, wherever its other files are. */
-const CWD_FILES = `/private/tmp/claude-${process.getuid?.() ?? 0}/cwd-*`;
+const CWD_FILES = `${disk.temporary[0]}/claude-${disk.userId}/cwd-*`;
 
 /** A script that `claude` runs before each command. */
 function roomFile({ room }: Alone): string {
@@ -674,6 +691,7 @@ class Guard {
     private readonly events: TurnEvents,
     private readonly mode: Mode,
     private readonly extra: Extra,
+    private readonly autoCheck: AutoCheck,
     env: Record<string, string>,
   ) {
     this.folders = turn.repositories.map(({ folder }) => folder);
@@ -744,9 +762,11 @@ class Guard {
       if (this.mode.id === 'full' || isOurs(name)) return { behavior: 'allow', updatedInput: input }; // Those ask by themselves, with what they really do.
       const isPlanning = this.mode.id === 'plan';
       if (isPlanning && changedFile(folder, name, input) !== null) return { behavior: 'deny', message: 'You are planning: change no files. Write the plan in the plan file, and use ExitPlanMode when it is ready.' };
+      const refused = autoModeUnchecked ? this.autoCheck.refusal() : null;
+      if (refused) return { behavior: 'deny', message: refused };
       const { title, note } = describeTool(folder, name, input, beside);
       const address = name === 'SandboxNetworkAccess' || (sandbox && name === 'WebFetch') ? (hostOf(input) ?? undefined) : undefined;
-      const theirs = autoModeUnchecked ? 'Auto could not judge this one.' : /^This command requires approval\.?$/.test(decisionReason ?? '') ? null : (decisionReason ?? null);
+      const theirs = autoModeUnchecked ? UNCHECKED : /^This command requires approval\.?$/.test(decisionReason ?? '') ? null : (decisionReason ?? null);
       const why = address ? ADDRESS_REASON : (reason ?? (isPlanning && name === 'Bash' ? ONLY_PLANNING : theirs));
       // Not when Puffin itself had a reason to ask: it would ask again all the same. In Auto the model judges.
       const kept: PermissionUpdate[] = [];
@@ -1010,6 +1030,7 @@ class TurnReader {
     }
     if (this.problem) throw this.problem;
     // It also says so when the check of Auto gave no verdict on a command. That one was refused, and its step says so; the turn itself ended well.
+    // One is enough, whatever else was refused: a no of the user or of Puffin never makes a report an error. A real failure is the `problem` above, or says how it ended.
     const isRefusalOnly = result.subtype === 'success' && result.permission_denials.some((one) => one.auto_mode_unchecked);
     if (result.is_error && !isRefusalOnly) {
       const text = result.subtype === 'success' ? result.result : result.errors.join(' ');

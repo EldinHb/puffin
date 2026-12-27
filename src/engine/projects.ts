@@ -1,3 +1,4 @@
+import { lstatSync } from 'node:fs';
 import { KEEP_WITH_PROJECT, ProblemError, type Chat, type ChatRepository, type Params, type Project, type ProjectRepository } from '../protocol/index.ts';
 import { gitPlacesOf } from './folder.ts';
 import type { Chats } from './chats.ts';
@@ -68,7 +69,17 @@ function known(store: Store, projectId: string): Project {
 /** After the chats that are too old are deleted. */
 export function purgeProjects(store: Store) {
   const before = Date.now() - KEEP_WITH_PROJECT;
-  for (const project of store.allProjects()) if (project.removedAt && project.removedAt < before) store.purgeProject(project);
+  for (const project of store.allProjects()) if (project.removedAt && project.removedAt < before) store.purgeProject(project, isGone);
+}
+
+/** Only when the system says that it does not exist. What cannot be read now may be there. */
+function isGone(folder: string): boolean {
+  try {
+    lstatSync(folder);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT';
+  }
 }
 
 /** Whether these can be in one project or chat. One alone always can. */

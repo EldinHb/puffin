@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, opendirSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
+import { disk } from '../platform/index.ts';
 import { ProblemError, type Brought } from '../protocol/index.ts';
 import { antigravityFiles } from './agents/antigravity-files.ts';
 import { allowRules, notFromProject, serversIn } from './agents/claude-settings.ts';
@@ -37,7 +38,7 @@ export function checkFolder(folder: string, after = 'choose the folder again') {
       throw new ProblemError(
         'no-access',
         `Puffin may not read the folder ${folder}. It needs the permission to read and open it.`,
-        fix(`Give yourself that permission, with Get Info in Finder or \`chmod u+rx\` in a terminal. If macOS holds it back, allow Puffin in System Settings, Privacy & Security, Files & Folders`),
+        fix(disk.howToOpen),
       );
     }
     throw error;

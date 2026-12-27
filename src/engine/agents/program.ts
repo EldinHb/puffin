@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process';
 import { accessSync, constants } from 'node:fs';
-import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
+import { shell } from '../../platform/index.ts';
 import { safePath } from '../shell-env.ts';
 
 const run = promisify(execFile);
@@ -15,7 +15,7 @@ export interface AgentProgram {
 
 /** Where a program is that the user can start from a terminal, or undefined. */
 export function findProgram(name: string, path: string | undefined): string | undefined {
-  const folders = [...safePath(path).split(delimiter), join(homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin'];
+  const folders = [...safePath(path).split(delimiter), ...shell.programFolders()];
   return folders.filter(Boolean).map((folder) => join(folder, name)).find(isProgram);
 }
 

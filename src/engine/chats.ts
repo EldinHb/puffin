@@ -820,15 +820,21 @@ export class Chats {
   goesOnIn(projectId: string): { stops: string[]; waits: string[] } {
     const all = this.chatsIn(projectId);
     const agents = all.reduce((sum, { id }) => sum + [id, ...this.store.workers(id).map((one) => one.id)].filter((one) => this.running.has(one)).length, 0);
+    // Between two turns, such as while its work is tested or comes in.
+    const teams = all.filter(({ id }) => this.now(id) !== 'still' && ![id, ...this.store.workers(id).map((one) => one.id)].some((one) => this.running.has(one))).length;
+    const busy = all.filter(({ id }) => this.changing.has(id) && this.now(id) === 'still');
     const programs = all.reduce((sum, { id }) => sum + this.programs.of(id).length, 0);
     const open = all.filter(({ id }) => this.store.lastItems(id).some((item) => item.kind === 'result' && (item.state === 'open' || item.state === 'partly-accepted')));
     const [one] = open;
     return {
       stops: [
         ...(agents ? [agents === 1 ? '1 agent is at work. It stops.' : `${agents} agents are at work. They stop.`] : []),
+        ...(teams ? [teams === 1 ? '1 team is at work. It stops.' : `${teams} teams are at work. They stop.`] : []),
         ...(programs ? [programs === 1 ? '1 program is running. It stops.' : `${programs} programs are running. They stop.`] : []),
       ],
       waits: [
+        // Such as an Accept, which is never cut off.
+        ...busy.map(({ title }) => `Puffin is still busy with the files of “${title}”. It finishes that.`),
         ...(one ? [open.length === 1 ? `“${one.title}” has work that you did not accept.` : `${open.length} chats have work that you did not accept.`] : []),
         ...all.flatMap(({ title, repositories }) => {
           const names = repositories.flatMap(({ worktree }) => (worktree?.kept ?? []).map(({ name }) => name));
@@ -1107,6 +1113,7 @@ export class Chats {
     const { chatId } = item;
     const auto = item.canGoToAuto ? this.autoFor(chatId) : undefined;
     if (!auto) throw new ProblemError('invalid', 'This chat cannot go to Auto now.', 'Answer yes or no.');
+    // When its turn has just ended there is no agent to tell: the next one begins in the mode of the chat.
     await this.running.get(chatId)?.setMode?.(auto.id);
     this.store.putChat({ ...this.chat(chatId), modeId: auto.id });
     const { resolve } = this.openItem(ask, 'approval'); // Meanwhile the user can have stopped it.
@@ -1409,6 +1416,11 @@ export class Chats {
     });
   }
 
+  /** Of a schedule, until the user writes in it. What its team does afterwards belongs to it too. */
+  private isRun({ chatId }: Turn): boolean {
+    return this.store.chat(chatId)!.schedule !== undefined && this.store.turns(chatId).findLast(({ startedBy }) => startedBy !== 'team')?.number === 1;
+  }
+
   /** What the user can change while a turn goes on, as it is now. */
   private givenNow(turn: Turn, adapter: AgentAdapter, repositories: TurnRepository[], running: RunningTurn, events: TurnEvents, over: AbortSignal): Omit<TurnInput, 'prompt' | 'session' | 'isRewound'> {
     const chat = this.store.chat(turn.chatId)!;
@@ -1421,7 +1433,7 @@ export class Chats {
       return { ...one, access, sandbox: sandbox || byItself !== undefined, allowRules: one.isOfOthers || byItself ? [] : rulesFor(allowed, agentId) };
     });
     return {
-      repositories: now as [TurnRepository], ...this.around(turn, now, running), notes: this.notesFor(chat), modelId, effortId, modeId: this.modeOfTurn(turn, adapter), signal, isAlone: byItself !== undefined, opened: byItself?.open, team, ...(!byItself && this.files && { files: this.files.forTurn(turn.chatId, adapter.seesVideo ?? false) }),
+      repositories: now as [TurnRepository], ...this.around(turn, now, running), notes: this.notesFor(chat), modelId, effortId, modeId: this.modeOfTurn(turn, adapter), signal, isAlone: byItself !== undefined, opened: byItself?.open, nobodyAnswers: byItself !== undefined || lead !== undefined || this.isRun(turn), team, ...(!byItself && this.files && { files: this.files.forTurn(turn.chatId, adapter.seesVideo ?? false) }),
       tools: [...(lead ? [] : this.toolsFor(turn.chatId, this.toolTurn(turn, AbortSignal.any([signal, over]), now, events))), ...teamTools(team)],
     };
   }
@@ -1608,7 +1620,7 @@ export class Chats {
   /** After a finished turn, what the agent could not take during it becomes the next one. */
   private sendHeld(chatId: string) {
     const chat = this.store.chat(chatId);
-    if (!chat?.waiting.length || chat.removedAt !== null || this.resting.has(chatId)) return;
+    if (!chat?.waiting.length || chat.removedAt !== null || this.resting.has(chatId)) return; // In a removed chat they wait until the user brings it back.
     try {
       this.startTurn(chat, chat.waiting);
     } catch (error) {

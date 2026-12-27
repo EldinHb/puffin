@@ -2,6 +2,7 @@ import { lstatSync, readdirSync, readFileSync, statfsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { setImmediate as breathe } from 'node:timers/promises';
+import { disk } from '../platform/index.ts';
 import type { Host } from '../plugin-api/index.ts';
 
 /** What git writes when something other than a file changes. Not its folders: Puffin itself makes files in there. */
@@ -234,7 +235,7 @@ async function inPieces(paths: Iterable<string>, work: (path: string) => boolean
 function timesOf(path: string): { text: string; changedAt: number } {
   try {
     const about = lstatSync(path, { throwIfNoEntry: false });
-    return about ? { text: `${about.ino} ${about.size} ${about.mtimeMs} ${about.ctimeMs}`, changedAt: about.ctimeMs } : { text: '', changedAt: 0 };
+    return about ? { text: `${disk.idOf(about)} ${about.size} ${about.mtimeMs} ${about.ctimeMs}`, changedAt: about.ctimeMs } : { text: '', changedAt: 0 };
   } catch {
     return { text: 'closed', changedAt: 0 };
   }

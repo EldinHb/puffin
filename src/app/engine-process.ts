@@ -1,11 +1,8 @@
-import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { promisify } from 'node:util';
+import { host } from '../platform/index.ts';
 import type { Home } from './home.ts';
-
-const run = promisify(execFile);
 
 /** How often it asks for a sign of life, in milliseconds. */
 const ASK_EVERY = 1000;
@@ -50,7 +47,7 @@ export function watch(home: Home, ask: () => void, onChange: (isStuck: boolean) 
 export async function endEngine(home: Home) {
   const pid = await enginePid(home);
   if (pid === null) return;
-  process.kill(pid, 'SIGKILL');
+  host.end(pid);
   while ((await enginePid(home)) !== null) await sleep(50);
 }
 
@@ -59,9 +56,8 @@ async function enginePid(home: Home): Promise<number | null> {
   try {
     const pid = Number(readFileSync(join(home.folder, 'engine.pid'), 'utf8'));
     if (!Number.isInteger(pid) || pid <= 1) return null;
-    const { stdout } = await run('/bin/ps', ['-ww', '-o', 'stat=,command=', '-p', String(pid)]);
-    const isEngine = stdout.includes('engine.js') && stdout.includes(home.socketPath) && !stdout.trimStart().startsWith('Z');
-    return isEngine ? pid : null;
+    const command = await host.commandOf(pid);
+    return command?.includes('engine.js') && command.includes(home.socketPath) ? pid : null;
   } catch {
     return null;
   }
@@ -69,6 +65,5 @@ async function enginePid(home: Home): Promise<number | null> {
 
 async function processorTime(home: Home): Promise<string | null> {
   const pid = await enginePid(home);
-  if (pid === null) return null;
-  return run('/bin/ps', ['-o', 'time=', '-p', String(pid)]).then(({ stdout }) => stdout, () => null);
+  return pid === null ? null : host.processorTime(pid);
 }

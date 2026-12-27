@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
+import { disk } from '../platform/index.ts';
 import { fileSize, ProblemError } from '../protocol/index.ts';
 import { isAncestor } from './commits.ts';
 import { git, GitError } from './git.ts';
@@ -258,7 +259,7 @@ async function finalUrl(repository: string, given: string): Promise<string> {
   // The agent can write in the project and in temporary folders. A repository it made there could run its hooks outside the sandbox.
   if (!existsSync(path)) throw refuse(`There is nothing at ${path}.`);
   const real = realpathSync.native(path);
-  for (const place of [repository, realpathSync.native(tmpdir()), '/private/tmp', '/tmp']) {
+  for (const place of [repository, realpathSync.native(tmpdir()), ...disk.temporary]) {
     if (isInside(place, real)) throw refuse('Puffin does not push to a folder that the agent can write in.');
   }
   return url;

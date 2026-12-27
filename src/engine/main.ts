@@ -7,7 +7,7 @@ import { ClaudeAgent } from './agents/claude.ts';
 import { CodexAgent } from './agents/codex.ts';
 import { FakeAgent } from './agents/fake.ts';
 import { startEngine } from './engine.ts';
-import { noDebugger } from '../system/no-debugger.ts';
+import { processes } from '../platform/index.ts';
 import { exitCodeFor } from '../system/problems.ts';
 import { logFault } from './log.ts';
 import { ScriptedCopies } from './scripted-copies.ts';
@@ -42,7 +42,7 @@ process.on('uncaughtException', (error) => {
   process.exit(1);
 });
 
-noDebugger();
+processes.noDebugger();
 
 function cannotStart(error: unknown): never {
   logFault('starting', error);

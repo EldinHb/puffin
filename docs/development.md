@@ -43,14 +43,17 @@ The engine is a process of its own. After the app quits it finishes its turns, a
 | Folder | Holds | May import |
 | --- | --- | --- |
 | `src/protocol` | Records, messages, the window's state, the status function | zod |
-| `src/system` | The data folder and its key, and errors of the system in words | protocol, Node |
+| `src/platform` | What belongs to one system: its programs, folders and rules | protocol, Node |
+| `src/system` | The data folder and its key, and errors of the system in words | protocol, platform, Node |
 | `src/plugin-api` | What a plugin offers and gets | protocol, zod, types of React |
-| `src/plugins` | The built-in plugins: a contract, and what plays it, for each | protocol, plugin-api, Node, zod |
-| `src/engine` | Store, chats, git, socket, agents | protocol, system, plugin-api, plugins, Node, zod |
-| `src/app` | Electron main, preload, link to the engine | protocol, system, Node, Electron |
+| `src/plugins` | The built-in plugins: a contract, and what plays it, for each | protocol, platform, plugin-api, Node, zod |
+| `src/engine` | Store, chats, git, socket, agents | protocol, platform, system, plugin-api, plugins, Node, zod |
+| `src/app` | Electron main, preload, link to the engine | protocol, platform, system, Node, Electron |
 | `src/ui` | The page | protocol, plugin-api, the contracts in plugins, React, CodeMirror, xterm (only in `plugins/terminal/screen.ts`) |
 
 `tests/imports.test.ts` guards the last column. One exception: the app also uses `colour.ts` and `tokens.ts` of `src/ui/theme`, for the picture of a theme that an agent makes, so those files may know nothing of the window. A new folder or package needs a line there. The product name is `PRODUCT` in `src/protocol/product.ts`.
+
+**Something of one system**, such as `/usr/bin/xattr`, `ps` or a signal, goes in `src/platform/mac`, behind a name in `src/platform/types.ts` that says what Puffin wants and not how. Then `import { disk } from '../platform/index.ts'`. `tests/platform.test.ts` counts by file what is still outside of it. It fails when a number goes up, and also when it goes down and the list was not changed, so the list only gets shorter. The page gets what it needs through the app. `elsewhere.ts` stands in for systems that have no folder yet.
 
 ## Copies and Accept
 
@@ -308,6 +311,8 @@ With the real agents files, search, terminal, git and GitHub are real, watching 
 **The environment** of the agent is that of your terminal, with your GitHub tokens and SSH agent, because signing in, projects and `gh` need it. With the sandbox on, those two are taken out. Puffin's own git commands get only a few variables, such as `PATH` and `HOME`.
 
 **Modes.** `MODES` in `src/engine/agents/agent.ts` has the names and texts; `CLAUDE_MODES` in `claude.ts` has the name that `claude` uses for each. A change during a turn goes through `setPermissionMode`, and the chat only gets the mode when `claude` took it. Auto is missing for a model when `claude` says so, or when you turned it off in your settings. `claude` can end a plan, and then goes on in the mode that you chose. In Plan nothing is judged by a model (`useAutoModeDuringPlan` is off), so a command that could change something asks. The agent cannot go to Plan by itself.
+
+**When the check of Auto gives no answer** (`src/engine/agents/auto-check.ts`). When it is not available at all, `claude` asks instead (`askWhenAutoModeCannotCheck`), and that is an ordinary approval with the line that Auto could not check it. After three in one turn Puffin refuses the others, tells the agent why, and says once in the chat that the check does not answer. The option is off where nobody answers (`nobodyAnswers`): turns alone, workers and runs of a schedule. When the check fails or times out, `claude` always refuses by itself, whatever the option says; its result then has `is_error`, although the turn ended well.
 
 **What `claude` decides and what Puffin adds.** Without the sandbox, `claude` decides by its mode and your rules. `Guard` in `claude.ts` adds a question before a push, a post, and a change of a script that a hook starts, also when a rule allows it. In Full access it adds nothing. It always refuses Puffin's own data folder to the read and edit tools.
 

@@ -2,19 +2,19 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, p
 import { existsSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { desktop, processes } from '../platform/index.ts';
 import { PRODUCT, toProblem, type BrowserEvent, type BrowserMethod, type BrowserParams, type ClientMessage, type Notice, type PanelMethod, type PanelParams, type SystemEvent } from '../protocol/index.ts';
 import { Browser, type AnyBrowser } from './browser/browser.ts';
 import { FakeBrowser } from './browser/fake.ts';
-import { lookupRule, proxySettings } from './browser/names.ts';
+import { lookupRule } from './browser/names.ts';
 import { testNames } from './browser/test-names.ts';
 import { EngineLink } from './engine-link.ts';
 import { Panels, registerPanels } from './panels/panels.ts';
 import { recoverPage } from './recover.ts';
-import { isShiftHeld, Starts } from './starts.ts';
+import { Starts } from './starts.ts';
 import { fileOf, NONE as NO_STILLS, stillsOf } from './stills.ts';
 import { filesFolder } from '../system/data-folder.ts';
 import { nameSafe, safe } from './safe.ts';
-import { noDebugger } from '../system/no-debugger.ts';
 import { explained } from '../system/problems.ts';
 import { findHome, type Home } from './home.ts';
 
@@ -32,8 +32,8 @@ function homeOrQuit(): Home {
 const home = homeOrQuit();
 app.setPath('userData', home.folder);
 nameSafe(process.env.PUFFIN_HIDDEN === '1');
-noDebugger();
-app.commandLine.appendSwitch('host-resolver-rules', lookupRule(proxySettings()));
+processes.noDebugger();
+app.commandLine.appendSwitch('host-resolver-rules', lookupRule(desktop.proxySettings()));
 registerPanels();
 
 // Test runs set this, so that they do not take the screen or the keyboard.
@@ -328,7 +328,7 @@ if (app.requestSingleInstanceLock()) {
     powerMonitor.on('lock-screen', () => setFront(false));
     powerMonitor.on('unlock-screen', () => setFront(window?.isFocused() ?? false));
     setMenu();
-    await starts.ask(isHidden ? () => Promise.resolve(process.env.PUFFIN_TEST_SHIFT === '1') : isShiftHeld);
+    await starts.ask(isHidden ? () => Promise.resolve(process.env.PUFFIN_TEST_SHIFT === '1') : () => desktop.isShiftHeld());
     openWindow();
   });
 } else {

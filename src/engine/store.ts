@@ -436,18 +436,21 @@ export class Store {
 
   /**
    * Forgets a removed project once nothing of it is left. What the user allowed in its repositories goes too, unless something else uses
-   * them. False when that has to wait: checkpoints are only deleted from a repository that the user trusts.
+   * them. False when that has to wait: checkpoints are only deleted from a repository that the user trusts. Those in a folder that is gone
+   * went with it, so they are only forgotten here: a new folder in that place must not get what the old one was allowed.
    */
-  purgeProject({ id, repositories }: Project): boolean {
+  purgeProject({ id, repositories }: Project, isGone: (folder: string) => boolean): boolean {
     if (this.db.prepare(`select 1 from chat where body ->> 'projectId' = ? limit 1`).get(id)) return false;
     const isUsed = this.db.prepare(`select 1 from (select id, body from project union all select id, body from chat) as other, json_each(other.body, '$.repositories') as one where other.id <> ? and one.value ->> 'repositoryId' = ? limit 1`);
     const unused = repositories.filter(({ repositoryId }) => !isUsed.get(id, repositoryId));
-    if (unused.some(({ repositoryId }) => this.db.prepare('select 1 from checkpoint where repositoryId = ? limit 1').get(repositoryId))) return false;
+    const places = (repositoryId: string) => this.db.prepare('select distinct repository from checkpoint where repositoryId = ?').all(repositoryId) as { repository: string }[];
+    if (unused.some(({ repositoryId }) => !places(repositoryId).every(({ repository }) => isGone(repository)))) return false;
     this.write(() => {
       for (const { repositoryId } of unused) {
         const known = this.repository(repositoryId);
         if (known) this.putRepository({ ...known, trustedAt: null, addresses: [], allowed: [] });
         this.db.prepare('delete from trust where repositoryId = ?').run(repositoryId);
+        this.db.prepare('delete from checkpoint where repositoryId = ?').run(repositoryId);
       }
       this.db.prepare('delete from project where id = ?').run(id);
     });

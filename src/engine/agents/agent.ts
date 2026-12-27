@@ -105,6 +105,8 @@ export interface TurnInput {
   isAlone?: boolean;
   /** Then: what the user opened for it, to read. Ports of this computer in it are not for the agent. */
   opened?: string[];
+  /** The user may not be there to answer: a turn alone, one of a worker, and a run of a schedule. What asks waits all the same, but nothing asks that could also go another way. */
+  nobodyAnswers?: boolean;
   /** What the user gave with messages in this chat. The words of a message name each file; `namedIn` has what the agent gets with them. */
   files?: GivenFiles;
   /** Tools for this turn from elsewhere in Puffin, also those of `team`. They only propose something, speak in the team, or ask by themselves. */
