@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { asksOf, chatStatus, inboxOf, type QuestionItem } from '../src/protocol/index.ts';
 import { FakeAgent } from '../src/engine/agents/fake.ts';
+import { answer } from '../src/engine/agents/puffin-tools.ts';
 import { agentThat, eventually, folder, naming, online, openTrusted, start, startChat, stop, type TestClient, until } from './engine-client.ts';
 
 // Questions that the agent does not wait for, words that answer one that it does wait for, and what the user keeps in view.
@@ -99,6 +100,23 @@ test('three can be open, and the agent takes back one of its own with a reason',
   await until(client, other, 'Done');
   expect(client.texts(other).at(-1)).toContain('You have no question with this id');
   expect(asked(client, chatId).state).toBe('open');
+});
+
+test('a question that is too long for the agent to get at each turn does not come to the user, and the agent hears what to do', async () => {
+  stop();
+  const said: unknown[] = [];
+  await start(0, agentThat(async ({ tools }, events) => {
+    events.session('s');
+    const { name, call } = tools!.find((one) => one.name === 'ask_without_waiting')!;
+    for (const length of [1001, 1000]) said.push(await answer(name, () => call({ question: 'x'.repeat(length), options: [], multiple: false, meanwhile: 'I keep them.' } as never)));
+  }));
+  const client = await online();
+  const chatId = await startChat(client, 'Go');
+  await eventually(() => expect(said).toHaveLength(2));
+  expect(said[0]).toEqual({ isError: true, content: [{ type: 'text', text: 'Your question has 1001 characters, and 1000 is the most. The user did not get it. Make it shorter: ask only what the user has to choose, and put the rest in your text.' }] });
+  expect(said[1]).not.toHaveProperty('isError');
+  await eventually(() => expect(asked(client, chatId)?.question).toHaveLength(1000));
+  expect(client.chat(chatId).items.filter(({ kind }) => kind === 'question')).toHaveLength(1);
 });
 
 test('after Stop the agent takes no question back', async () => {

@@ -7,6 +7,8 @@ import type { Store } from './store.ts';
 // Questions that no agent waits for: it says what it does until there is an answer, and goes on.
 
 const MOST_OPEN = 3;
+/** Of a question, in characters: the agent gets it again at each turn while it is open. */
+const LONGEST = 1000;
 
 type Settled = NonNullable<QuestionItem['settled']>;
 
@@ -92,12 +94,13 @@ export const askTools = (store: Store, chatId: string, add: (item: Omit<Question
     'ask_without_waiting',
     `Asks the user a question and lets you go on at once. Use it when you can go on without the answer, with a choice that is easy to change later. Say what you do until there is an answer. The answer comes as a message of the user, maybe much later. At most ${MOST_OPEN} can be open.`,
     {
-      question: z.string().trim().min(1),
+      question: z.string().trim().min(1).describe(`At most ${LONGEST} characters.`),
       options: z.array(z.object({ label: z.string().min(1), description: z.string().nullable().default(null) })).default([]).describe('Answers to choose from. The user can always write another one.'),
       multiple: z.boolean().default(false).describe('The user may choose more than one.'),
       meanwhile: z.string().trim().min(1).max(300).describe('What you do until there is an answer, as one sentence for the user: "I keep them for 30 days."'),
     },
     (asked) => {
+      if (asked.question.length > LONGEST) throw new ProblemError('invalid', `Your question has ${asked.question.length} characters, and ${LONGEST} is the most. The user did not get it.`, 'Make it shorter: ask only what the user has to choose, and put the rest in your text.');
       const open = openAsks(store, chatId);
       if (open.length >= MOST_OPEN) {
         throw new ProblemError('invalid', `${MOST_OPEN} of your questions are open already: ${open.map(({ id, question }) => `${JSON.stringify(question)} (id ${id})`).join(', ')}.`, 'Decide this one yourself and tell the user what you chose, or take one back that is not needed any more.');
