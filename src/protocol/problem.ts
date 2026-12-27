@@ -25,6 +25,7 @@ export const Problem = z.object({
     'plugin-off',
     'no-key', // the plugin needs a key of a service that the user did not give; offer the page of the plugin
     'has-key', // what would be sent has something that looks like a key; ask, and send it with `isMeant` when the user says so
+    'sent-otherwise', // an earlier try is there, with the words from before a change; keep what the user wrote, it can go as a new one
     'file-changed', // it is not on the disk as the user last saw it; ask which one stays
     'command-failed', // a program of the user, such as git or a hook, said no; the message is what it said
     'diverged', // both sides have new commits; ask how to bring them together

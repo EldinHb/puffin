@@ -898,6 +898,8 @@ export const RoundItem = z.object({
   /** What the agent changed for it. */
   files: z.array(ChangedFile),
   tests: TestRun.nullable(),
+  /** What still has to be pushed, for the yes that names it. */
+  commit: z.string().nullable().optional(),
   /** Null when nothing was, or not yet. */
   pushed: z.object({ commit: z.string(), branch: z.string(), at: time }).nullable(),
   /** One for each comment that gets one, in full with the line at its end. `url` is null until it is on GitHub. */

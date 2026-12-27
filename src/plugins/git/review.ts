@@ -6,11 +6,11 @@ import { placesOf } from './address.ts';
 import { NOT_WITH } from './contract.ts';
 import { linesIn, type Line } from './diff-lines.ts';
 import { named, NotDone, type Address } from './github.ts';
-import { NoRoom, notSure } from './outward.ts';
+import { isAsSent, NoRoom, notSure, otherwise } from './outward.ts';
 import { askAboutKeys } from './sensitive.ts';
 import { askOne, asText, noRepository } from './questions.ts';
 import { filesRead, onlyBase } from './read-facts.ts';
-import { OnePerItem, openItem, signed, type ItemId, type Tools } from './shared.ts';
+import { mustName, OnePerItem, openItem, signed, type ItemId, type Tools } from './shared.ts';
 import { ask, type Git } from './state.ts';
 import { askShort } from './watch-questions.ts';
 
@@ -21,7 +21,7 @@ const MOST_NAMED = 10;
 
 export const REVIEW_QUERIES = {
   reviews: `query Reviews($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) {
-    reviews(last: 100) { nodes { url body viewerDidAuthor } } } } }`,
+    reviews(last: 100) { nodes { url body state viewerDidAuthor comments(first: ${MOST_COMMENTS}) { nodes { path body } } } } } } }`,
 };
 
 interface Asked {
@@ -50,6 +50,8 @@ interface Record {
 }
 
 const EVENTS = { comment: 'COMMENT', approve: 'APPROVE', 'ask-changes': 'REQUEST_CHANGES' } as const;
+const DONE = { comment: 'COMMENTED', approve: 'APPROVED', 'ask-changes': 'CHANGES_REQUESTED' } as const;
+const asOne = (path: string, text: string) => `${path}: ${text}`;
 
 /** Reviews of the pull requests of others: the agent proposes, the user chooses, and Puffin posts it as one. */
 export class Reviews {
@@ -201,18 +203,17 @@ export class Reviews {
   }
 
   /** `may` is there when nobody asked for it: it is asked at the last moment. */
-  post({ says, text, comments, isMeant, ...id }: ItemId & { says: keyof typeof EVENTS; text: string; comments: { id: string; text: string }[]; isMeant?: boolean }, may?: () => boolean): Promise<{ url: string }> {
+  post({ says, commit: seen, text, comments, isMeant, ...id }: ItemId & { says: keyof typeof EVENTS; commit: string | null; text: string; comments: { id: string; text: string | null }[]; isMeant?: boolean }, may?: () => boolean): Promise<{ url: string }> {
     const { host, github, during, out } = this.tools;
     return this.turns.run(id.itemId, () => during('posting a review', async () => {
       const item = openItem(host, id, 'review');
       const record = this.of(id.chatId);
       if (!record) throw new ProblemError('not-found', 'Puffin does not know any more where this belongs.', 'Copy it to the website.');
-      const chosen = comments.map((one) => {
-        const known = item.comments.find((other) => other.id === one.id);
-        if (!known) throw new ProblemError('invalid', 'One of these comments is not in this review.');
-        return { ...known, text: one.text };
+      mustName({ commit: seen, ids: comments.map((one) => one.id) }, { commit: item.commit, ids: item.comments.map((one) => one.id) });
+      const chosen = item.comments.flatMap((known) => {
+        const { text } = comments.find((one) => one.id === known.id)!;
+        return text === null ? [] : [{ ...known, text }];
       });
-      if (new Set(comments.map((one) => one.id)).size !== comments.length) throw new ProblemError('invalid', 'One of these comments is there twice.');
       if (!text.trim() && !(chosen.length || says === 'approve')) throw new ProblemError('invalid', 'There is nothing in this review.', 'Write a text, or tick a comment.');
       await askAboutKeys(host, [text, ...chosen.map((one) => one.text)], isMeant);
       const { at, source: { number }, commit } = record;
@@ -220,10 +221,15 @@ export class Reviews {
       const key = `sent:${id.itemId}`;
       const before = host.store.get(key) as string | undefined;
       const mark = before ?? `<!-- puffin: review ${id.itemId} -->`;
+      const body = signed(text, mark);
       const find = async () => {
-        const { repository } = await github.ask<{ repository: { pullRequest: { reviews: { nodes: ({ url: string; body: string; viewerDidAuthor: boolean } | null)[] } } | null } | null }>(at, REVIEW_QUERIES.reviews, { owner: at.owner, name: at.name, number });
+        const { repository } = await github.ask<{ repository: { pullRequest: { reviews: { nodes: ({ url: string; body: string; state: string; viewerDidAuthor: boolean; comments: { nodes: ({ path: string; body: string } | null)[] } } | null)[] } } | null } | null }>(at, REVIEW_QUERIES.reviews, { owner: at.owner, name: at.name, number });
         if (!repository?.pullRequest) throw noRepository(at);
-        return repository.pullRequest.reviews.nodes.find((one) => one?.viewerDidAuthor && one.body.includes(mark))?.url ?? null;
+        const there = repository.pullRequest.reviews.nodes.find((one) => one?.viewerDidAuthor && one.body.includes(mark));
+        if (!there) return null;
+        const onLines = there.comments.nodes.flatMap((one) => (one ? [asOne(one.path, one.body)] : []));
+        if ((there.state !== DONE[says] && there.state !== 'DISMISSED') || !isAsSent(there.body, body) || !isAsSent(onLines.sort().join('\n'), chosen.map(({ path, text }) => asOne(path, text)).sort().join('\n'))) throw otherwise('review');
+        return there.url;
       };
       try {
         // An approval counts for exactly what was read.
@@ -235,9 +241,9 @@ export class Reviews {
           }
         }
         const url = await out.send({
-          id: `review:${id.itemId}`, what: 'review', url: record.source.url, isByHand: may === undefined, may, find, mayBeThere: before !== undefined,
+          id: `review:${id.itemId}`, what: 'review', url: record.source.url, isByHand: may === undefined, may, find, words: JSON.stringify([says, body, chosen.map((one) => [one.id, one.text])]), mayBeThere: before !== undefined,
           go: async (ticket) => (await github.send<{ html_url: string }>(ticket, at, 'POST', `repos/${named(at)}/pulls/${number}/reviews`, {
-            commit_id: commit, event: EVENTS[says], body: signed(text, mark),
+            commit_id: commit, event: EVENTS[says], body,
             comments: chosen.map((one) => ({ path: one.path, line: one.line, side: one.side === 'new' ? 'RIGHT' : 'LEFT', body: one.text })),
           })).html_url,
         }).catch((error: unknown) => {

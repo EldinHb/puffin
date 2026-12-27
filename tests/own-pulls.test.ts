@@ -12,7 +12,7 @@ import { last, opened, refusal } from './github-client.ts';
 import type { Pull } from './github.ts';
 import { AT } from './github-client.ts';
 import { atLimit } from '../src/engine/agents/subscription.ts';
-import { answers, commits, fixes, github, held, paces, plugin, pull, rare, repo, run, tip, turns, twoAgents, works } from './watch-client.ts';
+import { answers, commits, fixes, github, held, namedIn, paces, plugin, pull, rare, repo, run, tip, turns, twoAgents, works } from './watch-client.ts';
 import { git, gitIn, read, write } from './worktree-client.ts';
 
 // The user's own pull requests, with agents on: rounds on what others write and on checks that fail, by
@@ -62,7 +62,7 @@ async function asked(on: On, why: WatchItem['why']): Promise<WatchItem> {
   await eventually(() => expect(cards(on).filter(({ state }) => state === 'open').map((it) => it.why)).toContain(why));
   return cards(on).find((it) => it.why === why && it.state === 'open')!;
 }
-const answer = ({ client }: On, item: WatchItem, more: object = {}) => client.call(plugin, 'answerWatch', { ...naming(item), goOn: true, text: null, also: [], ...more });
+const answer = ({ client }: On, item: WatchItem, more: object = {}) => client.call(plugin, 'answerWatch', { ...naming(item), goOn: true, text: null, also: [], ...namedIn(client, item), ...more });
 
 describe('by itself', () => {
   test('a comment is worked on in a closed chat, and the chat of the user hears only what was done', async () => {
@@ -347,10 +347,31 @@ describe('prepare, then ask me', () => {
     expect(on.one()!.status).toEqual({ is: 'ready' });
     await sleep(300);
     expect([commits(), thread.comments.length]).toEqual([1, 1]);
-    expect(await refusal(answer(on, card, { answers: [{ commentId: 'other', text: 'x' }] }))).toContain('not in this round');
+    const whole = namedIn(on.client, card)!;
+    expect(whole.commit).toMatch(/^[0-9a-f]{40}$/);
+    for (const wrong of [{ answers: [] }, { answers: undefined }, { answers: [...whole.answers, { commentId: 'other', text: 'x' }] }, { answers: [whole.answers[0], whole.answers[0]] }, { commit: null }, { commit: undefined }, { commit: tip() }]) {
+      expect(await refusal(answer(on, card, wrong))).toBe('Look at it again, it changed.');
+    }
+    expect([cards(on).find(({ id }) => id === card.id)!.state, rounds(on)[0]]).toEqual(['open', round]);
     await answer(on, card, { answers: [{ commentId: thread.comments[0]!.id, text: 'Done, thank you!' }] });
     await ended(on);
     expect([commits(), plain(thread.comments[1]!.body), thread.resolved]).toEqual([2, 'Done, thank you!\n\nAn agent wrote this.', true]);
+  });
+
+  test('an answer that the user leaves out does not go, and its comment stays with them', async () => {
+    const on = await turnedOn('prepare');
+    works(async (input) => {
+      write('a.txt', 'better\n', input.repositories[0].folder);
+      await answers(input, { comment: 1, text: 'First.' }, { comment: 2, text: 'Second.' });
+    });
+    const [first, second] = [says('Make it better.'), says('And say why.')];
+    const card = await asked(on, 'ready');
+    await answer(on, card, { answers: namedIn(on.client, card)!.answers.map((one) => ({ ...one, text: one.text === 'Second.' ? null : one.text })) });
+    await ended(on);
+    expect([commits(), first.comments.length, first.resolved, second.comments.length, second.resolved ?? false]).toEqual([2, 2, true, 1, false]);
+    await sleep(400);
+    expect(turns).toHaveLength(1);
+    await eventually(() => expect(on.one()!.status).toEqual({ is: 'comments', comments: 1 }));
   });
 
   test('a key that the user leaves in an answer goes only when they mean it', async () => {

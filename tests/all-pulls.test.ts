@@ -154,6 +154,27 @@ describe('by hand', () => {
     expect((await read(client)).said[1]).toMatchObject({ isMine: true, isByAgent: false });
   });
 
+  test.each(['not known', 'known'])('a reply that was changed after a first try that came is not lost, and does not count as sent: %s', async (how) => {
+    const one = pull(1, { threads: [thread('T1')] });
+    const { client } = await listed();
+    const reply = (text: string, id = sendId) => refusal(client.call(plugin, 'reply', { url: `${URL}1`, threadId: 'T1', sendId: id, text }));
+    if (how === 'known') expect(await reply('Because.')).toBe('It worked.');
+    else {
+      // GitHub takes it, and shows it only later.
+      const hidden = one.threads![0]!.comments;
+      github.fail(/replies/, 'lost');
+      github.after = (name) => /replies/.test(name) && (one.threads![0]!.comments = hidden.slice(0, 1));
+      expect(await reply('Because.')).toContain('did not say whether');
+      github.after = () => {};
+      one.threads![0]!.comments = hidden;
+    }
+    expect(await reply('Because of the cold.')).toBe('Your reply is on GitHub already, with the words of your first try. What you changed after it was not sent.');
+    expect(one.threads![0]!.comments).toHaveLength(2);
+    expect(await reply('Because.')).toBe('It worked.');
+    expect(await reply('Because of the cold.', 'window-0002')).toBe('It worked.');
+    expect(one.threads![0]!.comments.map(({ body }) => body.split('\n')[0]).slice(1)).toEqual(['Because.', 'Because of the cold.']);
+  });
+
   test('a reply that is asked twice while GitHub is slow is there once', async () => {
     const one = pull(1, { threads: [thread('T1')] });
     const { client } = await listed();

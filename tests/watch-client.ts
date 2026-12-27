@@ -138,7 +138,12 @@ export async function asked(client: TestClient, chatId: string, why: WatchItem['
   await eventually(() => expect(cards(client, chatId).filter(({ state }) => state === 'open').map((one) => one.why)).toContain(why), timeout);
   return cards(client, chatId).find((one) => one.why === why && one.state === 'open')!;
 }
-export const answerCard = (client: TestClient, item: WatchItem, more: { goOn?: boolean; text?: string | null; also?: string[]; open?: string[] } = {}) => client.call(plugin, 'answerWatch', { ...naming(item), goOn: true, text: null, also: [], ...more });
+/** What a yes names, as the window shows it. */
+export function namedIn(client: TestClient, { chatId, roundId }: WatchItem) {
+  const round = rounds(client, chatId).find(({ id }) => id === roundId);
+  return round && { commit: round.commit, answers: round.answers.map(({ commentId, text }) => ({ commentId, text })) };
+}
+export const answerCard = (client: TestClient, item: WatchItem, more: { goOn?: boolean; text?: string | null; also?: string[]; open?: string[]; answers?: { commentId: string; text: string | null }[] } = {}) => client.call(plugin, 'answerWatch', { ...naming(item), goOn: true, text: null, also: [], ...namedIn(client, item), ...more });
 
 /** The branch of the pull request on the remote. */
 export const tip = () => gitIn(repo.git, 'rev-parse', 'warm');

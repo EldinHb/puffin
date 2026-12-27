@@ -64,7 +64,7 @@ async function item(on: On, number?: number): Promise<ReviewItem> {
   await on.client.ask('loadChat', { chatId });
   return on.client.chat(chatId).items.find(({ id }) => id === itemId) as ReviewItem;
 }
-const posts = (client: TestClient, one: ReviewItem, says: 'comment' | 'approve' = 'comment') => client.call(plugin, 'postReview', { ...naming(one), says, text: one.text, comments: one.comments.map(({ id, text }) => ({ id, text })) });
+const posts = (client: TestClient, one: ReviewItem, says: 'comment' | 'approve' = 'comment') => client.call(plugin, 'postReview', { ...naming(one), says, commit: one.commit ?? null, text: one.text, comments: one.comments.map(({ id, text }) => ({ id, text })) });
 /** What is stored of one, for later rules. */
 function keptOf(url: string): Tried {
   const data = new DatabaseSync(join(folder, 'puffin.db'), { readOnly: true });
@@ -150,11 +150,14 @@ describe('reading', () => {
     const on = await turnedOn();
     await is(on, 'stopped');
     expect(on.one()!.problem?.message).toBe('The agent ended without a review.');
+    const waits = () => (on.client.state.plugins.find(({ id }) => id === 'git')!.waits ?? []).map(({ group, source, problem }) => [group, source?.url, problem?.message]);
+    await eventually(() => expect(waits()).toEqual([['stopped', URL, 'The agent ended without a review.']]));
     await aMoment();
     expect(turns).toHaveLength(1);
     reviews();
     await on.client.call(plugin, 'reviewPull', { url: URL });
     await is(on, 'reviewed');
+    await eventually(() => expect(waits()).toEqual([]));
   });
 
   test.each(['by itself', 'when the user asks'])('a review after an unexpected fault is not left as it is: %s', async (how) => {
@@ -239,6 +242,41 @@ describe('what goes out', () => {
     await is(on, 'reviewed');
     await aMoment();
     expect(pull.reviews).toEqual([]);
+  });
+
+  test('a review that the user asked for waits for them, also after newer commits and when comments go by themselves', async () => {
+    const pull = theirs({ asked: [] });
+    reviews('Why glass?');
+    const on = await turnedOn({ comments: 'post' });
+    await eventually(() => expect(on.one()).toBeDefined());
+    await on.client.call(plugin, 'reviewPull', { url: URL });
+    await is(on, 'reviewed');
+    commits(pull, 'other glass\n');
+    await eventually(async () => expect((await item(on)).commit).toBe(pull.headOid));
+    await is(on, 'reviewed');
+    await aMoment();
+    expect(pull.reviews).toEqual([]);
+    await posts(on.client, await item(on));
+    expect(pull.reviews).toHaveLength(1);
+    // They answered that one, so the next goes as the settings say.
+    commits(pull, 'more glass\n');
+    await eventually(() => expect(pull.reviews).toHaveLength(2));
+  });
+
+  test('asked for while the agent reads it already, it waits for the user too', async () => {
+    const pull = theirs();
+    const go = Promise.withResolvers<void>();
+    works(async (input) => {
+      await go.promise;
+      await callTool(input, 'propose_review', { text: 'I read it.', comments: [comment()] });
+    });
+    const on = await turnedOn({ comments: 'post' });
+    await eventually(() => expect(turns).toHaveLength(1));
+    await on.client.call(plugin, 'reviewPull', { url: URL });
+    go.resolve();
+    await is(on, 'reviewed');
+    await aMoment();
+    expect([pull.reviews, turns.length]).toEqual([[], 1]);
   });
 
   test('a comment about commits that are not the newest any more does not go out', async () => {

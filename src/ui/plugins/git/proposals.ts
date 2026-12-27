@@ -142,9 +142,9 @@ export const reviewOf = ({ text, comments }: ReviewItem, edit: ReviewEdit = {}) 
 export async function postReview(item: ReviewItem) {
   const { says, text, comments } = reviewOf(item, reviewEdits.get()[item.id]);
   const works = await act(item.id, async () => {
-    const own = comments.filter(({ isTicked, text }) => isTicked && text.trim()).map(({ id, text }) => ({ id, text: text.trim() }));
-    if (!own.length && !text.trim() && says !== 'approve') throw new ProblemError('invalid', 'There is nothing to post yet.', 'Tick a comment, or write something about the whole.');
-    await link.call('postReview', { ...naming(item), says, text: text.trim(), comments: own });
+    const own = comments.map(({ id, text, isTicked }) => ({ id, text: (isTicked && text.trim()) || null }));
+    if (own.every((one) => !one.text) && !text.trim() && says !== 'approve') throw new ProblemError('invalid', 'There is nothing to post yet.', 'Tick a comment, or write something about the whole.');
+    await link.call('postReview', { ...naming(item), says, commit: item.commit ?? null, text: text.trim(), comments: own });
   });
   if (!works) return;
   forget(item.id);

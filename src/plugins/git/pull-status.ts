@@ -130,6 +130,9 @@ export function inWords(status: PullStatus): string {
   }
 }
 
+/** With these a yes without words sends the round of `roundId`, so it names what goes: its `commit`, and each of its answers. */
+export const sendsRound = (why: WatchItem['why']) => why === 'ready' || why === 'sensitive' || why === 'unknown-send';
+
 const isGroup = (is: PullStatus['is']): is is NonNullable<PluginWait['group']> => is !== 'left' && is !== 'ready' && is !== 'reviewed' && BALL[is] === 'you';
 
 /** For the Inbox: what is under "Waits for you" where agents are on. What has a card in a chat is there with that. */

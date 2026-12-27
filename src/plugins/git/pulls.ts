@@ -8,6 +8,7 @@ import { isSame, named, NotDone, type Address } from './github.ts';
 import { doPush, messagesOf } from './push.ts';
 import { askAboutKeys } from './sensitive.ts';
 import { noRepository } from './questions.ts';
+import { otherwise } from './outward.ts';
 import { findItem, OnePerItem, openItem, signed, type ItemId, type Tools } from './shared.ts';
 import { ask, type Git } from './state.ts';
 
@@ -178,17 +179,23 @@ export class Pulls {
         // Of all of them, before the first one goes.
         const messages = await Promise.all(job.parts.filter((part) => drafts.some(({ repositoryId }) => repositoryId === part.repositoryId)).map((part) => this.messagesOf(part)));
         await askAboutKeys(host, [...drafts.flatMap(({ title, text }) => [title, text]), ...messages], isMeant);
+        let isOtherwise = false;
         for (const { repositoryId, title, text, isDraft } of drafts) {
           const part = job.parts.find((one) => one.repositoryId === repositoryId);
           const now = openItem(host, id, 'pull-request').drafts.find((one) => one.repositoryId === repositoryId);
           if (!part || !now || now.opened) continue;
-          const { number, url, title: name } = await this.openOne(part, { title, body: text, draft: isDraft }, `open:${id.itemId}:${repositoryId}`);
+          const words = { title, body: text, draft: isDraft };
+          const errand = `open:${id.itemId}:${repositoryId}`;
+          // Open since an earlier try, of which nobody knew whether it came.
+          const isChanged = this.tools.out.hadOthers(errand, JSON.stringify(words));
+          const { number, url, title: name, isNew } = await this.openOne(part, words, errand);
+          if (isChanged && !isNew) isOtherwise = true;
           change((all) => all.map((one) => (one.repositoryId === repositoryId ? { ...one, opened: { kind: 'pull-request', url, repository: part.repository, number, title: oneLine(name) } } : one)));
         }
         const all = openItem(host, id, 'pull-request').drafts;
         if (!all.every(({ opened }) => opened)) return {};
         if (all.length > 1) for (const part of job.parts) await this.link(part, all);
-        host.chats.changeItem(id.itemId, { state: 'done' });
+        host.chats.changeItem(id.itemId, { state: 'done', ...(isOtherwise && { problem: otherwise('open').problem }) });
       } catch (error) {
         if (!(error instanceof ProblemError)) throw error;
         host.chats.changeItem(id.itemId, { problem: toProblem(error) });
@@ -205,7 +212,7 @@ export class Pulls {
   }
 
   /** What is there already, also from before a break, is not made again. */
-  private async openOne(part: Part, texts: { title: string; body: string; draft: boolean }, id: string): Promise<Pick<Found, 'number' | 'url' | 'title'>> {
+  private async openOne(part: Part, texts: { title: string; body: string; draft: boolean }, id: string): Promise<Pick<Found, 'number' | 'url' | 'title'> & { isNew?: boolean }> {
     const { github, host, topOf, out } = this.tools;
     const top = await topOf(part.repositoryId);
     const { own, base } = await placesOf(host, top);
@@ -216,11 +223,11 @@ export class Pulls {
     await this.push(top, { ...part, remote: own.remote });
     if (before) return before;
     const isFork = !isSame(part.own, part.at);
-    return out.send({
-      id, what: 'open', url: null, isByHand: true, find: () => this.find(part),
+    return out.send<Pick<Found, 'number' | 'url' | 'title'> & { isNew?: boolean }>({
+      id, what: 'open', url: null, isByHand: true, find: () => this.find(part), words: JSON.stringify(texts),
       go: async (ticket) => {
         const { number, html_url: url, title } = await github.send<{ number: number; html_url: string; title: string }>(ticket, part.at, 'POST', `repos/${named(part.at)}/pulls`, { ...texts, head: isFork ? `${part.own.owner}:${part.branch}` : part.branch, base: part.base });
-        return { number, url, title };
+        return { number, url, title, isNew: true };
       },
     }).catch(async (error: unknown) => {
       // GitHub refuses a second one for the same branch, so it can be there after all.

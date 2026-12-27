@@ -1,6 +1,6 @@
 import type { CallParams } from '../../../plugin-api/index.ts';
 import type { git, Watch } from '../../../plugins/git/contract.ts';
-import { request } from '../../client.ts';
+import { engineState, request } from '../../client.ts';
 import { openChat } from '../../chat/actions.ts';
 import { focusInside } from '../../lib/focus.ts';
 import { say } from '../../shell/state.ts';
@@ -31,10 +31,16 @@ interface Answer {
   limit?: number;
 }
 
+/** What a yes sends: all of the round, as the card shows it. */
+function seenIn({ chatId, roundId }: WatchItem) {
+  const round = engineState().chats.get(chatId)?.items.find((one) => one.kind === 'round' && one.id === roundId);
+  return round?.kind === 'round' && { commit: round.commit ?? null, answers: round.answers.map(({ commentId, text }) => ({ commentId, text })) };
+}
+
 export const answerWatch = (item: WatchItem, { goOn, text = '', also = [], open = [], limit }: Answer) =>
   act(item.id, async () => {
     if (limit !== undefined) await request('updateChat', { chatId: item.chatId, limit });
-    await link.call('answerWatch', { ...naming(item), goOn, text: text.trim() || null, also, open });
+    await link.call('answerWatch', { ...naming(item), goOn, text: text.trim() || null, also, open, ...(goOn && !text.trim() && seenIn(item)) });
   });
 
 export const STATES: Record<Watch['state'], string> = {

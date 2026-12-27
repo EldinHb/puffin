@@ -41,7 +41,9 @@ async function reviewed() {
   await eventually(() => expect(reviews(client, chatId)).toHaveLength(1));
   return { client, chatId, repositoryId, headOid, item: reviews(client, chatId)[0]! };
 }
-const post = (client: TestClient, item: ReviewItem, comments = item.comments) => client.call(plugin, 'postReview', { ...naming(item), says: 'comment', text: item.text, comments: comments.map(({ id, text }) => ({ id, text })) });
+/** All of it, as the window does: null for what the user leaves out. */
+const named = ({ comments }: ReviewItem, chosen: { id: string; text: string }[]) => comments.map(({ id }) => ({ id, text: chosen.find((one) => one.id === id)?.text ?? null }));
+const post = (client: TestClient, item: ReviewItem, comments = item.comments) => client.call(plugin, 'postReview', { ...naming(item), says: 'comment', commit: item.commit ?? null, text: item.text, comments: named(item, comments) });
 
 test('a review is proposed in a copy of their work, and only what the user ticks is posted, as one', async () => {
   const headOid = theirs();
@@ -69,10 +71,10 @@ test('a review is proposed in a copy of their work, and only what the user ticks
   expect(item).toMatchObject({ source: { number: 38 }, text: `Nice.\n\n${SIGNATURE}`, state: 'open', comments: [{ path: 'long.txt', line: 2, side: 'new', code: 'line two' }, { line: 40, side: 'old', code: 'line 40' }, { path: 'b.txt', code: 'b' }] });
   expect(repo.pulls[0]!.reviews).toEqual([]);
 
-  expect(await refusal(client.call(plugin, 'postReview', { ...naming(item!), says: 'comment', text: 'Hello', comments: [{ id: item!.comments[1]!.id, text: 'Use SECRET=mice-and-cheese' }] }))).toContain('looks like a key');
+  expect(await refusal(client.call(plugin, 'postReview', { ...naming(item!), says: 'comment', commit: headOid, text: 'Hello', comments: named(item!, [{ id: item!.comments[1]!.id, text: 'Use SECRET=mice-and-cheese' }]) }))).toContain('looks like a key');
   expect(repo.pulls[0]!.reviews).toEqual([]);
 
-  const { url } = await client.call(plugin, 'postReview', { ...naming(item!), says: 'ask-changes', text: 'My words', comments: [{ id: item!.comments[1]!.id, text: 'Why?' }] });
+  const { url } = await client.call(plugin, 'postReview', { ...naming(item!), says: 'ask-changes', commit: headOid, text: 'My words', comments: named(item!, [{ id: item!.comments[1]!.id, text: 'Why?' }]) });
   expect(repo.pulls[0]!.reviews).toMatchObject([{ url, event: 'REQUEST_CHANGES', commit: headOid, comments: [{ path: 'long.txt', line: 40, side: 'LEFT', body: 'Why?' }], body: expect.stringMatching(/^My words\n\n<!-- puffin: review [\w-]+ -->$/) as string }]);
   expect(reviews(client, chatId)[0]).toMatchObject({ state: 'done', text: 'My words', posted: { url, comments: [item!.comments[1]!.id] } });
   expect(await refusal(post(client, item!))).toBe('This was already answered.');
@@ -105,6 +107,32 @@ test.each(['lost', 'away', 'the engine stops'] as const)('a review that was sent
   expect(reviews(now, chatId)[0]!.state).toBe('open');
   await post(now, item);
   expect(reviews(now, chatId)[0]).toMatchObject({ state: 'done', problem: null });
+  expect(repo.pulls[0]!.reviews).toHaveLength(1);
+});
+
+test('a review goes only when all that is in it is named, and what was read', async () => {
+  const { client, chatId, item, headOid } = await reviewed();
+  const all = named(item, item.comments);
+  for (const wrong of [{ comments: [] }, { comments: all.slice(1) }, { comments: [...all, { id: 'other', text: 'x' }] }, { comments: [all[0]!, all[0]!] }, { commit: null }, { commit: 'other' }]) {
+    expect(await refusal(client.call(plugin, 'postReview', { ...naming(item), says: 'approve', commit: headOid, text: 'Fine.', comments: all, ...wrong }))).toBe('Look at it again, it changed.');
+  }
+  expect(repo.pulls[0]!.reviews).toEqual([]);
+  expect(reviews(client, chatId)[0]).toEqual(item);
+});
+
+test.each(['words', 'a comment', 'the verdict'])('a review of which %s changed after a first try that came does not count as sent', async (what) => {
+  const { client, chatId, item, headOid } = await reviewed();
+  const given = { ...naming(item), says: 'comment' as 'comment' | 'approve', commit: headOid, text: item.text, comments: named(item, item.comments) };
+  github.fail(/POST/, 'lost');
+  github.fail(/Reviews/, 'away', 1);
+  expect(await refusal(client.call(plugin, 'postReview', given))).toBe('GitHub did not say whether it took the review.');
+  const next = { ...given, ...(what === 'words' ? { text: 'Other words' } : what === 'a comment' ? { comments: given.comments.with(0, { ...given.comments[0]!, text: null }) } : { says: 'approve' as const }) };
+  expect(await refusal(client.call(plugin, 'postReview', next))).toBe('Your review is on GitHub already, with the words of your first try. What you changed after it was not sent.');
+  expect(reviews(client, chatId)[0]).toMatchObject({ state: 'open', problem: { code: 'sent-otherwise' } });
+  expect(repo.pulls[0]!.reviews).toHaveLength(1);
+  // As it was, it is done.
+  await client.call(plugin, 'postReview', given);
+  expect(reviews(client, chatId)[0]).toMatchObject({ state: 'done', problem: null });
   expect(repo.pulls[0]!.reviews).toHaveLength(1);
 });
 

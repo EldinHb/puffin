@@ -1,10 +1,11 @@
 import { chmodSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test } from 'vitest';
 import { gitWith } from '../src/plugins/git/engine.ts';
-import { eventually, online, stop } from './engine-client.ts';
+import { eventually, folder, online, stop } from './engine-client.ts';
 import { refusal } from './github-client.ts';
 import { answerCard, answers, asked, cards, comment, commits, ended, fixes, github, held, paces, plugin, project, pull, pushByOther, rare, repo, rounds, run, thread, tip, turns, watched, works, written } from './watch-client.ts';
 import { git, gitIn, home, write } from './worktree-client.ts';
@@ -222,9 +223,32 @@ test('what looks sensitive is sent as it is, when the user agrees', async () => 
   });
   const { client, chatId } = await watched();
   thread('Do it.');
-  await answerCard(client, await asked(client, chatId, 'sensitive'));
+  const card = await asked(client, chatId, 'sensitive');
+  expect(await refusal(answerCard(client, card, { answers: [] }))).toBe('Look at it again, it changed.');
+  await answerCard(client, card);
   await ended(client, chatId);
   expect([turns.length, gitIn(repo.git, 'show', 'warm:.npmrc')]).toEqual([1, 'x']);
+});
+
+test('a card of an earlier version gets what a yes has to name', async () => {
+  works(async (input) => {
+    writeFileSync(join(input.repositories[0].folder, '.npmrc'), 'x\n');
+    await answers(input, {});
+  });
+  const { client, chatId } = await watched();
+  thread('Do it.');
+  const { id } = await asked(client, chatId, 'sensitive');
+  stop();
+  const db = new DatabaseSync(join(folder, 'puffin.db'));
+  db.exec("update item set body = json_remove(body, '$.commit', '$.roundId') where body ->> 'kind' in ('round', 'watch')");
+  db.close();
+  await run();
+  const now = await online();
+  await now.ask('loadChat', { chatId });
+  await eventually(() => expect(cards(now, chatId).find((one) => one.id === id)!.roundId).toBeDefined());
+  await answerCard(now, cards(now, chatId).find((one) => one.id === id)!);
+  await ended(now, chatId);
+  expect([turns.length, commits()]).toEqual([1, 2]);
 });
 
 test('the tests of the project run first, and the agent gets one try to solve what fails', async () => {

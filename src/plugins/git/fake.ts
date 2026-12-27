@@ -5,7 +5,8 @@ import { ProblemError, type Problem, type PullRequestItem, type ReviewItem, type
 import { Followers } from '../followers.ts';
 import { fakePulls } from './fake-pulls.ts';
 import { git as contract, manifest, type Commit, type GitFile, type GitState, type PullRequest, type Thread, MEANS, NOT_WITH, type Watch, SIGNATURE } from './contract.ts';
-import type { PullStatus } from './pull-status.ts';
+import { sendsRound, type PullStatus } from './pull-status.ts';
+import { mustName } from './shared.ts';
 
 /** While a file with this name is in the data folder, where the engine runs, nobody is signed in to GitHub. */
 const SIGNED_OUT = 'github-signed-out';
@@ -431,13 +432,14 @@ export const fakeGit = (pace = 15) => ({
           });
           return { chatId };
         },
-        postReview: async ({ itemId, comments }) => {
+        postReview: async ({ itemId, commit, comments }) => {
           signedIn();
-          const { source } = openItem(itemId, 'review');
+          const { source, ...item } = openItem(itemId, 'review');
+          mustName({ commit, ids: comments.map(({ id }) => id) }, { commit: item.commit, ids: item.comments.map(({ id }) => id) });
           await wait(40);
           openItem(itemId, 'review'); // Not twice, also when it was asked again meanwhile.
           const url = `${source.url}#review-1`;
-          host.chats.changeItem(itemId, { posted: { url, comments: comments.map(({ id }) => id) }, state: 'done' });
+          host.chats.changeItem(itemId, { posted: { url, comments: comments.flatMap(({ id, text }) => (text === null ? [] : [id])) }, state: 'done' });
           return { url };
         },
         drop: ({ itemId }) => {
@@ -466,8 +468,10 @@ export const fakeGit = (pace = 15) => ({
           return {};
         },
         ...played.calls,
-        answerWatch: async ({ itemId, goOn: isOn, text, also, open = [] }) => {
-          const { source, chatId, why } = openItem(itemId, 'watch');
+        answerWatch: async ({ itemId, goOn: isOn, text, also, open = [], commit, answers = [] }) => {
+          const { source, chatId, why, roundId } = openItem(itemId, 'watch');
+          const seen = host.chats.item(roundId ?? '');
+          if (isOn && !text && sendsRound(why) && seen?.kind === 'round') mustName({ commit, ids: answers.map(({ commentId }) => commentId) }, { commit: seen.commit, ids: seen.answers.map(({ commentId }) => commentId) });
           if (open.length) await host.chats.openFor(chatId, open);
           openItem(itemId, 'watch');
           host.chats.changeItem(itemId, { state: 'done' });

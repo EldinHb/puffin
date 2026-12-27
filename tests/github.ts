@@ -216,7 +216,7 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
       case 'Target': return answer({ isArchived: false, defaultBranchRef: { name: 'main' }, ref: branches.includes(given.ref.slice(11)) ? { name: given.ref.slice(11) } : null });
       case 'OfBranch': return answer({ pullRequests: { nodes: repo.pulls.filter(({ head }) => head === given.branch).map((one) => ({ number: one.number, url: urlOf(at, one), title: one.title, state: one.state, headRefOid: one.headOid, headRepository: { nameWithOwner: one.from } })) } });
       case 'Body': return answer({ pullRequest: pull && { body: pull.body } });
-      case 'Reviews': return answer({ pullRequest: pull && { reviews: { nodes: pull.reviews.map(({ url, body, author }) => ({ url, body, viewerDidAuthor: author === this.me })) } } });
+      case 'Reviews': return answer({ pullRequest: pull && { reviews: { nodes: pull.reviews.map(({ url, body, author, event, comments }) => ({ url, body, state: STATES[event], viewerDidAuthor: author === this.me, comments: { nodes: comments.map((one) => ({ path: one.path, body: one.body })) } })) } } });
       case 'Accounts': {
         const all = pull ? gitIn(repo.git, 'log', '--reverse', '--format=%H', `${pull.base}..${this.headOf(pull)}`).split('\n').filter(Boolean) : [];
         const user = pull && { user: { login: pull.author } };

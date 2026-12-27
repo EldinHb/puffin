@@ -44,6 +44,8 @@ export interface Read {
   toPost: boolean;
   /** The user asked for this look, so it counts whatever the settings say. */
   isByHand: boolean;
+  /** Of one by hand that the user did not answer yet. They see it before it goes, also when newer commits are read since. */
+  isForUser?: boolean;
   problem: Problem | null;
   troubles: number;
   nextAt: number;
@@ -128,7 +130,7 @@ export class Others implements Worker {
       }
       if (known.repositoryId !== repositoryId || known.commit === head || known.commit === null) continue;
       const isOver = known.state === 'read' || known.state === 'stopped';
-      if (isOver && known.looks < MOST_LOOKS && settings.isOn && settings.reviews !== 'nothing' && !facts.isDraft) this.put({ ...known, state: 'begin', toPost: false, looks: known.looks + 1, cuts: 0, isByHand: false, problem: null, troubles: 0, nextAt: 0 });
+      if (isOver && known.looks < MOST_LOOKS && settings.isOn && settings.reviews !== 'nothing' && !facts.isDraft) this.put({ ...known, isForUser: known.isForUser && (known.state === 'stopped' || isOpen(this.tools.host.chats.item(known.itemId ?? ''))), state: 'begin', toPost: false, looks: known.looks + 1, cuts: 0, isByHand: false, problem: null, troubles: 0, nextAt: 0 });
     }
     for (const one of this.all.values()) if (one.repositoryId === repositoryId && !pulls.some(({ url }) => url === one.url)) this.forget(one);
     this.goOn();
@@ -153,8 +155,12 @@ export class Others implements Worker {
     const { facts, place: { repositoryId, at } } = found;
     if (facts.isMine) throw new ProblemError('invalid', 'This is your own pull request.', 'Start a review of it from its tab.');
     const known = this.all.get(url);
-    if (known?.state === 'reading' && this.busy.has(url)) return;
-    this.put({ chatId: null, commit: null, itemId: null, toPost: false, repositoryId, at, number: facts.number, ...known, url, looks: 0, cuts: 0, state: 'begin', isByHand: true, problem: null, troubles: 0, nextAt: 0 });
+    if (known?.state === 'reading' && this.busy.has(url)) {
+      // It goes on, and now the user wants to see it.
+      this.put({ ...known, isForUser: true });
+      return;
+    }
+    this.put({ chatId: null, commit: null, itemId: null, toPost: false, repositoryId, at, number: facts.number, ...known, url, looks: 0, cuts: 0, state: 'begin', isByHand: true, isForUser: true, problem: null, troubles: 0, nextAt: 0 });
     this.goOn();
   }
 
@@ -287,7 +293,8 @@ export class Others implements Worker {
 
   private mayPost({ url, repositoryId, chatId }: Read): boolean {
     const { isOn, reviews, comments } = this.list().settingsOf(repositoryId);
-    return !this.hasStopped && isOn && reviews !== 'nothing' && comments === 'post' && this.all.get(url)?.chatId === chatId;
+    const one = this.all.get(url);
+    return !this.hasStopped && isOn && reviews !== 'nothing' && comments === 'post' && one?.chatId === chatId && !one.isForUser && !one.isByHand;
   }
 
   /** Only comments, only of what was read, and only when the user chose that. All else waits for them. */
@@ -305,7 +312,7 @@ export class Others implements Worker {
     const [now] = await askShort(github, [{ at: one.at, number: one.number }]);
     if (now?.state !== 'OPEN' || now.headRefOid !== one.commit) return over(); // The next look at the list comes back to it.
     if (out.isPaused()) return;
-    await this.reviews.post({ chatId: item.chatId, turnId: item.turnId, itemId: item.id, says: 'comment', text: item.text, comments: item.comments.map(({ id, text }) => ({ id, text })) }, () => this.mayPost(one)).then(over, (error: unknown) => {
+    await this.reviews.post({ chatId: item.chatId, turnId: item.turnId, itemId: item.id, says: 'comment', commit: item.commit ?? null, text: item.text, comments: item.comments.map(({ id, text }) => ({ id, text })) }, () => this.mayPost(one)).then(over, (error: unknown) => {
       if (error instanceof IsPaused) return; // After the pause, or never when the user chose otherwise.
       over(); // It waits for the user, with the reason on its card.
       if (!(error instanceof Unsure || error instanceof ProblemError)) throw error;
