@@ -331,10 +331,12 @@ function Stopped({ item, title }: { item: WatchItem; title: string }) {
   const [text] = useTyped(item.id);
   const [open, setOpen] = useState<string[]>([]);
   const chat = useEngine((all) => all.chats.get(item.chatId));
+  // A no is about this point only. The chat of a watch is about nothing else, so there it ends the watch.
+  const leaves = why === 'check' || !chat?.chat.byItself;
   const authors = authorsOf(item.comments);
   const isStranger = why === 'stranger';
   const limit = why === 'limit' && chat?.chat.limit != null ? raised({ limit: chat.chat.limit, used: totalUse(chat)?.dollars ?? 0 }) : undefined;
-  const give = (goOn: boolean, also: string[] = []) => answer({ goOn, text, also, open, ...(goOn && limit !== undefined && { limit }) }, goOn ? 'It goes on' : 'Stopped');
+  const give = (goOn: boolean, also: string[] = []) => answer({ goOn, text, also, open, ...(goOn && limit !== undefined && { limit }) }, goOn ? 'It goes on' : leaves ? 'Left' : 'Stopped watching');
   const goOnText = limit !== undefined ? `Go on, up to ${money(limit)}` : open.length ? `Open ${open.length === 1 ? 'it' : open.length} and go on` : why === 'sensitive' && !text.trim() ? 'Send it as it is' : why === 'check' ? 'Work on it anyway' : 'Go on';
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -386,7 +388,7 @@ function Stopped({ item, title }: { item: WatchItem; title: string }) {
               {isStranger ? `Work on comments of ${listed(authors)}` : goOnText}
             </button>
             <button type="button" className="text" aria-disabled={isBusy || undefined} onClick={() => void give(isStranger)}>
-              {isStranger ? 'Do nothing with it' : why === 'check' ? 'Leave it' : 'Stop watching'}
+              {isStranger ? 'Do nothing with it' : leaves ? 'Leave it' : 'Stop watching'}
             </button>
           </div>
         </form>
