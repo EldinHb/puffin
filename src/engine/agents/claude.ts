@@ -1009,7 +1009,9 @@ class TurnReader {
       throw new ProblemError('agent-failed', 'Claude Code no longer has the memory of this chat.', 'Choose Continue to go on without it.');
     }
     if (this.problem) throw this.problem;
-    if (result.is_error) {
+    // It also says so when the check of Auto gave no verdict on a command. That one was refused, and its step says so; the turn itself ended well.
+    const isRefusalOnly = result.subtype === 'success' && result.permission_denials.some((one) => one.auto_mode_unchecked);
+    if (result.is_error && !isRefusalOnly) {
       const text = result.subtype === 'success' ? result.result : result.errors.join(' ');
       throw new ProblemError('agent-failed', `Claude Code stopped: ${text || 'it did not say why.'}`, 'Choose Continue to try again.');
     }
