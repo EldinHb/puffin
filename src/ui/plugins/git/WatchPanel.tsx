@@ -201,8 +201,10 @@ export function WatchFoot({ chatId }: { chatId: string }) {
   // The card where it stopped has this button too.
   const isAsked = useEngine((state) => state.chats.get(chatId)?.items.some((item) => item.kind === 'watch' && item.state === 'open' && item.why !== 'stranger') ?? false);
   const wrong = problem ?? (isOn ? watch.problem : null);
+  const isOver = watch && !isOn;
   return (
-    <section className="composer watchfoot" aria-label="Watching">
+    // Who comes in with Enter is not on Stop: a second Enter never decides.
+    <section className="composer watchfoot" aria-label="Watching" {...(!isOver && { tabIndex: -1, 'data-first': true })}>
       <div>
         <p>
           {isAsked ? 'Puffin waits for your answer above.' : watch ? STATES[watch.state] : 'Puffin runs this chat by itself.'} <span className="dim">You can read along, and not write here.</span>
@@ -211,11 +213,11 @@ export function WatchFoot({ chatId }: { chatId: string }) {
         {wrong && <Notice problem={wrong} />}
       </div>
       {isOn && !isAsked && (
-        <button type="button" className="tonal" data-first aria-disabled={isBusy || undefined} onClick={() => void endWatch(watch.source.url)}>
+        <button type="button" className="tonal" aria-disabled={isBusy || undefined} onClick={() => void endWatch(watch.source.url)}>
           Stop watching
         </button>
       )}
-      {watch && !isOn && <Own watch={watch} />}
+      {isOver && <Own watch={watch} />}
     </section>
   );
 }

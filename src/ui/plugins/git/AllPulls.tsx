@@ -185,6 +185,7 @@ function TurnOn({ place: { repositoryId }, pulls }: { place: PullPlace; pulls: A
     if (!(await setPlace(repositoryId, { isOn: true }))) return;
     drawNow();
     page?.focus(); // The button is gone.
+    page?.scrollTo(0, 0);
   };
   return (
     <div className="setting">

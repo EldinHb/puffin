@@ -51,6 +51,19 @@ test('a round is told in one line that opens, comments of others do not look lik
   await expect(garden.view.locator('.about')).toContainText('Pull request 41');
 });
 
+test('who opens a watched chat with Enter is not on Stop, so a second Enter ends nothing', async ({ garden }) => {
+  const { page } = garden;
+  await watch(garden, 'Faster plant names');
+  const stop = foot(garden).getByRole('button', { name: 'Stop watching' });
+  await expect(stop).toBeVisible();
+  if ((await garden.category(/^Projects and chats/).getAttribute('aria-expanded')) !== 'true') await garden.category(/^Projects and chats/).click();
+  await page.locator('.chatrow .item').first().press('Enter');
+  await expect(foot(garden)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await garden.settled();
+  await expect(stop).toBeVisible();
+});
+
 test('threads are the same in the form and in the chat of the watch', async ({ garden }) => {
   await garden.openPull('Water the beds at night');
   await garden.view.getByRole('button', { name: 'Watch', exact: true }).click();
