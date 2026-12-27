@@ -6,8 +6,10 @@ import { Notice } from '../chat/Notice.tsx';
 import { useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { focusInside } from '../lib/focus.ts';
+import { nameOf as nameOfSource } from '../plugins/git/github.ts';
 import { useStore } from '../lib/store.ts';
 import { useNow } from '../lib/useNow.ts';
+import { PauseButton } from '../plugins/git/PauseButton.tsx';
 import { linkProps } from '../shell/links.ts';
 import { allDone, asNow } from './done.ts';
 import { inbox } from './inbox.ts';
@@ -27,7 +29,10 @@ export function DonePage({ stretch: opened }: { stretch: Stretch }) {
   return (
     <div className="col page">
       <div className="where-from">
-        <h2>{nameOfStretch(stretch, now)}</h2>
+        <div className="pagehead">
+          <h2>{nameOfStretch(stretch, now)}</h2>
+          <PauseButton />
+        </div>
         <p className="dim">
           {dateOf(stretch)} · {count ? `${count} ${count === 1 ? 'thing still waits' : 'things still wait'} for you` : 'nothing waits for you'}
         </p>
@@ -86,8 +91,11 @@ function Group({ group: { icon, text, all }, stretch, isFirst }: { group: DoneGr
   );
 }
 
+/** An approval and a merge say who decided. */
+const BY: Record<Done['by'], string> = { itself: 'By itself', yes: 'After your yes', user: 'By you' };
+
 function One({ one, stretch }: { one: Done; stretch: Stretch }) {
-  const { what, project, chatId, source, about, url, commit, facts } = one;
+  const { what, by, project, chatId, source, about, url, commit, facts } = one;
   const hasChat = useEngine((state) => chatId !== null && state.chats.has(chatId));
   const address = url ?? source?.url;
   const name = source ? `${project?.name ?? source.repository} ${source.number}` : what === 'command' ? <code>{about && <Exact text={about} />}</code> : <bdi>{about ?? project?.name ?? 'Something'}</bdi>;
@@ -103,12 +111,13 @@ function One({ one, stretch }: { one: Done; stretch: Stretch }) {
           name
         )}
         <small>
-          {source && (
+          {source && source.title !== nameOfSource(source) && (
             <>
               <bdi>“{source.title}”</bdi> ·{' '}
             </>
           )}
           {!source && about && project && `${project.name} · `}
+          {(what === 'approve' || what === 'merge') && `${BY[by]} · `}
           {commit && (
             <>
               <code>{commit.slice(0, 7)}</code> ·{' '}

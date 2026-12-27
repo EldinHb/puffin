@@ -1,22 +1,23 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { YES, type AnyPull, type Own, type PullPlace, type PullSettings as Settings, type PullsForAll } from '../../../plugins/git/contract.ts';
+import { NOT_TRIED, type AnyPull, type Own, type PullPlace, type PullSettings as Settings, type PullsForAll } from '../../../plugins/git/contract.ts';
 import { Chip } from '../../chat/Composer.tsx';
 import { Notice } from '../../chat/Notice.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { Switch } from '../../components/Switch.tsx';
-import type { IconName } from '../../icons/icons.ts';
 import { drawNow, focusInside } from '../../lib/focus.ts';
-import { listed } from '../../lib/text.ts';
+import { listed, plural } from '../../lib/text.ts';
 import { openMenu } from '../../shell/state.ts';
 import { Slow } from '../Refused.tsx';
 import { whereNow } from '../where.ts';
 import { AgentChips } from './AgentChips.tsx';
-import { allPulls, FOR_ALL, nameOfPlace, setForAll, setPlace } from './all-pulls.ts';
+import { allPulls, FOR_ALL, nameOfPlace, setForAll, setOwn, setPlace } from './all-pulls.ts';
 import { useCall } from './proposals.ts';
 import { OWN } from './PullPart.tsx';
-import { loginOf, ownWay } from './pull-list.ts';
+import { PauseButton } from './PauseButton.tsx';
+import { chosenByItself, loginOf, ownWay, withoutAsking } from './pull-list.ts';
 import { openRules, trials } from './rules.ts';
-import { SayYes } from './SayYes.tsx';
+import { SayYes, SayYesFor, settingWith, type Asks } from './SayYes.tsx';
+import { WentBackNote } from './WentBackNote.tsx';
 
 /** What agents may do with pull requests: first what goes out without asking, then the choices of one project, then those of all. */
 export function PullSettings() {
@@ -30,16 +31,16 @@ export function PullSettings() {
       </>
     );
   }
-  const { places, forAll, pulls } = value;
+  const { places, forAll, pulls, isPaused } = value;
   const { project } = whereNow();
   const now = project?.repositories.map(({ repositoryId }) => repositoryId) ?? [];
   const place = places.find(({ repositoryId }) => repositoryId === chosen) ?? places.find(({ repositoryId }) => now.includes(repositoryId)) ?? (project ? undefined : places[0]);
   return (
     <>
       <h2>Pull requests</h2>
-      <WithoutAsking places={places} pulls={pulls} />
+      <WithoutAsking places={places} pulls={pulls} isPaused={isPaused} />
       {place ? (
-        <OfPlace key={place.repositoryId} place={place} places={places} onChoose={choose} />
+        <OfPlace key={place.repositoryId} place={place} pulls={pulls} places={places} onChoose={choose} />
       ) : places.length ? (
         <section className="part" aria-label={`In ${project!.name}`}>
           <WhichProject name={project!.name} places={places} onChoose={choose} />
@@ -54,15 +55,11 @@ export function PullSettings() {
   );
 }
 
-const GOES_OUT: { icon: IconName; does: string; what: string; isSo: (settings: Settings) => boolean }[] = [
-  { icon: 'arrow_upward', does: 'Push and answer', what: 'on your own pull requests', isSo: ({ own }) => own === 'by-itself' },
-  { icon: 'forum', does: 'Post comments', what: 'on pull requests of others', isSo: ({ comments, reviews }) => comments === 'post' && reviews !== 'nothing' },
-];
-
-function WithoutAsking({ places, pulls }: { places: PullPlace[]; pulls: AnyPull[] }) {
-  const all = GOES_OUT.flatMap(({ isSo, ...one }) => {
-    const where = places.filter(({ settings }) => settings.isOn && isSo(settings)).map(({ repositoryId }) => nameOfPlace(repositoryId)).sort();
-    return where.length ? [{ ...one, what: `${one.what}, in ${listed(where)}` }] : [];
+function WithoutAsking({ places, pulls, isPaused }: { places: PullPlace[]; pulls: AnyPull[]; isPaused: boolean }) {
+  const on = places.filter(({ settings }) => settings.isOn);
+  const all = [...new Set(on.flatMap(({ settings }) => withoutAsking(settings)))].map((one) => {
+    const where = on.filter(({ settings }) => one.isSo(settings)).map(({ repositoryId }) => nameOfPlace(repositoryId)).sort();
+    return { icon: one.icon, does: one.does, what: `${one.what}, in ${listed(where)}` };
   });
   // Chosen for one pull request apart.
   for (const { repositoryId, numbers } of ownWay(places, pulls)) {
@@ -85,7 +82,11 @@ function WithoutAsking({ places, pulls }: { places: PullPlace[]; pulls: AnyPull[
               </li>
             ))}
           </ul>
-          <p className="dim">Everything else waits for your yes.</p>
+          <p className="dim">Everything else waits for your yes. What was sent is in the Inbox, under “For your information”.</p>
+          {isPaused && <p role="status">Pull requests are paused now, so none of this goes out.</p>}
+          <div className="row">
+            <PauseButton />
+          </div>
         </>
       )}
     </section>
@@ -112,48 +113,87 @@ function WhichProject({ name, now, places, onChoose }: { name: string; now?: str
   );
 }
 
-type Asks = keyof typeof YES_FOR;
-/** What the settings become with that yes. */
-const YES_FOR = { own: { own: 'by-itself' }, comments: { comments: 'post' }, approve: { approve: 'by-itself' } } as const;
+const MERGE: Record<Settings['merge'], string> = { never: 'Never', ask: 'Ask me', 'by-itself': 'By itself' };
 
-function OfPlace({ place: { repositoryId, login, settings }, places, onChoose }: { place: PullPlace; places: PullPlace[]; onChoose: (id: string) => void }) {
+function OfPlace({ place, pulls, places, onChoose }: { place: PullPlace; pulls: AnyPull[]; places: PullPlace[]; onChoose: (id: string) => void }) {
+  const { repositoryId, settings } = place;
   const { problem } = useCall(repositoryId);
   const [asks, setAsks] = useState<Asks | null>(null);
+  /** What the user wants instead of “By itself”, while some have that as a choice of their own. */
+  const [instead, setInstead] = useState<Own | null>(null);
+  const [failed, setFailed] = useState<number[]>([]);
   const part = useRef<HTMLElement>(null);
   const name = nameOfPlace(repositoryId);
-  const { isOn, own, reviews, comments } = settings;
+  const { isOn, own, reviews, comments, approve, merge } = settings;
+  const again = withoutAsking(settings);
+  const apart = chosenByItself(repositoryId, pulls);
   /** Back to the button that asked it. */
   const close = (id: Asks) => {
     setAsks(null);
+    setInstead(null);
     drawNow();
     part.current?.querySelector<HTMLElement>(`[data-of=${id}] [aria-pressed=true]`)?.focus();
   };
-  const ask = (id: Asks) => (
-    <SayYes title={YES[id].title} text={YES[id].text.replace('{project}', () => name).replace('{login}', () => login ?? 'you')} onNo={() => close(id)} onYes={() => void setPlace(repositoryId, YES_FOR[id]).then(() => close(id))} />
-  );
+  /** What goes out without asking needs a yes, right below the choice. All else counts at once. */
+  const take = (id: Asks, change: Partial<Settings>) => {
+    const [key, value] = Object.entries(settingWith(id))[0]!;
+    setInstead(null);
+    setFailed([]);
+    if (change.own && change.own !== 'by-itself' && own === 'by-itself' && apart.length) return (setAsks(null), setInstead(change.own));
+    if (change[id] === value && settings[key as Asks] !== value) return setAsks(id);
+    setAsks(null);
+    void setPlace(repositoryId, change);
+  };
+  const goBack = async (to: Own, isAll: boolean) => {
+    const works = await setPlace(repositoryId, { own: to });
+    if (works && isAll) {
+      const all = await Promise.all(apart.map(async ({ source: { url, number } }) => ({ number, isBack: await setOwn(url, { own: null }) })));
+      setFailed(all.filter(({ isBack }) => !isBack).map(({ number }) => number));
+    }
+    close('own');
+  };
+  const ask = (id: Asks) => asks === id && <SayYesFor asks={id} place={place} onNo={() => close(id)} onYes={() => void setPlace(repositoryId, settingWith(id)).then(() => close(id))} />;
   return (
     <section ref={part} className="part" aria-label={`In ${name}`}>
       <WhichProject name={name} now={repositoryId} places={places} onChoose={onChoose} />
       <div className="setting">
-        <span>Let agents work on pull requests</span>
+        <span>
+          Let agents work on pull requests
+          {!isOn && again.length > 0 && <small className="dim">You said yes to this before, so it goes out again without asking: {listed(again.map(({ does }) => does.toLowerCase()))}.</small>}
+        </span>
         <Switch isOn={isOn} label="Let agents work on pull requests" onChange={(isOn) => void setPlace(repositoryId, { isOn })} />
       </div>
       {isOn && (
         <>
-          <Choice id="own" name="Your own" about="An agent fixes failing checks and comments of others, in the chat that made it. At most three rounds, then it comes to you." all={OWN} now={own} onChoose={(own: Own) => (own === 'by-itself' && settings.own !== own ? setAsks('own') : (setAsks(null), void setPlace(repositoryId, { own })))}>
-            {asks === 'own' && ask('own')}
+          <Choice id="own" name="Your own" about="An agent fixes failing checks and comments of others, in the chat that made it. At most three rounds, then it comes to you." all={OWN} now={own} onChoose={(own: Own) => take('own', { own })}>
+            {ask('own')}
+            {instead && <Instead to={instead} numbers={apart.map(({ source }) => source.number)} onNo={() => close('own')} onYes={(isAll) => void goBack(instead, isAll)} />}
+            {failed.length > 0 && <p role="alert">Puffin could not take back {named(failed)}. Agents still push and answer there without asking. You can change it in its tab.</p>}
           </Choice>
           <Choice id="reviews" name="Reviews of others" about="An agent reads it as soon as Puffin sees it. It runs no code of it." all={REVIEWS} now={reviews} onChoose={(reviews: Settings['reviews']) => void setPlace(repositoryId, { reviews })} />
           {reviews !== 'nothing' && (
-            <Choice id="comments" name="When it has comments" all={COMMENTS} now={comments} onChoose={(comments: Settings['comments']) => (comments === 'post' && settings.comments !== comments ? setAsks('comments') : (setAsks(null), void setPlace(repositoryId, { comments })))}>
-              {asks === 'comments' && ask('comments')}
+            <Choice id="comments" name="When it has comments" all={COMMENTS} now={comments} onChoose={(comments: Settings['comments']) => take('comments', { comments })}>
+              {ask('comments')}
             </Choice>
           )}
           {reviews !== 'nothing' && (
-            <Approve repositoryId={repositoryId} now={settings.approve} onChoose={(approve) => (approve === 'by-itself' && settings.approve !== approve ? setAsks('approve') : (setAsks(null), void setPlace(repositoryId, { approve })))}>
-              {asks === 'approve' && ask('approve')}
+            <Approve place={place} onChoose={(approve) => take('approve', { approve })}>
+              {ask('approve')}
+              {approve === 'by-itself' && NOT_TRIED.approve && <small className="dim">{NOT_TRIED.approve}</small>}
+              <WentBackNote place={place} />
             </Approve>
           )}
+          <Choice
+            id="merge"
+            name="Merge your own"
+            about="When somebody else who can write there approved the last commit, all checks passed on it and no comment is open. Puffin cannot know whether that person looked themselves or let an agent approve."
+            all={MERGE}
+            now={merge}
+            onChoose={(merge: Settings['merge']) => take('merge', { merge })}
+          >
+            {ask('merge')}
+            {merge !== 'never' && asks !== 'merge' && NOT_TRIED.merge && <small className="dim">{NOT_TRIED.merge}</small>}
+          </Choice>
         </>
       )}
       {problem && <Notice problem={problem} />}
@@ -161,23 +201,43 @@ function OfPlace({ place: { repositoryId, login, settings }, places, onChoose }:
   );
 }
 
-/** Nothing is approved yet. The trial says what the rules would have done. */
-function Approve({ repositoryId, now, onChoose, children }: { repositoryId: string; now: Settings['approve']; onChoose: (approve: Settings['approve']) => void; children: ReactNode }) {
+const named = (numbers: number[]) => `pull request${numbers.length === 1 ? '' : 's'} ${listed(numbers.map(String))}`;
+
+/** The project gets more careful. Those that have a choice of their own would go on by themselves. */
+function Instead({ to, numbers, onYes, onNo }: { to: Own; numbers: number[]; onYes: (isAll: boolean) => void; onNo: () => void }) {
+  const [isAll, setAll] = useState(true);
+  const [one, itself] = numbers.length === 1 ? ['has', 'its own choice'] : ['have', 'their own choice'];
+  const names = named(numbers);
+  return (
+    <SayYes title={`Change this to “${OWN[to]}”?`} text={`${names[0]!.toUpperCase()}${names.slice(1)} ${one} “By itself” as ${itself}. Without a tick here, agents go on pushing and answering there without asking.`} yes="Change it" onNo={onNo} onYes={() => onYes(isAll)}>
+      <label className="tickline">
+        <input type="checkbox" checked={isAll} onChange={() => setAll(!isAll)} />
+        <span>Change {names} too</span>
+      </label>
+    </SayYes>
+  );
+}
+
+function Approve({ place: { repositoryId, settings: { approve: now } }, onChoose, children }: { place: PullPlace; onChoose: (approve: Settings['approve']) => void; children: ReactNode }) {
   const { value } = trials.use({ repositoryId });
   const { all = 0, would = 0, missed = 0 } = value?.counts ?? {};
-  const about = now === 'never' ? 'Each one waits for you.' : `Puffin approves nothing yet.${all ? ` It would have approved ${would} of ${all}, and you did not agree with ${missed || 'none'}.` : ' It shows you what it would have approved.'}`;
+  const about: Record<Settings['approve'], string> = {
+    never: 'Each one waits for you.',
+    try: `Puffin approves nothing yet.${all ? ` It would have approved ${would} of ${all}, and you did not agree with ${missed || 'none'}.` : ' It shows you what it would have approved.'}`,
+    'by-itself': `Only when all your rules hold.${value ? ` ${plural(value.today ?? 0, 'approval')} went out today, of at most ${value.rules.perDay}.` : ''}`,
+  };
   return (
     <Choice
       id="approve"
       name="Approve what is safe"
-      about={about}
+      about={about[now]}
       all={APPROVE}
       now={now}
       onChoose={onChoose}
       beside={
-        now === 'try' && (
+        now !== 'never' && (
           <button type="button" className="text" onClick={() => focusInside(openRules(repositoryId).id)}>
-            Rules and trial
+            {now === 'try' ? 'Rules and trial' : 'Rules'}
           </button>
         )
       }

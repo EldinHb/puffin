@@ -1,6 +1,6 @@
 import { useRef, useState, type ChangeEvent } from 'react';
 import type { TabProps, TopicValue } from '../../../plugin-api/index.ts';
-import { KINDS, type git, type SafeRules, type TriedPull } from '../../../plugins/git/contract.ts';
+import { KINDS, NOT_TRIED, type git, type PullPlace, type SafeRules, type TriedPull } from '../../../plugins/git/contract.ts';
 import { Notice } from '../../chat/Notice.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { Theirs } from '../../components/Theirs.tsx';
@@ -9,31 +9,41 @@ import { cx, plural } from '../../lib/text.ts';
 import { useNow } from '../../lib/useNow.ts';
 import { openMenu } from '../../shell/state.ts';
 import { Slow } from '../Refused.tsx';
-import { nameOfPlace } from './all-pulls.ts';
+import { allPulls, nameOfPlace, setPlace } from './all-pulls.ts';
 import { openSource } from './github.ts';
 import { useCall } from './proposals.ts';
 import { Reason } from './PullPart.tsx';
 import { daysSince, folderOf, inTwo, KIND_NAMES, numberIn, pathsIn, withTyped } from './rule-text.ts';
 import { rulesKey, setRules, trials } from './rules.ts';
+import { SayYesFor } from './SayYes.tsx';
+import { WentBackNote } from './WentBackNote.tsx';
 
 type Trial = TopicValue<typeof git, 'trial'>;
 
 /** The rules of one repository, and beside them what they would have done with what came in. A change counts for the past at once. */
 export function RulesTab({ about: repositoryId, isInView }: TabProps) {
   const { value, state } = trials.use({ repositoryId }, isInView);
+  const all = allPulls.use({}, isInView).value;
+  const place = all?.places.find((one) => one.repositoryId === repositoryId);
   const { problem } = useCall(rulesKey(repositoryId));
+  // Without these nobody reads a pull request there, so there is nothing to approve.
+  const reads = place !== undefined && place.settings.isOn && place.settings.reviews !== 'nothing';
+  const approve = place?.settings.approve;
+  const goes = !reads ? null : approve === 'by-itself' ? `Puffin approves by itself${all!.isPaused ? ', but pull requests are paused now' : ' now'}` : approve === 'never' ? 'Puffin approves nothing here' : null;
   return (
     <div className="scroll" tabIndex={0} data-first role="region" aria-label="What Puffin may approve">
       <div className="col page rules">
         <div>
           <h2>What Puffin may approve</h2>
-          <p className="dim">{nameOfPlace(repositoryId)} · a trial: Puffin approves nothing yet</p>
+          <p className="dim">{nameOfPlace(repositoryId)} · {goes ?? 'a trial: Puffin approves nothing yet'}</p>
         </div>
         {value ? (
           <>
+            {reads && <WentBackNote place={place} isAt="rules" />}
             <Score trial={value} repositoryId={repositoryId} />
+            {reads && <ByItself trial={value} place={place} />}
             {problem && <Notice problem={problem} />}
-            <Rules rules={value.rules} trial={value} repositoryId={repositoryId} />
+            <Rules rules={value.rules} trial={value} repositoryId={repositoryId} isByItself={approve === 'by-itself'} />
             <Always />
             <Tried pulls={value.pulls} />
           </>
@@ -47,7 +57,7 @@ export function RulesTab({ about: repositoryId, isInView }: TabProps) {
   );
 }
 
-function Score({ trial: { counts, since, isProven, hasNoChecks, pulls }, repositoryId }: { trial: Trial; repositoryId: string }) {
+function Score({ trial: { counts, since, hasNoChecks, pulls }, repositoryId }: { trial: Trial; repositoryId: string }) {
   const now = useNow();
   if (!pulls.length || since === null) {
     return (
@@ -65,10 +75,44 @@ function Score({ trial: { counts, since, isProven, hasNoChecks, pulls }, reposit
         <Count number={counts.missed} text="you did not agree with" isWrong={counts.missed > 0} />
       </dl>
       {hasNoChecks && <p>This project has no checks, so nothing here is safe enough to approve by itself.</p>}
-      {isProven && <p className="dim">You looked at {counts.agreed} of them, and agreed with each.</p>}
       {missed.map((pull) => (
         <Missed key={pull.source.url} pull={pull} repositoryId={repositoryId} />
       ))}
+    </section>
+  );
+}
+
+/** From the trial to approving by itself, after one yes, and back at once. */
+function ByItself({ trial: { counts, isProven, rules, today = 0 }, place }: { trial: Trial; place: PullPlace }) {
+  const { repositoryId, settings } = place;
+  const { problem } = useCall(repositoryId);
+  const [isAsking, setAsking] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const close = () => {
+    setAsking(false);
+    drawNow();
+    button.current?.focus();
+  };
+  const isOn = settings.approve === 'by-itself';
+  return (
+    <section className="part" aria-label="Approving by itself">
+      <div className="row">
+        {isOn ? (
+          <button key="on" ref={button} type="button" className="tonal" onClick={() => void setPlace(repositoryId, { approve: 'try' }).then(close)}>
+            Back to the trial
+          </button>
+        ) : (
+          <button key="off" ref={button} type="button" className={isProven ? 'filled' : 'tonal'} aria-expanded={isAsking} onClick={() => setAsking(true)}>
+            Approve these by itself from now on
+          </button>
+        )}
+        <span className="dim">
+          {isOn ? `${plural(today, 'approval')} went out today, of at most ${rules.perDay}.` : isProven ? `You looked at ${counts.agreed} of them, and agreed with each.` : `You looked at ${counts.agreed + counts.missed} of them so far. After ten, all agreed, you know more.`}
+        </span>
+      </div>
+      {isAsking && !isOn && <SayYesFor asks="approve" place={place} onNo={close} onYes={() => void setPlace(repositoryId, { approve: 'by-itself' }).then(close)} />}
+      {isOn && NOT_TRIED.approve && <p className="dim">{NOT_TRIED.approve}</p>}
+      {problem && <Notice problem={problem} />}
     </section>
   );
 }
@@ -114,7 +158,7 @@ function Missed({ pull: { source, author, neverPath }, repositoryId }: { pull: T
   );
 }
 
-function Rules({ rules, trial: { people, others }, repositoryId }: { rules: SafeRules; trial: Trial; repositoryId: string }) {
+function Rules({ rules, trial: { people, others }, repositoryId, isByItself }: { rules: SafeRules; trial: Trial; repositoryId: string; isByItself: boolean }) {
   const { lines, kinds, paths, perDay } = rules;
   const set = (change: Parameters<typeof setRules>[1]) => setRules(repositoryId, change);
   /** Those of the user, or else the ones that count now. */
@@ -123,6 +167,7 @@ function Rules({ rules, trial: { people, others }, repositoryId }: { rules: Safe
   return (
     <section className="part" aria-label="All of these have to hold">
       <h3>All of these have to hold</h3>
+      {isByItself && <p className="dim">When you change one, Puffin goes back to the trial until you turn it on again.</p>}
       <NumberRule name="Not more changed lines than" now={lines} most={1000} onChange={(lines) => set(() => ({ lines }))} />
       <div className="choice">
         <span>Only these kinds of files</span>
@@ -239,6 +284,7 @@ const ALWAYS = [
   'It changes no workflow, hook, install script, list of packages, key, or instructions for agents',
   'It hides nothing: no links in the file system, submodules, attributes of git, files in LFS, files that can now be run, or invisible characters',
   'It goes into the default branch, and GitHub does not merge it by itself after an approval',
+  'Right before it approves, Puffin asks GitHub again. If anything is different, the agent looks again',
 ];
 
 const Always = () => (
@@ -252,6 +298,7 @@ const Always = () => (
         </li>
       ))}
     </ul>
+    <p className="dim">When somebody asks for changes in something that Puffin approved, or takes it back, approving stops in this project and you hear why.</p>
   </section>
 );
 

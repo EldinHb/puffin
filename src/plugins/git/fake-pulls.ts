@@ -14,6 +14,10 @@ const OFFLINE = 'github-offline';
 const LIMIT = 'github-limit';
 /** While a file with this name is in the data folder, the first thread of each has one reply more. */
 export const REPLIED = 'github-replied';
+/** The same for a repository whose rules do not allow a merge, for somebody who asks for changes in what Puffin approved, and for a newer commit in it. */
+const PROTECTED = 'github-protected';
+const DISAGREES = 'github-disagrees';
+const NEWER = 'github-newer';
 const HOUR = 60 * 60 * 1000;
 
 type Given = Pick<AnyPull, 'source' | 'author' | 'isMine' | 'isDraft'> & { status: PullStatus; checks?: AnyPull['checks']; review?: AnyPull['review']; asOf?: number };
@@ -31,6 +35,7 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
   const reviewed = new Map<string, PullStatus>();
   const merged = new Map<string, PullStatus>();
   const leftReady = new Set<string>();
+  const approved = new Set<string>();
   const solved = new Map<string, boolean>();
   const began = Date.now();
   const sent = new Map<string, { threadId: string; text: string; at: number }>();
@@ -42,7 +47,7 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
     if (existsSync(LIMIT)) return { is: 'limit', until: Date.now() + 40 * 60_000, problem: { code: 'github-unavailable', message: 'GitHub wants fewer questions from your account for now.', fix: 'Wait a few minutes, then try again.' } };
     return null;
   };
-  const mergeOf = ({ number }: { number: number }) => ({ commit: `${number}c0ffee`, base: 'main', way: 'squash' as const, approvedBy: ['noor'], stops: [] });
+  const mergeOf = ({ number }: { number: number }) => ({ commit: `${number}c0ffee`, base: 'main', way: 'squash' as const, approvedBy: ['noor'], stops: existsSync(PROTECTED) ? [{ rule: 'allowed' as const, why: 'The rules of the repository do not allow it yet.', about: null }] : [] });
   /** What an agent does by itself needs it to be on. */
   const statusOf = ({ source: { url }, isMine, status }: Given, { isOn, approve, merge }: PullSettings): PullStatus => {
     const watch = watchOf(url);
@@ -56,7 +61,7 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
     if (merged.has(url)) return merged.get(url)!;
     if (played.is === 'to-merge' && isOn && merge !== 'never' && leftReady.has(url)) return { is: 'left-ready' };
     // Of number 39, where nothing was found.
-    if (played.is === 'reviewed' && !played.comments && isOn && approve === 'by-itself' && !isPaused()) return { is: 'approved', at: began };
+    if (played.is === 'reviewed' && !played.comments && isOn && approve === 'by-itself' && (!isPaused() || approved.has(url))) return existsSync(NEWER) ? { is: 'changed-after' } : { is: 'approved', at: began };
     const isAtWork = ['works', 'reviews', 'turn', 'agent-limit'].includes(played.is);
     // Who is at work finishes first.
     if (played.is === 'turn' && isPaused()) return { is: 'paused' };
@@ -76,11 +81,11 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
         const settings = settingsOf(id);
         const watch = watchOf(url);
         const card = cardOf(url);
-        const stops = !one.isMine && statusOf(one, settings).is === 'reviewed' && settings.isOn && settings.approve === 'try' ? trial.value({ repositoryId: id }).pulls.find((it) => it.source.number === number)?.stops : undefined;
+        const stops = !one.isMine && statusOf(one, settings).is === 'reviewed' && settings.isOn && settings.approve !== 'never' ? trial.value({ repositoryId: id }).pulls.find((it) => it.source.number === number)?.stops : undefined;
         const { source, author, isMine, isDraft, checks = 'passed', review = isMine ? 'none' : 'asked', asOf } = one;
         return {
           source, author, isMine, isDraft, checks, review, repositoryId: id, status: statusOf(one, settings), state: statusOf(one, settings).is === 'merged' ? 'merged' : 'open', branch: `work-${number}`, base: 'main', updatedAt: began - number * 60_000 + (existsSync(REPLIED) ? 1 : 0), head: `${number}c0ffee`,
-          openComments: 1, lines: { added: number, removed: number % 7 }, files: 1 + (number % 4), asksYou: !isMine && one.status.is !== 'posted', since: began - number * 60_000, problem: watch?.problem ?? null,
+          openComments: ['to-merge', 'left-ready', 'merged'].includes(statusOf(one, settings).is) ? 0 : 1, lines: { added: number, removed: number % 7 }, files: 1 + (number % 4), asksYou: !isMine && one.status.is !== 'posted', since: began - number * 60_000, problem: watch?.problem ?? null,
           chat: watch ? { chatId: watch.chatId, turnId: card?.turnId ?? null, itemId: card?.id ?? null } : null, workId: null, own: isMine ? { does: own.get(url)?.does ?? settings.own, isChosen: own.get(url)?.does !== undefined, agent: own.get(url)?.agent ?? null } : null, ...(stops && { stops }), ...(asOf && { asOf }),
           ...(isMine && settings.isOn && settings.merge !== 'never' && ['to-merge', 'left-ready'].includes(statusOf(one, settings).is) && { merge: Merge.parse(mergeOf(one.source)) }),
         };
@@ -100,8 +105,42 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
   const forUser = () => backs().concat(waiting());
   const waiting = () => value().pulls.flatMap((one) => (settingsOf(one.repositoryId).isOn && one.own?.does !== 'nothing' ? (waitOf(one, projectOf(host.projects(), one.repositoryId)?.id ?? null) ?? []) : []));
   const tried = new Followers(trial.value);
+  /** What goes out as soon as it may, with why it was allowed in the record. */
+  const goByItself = () => {
+    if (isPaused()) return;
+    for (const { id } of host.repositories().slice(0, 1)) {
+      const { isOn, approve, merge } = settingsOf(id);
+      if (!isOn) continue;
+      for (const { source, status } of list()) {
+        const { url, number } = source;
+        if (approve === 'by-itself' && status.is === 'reviewed' && !status.comments && !approved.has(url)) {
+          approved.add(url);
+          record('approve', id, source, 'itself', [`${number} lines, only texts and translations.`, 'All checks passed on this commit, and the agent found nothing.', `It went out as ${me}.`]);
+        }
+        if (merge === 'by-itself' && status.is === 'to-merge' && !merged.has(url) && !leftReady.has(url) && !existsSync(PROTECTED)) {
+          merged.set(url, { is: 'merged', at: Date.now() });
+          record('merge', id, source, 'itself', MERGED);
+        }
+      }
+    }
+  };
+  const MERGED = ['noor approved exactly this commit.', 'All checks passed on it, and no comment was open.', 'It went into main, as one commit.', `It went out as ${me}.`];
+  const record = (what: 'approve' | 'merge', repositoryId: string, { url, number, repository }: Given['source'], by: 'itself' | 'yes', facts: string[]) =>
+    host.did({ id: `${what}:${url}`, what, by, projectId: projectOf(host.projects(), repositoryId)?.id ?? null, chatId: null, source: { kind: 'pull-request', url, repository, number, title: `Pull request ${number}` }, url, commit: `${number}c0ffee`, facts });
+  /** Somebody does not agree with the first that Puffin approved. */
+  const goBack = () => {
+    if (!existsSync(DISAGREES)) return;
+    for (const { id } of host.repositories().slice(0, 1)) {
+      const source = list().find(({ source: { url } }) => approved.has(url))?.source;
+      const settings = settingsOf(id);
+      if (source && settings.approve === 'by-itself') host.store.write({ [`pulls:${id}`]: { ...settings, approve: 'try' }, [`back:${id}`]: { is: 'changes-asked', who: 'ravi', source, at: Date.now() } satisfies WentBack });
+    }
+  };
   // A file in the data folder says what is wrong, and nobody tells when it comes.
-  const timer = setInterval(() => changed(), 1000);
+  const timer = setInterval(() => {
+    goBack();
+    changed();
+  }, 1000);
 
   const known = (url: string) => {
     if (!list().some(({ source }) => source.url === url)) throw new ProblemError('not-found', 'GitHub does not show this pull request any more.');
@@ -114,9 +153,7 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
   const calls: { [K in Calls]: (params: CallParams<typeof contract, K>) => K extends 'reply' ? Promise<{ url: string }> : Record<string, never> } = {
     setPulls: ({ repositoryId, ...change }) => {
       host.store.write({ [`pulls:${repositoryId}`]: { ...settingsOf(repositoryId), ...change }, ...(change.approve && { [`back:${repositoryId}`]: undefined }) });
-      // By itself, as soon as it may.
-      const { isOn, merge } = settingsOf(repositoryId);
-      if (isOn && merge === 'by-itself' && !isPaused()) for (const { source, status } of list()) if (status.is === 'to-merge') merged.set(source.url, { is: 'merged', at: Date.now() });
+      goByItself();
       return done();
     },
     setRules: ({ repositoryId, ...change }) => {
@@ -140,13 +177,16 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
     },
     pausePulls: ({ isPaused: next }) => {
       host.store.write({ 'pulls-paused': next });
+      goByItself();
       return done();
     },
     mergePull: ({ url, commit, base, way }) => {
       known(url);
-      const there = value().pulls.find(({ source }) => source.url === url)?.merge;
+      const pull = value().pulls.find(({ source }) => source.url === url);
+      const there = pull?.merge;
       if (!there || there.stops.length || there.commit !== commit || there.base !== base || there.way !== way) throw lookAgain();
       merged.set(url, { is: 'merged' });
+      record('merge', pull.repositoryId, pull.source, 'yes', MERGED);
       return done();
     },
     leaveMerge: ({ url }) => {
@@ -177,7 +217,10 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
         sent.set('first', { threadId, text: 'What I wrote first.', at: Date.now() });
         throw new Otherwise('reply', null);
       }
-      if (!sent.has(sendId)) sent.set(sendId, { threadId, text, at: Date.now() });
+      const isNew = !sent.has(sendId);
+      if (isNew) sent.set(sendId, { threadId, text, at: Date.now() });
+      // "lost answer" plays that it arrived, and that GitHub's answer did not.
+      if (isNew && text.includes('lost answer')) throw new ProblemError('github-unavailable', 'GitHub did not say whether it took the reply.', 'Try again. Puffin first looks whether it is there, so it does not come twice.');
       return { url: `${url}#${sendId}` };
     },
     solve: ({ url, threadId, isSolved }) => {

@@ -1,5 +1,6 @@
-import type { AnyPull, PullPlace } from '../../../plugins/git/contract.ts';
+import type { AnyPull, PullPlace, PullSettings } from '../../../plugins/git/contract.ts';
 import { ballOf, BALLS, inWords, type Ball, type PullStatus } from '../../../plugins/git/pull-status.ts';
+import type { IconName } from '../../icons/icons.ts';
 
 // What the list of all pull requests says, from what the engine knows.
 
@@ -10,7 +11,7 @@ export const isOnIn = (places: PullPlace[], repositoryId: string) => places.some
 export type Whose = 'all' | 'mine' | 'others';
 
 /** What waits for the user stands in the order of the Inbox. */
-const FIRST: PullStatus['is'][][] = [['left', 'stopped'], ['ready'], ['to-merge'], ['before'], ['comments'], ['changes-asked'], ['check-failed'], ['reviewed'], ['asks-review']];
+const FIRST: PullStatus['is'][][] = [['left', 'stopped'], ['ready'], ['to-merge'], ['before'], ['comments'], ['changes-asked'], ['check-failed'], ['changed-after'], ['reviewed'], ['asks-review']];
 const placeOf = ({ is }: PullStatus) => {
   const at = FIRST.findIndex((all) => all.includes(is));
   return at < 0 ? FIRST.length : at;
@@ -25,15 +26,30 @@ export const grouped = (pulls: AnyPull[], whose: Whose) =>
 
 export const isAtWork = ({ is }: PullStatus) => is === 'works' || is === 'sends' || is === 'reviews';
 
-/** Pause lets an agent that is at work finish first. */
-export const saysOf = (status: PullStatus, isPaused: boolean) => `${inWords(status)}${isPaused && (status.is === 'works' || status.is === 'reviews') ? ', then waits' : ''}`;
+/** Pause lets an agent that is at work finish first. What GitHub does not let anybody merge is not called ready. */
+export const saysOf = ({ status, merge }: Pick<AnyPull, 'status' | 'merge'>, isPaused: boolean) =>
+  status.is === 'to-merge' && merge?.stops.length ? 'Approved, but cannot be merged yet' : `${inWords(status)}${isPaused && (status.is === 'works' || status.is === 'reviews') ? ', then waits' : ''}`;
+
+/** What agents and Puffin do in the name of the user without asking, by the settings of one place. */
+const WITHOUT_ASKING: { icon: IconName; does: string; what: string; isSo: (settings: PullSettings) => boolean }[] = [
+  { icon: 'arrow_upward', does: 'Push and answer', what: 'on your own pull requests', isSo: ({ own }) => own === 'by-itself' },
+  { icon: 'forum', does: 'Post comments', what: 'on pull requests of others', isSo: ({ comments, reviews }) => comments === 'post' && reviews !== 'nothing' },
+  { icon: 'check_circle', does: 'Approve', what: 'pull requests of others that meet your rules', isSo: ({ approve, reviews }) => approve === 'by-itself' && reviews !== 'nothing' },
+  { icon: 'merge', does: 'Merge', what: 'your own pull requests, once they are approved and all checks passed', isSo: ({ merge }) => merge === 'by-itself' },
+];
+/** Also while agents are off there: that is what turning them on again means. */
+export const withoutAsking = (settings: PullSettings) => WITHOUT_ASKING.filter(({ isSo }) => isSo(settings));
+
+/** The open ones of a repository for which the user chose apart that agents go by themselves. */
+export const chosenByItself = (repositoryId: string, pulls: AnyPull[]) =>
+  pulls.filter((one) => one.repositoryId === repositoryId && one.state === 'open' && one.own?.isChosen && one.own.does === 'by-itself').sort((a, b) => a.source.number - b.source.number);
 
 /** By repository, those that go by themselves although the repository does not: the user chose that for them apart. */
 export const ownWay = (places: PullPlace[], pulls: AnyPull[]) =>
   places.flatMap(({ repositoryId, settings }) => {
     if (!settings.isOn || settings.own === 'by-itself') return [];
-    const numbers = pulls.filter((one) => one.repositoryId === repositoryId && one.state === 'open' && one.own?.isChosen && one.own.does === 'by-itself').map(({ source }) => source.number);
-    return numbers.length ? [{ repositoryId, numbers: numbers.sort((a, b) => a - b) }] : [];
+    const numbers = chosenByItself(repositoryId, pulls).map(({ source }) => source.number);
+    return numbers.length ? [{ repositoryId, numbers }] : [];
   });
 
 export const clock = (time: number) => new Date(time).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });

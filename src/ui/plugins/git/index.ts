@@ -13,7 +13,7 @@ import { known, linkIn, nameOf, openSource, read } from './github.ts';
 import { DraftTab, isProposalThere, ReviewTab } from './ProposalTabs.tsx';
 import { SourceTab } from './SourceTab.tsx';
 import { RulesTab } from './RulesTab.tsx';
-import { askPush, branchesOf, focusMessage, lookForNew, pull, stateSoon, states, switchTo } from './repository.ts';
+import { askPush, branchesOf, focusMessage, link, lookForNew, pull, stateSoon, states, switchTo } from './repository.ts';
 
 const repositoriesNow = () => whereNow().project?.repositories.map(({ repositoryId }) => repositoryId) ?? [];
 
@@ -83,6 +83,8 @@ export const gitWindow: WindowPlugin = {
       },
     };
   },
+  /** The repository is in the id, and choosing the trial again takes the row away. */
+  waitAnswers: ({ id, group }) => (group === 'went-back' ? [{ text: 'Stay with the trial', says: 'Left at the trial', run: () => link.call('setPulls', { repositoryId: id.slice('back:'.length), approve: 'try' }) }] : []),
   /** The branches, so that one of hundreds is a few letters away, and what a link is of. */
   async find(text) {
     const address = linkIn(text);

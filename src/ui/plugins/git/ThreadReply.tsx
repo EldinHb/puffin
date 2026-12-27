@@ -49,7 +49,7 @@ export function ThreadReply({ url, thread: { id, can, isSolved }, login, onChang
           <KeyNotice problem={problem} onMeant={() => void send(true)} />
           {text && problem.code === 'sent-otherwise' && (
             <div className="row">
-              <button type="button" className="text" onClick={() => void send(false, true)}>
+              <button type="button" className="text" aria-disabled={isBusy || undefined} onClick={() => void send(false, true)}>
                 Send it as a new reply
               </button>
             </div>

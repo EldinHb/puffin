@@ -1,12 +1,12 @@
 import type { CallParams } from '../../../plugin-api/index.ts';
-import type { git } from '../../../plugins/git/contract.ts';
+import type { git, Merge } from '../../../plugins/git/contract.ts';
 import { ProblemError } from '../../../protocol/index.ts';
 import { engineState } from '../../client.ts';
 import { isRecord } from '../../lib/check.ts';
 import { savedStore } from '../../lib/saved.ts';
 import { openTab } from '../../panes/workspace.ts';
 import { sharedTopic } from '../link.ts';
-import { act } from './proposals.ts';
+import { act, isGoing } from './proposals.ts';
 import { link } from './repository.ts';
 
 // The pull requests of all projects, and what agents do in them.
@@ -27,6 +27,11 @@ export const setPlace = (repositoryId: string, change: Omit<CallParams<typeof gi
 export const setForAll = (change: CallParams<typeof git, 'setPullsForAll'>) => act(FOR_ALL, () => link.call('setPullsForAll', change));
 export const setOwn = (url: string, change: Omit<CallParams<typeof git, 'setPull'>, 'url'>) => act(url, () => link.call('setPull', { url, ...change }));
 export const takeBefore = (url: string, isYes: boolean) => act(url, () => link.call('takeBefore', { url, isYes }));
+/** Apart from what else goes on with it, so that its card says what went wrong. */
+export const mergeKey = (url: string) => `${url} merge`;
+/** Names exactly what the card showed. */
+export const mergePull = (url: string, { commit, base, way }: Pick<Merge, 'commit' | 'base' | 'way'>) => act(mergeKey(url), () => link.call('mergePull', { url, commit, base, way }));
+export const leaveMerge = (url: string, commit: string) => act(mergeKey(url), () => link.call('leaveMerge', { url, commit }));
 export const reviewPull = (url: string) => act(url, () => link.call('reviewPull', { url }));
 
 // ---- Answers in a thread ----
@@ -54,6 +59,7 @@ export const writeReply = (key: string, text: string) =>
 /** For when a first try is there with other words: this is another one then. */
 export async function sendAsNew(url: string, threadId: string): Promise<boolean> {
   const key = threadKey(url, threadId);
+  if (isGoing(key)) return false; // What is on its way keeps its id, or a retry could send it twice.
   replies.set((all) => (all[key] ? { ...all, [key]: { ...all[key], sendId: crypto.randomUUID() } } : all));
   return sendReply(url, threadId);
 }
