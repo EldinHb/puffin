@@ -1,3 +1,5 @@
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { expect, test, vi } from 'vitest';
 import { ProblemError } from '../src/protocol/index.ts';
 import type { TurnEvents } from '../src/engine/agents/agent.ts';
@@ -143,6 +145,21 @@ test.each([false, true])('the engine goes away after the agent took a message, w
   await client.ask('sendMessage', { chatId, text: 'Thanks' });
   await ended(client, chatId, 3);
   expect(prompts).toEqual(['Add a button', isRead ? null : 'In blue', 'Thanks']);
+});
+
+test('after a crash, a text of others in which the words of the user occur is not a message that was not sent', async () => {
+  const { client: first, chatId, agent } = await chatWith((_, signal) => untilStop(signal));
+  await eventually(() => expect(first.chat(chatId).turns).toHaveLength(1));
+  // As after messages of a team, which are not of the user.
+  const db = new DatabaseSync(join(folder, 'puffin.db'));
+  db.prepare('update prompt set text = ?, isOfUser = 0 where chatId = ?').run('“Backend” says: Add a button is done', chatId);
+  db.close();
+  stop();
+  await start(0, agent);
+  const client = await online();
+  await client.ask('loadChat', { chatId });
+  await eventually(() => expect(client.chat(chatId).loaded).toBe(true));
+  expect(notices(client, chatId)).toHaveLength(0);
 });
 
 test('a first message that changes while its files come is one that the agent can say to have', async () => {

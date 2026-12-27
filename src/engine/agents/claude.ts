@@ -60,6 +60,8 @@ const HOOK_RULE = (scripts: string[]) =>
 const HOOK_REASON = 'A hook in the Claude settings starts this script by itself, outside any sandbox. After a yes, what is in it can do everything that you can do on this computer, without another question.';
 /** How long `claude` gets to stop, or to save its session and exit after the last answer. */
 const STOP_TIME = 3000;
+/** How long it gets to begin on a message after its report. It does that at once. */
+const BEGIN_TIME = 10_000;
 
 // Tools for work in the project. Left out are the ones that schedule work, message other sessions,
 // publish something, make their own worktrees or change the mode, which the user does. A tool that is new in `claude` is off until it is added.
@@ -255,6 +257,8 @@ export class ClaudeAgent implements AgentAdapter {
     if (signal.aborted) stop();
 
     let isFinished = false;
+    let isDeaf = false;
+    let deafTimer: NodeJS.Timeout | undefined;
     let wasCut = false;
     try {
       // Before the agent gets to work, or a part of this turn would count as used before.
@@ -269,6 +273,7 @@ export class ClaudeAgent implements AgentAdapter {
         if (message.type === 'user' && 'isReplay' in message) {
           // One of our messages: it is in its memory now.
           for (const text of messages.read(message.uuid)) events.got(text);
+          if (!messages.hasUnread) clearTimeout(deafTimer);
           continue;
         }
         if (message.type === 'user') for (const text of inAnswers.splice(0)) events.got(text);
@@ -287,16 +292,27 @@ export class ClaudeAgent implements AgentAdapter {
         // A message that arrived too late for this answer starts another one by itself.
         if (!signal.aborted && (message.queued_turn_count || messages.isBusy)) continue;
         if (!signal.aborted && added === null && events.takeMessages().map((text) => messages.add(text)).length) continue;
+        // Its report can come just as a message goes to it, and does not count that one. Then it begins on that by itself.
+        if (!signal.aborted && messages.hasUnread) {
+          clearTimeout(deafTimer);
+          deafTimer = setTimeout(() => {
+            isDeaf = true;
+            void close();
+          }, BEGIN_TIME);
+          continue;
+        }
         isFinished = true;
         await events.findStarted();
         messages.end(); // Then `claude` exits, and this loop ends.
         closeSoon();
       }
+      if (isDeaf && !signal.aborted) throw new ProblemError('agent-failed', 'Claude Code ended without looking at your message.', 'Choose Continue to try again.');
       if (wasCut || !isFinished) throw new ProblemError('agent-failed', 'Claude Code stopped in the middle of its work.', 'Choose Continue to go on.');
       return added === null ? null : { prompt: added, ofUser: [] };
     } finally {
       reader = undefined; // What still comes in is too late to count.
       clearTimeout(killTimer);
+      clearTimeout(deafTimer);
       signal.removeEventListener('abort', stop);
       await events.findStarted();
       messages.end();
@@ -1037,6 +1053,11 @@ class MessageQueue {
   /** `claude` does not have everything yet: a picture takes a moment. */
   get isBusy() {
     return this.waiting.length > 0;
+  }
+
+  /** `claude` was given something, and did not show to have it. */
+  get hasUnread() {
+    return this.given.size > 0;
   }
 
   /** With what the engine gave us of it, each as it came. */
