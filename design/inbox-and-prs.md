@@ -254,6 +254,7 @@ One pull request can differ for "Your own", in its tab. People and bots whose co
 
 **It must hold**
 - **The wall.** You can write in the chat, perhaps in Full access, so words of others that got into its memory could give orders there. A round works closed off, and its chat's agent gets only facts that Puffin writes: which comment, check and commit, the link, solved or not. Never prose of the round's agent, titles, names of branches, files or checks, or logs. You see those on the cards.
+- **The wall is for words, not for code.** The chat's agent can read the code and commit messages that a round left, as with those of any colleague that you pull; Puffin never puts them in front of it. You see what a round changed on the card and in the pull request, and a push or post from the chat still asks as its mode says.
 - Rules are checked right before sending, against what GitHub says then. When one cannot be checked, it does not hold. Nothing goes out on old facts, also not after a pause or a restart.
 - A review runs nothing of the pull request and has no way to post. Pausing also holds for an engine without a window.
 
