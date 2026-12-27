@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { z } from 'zod';
 import type { AgentTool } from '../../plugin-api/index.ts';
 import { ProblemError, toProblem, visible, type PullRequestItem } from '../../protocol/index.ts';
@@ -170,7 +169,7 @@ export class Pulls {
           const part = job.parts.find((one) => one.repositoryId === repositoryId);
           const now = openItem(host, id, 'pull-request').drafts.find((one) => one.repositoryId === repositoryId);
           if (!part || !now || now.opened) continue;
-          const { number, url, title: name } = await this.openOne(part, { title, body: text, draft: isDraft });
+          const { number, url, title: name } = await this.openOne(part, { title, body: text, draft: isDraft }, `open:${id.itemId}:${repositoryId}`);
           change((all) => all.map((one) => (one.repositoryId === repositoryId ? { ...one, opened: { kind: 'pull-request', url, repository: part.repository, number, title: oneLine(name) } } : one)));
         }
         const all = openItem(host, id, 'pull-request').drafts;
@@ -186,8 +185,8 @@ export class Pulls {
   }
 
   /** What is there already, also from before a break, is not made again. */
-  private async openOne(part: Part, texts: { title: string; body: string; draft: boolean }): Promise<Pick<Found, 'number' | 'url' | 'title'>> {
-    const { github, host, topOf, pause } = this.tools;
+  private async openOne(part: Part, texts: { title: string; body: string; draft: boolean }, id: string): Promise<Pick<Found, 'number' | 'url' | 'title'>> {
+    const { github, host, topOf, out } = this.tools;
     const top = await topOf(part.repositoryId);
     const { own, base } = await placesOf(host, top);
     if (!isSame(own.address, part.own) || !isSame(base.address, part.at)) throw new ProblemError('too-late', `This repository belongs to another address now than when the pull request was written. Nothing was sent for ${part.repository}.`, 'Put the remote back, or open it with `gh pr create` in a terminal.');
@@ -197,33 +196,41 @@ export class Pulls {
     await this.push(top, { ...part, remote: own.remote });
     if (before) return before;
     const isFork = !isSame(part.own, part.at);
-    try {
-      const { number, html_url: url, title } = await github.send<{ number: number; html_url: string; title: string }>(part.at, 'POST', `repos/${named(part.at)}/pulls`, { ...texts, head: isFork ? `${part.own.owner}:${part.branch}` : part.branch, base: part.base });
-      return { number, url, title };
-    } catch (error) {
+    return out.send({
+      id, what: 'open', url: null, isByHand: true, find: () => this.find(part),
+      go: async (ticket) => {
+        const { number, html_url: url, title } = await github.send<{ number: number; html_url: string; title: string }>(ticket, part.at, 'POST', `repos/${named(part.at)}/pulls`, { ...texts, head: isFork ? `${part.own.owner}:${part.branch}` : part.branch, base: part.base });
+        return { number, url, title };
+      },
+    }).catch(async (error: unknown) => {
       // GitHub refuses a second one for the same branch, so it can be there after all.
-      if (!(error instanceof NotDone) || (error.isCertain && error.status !== 422)) throw error;
-      if (!error.isCertain) await sleep(pause);
-      const made = await this.find(part).catch(() => null);
+      const made = error instanceof NotDone && error.status === 422 && (await this.find(part).catch(() => null));
       if (made) return made;
       throw error;
-    }
+    });
   }
 
   /** The commit that was accepted, and nothing that came on that branch later. */
   private async push(top: string, { repositoryId, remote, branch, commit, repository }: Part) {
-    const { host, own } = this.tools;
+    const { host, own, out } = this.tools;
     const git: Git = (...args) => host.git(top, args);
     const target = `refs/heads/${branch}`;
     await host.inTurn(repositoryId, async () => {
-      const there = (await own.run(top, ['ls-remote', '--quiet', remote, target])).split(/\s/)[0];
+      const tip = async () => (await own.run(top, ['ls-remote', '--quiet', remote, target])).split(/\s/)[0] || null;
+      const there = await tip();
       if (there === commit) return;
       if (there) {
         if ((await ask(git, 'merge-base', '--is-ancestor', commit, there)) !== null) return;
         throw new ProblemError('diverged', `GitHub has a branch ${branch} already, with other work. Nothing was sent for ${repository}.`, 'Rename or remove that branch on GitHub, then try again.');
       }
       if ((await ask(git, 'cat-file', '-e', `${commit}^{commit}`)) === null) throw new ProblemError('not-found', `The commit of ${branch} is not in your repository any more.`);
-      await doPush(own, host, top, { remote, address: '', branch, commit, target, tracking: `refs/remotes/${remote}/${branch}`, known: null });
+      await out.send({
+        what: 'push', url: null, isByHand: true, find: async () => ((await tip()) === commit ? commit : null),
+        go: async () => {
+          await doPush(own, host, top, { remote, address: '', branch, commit, target, tracking: `refs/remotes/${remote}/${branch}`, known: null });
+          return commit;
+        },
+      });
     });
   }
 
@@ -239,15 +246,19 @@ export class Pulls {
 
   /** Each names the others. Once: what is there says so itself. */
   private async link(part: Part, all: Drafts) {
-    const { github } = this.tools;
-    const { number } = all.find(({ repositoryId }) => repositoryId === part.repositoryId)!.opened!;
-    const { repository } = await github.ask<{ repository: { pullRequest: { body: string } | null } | null }>(part.at, QUERIES.body, { owner: part.at.owner, name: part.at.name, number });
-    const body = repository?.pullRequest?.body;
+    const { github, out } = this.tools;
+    const { number, url } = all.find(({ repositoryId }) => repositoryId === part.repositoryId)!.opened!;
+    const bodyNow = async () => (await github.ask<{ repository: { pullRequest: { body: string } | null } | null }>(part.at, QUERIES.body, { owner: part.at.owner, name: part.at.name, number })).repository?.pullRequest?.body;
+    const body = await bodyNow();
     if (body === undefined || body.includes(LINKS)) return;
     const others = all.filter(({ repositoryId }) => repositoryId !== part.repositoryId).map(({ opened }) => `- ${opened!.url}`).join('\n');
     const isSigned = body.trimEnd().endsWith(SIGNATURE);
     const text = isSigned ? body.trimEnd().slice(0, -SIGNATURE.length).trimEnd() : body.trimEnd();
-    await github.send(part.at, 'PATCH', `repos/${named(part.at)}/pulls/${number}`, { body: signed([text, `${LINKS}\nBelongs together with:\n${others}`].filter(Boolean).join('\n\n'), isSigned ? SIGNATURE : '') });
+    const next = signed([text, `${LINKS}\nBelongs together with:\n${others}`].filter(Boolean).join('\n\n'), isSigned ? SIGNATURE : '');
+    await out.send({
+      what: 'link', url, isByHand: true, find: async () => ((await bodyNow())?.includes(LINKS) ? true : null),
+      go: (ticket) => github.send(ticket, part.at, 'PATCH', `repos/${named(part.at)}/pulls/${number}`, { body: next }).then(() => true),
+    });
   }
 
   drop(id: ItemId) {

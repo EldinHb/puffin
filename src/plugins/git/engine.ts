@@ -12,6 +12,9 @@ import { git as contract, manifest, type GitState } from './contract.ts';
 import { OwnGit } from './own.ts';
 import { isSame, GitHub, type Address } from './github.ts';
 import { isOfGitHub, placesOf } from './address.ts';
+import { AllPulls, LIST_PACES, type ListPaces } from './all-pulls.ts';
+import { ByHand } from './by-hand.ts';
+import { Outward } from './outward.ts';
 import { Pulls } from './pulls.ts';
 import { askAccount, askIssues, askOne, askPulls, asText, readLink } from './questions.ts';
 import { Reviews } from './review.ts';
@@ -30,6 +33,7 @@ export interface Paces {
   /** For GitHub to show what it just took. */
   pause: number;
   watch?: WatchPaces;
+  list?: ListPaces;
 }
 
 /** The user's own repositories, and their GitHub. What replaces files goes through `host.moves`. */
@@ -70,7 +74,7 @@ export const gitWith = (paces: Paces) => ({
     const change = <T>(repositoryId: string, what: string, work: (top: string) => Promise<T>) => during(what, () => host.inTurn(repositoryId, async () => work(await topOf(repositoryId))));
 
     const tools = {
-      host, github, own, topOf, during, pause: paces.pause,
+      host, github, own, topOf, during, out: new Outward(host, paces.pause),
       goOn: (work: Promise<void>) => void work.catch((error: unknown) => {
         if (!hasStopped) host.fault('work of Git that goes on by itself', error);
       }),
@@ -78,6 +82,12 @@ export const gitWith = (paces: Paces) => ({
     const pullRequests = new Pulls(tools);
     const reviews = new Reviews(tools);
     const watching = new Watching(tools, paces.watch ?? WATCH_PACES);
+
+    const pulls = new AllPulls(tools, paces.list ?? LIST_PACES, [watching]);
+    const byHand = new ByHand(tools, (url) => {
+      const known = pulls.find(url);
+      return known ? { at: known.place.at, number: known.facts.number } : readLink(url, null);
+    });
 
     const baseOf = async (repositoryId: string) => (await placesOf(host, await topOf(repositoryId))).base.address;
     /** The user's own folder with this repository, when Puffin knows one. */
@@ -339,8 +349,29 @@ export const gitWith = (paces: Paces) => ({
           await watching.answer(given);
           return {};
         },
-        // The engine's side of these comes in the next commits of this branch.
-        setPulls: notYet, setPullsForAll: notYet, setPull: notYet, pausePulls: notYet, takeBefore: notYet, reviewPull: notYet, reply: notYet, solve: notYet,
+        setPulls: ({ repositoryId, ...change }) => {
+          pulls.set(repositoryId, change);
+          return {};
+        },
+        setPullsForAll: (change) => {
+          pulls.setForAll(change);
+          return {};
+        },
+        setPull: ({ url, own: does }) => {
+          pulls.setOne(url, does);
+          return {};
+        },
+        pausePulls: ({ isPaused }) => {
+          pulls.pause(isPaused);
+          return {};
+        },
+        takeBefore: notYet, reviewPull: notYet,
+        reply: (given) => during('a reply on GitHub', () => byHand.reply(given)),
+        solve: async (given) => {
+          await during('solving a thread on GitHub', () => byHand.solve(given));
+          pulls.lookNow();
+          return {};
+        },
       },
       topics: {
         state: ({ repositoryId }, send, refuse) => follow(repositoryId, send, refuse),
@@ -356,7 +387,7 @@ export const gitWith = (paces: Paces) => ({
         issues: ({ repositoryId, text }, send, refuse) => repeated<TopicValue<typeof contract, 'issues'>>({ issues: [], problem: null }, async () => ({ issues: await askIssues(github, await baseOf(repositoryId), text) }))(send, refuse),
         pulls: ({ repositoryId }, send, refuse) => repeated<TopicValue<typeof contract, 'pulls'>>({ pulls: [], problem: null }, async () => ({ pulls: await askPulls(github, await baseOf(repositoryId), repositoryId) }))(send, refuse),
         watches: (_, send) => watching.follow(send),
-        allPulls: notYet,
+        allPulls: (_, send) => pulls.follow(send),
       },
       running: () => [...new Set([...busy].map(({ what }) => what)), ...watching.running()],
       inProject: (projectId) => watching.inProject(projectId),
@@ -364,6 +395,7 @@ export const gitWith = (paces: Paces) => ({
       stop: () => {
         hasStopped = true;
         watching.stop();
+        pulls.stop();
         github.stop();
         own.stop();
       },

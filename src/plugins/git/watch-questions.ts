@@ -24,6 +24,7 @@ export const WATCH_QUESTIONS = {
   mayWrite: `query MayWrite($owner: String!, $name: String!, $login: String!) { repository(owner: $owner, name: $name) { nameWithOwner
     collaborators(query: $login, first: 20) { edges { permission node { login } } } } }`,
   resolve: 'mutation Resolve($thread: ID!) { resolveReviewThread(input: { threadId: $thread }) { thread { id isResolved } } }',
+  reopen: 'mutation Reopen($thread: ID!) { unresolveReviewThread(input: { threadId: $thread }) { thread { id isResolved } } }',
 };
 
 /** One question for all. */

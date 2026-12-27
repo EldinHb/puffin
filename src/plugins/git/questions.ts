@@ -44,7 +44,7 @@ export const QUESTIONS = {
     ... on Issue { number url title body createdAt viewerDidAuthor ${PERSON} comments(last: 100) { totalCount nodes { ${COMMENT} } } }
     ... on PullRequest { number url title body createdAt viewerDidAuthor state headRefOid baseRefName ${PERSON} comments(last: 100) { totalCount nodes { ${COMMENT} } }
       reviews(last: 50) { totalCount nodes { ${COMMENT} submittedAt } }
-      reviewThreads(last: 100) { totalCount nodes { id isResolved path line originalLine
+      reviewThreads(last: 100) { totalCount nodes { id isResolved viewerCanReply viewerCanResolve viewerCanUnresolve path line originalLine
         start: comments(first: 1) { nodes { ${COMMENT} state } } comments(last: ${MOST_REPLIES}) { totalCount nodes { ${COMMENT} state } } } } } } } }`,
 };
 
@@ -52,6 +52,8 @@ function issue() {
   return `fragment One on Issue { number url title updatedAt viewerDidAuthor ${PERSON} labels(first: 20) { nodes { name } } comments { totalCount } repository { nameWithOwner } }`;
 }
 
+/** What Puffin puts in the texts of agents, and nobody sees. */
+const OF_AGENT = /<!-- puffin:/;
 const person = (one: Person | null) => ({ login: one?.login ?? 'ghost', isBot: one?.__typename === 'Bot' });
 const title = (text: string) => visible(text.replace(/\s+/g, ' ').trim());
 const body = (text: string) => visible(text.replace(/\r\n?/g, '\n').trim());
@@ -142,7 +144,7 @@ interface ReadNode {
   headRefOid?: string;
   baseRefName?: string;
   reviews?: { totalCount: number; nodes: ((Comment & { submittedAt: string | null }) | null)[] };
-  reviewThreads?: { totalCount: number; nodes: ({ id: string; isResolved: boolean; path: string; line: number | null; originalLine: number | null; start: { nodes: (CodeComment | null)[] }; comments: { totalCount: number; nodes: (CodeComment | null)[] } } | null)[] };
+  reviewThreads?: { totalCount: number; nodes: ({ id: string; isResolved: boolean; viewerCanReply: boolean; viewerCanResolve: boolean; viewerCanUnresolve: boolean; path: string; line: number | null; originalLine: number | null; start: { nodes: (CodeComment | null)[] }; comments: { totalCount: number; nodes: (CodeComment | null)[] } } | null)[] };
 }
 
 export interface Read {
@@ -164,7 +166,7 @@ export async function askOne(github: GitHub, at: Address, number: number): Promi
   if (!repository) throw noRepository(at);
   const one = repository.issueOrPullRequest;
   if (!one) throw new ProblemError('not-found', `${repository.nameWithOwner} has no issue or pull request ${number}.`);
-  const wrote = (it: Comment, at = it.createdAt): Said => ({ id: it.id, author: person(it.author), isMine: it.viewerDidAuthor, at: Date.parse(at), text: body(it.body) });
+  const wrote = (it: Comment, at = it.createdAt): Said => ({ id: it.id, author: person(it.author), isMine: it.viewerDidAuthor, at: Date.parse(at), text: body(it.body), isByAgent: it.viewerDidAuthor && OF_AGENT.test(it.body) });
   const alone = (it: Said): Thread => ({ id: it.id, path: null, line: null, isSolved: false, said: [it], more: 0 });
   const missing = (list: { totalCount: number; nodes: unknown[] } | undefined) => (list ? Math.max(0, list.totalCount - list.nodes.length) : 0);
   const threads: Thread[] = [
@@ -175,7 +177,7 @@ export async function askOne(github: GitHub, at: Address, number: number): Promi
       if (!thread) return [];
       const all = new Map([...thread.start.nodes, ...thread.comments.nodes].flatMap((it) => (it ? [[it.id, it]] : [])));
       const said = [...all.values()].filter(({ state }) => state !== 'PENDING').map((it) => wrote(it));
-      return said.length ? [{ id: thread.id, path: thread.path, line: thread.line ?? thread.originalLine, isSolved: thread.isResolved, said, more: Math.max(0, thread.comments.totalCount - all.size) }] : [];
+      return said.length ? [{ id: thread.id, path: thread.path, line: thread.line ?? thread.originalLine, isSolved: thread.isResolved, said, more: Math.max(0, thread.comments.totalCount - all.size), can: { reply: thread.viewerCanReply, solve: thread.viewerCanResolve && !thread.isResolved, reopen: thread.viewerCanUnresolve && thread.isResolved } }] : [];
     }),
   ];
   return {

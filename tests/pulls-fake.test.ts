@@ -25,7 +25,7 @@ test('the played list has everybody with the ball, and what the calls change', a
   const { url } = now().pulls.find(({ source }) => source.number === 45)!.source;
   const read = () => client.call(plugin, 'read', { repositoryId, link: url });
   const [first] = (await read()).threads;
-  for (const text of ['Yes, it waits.', 'Yes, it waits.']) await client.call(plugin, 'reply', { url, threadId: first!.id, sendId: 'one', text });
+  for (const text of ['Yes, it waits.', 'Yes, it waits.']) await client.call(plugin, 'reply', { url, threadId: first!.id, sendId: 'window-0001', text });
   await client.call(plugin, 'solve', { url, threadId: first!.id, isSolved: true });
   const [after] = (await read()).threads;
   expect([after!.said.length - first!.said.length, after!.isSolved]).toEqual([1, true]);

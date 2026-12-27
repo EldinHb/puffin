@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { z } from 'zod';
 import type { AgentTool, NewItem, Work } from '../../plugin-api/index.ts';
 import { ProblemError, toProblem, visible, type OnCode, type Problem, type RoundItem, type Source, type WatchItem } from '../../protocol/index.ts';
 import { placesOf } from './address.ts';
+import type { Doing } from './all-pulls.ts';
 import { MEANS, NOT_WITH, type Watch } from './contract.ts';
 import { isSame, named, NotDone, type Address } from './github.ts';
+import { IsPaused, Unsure } from './outward.ts';
+import type { Facts } from './pull-facts.ts';
 import { keyIn, sensitiveIn } from './sensitive.ts';
 import { findItem, signed, type ItemId, type Tools } from './shared.ts';
 import { SignIns } from './sign-ins.ts';
@@ -34,8 +36,6 @@ const MOST_CUTS = 2;
 const MOST_SIGNED_OUT = 5;
 /** What agents say after how to sign in. It is about a chat of the user: a watch has no such button. */
 const THEN_CONTINUE = 'Then choose Continue.';
-/** How often one answer is sent, each time after a look whether it is there. */
-const MOST_SENDS = 2;
 /** The same thread comes back this often before the user is asked. */
 const MOST_AGAIN = 2;
 const LONGEST_ANSWER = 1500;
@@ -85,7 +85,6 @@ interface Unit {
 interface Sent {
   /** "gone": the comment is not there any more, so nothing can be answered. */
   state: 'before' | 'sending' | 'done' | 'gone';
-  tries: number;
   url: string | null;
   isResolved: boolean;
 }
@@ -332,7 +331,7 @@ export class Watching {
     if (why === 'rounds') one.mostRounds += one.roundsAtOnce;
     if (why === 'sensitive' && !text) return void (round.phase = 'sending');
     if (why === 'unknown-send') {
-      for (const sent of Object.values(round.sent)) if (sent.state === 'sending') sent.tries = 0;
+      for (const [number, { state }] of Object.entries(round.sent)) if (state === 'sending') this.tools.out.again(errandOf(round, Number(number)));
       return;
     }
     // Work that waited can be about something that changed meanwhile, so it begins again.
@@ -348,6 +347,21 @@ export class Watching {
     this.followers.add(tell);
     tell();
     return () => void this.followers.delete(tell);
+  }
+
+  /** For the list of all pull requests. */
+  doing({ url }: Facts): Doing | null {
+    const one = this.all.get(url);
+    if (!one || one.hasEnded) return null;
+    const { round, card, chatId, problem, mostRounds } = one;
+    const item = card && this.tools.host.chats.item(card.id);
+    const about = { problem, chat: { chatId, turnId: item?.turnId ?? null, itemId: item?.id ?? null }, workId: null };
+    if (card) return { ...about, status: { is: 'stopped', why: card.why } };
+    if (problem) return { ...about, status: { is: 'trouble' } };
+    if (!round) return null;
+    if (this.tools.out.isPaused()) return { ...about, status: { is: 'paused' } };
+    if (round.phase === 'sending') return { ...about, status: { is: 'sends' } };
+    return { ...about, status: { is: 'works', comments: round.units.length, who: [...new Set(round.units.flatMap(({ parts }) => parts.map(({ author }) => author)))], checks: 0, round: one.rounds + 1, of: mostRounds } };
   }
 
   inProject(projectId: string): string[] {
@@ -871,9 +885,20 @@ export class Watching {
       }
       round.push = 'sending';
       this.save(one);
-      const fault = await remote.push(one.repositoryId, place, commit, round.head!).then(() => null, (error: unknown) => error as Error);
-      // Whatever it said: only this tells whether it is there.
-      if ((await remote.tip(one.repositoryId, place)) !== commit) throw fault ?? new ProblemError('github-unavailable', 'GitHub took the push, but the branch does not have it yet.');
+      const find = async () => ((await remote.tip(one.repositoryId, place)) === commit ? commit : null);
+      await this.tools.out.send({
+        what: 'push', url: one.source.url, isByHand: false, find,
+        // Whatever it said: only the branch tells whether it is there.
+        go: async () => {
+          await remote.push(one.repositoryId, place, commit, round.head!);
+          const there = await find();
+          if (!there) throw new ProblemError('github-unavailable', 'GitHub took the push, but the branch does not have it yet.');
+          return there;
+        },
+      }).catch((error: unknown) => {
+        if (error instanceof IsPaused) round.push = 'before';
+        throw error;
+      });
     }
     Object.assign(round, { push: 'done', pushedAt: Date.now() });
     this.save(one);
@@ -882,40 +907,32 @@ export class Watching {
   }
 
   private async reply(one: Record_, round: Round, { number, text }: Round['answers'][number]): Promise<boolean> {
-    const { github, pause } = this.tools;
+    const { github, out } = this.tools;
     const unit = unitOf(round, number);
-    const sent = (round.sent[number] ??= { state: 'before', tries: 0, url: null, isResolved: false });
+    const sent = (round.sent[number] ??= { state: 'before', url: null, isResolved: false });
     const mark = markOf(this.installation, round.id, number);
-    if (sent.state === 'sending') {
-      // It may be there. GitHub can take a moment to show it.
-      for (const isLast of [false, true]) {
-        const found = (await this.full(one)).talks.flatMap(({ said }) => said).find((it) => it.isMine && it.raw.includes(mark));
-        if (found) {
-          Object.assign(sent, { state: 'done', url: found.url });
-          this.save(one);
-          return true;
-        }
-        if (!isLast) await sleep(pause, undefined, { signal: this.stopping.signal });
-      }
-      if (sent.tries >= MOST_SENDS) return this.ask(one, 'unknown-send', 'GitHub did not say whether it took an answer, and does not show it. When you go on, Puffin looks once more, and sends it when it is not there.', text, [unit]);
-      sent.state = 'before';
-    }
-    Object.assign(sent, { state: 'sending', tries: sent.tries + 1 });
+    const mayBeThere = sent.state === 'sending';
+    sent.state = 'sending';
     this.save(one);
     const at = `repos/${named(one.at)}`;
     const body = `${signed(text, one.signature ?? '')}\n\n${mark}`;
     const where = unit.replyTo === null ? `\n\nAbout ${unit.parts.at(-1)!.url}` : '';
     try {
-      const { html_url: url } =
-        unit.kind === 'thread' && unit.replyTo !== null
-          ? await github.send<{ html_url: string }>(one.at, 'POST', `${at}/pulls/${one.number}/comments/${unit.replyTo}/replies`, { body })
-          : await github.send<{ html_url: string }>(one.at, 'POST', `${at}/issues/${one.number}/comments`, { body: `${signed(`${text}${where}`, one.signature ?? '')}\n\n${mark}` });
+      const url = await out.send({
+        id: errandOf(round, number), what: 'answer', url: one.source.url, isByHand: false, mayBeThere,
+        find: async () => (await this.full(one)).talks.flatMap(({ said }) => said).find((it) => it.isMine && it.raw.includes(mark))?.url ?? null,
+        go: async (ticket) => (unit.kind === 'thread' && unit.replyTo !== null
+          ? await github.send<{ html_url: string }>(ticket, one.at, 'POST', `${at}/pulls/${one.number}/comments/${unit.replyTo}/replies`, { body })
+          : await github.send<{ html_url: string }>(ticket, one.at, 'POST', `${at}/issues/${one.number}/comments`, { body: `${signed(`${text}${where}`, one.signature ?? '')}\n\n${mark}` })).html_url,
+      });
       Object.assign(sent, { state: 'done', url });
     } catch (error) {
-      if (!(error instanceof NotDone) || !error.isCertain) throw error;
-      if (error.status === 404 || error.status === 410) sent.state = 'gone';
+      if (error instanceof Unsure) return this.ask(one, 'unknown-send', 'GitHub did not say whether it took an answer, and does not show it. When you go on, Puffin looks once more, and sends it when it is not there.', text, [unit]);
+      const isCertain = error instanceof IsPaused || (error instanceof NotDone && error.isCertain);
+      if (!isCertain) throw error;
+      if (error instanceof NotDone && (error.status === 404 || error.status === 410)) sent.state = 'gone';
       else {
-        Object.assign(sent, { state: 'before', tries: sent.tries - 1 });
+        sent.state = 'before';
         throw error;
       }
     }
@@ -926,8 +943,9 @@ export class Watching {
 
   /** Doing these twice changes nothing, but the first look saves a message to people. */
   private async settle(one: Record_, round: Round): Promise<boolean> {
-    const { github } = this.tools;
+    const { github, out } = this.tools;
     const pull = await this.full(one);
+    const errand = { url: one.source.url, isByHand: false };
     for (const { number, kind } of round.answers) {
       const unit = unitOf(round, number);
       const sent = round.sent[number]!;
@@ -937,7 +955,10 @@ export class Watching {
         // Somebody wrote more in it since. That is for the next round, and it would be out of sight.
         const isLast = talk.said.at(-1)!.raw.includes(markOf(this.installation, round.id, number));
         if (!talk.canResolve || !isLast) continue;
-        await github.change(one.at, WATCH_QUESTIONS.resolve, { thread: unit.talkId }).catch(ifRefused);
+        await out.send({
+          ...errand, what: 'solve', find: async () => ((await this.full(one)).talks.find(({ id }) => id === unit.talkId)?.isResolved || null),
+          go: (ticket) => github.change(ticket, one.at, WATCH_QUESTIONS.resolve, { thread: unit.talkId }).then(() => true as const),
+        }).catch(ifRefused);
       }
       sent.isResolved = true;
       this.save(one);
@@ -948,7 +969,10 @@ export class Watching {
     for (const [login, isDone] of Object.entries(round.askAgain)) {
       if (isDone) continue;
       if (!pull.asked.some((name) => name.toLowerCase() === login.toLowerCase())) {
-        const isTaken = await github.send(one.at, 'POST', `repos/${named(one.at)}/pulls/${one.number}/requested_reviewers`, { reviewers: [login] }).then(() => true, ifRefused);
+        const isTaken = await out.send({
+          ...errand, what: 'ask-review', find: async () => ((await this.full(one)).asked.some((name) => name.toLowerCase() === login.toLowerCase()) || null),
+          go: (ticket) => github.send(ticket, one.at, 'POST', `repos/${named(one.at)}/pulls/${one.number}/requested_reviewers`, { reviewers: [login] }).then(() => true as const),
+        }).catch(ifRefused);
         if (!isTaken) {
           delete round.askAgain[login]; // Not everyone who comments can be asked.
           continue;
@@ -1006,6 +1030,7 @@ const WHY: Partial<Record<Kind, 'disagrees' | 'unclear' | 'too-much'>> = { disag
 const unitOf = (round: Round, number: number) => round.units.find((unit) => unit.number === number)!;
 const placeOf = ({ remote, branch }: Record_) => ({ remote, branch });
 const refFor = ({ number }: Record_) => `refs/puffin/pulls/${number}/watch`;
+const errandOf = ({ id }: Round, number: number) => `answer:${id}:${number}`;
 const isOpen = (item: { kind: string; state?: unknown } | undefined) => item?.kind === 'watch' && item.state === 'open';
 
 /** GitHub said no for certain, which changes nothing about the rest of the round. */

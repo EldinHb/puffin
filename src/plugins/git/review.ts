@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { z } from 'zod';
 import type { AgentTool } from '../../plugin-api/index.ts';
 import { ProblemError, toProblem, visible, type ReviewItem, type Source } from '../../protocol/index.ts';
@@ -7,6 +6,7 @@ import { placesOf } from './address.ts';
 import { SIGNATURE } from './contract.ts';
 import { linesIn, type Line } from './diff-lines.ts';
 import { named, NotDone, type Address } from './github.ts';
+import { notSure } from './outward.ts';
 import { askOne, asText, noRepository } from './questions.ts';
 import { OnePerItem, openItem, signed, type ItemId, type Tools } from './shared.ts';
 import { ask, type Git } from './state.ts';
@@ -138,7 +138,7 @@ export class Reviews {
   }
 
   post({ says, text, comments, ...id }: ItemId & { says: keyof typeof EVENTS; text: string; comments: { id: string; text: string }[] }): Promise<{ url: string }> {
-    const { host, github, during, pause } = this.tools;
+    const { host, github, during, out } = this.tools;
     return this.turns.run(id.itemId, () => during('posting a review', async () => {
       const item = openItem(host, id, 'review');
       const record = this.of(id.chatId);
@@ -151,47 +151,28 @@ export class Reviews {
       if (new Set(comments.map((one) => one.id)).size !== comments.length) throw new ProblemError('invalid', 'One of these comments is there twice.');
       if (!text.trim() && !(chosen.length || says === 'approve')) throw new ProblemError('invalid', 'There is nothing in this review.', 'Write a text, or tick a comment.');
       const { at, source: { number }, commit } = record;
+      // As an earlier version noted it.
       const key = `sent:${id.itemId}`;
-      const done = (url: string) => {
-        host.chats.changeItem(id.itemId, { text, comments: item.comments.map((one) => chosen.find((other) => other.id === one.id) ?? one), posted: { url, comments: chosen.map((one) => one.id) }, problem: null, state: 'done' });
-        host.store.write({ [key]: undefined });
-        return { url };
-      };
-      const find = async (mark: string) => {
+      const before = host.store.get(key) as string | undefined;
+      const mark = before ?? `<!-- puffin: review ${id.itemId} -->`;
+      const find = async () => {
         const { repository } = await github.ask<{ repository: { pullRequest: { reviews: { nodes: ({ url: string; body: string; viewerDidAuthor: boolean } | null)[] } } | null } | null }>(at, REVIEW_QUERIES.reviews, { owner: at.owner, name: at.name, number });
         if (!repository?.pullRequest) throw noRepository(at);
         return repository.pullRequest.reviews.nodes.find((one) => one?.viewerDidAuthor && one.body.includes(mark))?.url ?? null;
       };
-      /** GitHub can need a moment to show what it took. */
-      const findTwice = async (mark: string) => {
-        const first = await find(mark);
-        if (first) return first;
-        await sleep(pause);
-        return find(mark);
-      };
       try {
-        // It went out before, and nobody knows whether it arrived.
-        const before = host.store.get(key) as string | undefined;
-        const there = before && (await findTwice(before));
-        if (there) return done(there);
-        const mark = before ?? `<!-- puffin: review ${randomUUID()} -->`;
-        host.store.write({ [key]: mark });
-        try {
-          const { html_url: url } = await github.send<{ html_url: string }>(at, 'POST', `repos/${named(at)}/pulls/${number}/reviews`, {
+        const url = await out.send({
+          id: `review:${id.itemId}`, what: 'review', url: record.source.url, isByHand: true, find, mayBeThere: before !== undefined,
+          go: async (ticket) => (await github.send<{ html_url: string }>(ticket, at, 'POST', `repos/${named(at)}/pulls/${number}/reviews`, {
             commit_id: commit, event: EVENTS[says], body: signed(text, mark),
             comments: chosen.map((one) => ({ path: one.path, line: one.line, side: one.side === 'new' ? 'RIGHT' : 'LEFT', body: one.text })),
-          });
-          return done(url);
-        } catch (error) {
-          if (!(error instanceof NotDone)) throw error;
-          if (error.isCertain) {
-            host.store.write({ [key]: undefined });
-            throw error;
-          }
-          const url = await findTwice(mark).catch(() => null);
-          if (url) return done(url);
-          throw new ProblemError('github-unavailable', 'GitHub did not say whether it took the review.', 'Try again. Puffin first looks whether it is there, so it does not come twice.');
-        }
+          })).html_url,
+        }).catch((error: unknown) => {
+          throw error instanceof NotDone && !error.isCertain ? notSure('the review') : error;
+        });
+        host.chats.changeItem(id.itemId, { text, comments: item.comments.map((one) => chosen.find((other) => other.id === one.id) ?? one), posted: { url, comments: chosen.map((one) => one.id) }, problem: null, state: 'done' });
+        host.store.write({ [key]: undefined });
+        return { url };
       } catch (error) {
         if (error instanceof ProblemError) host.chats.changeItem(id.itemId, { problem: toProblem(error) });
         throw error;

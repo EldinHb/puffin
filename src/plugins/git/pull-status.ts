@@ -24,6 +24,7 @@ export const PullStatus = z.discriminatedUnion('is', [
   z.object({ is: z.literal('before'), comments: count, checks: count }),
   /** Nobody works on these by itself. */
   z.object({ is: z.literal('comments'), comments: count }),
+  z.object({ is: z.literal('changes-asked'), who }),
   z.object({ is: z.literal('check-failed') }),
   z.object({ is: z.literal('asks-review') }),
   // An agent is at it
@@ -50,7 +51,7 @@ export const BALLS = ['you', 'agent', 'others', 'done'] as const;
 export type Ball = (typeof BALLS)[number];
 
 const BALL: Record<PullStatus['is'], Ball> = {
-  left: 'you', ready: 'you', 'to-merge': 'you', reviewed: 'you', 'changed-often': 'you', stopped: 'you', before: 'you', comments: 'you', 'check-failed': 'you', 'asks-review': 'you',
+  left: 'you', ready: 'you', 'to-merge': 'you', reviewed: 'you', 'changed-often': 'you', stopped: 'you', before: 'you', comments: 'you', 'changes-asked': 'you', 'check-failed': 'you', 'asks-review': 'you',
   works: 'agent', sends: 'agent', reviews: 'agent', turn: 'agent', paused: 'agent', trouble: 'agent',
   'waits-review': 'others', checks: 'others', draft: 'others', others: 'others',
   posted: 'done', merged: 'done', closed: 'done',
@@ -90,6 +91,7 @@ export function inWords(status: PullStatus): string {
       return comments ? `${plural(comments, 'comment')} ${comments === 1 ? 'was' : 'were'} there before` : checks === 1 ? 'A check had failed before' : `${checks} checks had failed before`;
     }
     case 'comments': return plural(status.comments, 'open comment');
+    case 'changes-asked': return status.who.length ? `${listed(status.who)} ${status.who.length === 1 ? 'asks' : 'ask'} for changes` : 'Somebody asks for changes';
     case 'check-failed': return 'A check failed';
     case 'asks-review': return 'Asks for your review';
     case 'works': {

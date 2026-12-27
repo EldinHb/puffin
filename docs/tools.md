@@ -134,6 +134,15 @@ The agent proposes with `propose_review`. Puffin checks each line against the di
 - A hidden mark (`<!-- … -->`) is in the text of a comment that GitHub gives back.
 - Looking for the pull request of a branch also finds those of forks with the same branch name. Only one from the same repository counts.
 
+**All pull requests** (`all-pulls.ts`, `pull-facts.ts`). One question asks for the open ones of up to five repositories, with everything that says who has the ball. It is asked every minute for repositories where agents are on, every two minutes for the others while the list is on the screen, and otherwise never. When GitHub takes no more questions, Puffin waits until the time that GitHub names. After any other fault the list stays as it was, says since when, and is asked for again every half a minute. A pull request that is no longer among the open ones is asked for once more, so that a list that is cut off never says “merged”.
+
+**The one way out** (`outward.ts`). Whatever others can see goes through `Outward.send`: a push, a new pull request, a reply, an answer, a review, solving a thread, asking for a review. `GitHub` only sends with a ticket, and only that file gives tickets. It does three things:
+- **It writes down before, and checks after.** What has an id is noted as “sending” before it goes. When that note is there already, after a crash or a lost answer, Puffin looks at GitHub twice before it sends again. What nobody asked for by hand goes at most twice; then the user is asked.
+- **It knows Pause.** Nothing begins while pull requests are paused, whoever asks, unless the user did it by hand. Nothing waits between that look and the note, so only what is on its way is finished. Pause stays after a restart.
+- **It tells what went out**, for the record.
+
+**By hand** (`by-hand.ts`). A reply carries the id that the window gave it, in a hidden mark, so trying again after a lost answer finds the first one. That mark is another one than that of agents: the reply counts as the user's own word, and agents leave the thread alone after it.
+
 ## 7. Watching a pull request
 
 Switched on per pull request, and only for the user's own. The engine does everything that is seen by others: push, answer, resolve, ask again. The agent only changes files and writes answers.

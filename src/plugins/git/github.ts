@@ -31,6 +31,12 @@ export class NotDone extends ProblemError {
   }
 }
 
+/** What changes something at GitHub wants one of these, and only outward.ts gives them. So nothing goes out around it. */
+export class Ticket {
+  private constructor() {}
+  static forOutward = () => new Ticket();
+}
+
 interface Ended {
   code: number | null;
   output: string;
@@ -59,7 +65,7 @@ export class GitHub {
   }
 
   /** Changes something at GitHub, once. When it throws and `isCertain` is false, look first whether it happened. */
-  async send<T>({ host }: Pick<Address, 'host'>, method: 'POST' | 'PATCH', path: string, body: object): Promise<T> {
+  async send<T>(_: Ticket, { host }: Pick<Address, 'host'>, method: 'POST' | 'PATCH', path: string, body: object): Promise<T> {
     const ended = await this.run(['api', '--hostname', host, '--method', method, path, '--input', '-'], JSON.stringify(body));
     const answer = parsed(ended.output);
     if (ended.code === 0 && answer) return answer as T;
@@ -67,12 +73,19 @@ export class GitHub {
   }
 
   /** The same for what only GraphQL can do. */
-  async change<T>({ host }: Pick<Address, 'host'>, query: string, variables: Record<string, unknown>): Promise<T> {
+  async change<T>(_: Ticket, { host }: Pick<Address, 'host'>, query: string, variables: Record<string, unknown>): Promise<T> {
     const ended = await this.run(['api', 'graphql', '--hostname', host, '--input', '-'], JSON.stringify({ query, variables }));
     const answer = parsed(ended.output) as { data?: T | null; errors?: { message?: string }[] } | null;
     if (ended.code === 0 && answer?.data && !answer.errors?.length) return answer.data;
     if (answer?.errors?.[0]?.message) throw new NotDone('command-failed', `GitHub says: ${brief(answer.errors[0].message)}`, null, true);
     throw problemOf(ended, host, true);
+  }
+
+  /** When GitHub takes questions again, or null when it does not say. Asking this always works. */
+  async limitedUntil({ host }: Pick<Address, 'host'>): Promise<number | null> {
+    const { output } = await this.run(['api', '--hostname', host, '--method', 'GET', 'rate_limit', '--input', '-'], '{}').catch(() => ({ output: '' }));
+    const limit = (parsed(output) as { resources?: { graphql?: { remaining?: number; reset?: number } } } | null)?.resources?.graphql;
+    return limit?.remaining === 0 && limit.reset ? limit.reset * 1000 : null;
   }
 
   stop() {

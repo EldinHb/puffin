@@ -1,20 +1,21 @@
 import type { Host } from '../../plugin-api/index.ts';
 import { ProblemError, type Item, type PullRequestItem, type ReviewItem } from '../../protocol/index.ts';
 import type { GitHub } from './github.ts';
+import type { Outward } from './outward.ts';
 import type { OwnGit } from './own.ts';
 
 /** What the parts of this plugin about GitHub work with. */
 export interface Tools {
   host: Host;
   github: GitHub;
+  /** All that others can see goes through here. */
+  out: Outward;
   own: OwnGit;
   topOf: (repositoryId: string) => Promise<string>;
   /** The engine stays for this, also when all windows are closed. */
   during: <T>(what: string, work: () => Promise<T>) => Promise<T>;
   /** For work that goes on after its call. */
   goOn: (work: Promise<void>) => void;
-  /** How long GitHub gets to show what it just took, in milliseconds. */
-  pause: number;
 }
 
 export interface ItemId {

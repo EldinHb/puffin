@@ -306,7 +306,7 @@ export const git = contract({
     /** One of someone else, now, whatever the settings say. The user's own: `startReview`. */
     reviewPull: { permission: null, params: z.strictObject({ url: z.string() }), result: nothing },
     /** In the user's own words and name. `sendId` is one of the window, the same when it is tried again: then Puffin first looks whether it is there. The agent leaves this thread alone after it. */
-    reply: { permission: null, params: z.strictObject({ url: z.string(), threadId: id, sendId: id, text: z.string().trim().min(1).max(60_000) }), result: z.object({ url: z.string() }) },
+    reply: { permission: null, params: z.strictObject({ url: z.string(), threadId: id, sendId: z.string().regex(/^[\w-]{8,64}$/), text: z.string().trim().min(1).max(60_000) }), result: z.object({ url: z.string() }) },
     /** Marks a thread as solved, or opens it again. */
     solve: { permission: null, params: z.strictObject({ url: z.string(), threadId: id, isSolved: z.boolean() }), result: nothing },
   },
