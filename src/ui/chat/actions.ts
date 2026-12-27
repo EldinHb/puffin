@@ -1,3 +1,4 @@
+import { wanted } from './asks.ts';
 import { ProblemError, repositoriesOf, toProblem, type Agent, type Attachment, type Pointed, type Problem } from '../../protocol/index.ts';
 import { engineState, onBack, request, subscribe } from '../client.ts';
 import { drawNow, focusInside, panelElement } from '../lib/focus.ts';
@@ -297,6 +298,21 @@ export const sendText = (chatId: string, text: string) =>
     await deliver(putOnItsWay(chatId, text, null));
   });
 
+/** Sends what the user wrote below something that they keep in view, which goes away then. */
+export const sendReply = (chatId: string, text: string, repliesTo: string) =>
+  attempt(chatId, async () => {
+    needConnection();
+    await deliver(putOnItsWay(chatId, text, null, { repliesTo }));
+  });
+
+/** Keeps words of a message above the reply box, or with null no longer. */
+export async function keepInView(chatId: string, itemId: string, text: string | null) {
+  const before = engineState().chats.get(chatId)?.chat.inView?.find((one) => one.itemId === itemId)?.text ?? null;
+  const set = (text: string | null) => attempt(chatId, () => request('keepInView', { chatId, itemId, text }));
+  if (!(await set(text))) return;
+  showSnack(text === null ? 'Not kept in view any more' : 'This stays above the reply box when you scroll on', { name: text === null ? 'Keep that message in view again' : 'Don’t keep that message in view', run: () => void set(before), chatIds: [chatId] });
+}
+
 /** Sends what the user said about something in a page, apart from what they typed in the chat. False when it is back in the box. */
 export const sendPointed = (chatId: string, text: string, pointed: Pointed) =>
   attempt(chatId, async () => {
@@ -471,20 +487,21 @@ export async function answer(chatId: string, work: () => Promise<unknown>) {
   if ((await attempt(chatId, work)) && activeTab().about === chatId) focusInside(activeTab().id);
 }
 
-/** Goes to something that waits for the user: opens its chat and focuses the first answer. */
+/** Goes to something in a chat, such as what waits for the user. The focus is on the card itself, so that a second Enter answers nothing. */
 export function goToAsk(chatId: string, itemId: string) {
+  wanted.set({ chatId, itemId });
   const tab = openChat(chatId);
   drawNow();
   // A chat that was not open yet is still on its way.
   const find = (triesLeft: number) => {
-    const card = panelElement(tab.id)?.querySelector(`[data-item="${itemId}"]`);
-    if (card) {
-      card.scrollIntoView({ block: 'nearest' });
-      flash(card);
-      card.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
-    } else if (triesLeft > 0) {
-      requestAnimationFrame(() => find(triesLeft - 1));
-    }
+    const card = panelElement(tab.id)?.querySelector<HTMLElement>(`.scroll [data-item="${CSS.escape(itemId)}"]`);
+    if (!card && triesLeft > 0) return void requestAnimationFrame(() => find(triesLeft - 1));
+    wanted.set(null);
+    if (!card) return;
+    card.scrollIntoView({ block: 'nearest' });
+    flash(card);
+    card.tabIndex = -1;
+    card.focus({ preventScroll: true });
   };
   find(60);
 }

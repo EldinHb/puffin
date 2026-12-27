@@ -126,8 +126,8 @@ export function inboxOf(state: State, now: number, isSeen: (one: Waiting) => boo
   const later = new Map(state.later.filter(({ until }) => until > now).map((one) => [one.id, one.version]));
   const all = [...[...state.chats.values()].flatMap(waitsOfChat), ...waitsOfPlugins(state.plugins)].filter((one) => !isSeen(one) && !(one.limit?.until !== undefined && one.limit.until <= now));
   const isLater = ({ id, version }: Waiting) => later.get(id) === version;
-  const whenTime = [...state.chats.values()].flatMap(whenTimeOf).filter((one) => !isSeen(one) && !isLater(one));
-  return { whenTime: rowsOf(whenTime, lines, 'time:'), now: rowsOf(all.filter((one) => !isLater(one)), lines), later: rowsOf(all.filter(isLater), lines, 'later:') };
+  const whenTime = [...state.chats.values()].flatMap(whenTimeOf).filter((one) => !isSeen(one));
+  return { whenTime: rowsOf(whenTime.filter((one) => !isLater(one)), lines, 'time:'), now: rowsOf(all.filter((one) => !isLater(one)), lines), later: rowsOf([...all, ...whenTime].filter(isLater), lines, 'later:') };
 }
 
 /** `where` keeps the ids of shared lines apart. */

@@ -2,11 +2,12 @@ import { resultStatus, type NeedsYouItem, type Waiting, type WaitingKind, type W
 import { engineState } from '../client.ts';
 import type { IconName } from '../icons/icons.ts';
 import { iconNamed } from '../icons/named.ts';
+import { plural } from '../lib/text.ts';
 import { wordsFor } from '../studio/studio.ts';
 
 // How the Inbox names things. All of it is in the words of Puffin, except the question of an agent.
 
-function nameOfItem(item: NeedsYouItem): string {
+export function nameOfItem(item: NeedsYouItem): string {
   switch (item.kind) {
     case 'question':
       return item.question;
@@ -92,5 +93,11 @@ export function shortWait(since: number, now: number): string {
 /** "waits for 9 minutes", or "just now". */
 export function longWait(since: number, now: number): string {
   const [count, unit] = parts(since, now);
-  return count === 0 ? 'just now' : `waits for ${count} ${unit}${count === 1 ? '' : 's'}`;
+  return count === 0 ? 'just now' : `waits for ${plural(count, unit)}`;
+}
+
+/** "asked 9 minutes ago", or "asked just now". */
+export function longAsked(since: number, now: number): string {
+  const [count, unit] = parts(since, now);
+  return `asked ${count === 0 ? 'just now' : `${plural(count, unit)} ago`}`;
 }

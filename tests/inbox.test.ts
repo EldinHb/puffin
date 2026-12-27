@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { chatStatus, inboxOf, limitOf, type ChatState, type Item, type Plugin, type PluginWait, type Waiting } from '../src/protocol/index.ts';
 import { laterTimes, timeBack } from '../src/ui/inbox/later.ts';
-import { after, choiceOf, find, inPlace, step, type Found } from '../src/ui/inbox/places.ts';
+import { after, choiceOf, find, firstOf, inPlace, step, type Found } from '../src/ui/inbox/places.ts';
 import { aChat, aTurn } from './records.ts';
 
 let number = 0;
@@ -117,7 +117,9 @@ test('streaming in one chat does not look through another again', () => {
 const list = (...ids: string[]) => rows(ids.map((id, index) => chat(id, [item(id.startsWith('q') ? 'question' : 'approval', id, index)], { project: id })));
 const there = (all: ReturnType<typeof list>) => new Set(all.flatMap((row) => row.all.map(({ id }) => id)));
 const names = (all: ReturnType<typeof list>) => all.map((row) => row.all.map(({ chatId }) => chatId).join('+'));
-const found = (all: ReturnType<typeof list>, place: number, one?: Waiting): Found => find({ now: all, later: [] }, there(all), one ? { ...choiceOf(all, place)!, one } : choiceOf(all, place)!);
+const found = (all: ReturnType<typeof list>, place: number, one?: Waiting): Found => find({ now: all, whenTime: [], later: [] }, there(all), one ? { ...choiceOf(all, place)!, one } : choiceOf(all, place)!);
+
+const of = (now: ReturnType<typeof list>, whenTime: ReturnType<typeof list> = []) => ({ now, whenTime });
 
 test('while the user is in the list nothing moves: what comes is added below, and what goes stays', () => {
   const before = list('b', 'c');
@@ -129,17 +131,38 @@ test('while the user is in the list nothing moves: what comes is added below, an
 test('what is shown stays shown when it is settled elsewhere, and Next goes to what took its place', () => {
   const before = list('a', 'b', 'c');
   const now = [before[0]!, before[2]!];
-  const gone = find({ now, later: [] }, there(now), choiceOf(before, 1)!);
+  const gone = find({ now, whenTime: [], later: [] }, there(now), choiceOf(before, 1)!);
   expect(gone).toMatchObject({ isGone: true, one: { chatId: 'b' } });
-  expect(step(gone, 1)?.one?.chatId).toBe('c');
-  expect(step(gone, -1)?.one?.chatId).toBe('a');
+  const lists = { now, whenTime: [] };
+  expect(step(gone, 1, lists)?.one?.chatId).toBe('c');
+  expect(step(gone, -1, lists)?.one?.chatId).toBe('a');
 });
 
 test('after an answer the next one is there: what took its place, the one before at the end, and nothing after the last', () => {
   const all = list('a', 'b', 'c');
-  expect(after(found(all, 0), all.slice(1))?.one?.chatId).toBe('b');
-  expect(after(found(all, 2), all.slice(0, 2))?.one?.chatId).toBe('b');
-  expect(after(found(all, 0), [])).toBeNull();
+  expect(after(found(all, 0), of(all.slice(1)))?.one?.chatId).toBe('b');
+  expect(after(found(all, 2), of(all.slice(0, 2)))?.one?.chatId).toBe('b');
+  expect(after(found(all, 0), of([]))).toBeNull();
+});
+
+test('questions that nobody waits for come after what waits, also with J and K and after an answer', () => {
+  const [now, whenTime] = [list('a', 'b'), list('q')];
+  const lists = { ...of(now, whenTime), later: [] };
+  const time = find(lists, there([...now, ...whenTime]), choiceOf(whenTime, 0)!);
+  expect(time).toMatchObject({ isTime: true, isLater: false, isGone: false });
+  expect(step(found(now, 1), 1, lists)?.one?.chatId).toBe('q');
+  expect([step(time, 1, lists), step(time, -1, lists)?.one?.chatId]).toEqual([null, 'b']);
+  expect(after(time, of(now))?.one?.chatId).toBe('a');
+  expect(after(found(now, 1), of([], whenTime))?.one?.chatId).toBe('q');
+  expect(firstOf(of([], whenTime))?.one?.chatId).toBe('q');
+});
+
+test('a question that nobody waits for can be put away while its agent works on', () => {
+  const asked = chat('a', [{ ...item('question', 'a', 1), meanwhile: 'I wait and see.' } as Item]);
+  const one = inboxOf(state([asked]), 10).whenTime[0]!.all[0]!;
+  const later = [{ id: one.id, version: one.version, until: 50 }];
+  const at = (now: number) => inboxOf({ ...state([asked]), later }, now);
+  expect([at(10).whenTime.length, at(10).later.length, at(60).whenTime.length, at(60).later.length]).toEqual([0, 1, 1, 0]);
 });
 
 test('a line opens on its list, then goes through its things and on to the next row', () => {
@@ -147,12 +170,12 @@ test('a line opens on its list, then goes through its things and on to the next 
   const line = choiceOf(many, 0)!;
   expect(line.one).toBeNull();
   const [a, , c] = many[0]!.all;
-  expect(step(found(many, 0, a), 1)?.one?.chatId).toBe('b');
-  expect(step(found(many, 0, c), 1)?.one?.chatId).toBe('z');
+  expect(step(found(many, 0, a), 1, of(many))?.one?.chatId).toBe('b');
+  expect(step(found(many, 0, c), 1, of(many))?.one?.chatId).toBe('z');
   // Two are left, so it is no line any more. The next of them is shown all the same.
   const left = rows(['b', 'c'].map((id, index) => chat(id, [item('approval', id, index)])));
   const was = found(many, 0, a);
-  expect(after({ ...was, row: { ...was.row, all: [a!, ...left.flatMap(({ all }) => all)] } }, left)?.one?.chatId).toBe('b');
+  expect(after({ ...was, row: { ...was.row, all: [a!, ...left.flatMap(({ all }) => all)] } }, of(left))?.one?.chatId).toBe('b');
 });
 
 test('Later is the next summary, tomorrow at nine or Monday at nine, on the clock of here', () => {

@@ -128,7 +128,7 @@ const WITHOUT_WORDS: WatchItem['why'][] = ['stranger', 'unknown-send', 'signed-o
 export function WatchCard({ item }: { item: WatchItem }) {
   const { why, state, asksFor = [] } = item;
   const { isBusy, problem } = useCall(item.id);
-  const { isInbox, give: carryOut } = useAnswering();
+  const { isInbox, hasKeys, give: carryOut } = useAnswering();
   const [text, setText] = useTyped(item.id);
   const [open, setOpen] = useState<string[]>([]);
   const chat = useEngine((all) => all.chats.get(item.chatId));
@@ -191,7 +191,7 @@ export function WatchCard({ item }: { item: WatchItem }) {
               ))}
             </fieldset>
           )}
-          {!WITHOUT_WORDS.includes(why) && <input className="input" {...(isInbox && { 'data-letter': 'R', 'aria-keyshortcuts': 'R' })} aria-label="What the agent should know" placeholder="Say how to go on, if you like" value={text} onChange={(event) => setText(event.target.value)} />}
+          {!WITHOUT_WORDS.includes(why) && <input className="input" {...(hasKeys && { 'data-letter': 'R', 'aria-keyshortcuts': 'R' })} aria-label="What the agent should know" placeholder="Say how to go on, if you like" value={text} onChange={(event) => setText(event.target.value)} />}
           {isStranger && <p className="dim">When you let it, later comments of {listed(authors)} on this pull request count too.</p>}
           {problem && <Notice problem={problem} />}
           <div className="row">
