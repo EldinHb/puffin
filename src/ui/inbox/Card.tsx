@@ -281,7 +281,7 @@ function PluginCard({ one }: { one: Waiting }) {
       </h3>
       {(note || problem.fix) && (
         <p>
-          <Words text={[note, problem.fix].filter(Boolean).join(' ')} />
+          <Words text={[problem.fix, note].filter(Boolean).join(' ')} />
         </p>
       )}
       <div className="row">

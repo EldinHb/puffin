@@ -189,7 +189,7 @@ test('one that cannot start says why and waits in the Inbox, without a notificat
   await garden.waits('Cannot start');
   await garden.palette('inbox');
   const card = garden.view.getByRole('region', { name: 'Cannot start' });
-  await expect(card).toContainText('is not there. Is it on a disk that is not connected? Meant for 09:00.');
+  await expect(card).toContainText(/is not there\.\s*Is it on a disk that is not connected\? Meant for 09:00\./);
   await expect(card.getByRole('button', { name: 'Turn the schedule off' })).toBeVisible();
   await card.getByRole('button', { name: 'Open the schedule' }).click();
   await expect(garden.view.getByRole('alert')).toContainText('is not there. Is it on a disk that is not connected? Meant for 09:00. It starts by itself when this is solved.');

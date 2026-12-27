@@ -121,7 +121,7 @@ test('the work of the chat is accepted before it is installed', async ({ garden 
   await expect(garden.page.getByRole('menuitem', { name: /^Accept without installing/ })).toBeVisible();
   await garden.page.keyboard.press('Escape');
   await garden.page.locator('#rail').getByRole('button', { name: /^Projects and chats/ }).click();
-  await expect(garden.page.locator('.needs')).toContainText('Plugin to look at');
+  await garden.waits('Plugin to look at');
   await foot(garden).getByRole('button', { name: 'Review and install' }).click({ timeout: 20_000 });
   await rights(garden).getByRole('button', { name: 'Add' }).click();
   await expect(garden.view.getByRole('heading', { name: 'Where you find it' })).toBeVisible();

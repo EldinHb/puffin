@@ -20,7 +20,7 @@ async function openFile(garden: Puffin, ...path: string[]) {
 
 test('the rail, tabs, commands and keys come from the plugins, and go when one is turned off', async ({ garden }) => {
   const { page } = garden;
-  await expect(page.locator('#rail button')).toHaveCount(8); // Chats, files, search, git, board, schedules, plugins, settings.
+  await expect(page.locator('#rail button')).toHaveCount(9); // Inbox, chats, files, search, git, board, schedules, plugins, settings.
   await openFile(garden, 'src', 'frost', 'warning.ts');
   await expect(garden.tab('warning.ts')).toBeVisible();
   await garden.paneKey('t');
