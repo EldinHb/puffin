@@ -362,6 +362,7 @@ test('Accept says what the agent chose while its question is open, and settles t
   await expect(garden.view).toContainText('You accepted the work, made with “I keep them for 30 days.”');
 });
 
+// Its end is two hours from now, so late in the evening that is on another day.
 test('an agent at its limit: wait for its end, take that back, or let another one go on', async ({ garden }) => {
   await garden.inFront();
   const { projectId } = await garden.ask('addProject', { folder: `${garden.home}/garden-planner` });
@@ -375,10 +376,10 @@ test('an agent at its limit: wait for its end, take that back, or let another on
   await expect(card.getByRole('heading')).toHaveText('2 chats wait');
   await expect(garden.view.getByText('is at its limit')).toHaveCount(1); // Said once.
   await inBothModes(garden, 'limit-inbox');
-  await card.getByRole('button', { name: /^Wait until \d\d:\d\d$/ }).click();
+  await card.getByRole('button', { name: /^Wait until (\w{3} at )?\d\d:\d\d$/ }).click();
   await expect(garden.category(/^Inbox$/)).toBeVisible();
   await garden.category('Projects and chats').click();
-  await expect(row(garden)).toContainText(/Goes on at \d\d:\d\d/);
+  await expect(row(garden)).toContainText(/Goes on (\w{3} )?at \d\d:\d\d/);
   await garden.page.locator('.snack.on').getByRole('button').click();
   await expect(garden.category('Inbox, 1 waiting for you')).toBeVisible();
 
@@ -386,7 +387,7 @@ test('an agent at its limit: wait for its end, take that back, or let another on
   await row(garden).locator('.item').click();
   await expect(garden.view.locator('.msg .row').last().getByRole('button').last()).toHaveText('Try now');
   await garden.view.getByRole('button', { name: /^Wait until/ }).click();
-  await expect(garden.view).toContainText(/This goes on by itself at \d\d:\d\d, while Puffin is open\./);
+  await expect(garden.view).toContainText(/This goes on by itself (on \w{3} )?at \d\d:\d\d, while Puffin is open\./);
   await shoot(garden, 'limit-chat-light');
   await garden.view.getByRole('button', { name: 'Don’t go on by itself' }).click();
   await garden.view.getByRole('button', { name: /^Let .+ do this$/ }).first().click();

@@ -1,5 +1,5 @@
-import { expect, test } from 'vitest';
-import { day, dollars, dollarsAtLeast, listed, plainOutput, sharedStart, withNames } from '../../src/ui/lib/text.ts';
+import { afterEach, expect, test, vi } from 'vitest';
+import { day, dollars, dollarsAtLeast, goesOnAt, listed, moment, plainOutput, sharedStart, withNames } from '../../src/ui/lib/text.ts';
 
 test('output loses the codes of a terminal and nothing else', () => {
   expect(plainOutput('\u001B[33mtrue\u001B[39m [33m] \u001B[1;32mok\u001B[0m')).toBe('true [33m] ok');
@@ -47,4 +47,15 @@ test('a file of the user is named by its name, and other paths stay', () => {
   const began = performance.now();
   expect(withNames(long)).toBe(long);
   expect(performance.now() - began).toBeLessThan(500);
+});
+
+afterEach(() => void vi.useRealTimers());
+
+test('something to come says its day as soon as that is another one', () => {
+  const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute).getTime();
+  vi.useFakeTimers({ now: at(27, 23, 45) }); // A Sunday.
+  expect([at(27, 23, 59), at(28, 1, 45), at(30, 9), at(28 + 7, 9)].map((time) => moment(time))).toEqual(['at 23:59', 'on Mon at 01:45', 'on Wed at 09:00', 'on 4 January 2027 at 09:00']);
+  expect([goesOnAt(at(27, 23, 59), 'Goes'), goesOnAt(at(28, 1, 45), 'Goes')]).toEqual(['Goes on at 23:59', 'Goes on Mon at 01:45']);
+  vi.setSystemTime(at(28, 0));
+  expect(moment(at(28, 1, 45))).toBe('at 01:45');
 });

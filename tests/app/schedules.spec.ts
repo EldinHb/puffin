@@ -180,6 +180,8 @@ test('one that cannot start says why and waits in the Inbox, without a notificat
     };
   });
   const told = () => garden.app.evaluate(() => (globalThis as unknown as { shown: Electron.Notification[] }).shown.map(({ title, body }) => [title, body]));
+  // After three days a summary comes too, and says that one thing waits. That is no notification of the schedule.
+  await garden.ask('setSummaries', { isOn: false, times: ['09:00', '14:00'] });
   await add(garden, 'Daily', 'Hello');
   await garden.view.getByRole('switch', { name: 'On' }).click();
   await expect(garden.view.getByText(/^It runs next /)).toBeVisible();
