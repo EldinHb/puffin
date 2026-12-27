@@ -423,6 +423,8 @@ export class Results {
       this.store.write(() => {
         this.store.putItem({ ...this.find(id), state: 'thrown-away', canBringBack: true });
         settleAll(this.store, id.chatId, 'thrown-away');
+        const chat = this.store.chat(id.chatId)!;
+        if (chat.goesOn) this.store.putChat({ ...chat, goesOn: undefined }); // Nobody wants more of it by itself.
       });
       this.toShow(id.chatId, { isClean: true });
     }));

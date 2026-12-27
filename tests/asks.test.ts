@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { asksOf, chatStatus, inboxOf, type QuestionItem } from '../src/protocol/index.ts';
 import { FakeAgent } from '../src/engine/agents/fake.ts';
-import { eventually, folder, naming, online, openTrusted, start, startChat, stop, type TestClient, until } from './engine-client.ts';
+import { agentThat, eventually, folder, naming, online, openTrusted, start, startChat, stop, type TestClient, until } from './engine-client.ts';
 
 // Questions that the agent does not wait for, words that answer one that it does wait for, and what the user keeps in view.
 
@@ -101,6 +101,24 @@ test('three can be open, and the agent takes back one of its own with a reason',
   expect(asked(client, chatId).state).toBe('open');
 });
 
+test('after Stop the agent takes no question back', async () => {
+  stop();
+  let said: unknown = null;
+  await start(0, agentThat(async ({ signal, tools }, events) => {
+    events.session('s');
+    const call = (name: string, given: object) => tools!.find((one) => one.name === name)!.call(given as never);
+    const id = /id is (\S+)\./.exec((await call('ask_without_waiting', { question: 'How long?', options: [], multiple: false, meanwhile: 'I keep them.' })) as string)![1]!;
+    await new Promise((done) => signal.addEventListener('abort', done));
+    said = await call('take_back_question', { id, reason: 'Not needed.' }).catch(() => 'refused');
+  }));
+  const client = await online();
+  const chatId = await startChat(client, 'Go');
+  await eventually(() => expect(asked(client, chatId)?.state).toBe('open'));
+  await client.ask('stopTurn', { chatId });
+  await eventually(() => expect(said).toBe('refused'));
+  expect(asked(client, chatId).state).toBe('open');
+});
+
 test('an answer that is taken back before the agent has it opens the question again', async () => {
   stop();
   await start(1, new FakeAgent(1, 'antigravity')); // Takes no messages during a turn.
@@ -115,15 +133,23 @@ test('an answer that is taken back before the agent has it opens the question ag
   expect(asked(client, chatId)).toMatchObject({ state: 'open', answer: null });
 });
 
-test('what the user writes answers the one question that holds up the agent, and is never a yes to an approval', async () => {
+test('what the user writes as the answer goes to the question that holds up the agent; all else waits, and is never a yes to an approval', async () => {
   const client = await online();
   const chatId = await startChat(client, 'question');
   await until(client, chatId, 'Has a question');
   const messageId = 'once';
-  for (let times = 0; times < 2; times++) await client.ask('sendMessage', { chatId, text: 'Only the weekend', messageId });
+  for (let times = 0; times < 2; times++) await client.ask('sendMessage', { chatId, text: 'Only the weekend', messageId, repliesTo: asked(client, chatId).id });
   await until(client, chatId, 'Done');
   expect(asked(client, chatId)).toMatchObject({ state: 'answered', answer: { choices: [], text: 'Only the weekend' } });
   expect(client.texts(chatId)).toEqual(['question', 'Clear, I go with this: Only the weekend.']);
+
+  // It was on its way when the question came, so the user did not mean it as the answer.
+  const other = await startChat(client, 'question');
+  await until(client, other, 'Has a question');
+  await client.ask('sendMessage', { chatId: other, text: 'And make it blue' });
+  expect(asked(client, other).state).toBe('open');
+  expect(client.chat(other).chat.waiting).toMatchObject([{ text: 'And make it blue' }]);
+  await expect(client.ask('sendMessage', { chatId: other, text: 'Yes', repliesTo: asked(client, chatId).id })).rejects.toThrow('not open any more');
 
   const asks = await startChat(client, 'approval');
   await until(client, asks, 'Asks for approval');
