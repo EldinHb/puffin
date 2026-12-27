@@ -328,8 +328,7 @@ test('what looks like a key goes only when the user means it', async ({ garden }
 test('a message that waits for the answers of a round says why, and Go on lets it go', async ({ garden }) => {
   const { view } = garden;
   await openAll(garden);
-  await turnOn(garden);
-  await garden.palette('Pause pull requests');
+  await garden.ask('callPlugin', { pluginId: 'git', name: 'pausePulls', params: { isPaused: true } });
   await watch(garden, 'Water the beds');
   await expect(view).toContainText('Round 1: Pushing and answering', { timeout: 20_000 });
   await garden.send('Hello meanwhile');
@@ -353,7 +352,7 @@ test('all of it can be read, and nothing is cut off: light, dark and Ledger, bot
   await garden.openPull('Read the forecast in parts');
   await openSettings(garden);
   await garden.view.getByRole('button', { name: 'Rules and trial' }).click();
-  await openSettings(garden);
+  await garden.page.locator('#side').getByRole('button', { name: 'Pull requests' }).click();
   await garden.view.getByRole('button', { name: 'By itself' }).first().click();
   const cut = () => page.evaluate(() => [...document.querySelectorAll('#side .scroll, .content .scroll, .prrow, .choice, .pullnow, .sides, .score')].filter((one) => one.clientWidth && one.scrollWidth > one.clientWidth + 1).map((one) => one.className));
   for (const theme of ['light mode', 'dark mode', 'ledger']) {
