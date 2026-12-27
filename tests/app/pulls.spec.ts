@@ -151,21 +151,22 @@ test('one pull request gets an agent of its own, and one that cannot do it says 
   await expect(chosen).toHaveText('As in its chat');
   await chosen.press('Enter');
   const menu = page.getByRole('menu', { name: 'Agent for this pull request' });
-  const antigravity = menu.getByRole('menuitemradio', { name: /^Antigravity/ });
+  const antigravity = menu.getByRole('menuitemradio', { name: /^Fake Antigravity/ });
   await expect(antigravity).toBeDisabled();
   await expect(antigravity).toContainText('cannot work in the sandbox');
-  await menu.getByRole('menuitemradio', { name: /^Codex/ }).click();
-  await expect(chosen).toHaveText('Codex');
+  await menu.getByRole('menuitemradio', { name: /^Fake Codex/ }).click();
+  await expect(chosen).toHaveText('Fake Codex');
   await expect(now).toContainText('From its next round on');
-  const model = now.getByRole('button', { name: /^Model: / });
-  const first = await model.textContent();
-  await model.click();
-  await page.getByRole('menuitemradio', { checked: false }).first().click();
-  await expect(model).not.toHaveText(first!);
+  await expect(now.getByRole('button', { name: 'Model: Fake Codex Model' })).toBeVisible();
+  await now.getByRole('button', { name: 'Effort: Medium' }).click();
+  await page.getByRole('menuitemradio', { name: 'High', exact: true }).click();
+  const effort = now.getByRole('button', { name: 'Effort: High' });
+  await expect(effort).toBeVisible();
   // The choice of what it does stays, and goes on its own.
   await expect(now).not.toContainText('Chosen for this one apart');
   await page.reload();
-  await expect(chosen).toHaveText('Codex');
+  await expect(chosen).toHaveText('Fake Codex');
+  await expect(effort).toBeVisible();
   await now.getByRole('button', { name: /^On this pull request/ }).click();
   await page.getByRole('menuitemradio', { name: 'Nothing' }).click();
   await expect(chosen).toHaveCount(0);
@@ -174,7 +175,7 @@ test('one pull request gets an agent of its own, and one that cannot do it says 
   await chosen.click();
   await page.getByRole('menuitemradio', { name: 'As in its chat' }).click();
   await expect(chosen).toHaveText('As in its chat');
-  await expect(model).toHaveCount(0);
+  await expect(effort).toHaveCount(0);
 });
 
 test('a round that is ready is changed and sent, or given back to the agent', async ({ garden }) => {
