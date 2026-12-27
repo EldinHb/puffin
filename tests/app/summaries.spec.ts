@@ -45,6 +45,7 @@ async function run(garden: Puffin) {
 }
 
 test('what was done is a row in the list and a page with what others can see apart, all by keyboard', async ({ garden }) => {
+  await garden.inFront(); // Or what was answered waits here too.
   await garden.palette('inbox');
   await expect(garden.view.getByText('Nothing waits for you')).toBeVisible();
   await expect(garden.view.getByText('Questions of agents, approvals and finished work come here')).toBeVisible();
