@@ -155,6 +155,7 @@ describe.skipIf(platform() !== 'darwin')('tools of plugins and the user', () => 
   test('“Don’t ask again” on the card is a yes and the choice in one, and another choice takes an earlier yes away', async () => {
     const chat = await chatIn('ask', `${call('send')}\n${call('send')}`);
     const card = await chat.answer(1, true, true);
+    expect(card.reason).toContain('The plugin Guest may use your account Notes at api.example.com, also to change or send things in your name; ');
     expect(card).toMatchObject({ isTool: true, always: expect.stringContaining('From now on agents use “Do send” of Guest without asking, in every chat. Agents can then send as you without asking, also when something that they read tells them to.') as string });
     expect(await chat.over()).toEqual(['ok', 'ok']);
     expect(guest().tools).toEqual({ send: 'never' });
@@ -220,6 +221,18 @@ describe.skipIf(platform() !== 'darwin')('tools of plugins and the user', () => 
       ...Array<string>(3).fill('This tool only fetches with “notes”, as plugin.json says.'),
       ...Array<string>(8).fill(ONLY), 'A tool that only fetches cannot follow anything.',
     ]);
+  });
+
+  test('calls at the same time know nothing of each other either, and there are four at most', async () => {
+    let go = () => {};
+    const waits = new Promise<void>((done) => (go = done));
+    asked.mockImplementation(async () => (await waits, { status: 200, headers: {}, body: 'fine' }));
+    const chats = await Promise.all([1, 2, 3, 4].map(() => chatIn('full', call('find'))));
+    await eventually(() => expect(asked).toHaveBeenCalledTimes(4));
+    expect(await (await chatIn('full', call('find'))).over()).toEqual(['Its tools look up 4 things already.']);
+    go();
+    for (const chat of chats) expect(await chat.over()).toEqual(['nothing ok']);
+    expect(await (await chatIn('full', call('find'))).over()).toEqual(['nothing ok']);
   });
 
   test('its code sends only while something goes on that the user allowed or chose', async () => {

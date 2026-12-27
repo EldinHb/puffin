@@ -20,7 +20,7 @@ function Row({ added: { text, words } }: { added: AddedLine }) {
     <li>
       <Icon name="check" />
       <div>
-        <span>{text}</span>
+        <p>{text}</p>
         {words && (
           <button type="button" className="fold" aria-expanded={isOpen} aria-label={`What agents read: ${text}`} onClick={() => setOpen(!isOpen)}>
             <Icon name="chevron_right" />

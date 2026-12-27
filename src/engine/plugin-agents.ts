@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { AgentTool, ToolTurn } from '../plugin-api/index.ts';
-import { ProblemError, rightsOf, SENDS_WITHOUT, visible, withoutKeys, type Chat, type Manifest, type Place, type PluginTool, type ToolChoice } from '../protocol/index.ts';
+import { onlyReadsWith, ProblemError, rightsOf, SENDS_WITHOUT, visible, withoutKeys, type Chat, type Manifest, type Place, type PluginTool, type ToolChoice } from '../protocol/index.ts';
 import type { Sender } from './plugin-code.ts';
 
 // What plugins from outside give the agent of a chat: tools, which their code does, and instructions to read.
@@ -169,8 +169,10 @@ function canDo(manifest: Manifest, { onlyReads, fetches }: PluginTool): string {
     const hosts = account?.hosts ?? manifest.keys.filter(({ id }) => id === fetches).map(({ host }) => host);
     return `It can only look something up at ${hosts.join(', ')}, with your ${account ? `account ${account.name}` : 'key'}, and change nothing there.`;
   }
-  const can = rightsOf(manifest, null).filter(({ id }) => ['account', 'key', 'network', 'files:write', 'git:write', 'commands'].includes(id)).map(({ text, items }) => `${text.charAt(0).toLowerCase()}${text.slice(1)}${items.length ? ` (${items.map((one) => one.text).join(', ')})` : ''}`);
-  return can.length ? `The plugin ${manifest.name} may ${can.join('; ')}.` : `The plugin ${manifest.name} can keep what it gets, and reaches no site and no other program.`;
+  const accounts = manifest.accounts.map((account) => `use your account ${account.name} at ${account.hosts.join(', ')}${onlyReadsWith(account) ? '' : ', also to change or send things in your name'}`);
+  const can = rightsOf(manifest, null).filter(({ id }) => ['key', 'network', 'files:write', 'git:write', 'commands'].includes(id)).map(({ text, items }) => `${text.charAt(0).toLowerCase()}${text.slice(1)}${items.length ? ` (${items.map((one) => one.text).join(', ')})` : ''}`);
+  const all = [...accounts, ...can];
+  return all.length ? `The plugin ${manifest.name} may ${all.join('; ')}.` : `The plugin ${manifest.name} can keep what it gets, and reaches no site and no other program.`;
 }
 
 function inputOf({ input }: PluginTool): z.ZodRawShape {

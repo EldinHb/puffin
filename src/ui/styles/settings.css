@@ -136,6 +136,10 @@
 .accountfields { display: flex; flex-direction: column; gap: 8px; }
 .accountfields label { display: flex; flex-direction: column; gap: 4px; }
 .account .seg button { overflow-wrap: anywhere; }
+.account { gap: 12px; }
+.account .seg { margin-top: 6px; }
+.account summary { cursor: pointer; }
+.account details form { margin-top: 8px; }
 .account .filledin { margin-right: 8px; }
 .plainlist small.block { display: block; }
 .can li { display: flex; gap: 8px; align-items: flex-start; padding: 2px 0; overflow-wrap: anywhere; }

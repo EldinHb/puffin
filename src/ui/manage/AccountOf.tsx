@@ -195,14 +195,16 @@ function Register({ account, isPlain, busy, onPlain }: { account: Account; isPla
           <>In the Microsoft Entra admin center, open your app registration, then <b>Authentication</b>. The platform <b>Mobile and desktop applications</b> needs exactly this address:</>
         ) : (
           <>At {signInHost(account)}, register this address for a desktop app:</>
-        )}{' '}
-        <code>{address}</code>{' '}
+        )}
+      </p>
+      <div className="row">
+        <code>{address}</code>
         <button type="button" className="text" onClick={copy}>
           <Icon name={isCopied ? 'check' : 'content_copy'} />
           {isCopied ? 'Copied' : 'Copy'}
-        </button>{' '}
-        No secret is needed.
-      </p>
+        </button>
+      </div>
+      <p>No secret is needed.</p>
     </>
   );
 }

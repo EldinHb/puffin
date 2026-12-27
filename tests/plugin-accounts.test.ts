@@ -342,6 +342,24 @@ test('a renewal that was on its way when the user signed out writes nothing', as
   go();
   expect(await asking).toContain('no-account');
   expect([kept(), state().state, site.seen]).toEqual([[], 'out', []]);
+
+  // Also when they signed in again meanwhile: what comes is for the one before.
+  await signIn();
+  await new Promise((done) => setTimeout(done, 1100));
+  let goOn = () => {};
+  const waitsToo = new Promise<void>((done) => (goOn = done));
+  site.instead = async (form) => (form.get('grant_type') === 'refresh_token' && (await waitsToo), false);
+  const before = site.asked.length;
+  const late = fetchIt();
+  await eventually(() => expect(site.asked).toHaveLength(before + 1));
+  await client.ask('signOutPlugin', which('teams'));
+  site.lasts = 3600;
+  await signIn();
+  const mine = kept();
+  goOn();
+  expect(await late).toContain('no-account');
+  expect(kept()).toEqual(mine);
+  expect(await fetchIt()).toBe('fine');
 });
 
 test('when the disk does not take a new pair nothing goes, and it is not lost', async () => {
