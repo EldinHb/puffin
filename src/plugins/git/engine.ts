@@ -422,7 +422,7 @@ export const gitWith = (paces: Paces) => ({
       },
       waits: () => {
         const watched = watching.waiting(); // One sign-in is enough for both.
-        return watched.length ? watched : pulls.waiting();
+        return [...(watched.length ? watched : pulls.waiting()), ...pulls.forUser()];
       },
       stop: () => {
         hasStopped = true;

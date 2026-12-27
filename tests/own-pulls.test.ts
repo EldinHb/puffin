@@ -635,6 +635,20 @@ test('while nobody is signed in to GitHub the Inbox has one row for it, whatever
   await eventually(() => expect(waits()).toEqual([]));
 });
 
+test('what waits for the user without a card is in the Inbox as in the list, and goes when it is over or the user wants nothing there', async () => {
+  const on = await turnedOn();
+  const waits = () => (on.client.state.plugins.find(({ id }) => id === 'git')!.waits ?? []).map(({ group, title, projectId, source }) => ({ group, title, projectId, number: source?.number }));
+  pull.decision = 'APPROVED';
+  const row = [{ group: 'to-merge', title: 'Ready to merge', projectId: on.projectId, number: 7 }];
+  await eventually(() => expect([on.one()!.status, waits()]).toEqual([{ is: 'to-merge' }, row]));
+  await on.client.call(plugin, 'setPull', { url: URL, own: 'nothing' });
+  await eventually(() => expect(waits()).toEqual([]));
+  await on.client.call(plugin, 'setPull', { url: URL, own: null });
+  await eventually(() => expect(waits()).toEqual(row));
+  pull.state = 'MERGED';
+  await eventually(() => expect(waits()).toEqual([]));
+});
+
 describe('the agent is at its limit', () => {
   const other = { agentId: 'codex', modelId: null, effortId: null };
   async function full(end: number) {

@@ -312,19 +312,19 @@ function PluginCard({ one }: { one: Waiting }) {
   const plugins = useEngine((state) => state.plugins);
   const on = pluginsOn({ plugins });
   const own = on.find(({ id }) => id === pluginId)?.half.waitAnswers?.(one.wait!) ?? [];
-  const hasTerminal = IN_TERMINAL.includes(problem.code) && on.some(({ id }) => id === 'terminal');
+  const hasTerminal = problem !== null && IN_TERMINAL.includes(problem.code) && on.some(({ id }) => id === 'terminal');
   const place = placeButton(one);
   return (
     <Entering as="section" kind="grow" className="card ask" id={`${one.id} ${one.version}`} label={nameOf(one)}>
       <h3>
         <Icon name="error" />
         <span>
-          <Words text={problem.message} />
+          <Words text={problem?.message ?? one.wait!.title} />
         </span>
       </h3>
-      {(note || problem.fix) && (
+      {(note || problem?.fix) && (
         <p>
-          <Words text={[problem.fix, note].filter(Boolean).join(' ')} />
+          <Words text={[problem?.fix, note].filter(Boolean).join(' ')} />
         </p>
       )}
       <div className="row">

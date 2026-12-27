@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { type Problem, WatchItem } from '../../protocol/index.ts';
+import type { AnyPull } from './contract.ts';
+import { type PluginWait, type Problem, WatchItem } from '../../protocol/index.ts';
 
 // Who has the ball in a pull request, and the words for it. The list, its tab and the chats all read this.
 
@@ -127,4 +128,12 @@ export function inWords(status: PullStatus): string {
     case 'merged': return 'Merged';
     case 'closed': return 'Closed';
   }
+}
+
+const isGroup = (is: PullStatus['is']): is is NonNullable<PluginWait['group']> => is !== 'left' && is !== 'ready' && is !== 'reviewed' && BALL[is] === 'you';
+
+/** For the Inbox: what is under "Waits for you" where agents are on. What has a card in a chat is there with that. */
+export function waitOf({ source, status, chat, since, head, problem }: Pick<AnyPull, 'source' | 'status' | 'chat' | 'since' | 'head' | 'problem'>, projectId: string | null): PluginWait | null {
+  if (!isGroup(status.is) || chat?.itemId) return null;
+  return { id: `pull:${source.url}`, version: JSON.stringify([head, status]), since, projectId, title: inWords(status), about: `Pull request ${source.number}`, problem, note: null, opens: { tabId: 'pull-request', about: source.url }, group: status.is, source };
 }

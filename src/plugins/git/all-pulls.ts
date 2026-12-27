@@ -4,8 +4,8 @@ import { isOfGitHub, placesOf } from './address.ts';
 import { NOT_WITH, PullSettings, PullsForAll, type AnyPull, type Chosen, type git as contract, type Own, type PullPlace, type Stop } from './contract.ts';
 import { named, NotDone, SignInNeeded, type Address } from './github.ts';
 import { askOpen, type Facts } from './pull-facts.ts';
-import type { PullStatus } from './pull-status.ts';
-import type { Tools } from './shared.ts';
+import { waitOf, type PullStatus } from './pull-status.ts';
+import { projectOf, type Tools } from './shared.ts';
 import { askShort } from './watch-questions.ts';
 
 // All pull requests of all repositories, and who has the ball. GitHub is asked for all of them at once: each
@@ -166,6 +166,16 @@ export class AllPulls {
   }
 
   inProject = (projectId: string): string[] => (this.onlyIn(projectId).length ? ['Agents work on its pull requests. That stops. On GitHub they stay as they are.'] : []);
+
+  /** Those that wait for the user, of what agents look after. */
+  forUser(): PluginWait[] {
+    const projects = this.tools.host.projects();
+    return this.value().pulls.flatMap((one) => {
+      const { isOn, reviews } = this.settingsOf(one.repositoryId);
+      if (!isOn || (one.isMine ? one.own?.does : reviews) === 'nothing') return [];
+      return waitOf(one, projectOf(projects, one.repositoryId)?.id ?? null) ?? [];
+    });
+  }
 
   /** One for all repositories in which agents are on, because one sign-in is enough. */
   waiting(): PluginWait[] {

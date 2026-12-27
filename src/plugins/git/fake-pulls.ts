@@ -4,7 +4,8 @@ import { ProblemError, type Problem, type WatchItem } from '../../protocol/index
 import { Followers } from '../followers.ts';
 import { MOST_ROUNDS, PullSettings, PullsForAll, type AnyPull, type Chosen, type git as contract, type Own, type PullPlace, type Watch } from './contract.ts';
 import { fakeTrial } from './fake-trial.ts';
-import type { PullStatus } from './pull-status.ts';
+import { waitOf, type PullStatus } from './pull-status.ts';
+import { projectOf } from './shared.ts';
 
 /** While a file with this name is in the data folder, there is no connection, or GitHub takes no more questions. */
 const OFFLINE = 'github-offline';
@@ -49,7 +50,8 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
     if (isMine) return isAtWork || played.is === 'before' || played.is === 'left' || played.is === 'ready' ? { is: 'comments', comments: 2 } : played;
     return isAtWork || played.is === 'reviewed' || played.is === 'changed-often' ? { is: 'asks-review' } : played;
   };
-  const all = new Followers(() => {
+  const began = Date.now();
+  const value = () => {
     const repositories = host.repositories().slice(0, 1);
     const bad = wrong();
     return {
@@ -65,21 +67,28 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
         const { source, author, isMine, isDraft, checks = 'passed', review = isMine ? 'none' : 'asked' } = one;
         return {
           source, author, isMine, isDraft, checks, review, repositoryId: id, status: statusOf(one, settings), state: statusOf(one, settings).is === 'merged' ? 'merged' : 'open', branch: `work-${number}`, base: 'main', updatedAt: Date.now() - number * 60_000, head: `${number}c0ffee`,
-          openComments: 1, lines: { added: number, removed: number % 7 }, files: 1 + (number % 4), asksYou: !isMine, since: Date.now() - number * 60_000, problem: watch?.problem ?? null,
+          openComments: 1, lines: { added: number, removed: number % 7 }, files: 1 + (number % 4), asksYou: !isMine, since: began - number * 60_000, problem: watch?.problem ?? null,
           chat: watch ? { chatId: watch.chatId, turnId: card?.turnId ?? null, itemId: card?.id ?? null } : null, workId: null, own: isMine ? { does: own.get(url)?.does ?? settings.own, isChosen: own.get(url)?.does !== undefined, agent: own.get(url)?.agent ?? null } : null, ...(stops && { stops }),
         };
       })),
     };
-  });
+  };
+  const all = new Followers(value);
+  const changed = () => {
+    all.changed();
+    host.changed(); // For the Inbox.
+  };
+  /** Those of the list that wait for the user, where agents are on. */
+  const forUser = () => value().pulls.flatMap((one) => (settingsOf(one.repositoryId).isOn && one.own?.does !== 'nothing' ? (waitOf(one, projectOf(host.projects(), one.repositoryId)?.id ?? null) ?? []) : []));
   const tried = new Followers(trial.value);
   // A file in the data folder says what is wrong, and nobody tells when it comes.
-  const timer = setInterval(() => all.changed(), 1000);
+  const timer = setInterval(() => changed(), 1000);
 
   const known = (url: string) => {
     if (!list().some(({ source }) => source.url === url)) throw new ProblemError('not-found', 'GitHub does not show this pull request any more.');
   };
   const done = () => {
-    all.changed();
+    changed();
     return {};
   };
   type Calls = 'setRules' | 'setPulls' | 'setPullsForAll' | 'setPull' | 'pausePulls' | 'takeBefore' | 'reviewPull' | 'reply' | 'solve';
@@ -119,7 +128,7 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
       reviewed.set(url, { is: 'reviews' });
       setTimeout(() => {
         reviewed.set(url, { is: 'reviewed', comments: 2 });
-        all.changed();
+        changed();
       }, 500);
       return done();
     },
@@ -135,5 +144,5 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
       return done();
     },
   };
-  return { topic: all.topic, trial: tried.topic, changed: () => all.changed(), calls, solved, repliesTo: (threadId: string) => [...sent].filter(([, one]) => one.threadId === threadId).map(([id, one]) => ({ id, text: one.text, at: one.at })), stop: () => clearInterval(timer) };
+  return { topic: all.topic, trial: tried.topic, changed, forUser, calls, solved, repliesTo: (threadId: string) => [...sent].filter(([, one]) => one.threadId === threadId).map(([id, one]) => ({ id, text: one.text, at: one.at })), stop: () => clearInterval(timer) };
 }
