@@ -167,6 +167,7 @@ test('it runs when its time comes; the chats show only the last run, and one tha
   await button(garden, 'Run now').click();
   await expect(garden.view.getByRole('alert')).toContainText('The last run waits for you.');
   await button(garden, 'Open the last run').click();
+  await garden.asked();
   await garden.view.getByRole('region', { name: 'Approval' }).getByRole('button', { name: 'Allow once' }).click();
 });
 

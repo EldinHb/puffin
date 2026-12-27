@@ -262,6 +262,8 @@ const everyView = (web: Browsing) =>
   });
 
 async function trust({ window }: Browsing) {
+  await expect(window.locator('.trust')).toBeVisible();
+  await window.waitForTimeout(700); // Until it stands there long enough to be read. A yes before that does not count.
   await window.getByRole('button', { name: 'Trust this folder' }).click();
   await expect(window.locator('.trust')).toHaveCount(0);
 }

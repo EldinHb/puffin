@@ -95,6 +95,7 @@ test('when it stops it says why, and goes on with the words of the user', async 
   // It stays after a restart, and so does the way to it from the pull request.
   await garden.page.reload();
   await card.getByRole('textbox', { name: 'What the agent should know' }).fill('Keep the check.');
+  await garden.asked();
   await garden.page.keyboard.press('Enter');
   await expect(garden.view).toContainText('The agent does not agree. You answered this.');
   await expect(garden.view.getByRole('button', { name: /^Round 1: Pushed/ })).toBeVisible();
@@ -116,6 +117,7 @@ test('when nobody is signed in to the agent, the card says that, and Go on is al
     }
   }
   rmSync(join(garden.home, 'signed-out'));
+  await garden.asked();
   await card.getByRole('button', { name: 'Go on' }).press('Enter');
   await expect(garden.view.getByRole('button', { name: 'Round 2: Pushed and answered 1 comment' })).toBeVisible({ timeout: 20_000 });
 });
@@ -125,6 +127,7 @@ test('a comment of a stranger waits for the user, who can leave it', async ({ ga
   const card = garden.view.getByRole('region', { name: 'A comment of someone else' });
   await expect(card.getByRole('button', { name: 'Work on comments of visitor' })).toBeVisible();
   await expect(card.getByRole('textbox')).toHaveCount(0);
+  await garden.asked();
   await card.getByRole('button', { name: 'Do nothing with it' }).click();
   await expect(card).toHaveCount(0);
   await expect(foot(garden)).toContainText('Puffin watches this pull request.');
@@ -147,7 +150,9 @@ test('what the tests asked for is opened only when the user ticks it', async ({ 
   await expect(card).toContainText('It can end up in the pull request.');
   for (const box of await card.getByRole('checkbox').all()) await expect(box).not.toBeChecked();
   await expect(card.getByRole('button', { name: 'Go on', exact: true })).toBeVisible();
+  await garden.asked();
   await card.getByRole('checkbox', { name: '/data/soil.csv' }).press(' ');
+  await garden.asked();
   await card.getByRole('button', { name: 'Open it and go on' }).click();
   await expect(foot(garden)).toContainText('You opened /data/soil.csv for it.');
   await expect(foot(garden)).not.toContainText('localhost');

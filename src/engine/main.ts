@@ -7,12 +7,14 @@ import { ClaudeAgent } from './agents/claude.ts';
 import { CodexAgent } from './agents/codex.ts';
 import { FakeAgent } from './agents/fake.ts';
 import { startEngine } from './engine.ts';
+import { noDebugger, takeNodeSettings } from '../system/node-settings.ts';
 import { exitCodeFor } from '../system/problems.ts';
 import { logFault } from './log.ts';
 import { ScriptedCopies } from './scripted-copies.ts';
 import { rescue } from './rescue.ts';
 import { fakeFetch } from '../plugins/fake-outside.ts';
 import { fakePlugins } from '../plugins/fakes.ts';
+import { fakeClock } from '../plugins/schedules/fake.ts';
 import { browserPlugin } from '../plugins/browser/engine.ts';
 import { boardPlugin } from '../plugins/board/engine.ts';
 import { filesPlugin } from '../plugins/files/engine.ts';
@@ -34,12 +36,15 @@ if (!folder || !socketPath || !agent) throw new Error('Usage: engine.js <data fo
 
 // Electron's binary runs as plain Node because of this. The programs we start must not inherit it.
 delete process.env.ELECTRON_RUN_AS_NODE;
+takeNodeSettings();
 
 // Without this, Node writes the whole error to engine.log, with whatever is in it.
 process.on('uncaughtException', (error) => {
   logFault('something nobody handled', error);
   process.exit(1);
 });
+
+noDebugger();
 
 function cannotStart(error: unknown): never {
   logFault('starting', error);
@@ -84,7 +89,7 @@ const engine = await startEngine({
   build: __BUILD__,
   agents: scripted ? (['fake', 'codex', 'antigravity'] as const).map((id) => new FakeAgent(undefined, id, scripted)) : [new ClaudeAgent(folder), new CodexAgent(folder), new AntigravityAgent(folder)],
   plugins: scripted ? fakePlugins() : [filesPlugin, searchPlugin, terminalPlugin, gitPlugin, boardPlugin, schedulesPlugin(), browserPlugin, ledger],
-  ...(scripted && { fetchPlugin: fakeFetch() }),
+  ...(scripted && { fetchPlugin: fakeFetch(), clock: fakeClock }),
   copies: scripted ?? ((store, queue, kept) => new Worktrees(store, copiesFolder(folder), kept, queue)),
   onDamaged: stop,
   onDone: stop,

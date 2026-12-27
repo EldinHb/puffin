@@ -1089,7 +1089,7 @@ export class Teams {
     if (lead?.team?.state !== 'working') return false;
     this.checking.get(leadId)?.abort();
     this.store.write(() => {
-      this.store.putChat({ ...this.store.chat(leadId)!, team: { ...lead.team!, state: 'stopped', problem } });
+      this.store.putChat({ ...this.store.chat(leadId)!, team: { ...lead.team!, state: 'stopped', problem, stoppedAt: Date.now() } });
       for (const one of this.open(leadId)) if (one.check?.state === 'running') this.store.putTask({ ...one, check: { state: 'waiting', clashes: [], tests: [] } });
     });
     for (const { id } of this.workers(leadId)) {
@@ -1158,7 +1158,7 @@ export class Teams {
     if (last === undefined) return this.store.putChat(lead);
     const problem = this.store.brokenTeam(last);
     const isDone = !problem && this.open(leadId).every(({ takenInAt }) => takenInAt !== null);
-    this.store.putChat({ ...lead, team: { itemId: last, state: isDone ? 'done' : 'stopped', problem, messages: this.store.messages(leadId).at(-1)?.number ?? 0 } });
+    this.store.putChat({ ...lead, team: { itemId: last, state: isDone ? 'done' : 'stopped', problem, ...(!isDone && { stoppedAt: Date.now() }), messages: this.store.messages(leadId).at(-1)?.number ?? 0 } });
   }
 
   /** Undefined when it was rewound. */

@@ -47,6 +47,8 @@ export type Bare = 'crashed' | 'asked';
 export type SystemEvent =
   /** Whether the user can be looking at the window. */
   | { type: 'front'; isFront: boolean }
+  /** The computer was asleep, so timers are late. */
+  | { type: 'awake' }
   | { type: 'notice-clicked'; opens: Notice['opens'] }
   /** Whether the system showed the last notification. It does not when the user or the system does not allow it. */
   | { type: 'notice-shown'; isShown: boolean };
@@ -62,6 +64,11 @@ export interface Bridge {
   listen(listener: (event: BridgeEvent) => void): void;
   /** Never throws. The changes a request makes arrive before its reply does. */
   request<M extends Method>(method: M, params: Params<M>): Promise<Reply<M>>;
+  /**
+   * Keeps a key for one of `manifest.keys`, encrypted, and never gives it back. `hash` is the version whose sites the user
+   * has in view: with another one it is refused. Never throws.
+   */
+  setPluginKey(given: { pluginId: string; keyId: string; hash: string; key: string }): Promise<{ ok: true } | { ok: false; problem: Problem }>;
   /** Shows the system's folder dialog. Null when the user cancels. */
   chooseFolder(): Promise<string | null>;
   /** Shows the system's dialog for files to send along. Their full paths; empty when the user cancels. */

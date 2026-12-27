@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { AgentMessage, Attachment, Chat, Checkpoint, Item, Project, Repository, Task, Turn, type FreshStart, type Problem } from '../protocol/index.ts';
+import { AgentMessage, Attachment, Chat, Checkpoint, Done, Item, Project, Repository, Task, Turn, type FreshStart, type Problem } from '../protocol/index.ts';
 import { DAMAGED } from '../system/data-folder.ts';
 import type { Job } from './jobs.ts';
 import { OutsidePlugin, PluginVersion } from './outside-plugins.ts';
@@ -160,6 +160,11 @@ function save(from: string, folder: string) {
         const repositoryId = String(row.repositoryId ?? row.projectId);
         if (checkpoint && repositories.has(repositoryId)) store.addCheckpoint(checkpoint, repositoryId, String(row.repository));
       }
+      for (const row of rows.done) {
+        const done = Done.safeParse(json(row.body)).data;
+        if (done) store.putDone(done);
+        else onLoss();
+      }
       // Programs of a turn that broke off. The engine ends them when it starts.
       for (const { pid, group, started, program, mark } of rows.process) {
         store.addProcess({ pid: Number(pid), group: Number(group), started: String(started), program: String(program), mark: typeof mark === 'string' ? mark : null });
@@ -190,7 +195,7 @@ interface Parser<T> {
 }
 
 /** All that the store has. */
-export const TABLES = ['project', 'repository', 'chat', 'turn', 'item', 'task', 'agentMessage', 'change', 'trust', 'session', 'prompt', 'received', 'checkpoint', 'process', 'setting', 'job', 'sessionBefore', 'picture', 'file', 'outsidePlugin', 'pluginVersion'] as const;
+export const TABLES = ['project', 'repository', 'chat', 'turn', 'item', 'task', 'agentMessage', 'change', 'trust', 'session', 'prompt', 'received', 'checkpoint', 'process', 'setting', 'job', 'sessionBefore', 'picture', 'file', 'outsidePlugin', 'pluginVersion', 'done'] as const;
 type Table = (typeof TABLES)[number];
 
 /** `onLoss` gets the table, or nothing when it is about all. */

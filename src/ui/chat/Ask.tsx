@@ -7,6 +7,7 @@ import { openMenu } from '../shell/state.ts';
 import { useAnswering, useTyped } from './answering.ts';
 import { Entering } from './Entering.tsx';
 import { Exact, ReadAll } from './Exact.tsx';
+import { gistOf, RUN } from './exact.ts';
 import { money, raised } from './limit.ts';
 import { Markdown } from './markdown/Markdown.tsx';
 import { MODE_ICONS, modeItems, modesAfterPlan } from './modes.ts';
@@ -93,9 +94,6 @@ function OpenApproval({ item, from }: { item: ApprovalItem; from: { chatId: stri
 const Rule = ({ text }: { text: string }) =>
   text.split('`').map((part, index) => (index % 2 ? <code key={index}><Exact text={part} /></code> : <Exact key={index} text={part} />));
 
-/** The first line. Agents often go to a folder first, and its long path would fill the line. */
-const GIST = /^(cd (?:"[^"\n]*"|'[^'\n]*'|[^\s;&|]+) && )?(.*)([^]*)$/;
-
 /** One quiet line at every width, that opens to all of it. */
 function AnsweredApproval({ item, unanswered }: { item: ApprovalItem; unanswered: string }) {
   return (
@@ -109,7 +107,7 @@ function AnsweredApproval({ item, unanswered }: { item: ApprovalItem; unanswered
 function AnsweredLine({ item: { title, detail, always, allowed, forProject }, unanswered }: { item: ApprovalItem; unanswered?: string }) {
   const [isOpen, setOpen] = useState(false);
   const said = allowed === null ? unanswered : forProject ? (always ? 'You always allow this in the project' : 'You allowed this for the project') : allowed ? 'You allowed this' : 'You did not allow this';
-  const [, folder, first, more] = GIST.exec(detail.trim())!;
+  const { folder, first, more } = gistOf(detail);
   return (
     <>
       <button type="button" className="fold line" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
@@ -122,7 +120,7 @@ function AnsweredLine({ item: { title, detail, always, allowed, forProject }, un
               {' · '}
               <code>
                 {folder && '… '}
-                <Exact text={first!} />
+                <Exact text={first} />
                 {more && ' …'}
               </code>
             </>
@@ -141,7 +139,7 @@ function AnsweredLine({ item: { title, detail, always, allowed, forProject }, un
 /** What the user allowed, one or several in a row. Together they are one line, that opens to a line for each. */
 export function Allowed({ items }: { items: ApprovalItem[] }) {
   const [isOpen, setOpen] = useState(false);
-  const what = items.every(({ title }) => title === 'Run a command') ? 'commands' : 'things';
+  const what = items.every(({ title }) => title === RUN) ? 'commands' : 'things';
   const last = items.at(-1)!;
   return (
     <>

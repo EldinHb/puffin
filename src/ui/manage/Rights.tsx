@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 
 import { PRODUCT, rightsOf, type Manifest, type PluginProposal, type Problem, type RightLine } from '../../protocol/index.ts';
 import { Exact, ReadAll } from '../chat/Exact.tsx';
 import { FixedIcon } from '../components/Icon.tsx';
+import { arrived } from '../lib/arrivals.ts';
 import { showOver } from '../lib/focus.ts';
 import { enter } from '../lib/motion.ts';
 import { plural } from '../lib/text.ts';
@@ -23,6 +24,7 @@ export function Rights({ proposal, other, isKept, manifest, isBusy, problem, onY
     const own = dialog.current!;
     const hide = showOver(own);
     no.current!.focus();
+    arrived(own); // The second click of a double one can be on its yes.
     enter(own, 'quick');
     return hide;
   }, []);
@@ -158,7 +160,7 @@ function Words({ added: { text, words, isFolded, hasToOpen }, onOpened }: { adde
 }
 
 function Line({ line: { id, text, isNew, items } }: { line: RightLine }) {
-  const Item = id === 'sends' ? 'span' : 'code'; // Those are sentences.
+  const Item = id === 'sends' || id === 'keys' ? 'span' : 'code'; // Those are sentences.
   return (
     <>
       {text}

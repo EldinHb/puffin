@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { chatStatus, inboxOf, limitOf, type ChatState, type Item, type Plugin, type PluginWait, type Waiting } from '../src/protocol/index.ts';
-import { laterTimes } from '../src/ui/inbox/later.ts';
+import { laterTimes, timeBack } from '../src/ui/inbox/later.ts';
 import { after, choiceOf, find, inPlace, step, type Found } from '../src/ui/inbox/places.ts';
 import { aChat, aTurn } from './records.ts';
 
@@ -25,6 +25,7 @@ test('everything that waits is there: agents that stand still first, then finish
     chat('done', [item('result', 'done', 2)], { state: 'done' }),
     chat('says', [], { state: 'done', unread: 'says-t' }),
     chat('fails', [], { state: 'failed', unread: 'fails-t' }),
+    { ...chat('cut', [], { state: 'stopped', unread: 'cut-t' }), turns: [aTurn('cut-t', 'cut', { state: 'stopped', stoppedBy: 'engine' })] },
     chat('stuck', [], { state: 'done', team: { itemId: 'x', state: 'stopped', problem: { code: 'internal', message: 'It got no further.', fix: null }, messages: 0 } }),
     chat('young', [item('question', 'young', 9)]),
     chat('old', [item('question', 'old', 4)]),
@@ -32,7 +33,7 @@ test('everything that waits is there: agents that stand still first, then finish
     ...(['limit', 'watch', 'pull-request', 'review'] as const).map((kind) => chat(kind, [item(kind, kind, 5)], { state: 'done' })),
   ];
   expect(rows(chats, [plugin([wait('s')])]).map(({ kind, all }) => `${kind} ${all[0]!.chatId ?? all[0]!.id}`)).toEqual([
-    'question old', 'question young', 'approval approval', 'plan plan', 'team team', 'repository repository', 'limit limit', 'watch watch', 'stuck stuck', 'failed fails', 'plugin schedules:s', 'result done', 'answer says', 'pull-request pull-request', 'review review',
+    'question old', 'question young', 'approval approval', 'plan plan', 'team team', 'repository repository', 'limit limit', 'watch watch', 'stuck stuck', 'failed fails', 'cut cut', 'plugin schedules:s', 'result done', 'answer says', 'pull-request pull-request', 'review review',
   ]);
   // No second status: a chat that says it needs the user is in here, and the other way round.
   for (const one of chats) if (chatStatus(one).state === 'needs-you') expect(kinds([one])).toHaveLength(1);
@@ -44,10 +45,14 @@ test('an answer that was seen, a later turn and a plugin that is off or came fro
   expect(inboxOf(state([chat('a', [], { state: 'done', unread: 'a-t' })]), 100, ({ kind }) => kind === 'answer').now).toEqual([]);
 });
 
-test('who accepted the work or answered what a turn left behind has seen that turn', () => {
-  const after = (kind: Item['kind'], state: string) => kinds([chat('a', [item(kind, 'a', 2, { state })], { state: 'done', unread: 'a-t' })]);
-  expect([after('result', 'accepted'), after('result', 'thrown-away'), after('limit', 'answered')]).toEqual([[], [], []]);
-  expect(after('result', 'shown')).toEqual(['answer']);
+test('what happens again while it was put away is there again: a team that got stuck, and a sign-in that is gone', () => {
+  const stuck = (stoppedAt: number) => chat('a', [], { state: 'done', team: { itemId: 'x', state: 'stopped', problem: { code: 'internal', message: 'It got no further.', fix: null }, stoppedAt, messages: 0 } });
+  const again = (before: ReturnType<typeof state>, now: ReturnType<typeof state>) => {
+    const later = inboxOf(before, 10).now[0]!.all.map(({ id, version }) => ({ id, version, until: 50 }));
+    return [before, now].map((one) => inboxOf({ ...one, later }, 10).now.length);
+  };
+  expect(again(state([stuck(3)]), state([stuck(4)]))).toEqual([0, 1]);
+  expect(again(state([], [plugin([wait('s')])]), state([], [plugin([wait('s', { since: 4 })])]))).toEqual([0, 1]);
 });
 
 test('three of a kind in one project are one line and count as one; two are not, and other projects stand apart', () => {
@@ -82,6 +87,14 @@ test('whether an agent is at its limit comes from what it says of the plan, and 
   expect(at([{ name: 'Week', usedPercent: 100, resetsAt: null }])).toEqual({ until: null });
   const full = (until: number) => ({ ...chat('a', [], { state: 'failed' }), turns: [aTurn('t', 'a', { state: 'failed', problem: { code: 'agent-at-limit', message: '', fix: null, until } })] });
   expect([at([], [full(300)]), at([], [full(90)])]).toEqual([{ until: 300 }, null]);
+});
+
+test('a line that was there stays one line and counts as one, until one thing is left', () => {
+  const asks = ['a', 'b', 'c', 'd'].map((id, at) => chat(id, [item('approval', id, at)]));
+  const lines = new Set(rows(asks).map(({ id }) => id));
+  const left = (count: number) => inboxOf(state(asks.slice(-count)), 100, undefined, lines).now.map(({ id, all }) => [id, all.length]);
+  expect([left(3), left(2)]).toEqual([[['many:approval:p', 3]], [['many:approval:p', 2]]]);
+  expect(left(1)).toEqual([[rows(asks.slice(-1))[0]!.id, 1]]);
 });
 
 test('what was put away counts from its time on, or as soon as the thing itself is another one', () => {
@@ -149,4 +162,5 @@ test('Later is the next summary, tomorrow at nine or Monday at nine, on the cloc
   expect(laterTimes(at(25, 9)).summary).toBe(at(25, 14));
   expect(laterTimes(at(25, 14, 1)).summary).toBe(at(26, 9));
   expect(laterTimes(at(28, 8)).week).toBe(at(35, 9)); // On a Monday it is the next one.
+  expect([at(25, 14), at(28, 9), at(35, 9)].map((time) => timeBack(time, at(25, 8)))).toEqual(['Today, 14:00', 'Monday, 09:00', 'Monday 4 January, 09:00']);
 });

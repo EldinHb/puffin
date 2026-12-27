@@ -73,6 +73,7 @@ const bridge: Bridge = {
       send({ type: 'request', id, method, params });
     });
   },
+  setPluginKey: (given) => ipcRenderer.invoke('set-plugin-key', given) as ReturnType<Bridge['setPluginKey']>,
   chooseFolder: () => ipcRenderer.invoke('choose-folder') as Promise<string | null>,
   chooseFiles: () => ipcRenderer.invoke('choose-files') as Promise<string[]>,
   pathOf: (file) => webUtils.getPathForFile(file),

@@ -2,7 +2,7 @@ import type { BridgeEvent } from './bridge.ts';
 import type { Change, Snapshot } from './messages.ts';
 import type { Problem } from './problem.ts';
 import type { Plugin } from './plugins.ts';
-import type { Agent, AgentMessage, ApprovalItem, AskItem, Chat, Item, Later, LimitItem, LowRoom, Program, Project, Prompt, PullRequestItem, QuestionItem, Repository, ResultItem, ReviewItem, Task, Turn, Usage, WatchItem } from './records.ts';
+import type { Agent, AgentMessage, ApprovalItem, AskItem, Chat, Item, Later, LimitItem, LowRoom, Program, Project, Prompt, PullRequestItem, QuestionItem, Repository, ResultItem, ReviewItem, Summary, Task, Turn, Usage, WatchItem } from './records.ts';
 import { isSeenLater, statusOf, testsOf, type Status } from './status.ts';
 
 /** A chat as the window knows it. */
@@ -45,6 +45,8 @@ export interface ClientState {
   lowRoom: LowRoom | null;
   /** What the user put away in the Inbox. */
   later: Later[];
+  /** Null until the engine told it. */
+  summary: Summary | null;
 }
 
 export const emptyState: ClientState = {
@@ -58,6 +60,7 @@ export const emptyState: ClientState = {
   chats: new Map(),
   lowRoom: null,
   later: [],
+  summary: null,
 };
 
 /** The next state after an event. Everything that did not change keeps its identity, so React can skip it. */
@@ -176,7 +179,7 @@ export function answeredBy(items: Item[]): QuestionItem | null {
 
 function fromSnapshot(snapshot: Snapshot): ClientState {
   const chats = new Map(snapshot.chats.map((chat) => [chat.id, withRecords(chat, snapshot)]));
-  return { ...emptyState, projects: snapshot.projects, repositories: snapshot.repositories, agents: snapshot.agents, plugins: snapshot.plugins, prompts: snapshot.prompts, chats, lowRoom: snapshot.lowRoom, later: snapshot.later };
+  return { ...emptyState, projects: snapshot.projects, repositories: snapshot.repositories, agents: snapshot.agents, plugins: snapshot.plugins, prompts: snapshot.prompts, chats, lowRoom: snapshot.lowRoom, later: snapshot.later, summary: snapshot.summary };
 }
 
 /** A chat of which only the last things are known, with its team. */
@@ -203,7 +206,8 @@ function applyChange(state: ClientState, change: Change): ClientState {
     case 'plugin-removed':
       return { ...state, plugins: state.plugins.filter(({ id }) => id !== change.pluginId) };
     case 'plugin-notice':
-      return state; // For who shows notifications.
+    case 'done':
+      return state; // For who shows notifications, and the list of what was done.
     case 'prompt':
       return { ...state, prompts: replace(state.prompts, change.prompt) };
     case 'prompt-removed':
@@ -212,6 +216,8 @@ function applyChange(state: ClientState, change: Change): ClientState {
       return { ...state, lowRoom: change.lowRoom };
     case 'later':
       return { ...state, later: change.later };
+    case 'summary':
+      return { ...state, summary: change.summary };
     case 'programs':
       return updateChat(state, change.chatId, (chat) => {
         const next = { ...chat, programs: change.programs };

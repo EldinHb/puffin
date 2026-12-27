@@ -271,6 +271,17 @@ test('what was used adds up over the messages of a turn', () => {
   expect(uses.map((usage) => usage.inputTokens)).toEqual([100, 250, 550, 650]);
 });
 
+test('a command that Antigravity itself puts in the background has no known end', () => {
+  const known: (boolean | undefined)[] = [];
+  const events = { step: (_: string, { state }: Step, isEndKnown?: boolean) => state === 'done' && known.push(isEndKnown), alive: () => {}, chosenModel: () => {} };
+  const one = new AntigravityReader(folder, [], events as unknown as TurnEvents, 'gemini-4-neon', 'Neon', () => false);
+  for (const [id, rawOutput] of [['a', { output: 'Command exited with code 0.', exit_code: 0 }], ['b', { output: 'It goes on.' }], ['c', 'It goes on.']] as const) {
+    one.start({ id, name: 'run_command', args: { CommandLine: 'git push' }, cwd: folder, helper: null });
+    one.update({ sessionUpdate: 'tool_call_update', toolCallId: `x:${id}`, status: 'completed', rawOutput });
+  }
+  expect(known).toEqual([true, false, false]);
+});
+
 test('the output of a command is what the command said', () => {
   const { reader: one, steps } = reader();
   const command = (id: string, output: string, exit_code: number) => {

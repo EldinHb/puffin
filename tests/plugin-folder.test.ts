@@ -230,7 +230,7 @@ test('screens, commands and settings say what they show, and all that they name 
     [{ agent: { skills: [{ ...good.agent.skills[0], file: 'gone.md' }] } }, 'error plugin.json: agent.skills.0.file: There is no file gone.md.'],
     [{ agent: { skills: [{ ...good.agent.skills[0], text: 'Other words' }] } }, 'error plugin.json: agent.skills.0.text: Write this in how.md.'],
     [{ agent: { prompts: [{ id: 'p', name: 'P', text: ' ' }] } }, 'error plugin.json: agent.prompts.0.text'],
-    [{ layout: { hidden: ['chats'] } }, 'error plugin.json: layout.hidden.0: This has to be a category that can be missed, so not chats, plugins, settings.'],
+    [{ layout: { hidden: ['chats'] } }, 'error plugin.json: layout.hidden.0: This has to be a category that can be missed, so not inbox, chats, plugins, settings.'],
     [{ description: 'x'.repeat(301) }, 'error plugin.json: description'],
   ];
   for (const [change, says] of bad) {
@@ -240,4 +240,32 @@ test('screens, commands and settings say what they show, and all that they name 
   manifest(good);
   put({ 'Puffin/kit.js': '' });
   expect(await wrong()).toContain('The folder “puffin” is for what Puffin adds.');
+});
+
+test('a key says for which site it is and how it goes along, and nobody can use it to set what only Puffin sets', async () => {
+  const permissions = [{ right: 'network', hosts: ['api.example.com'] }];
+  const key = { id: 'main', host: 'api.example.com', header: 'Authorization', prefix: 'Bearer ' };
+  manifest({ permissions, needs: '1.1', keys: [key] });
+  expect(await wrong()).toBe('');
+  const bad: [object, string][] = [
+    [{ host: 'other.example.com' }, 'error plugin.json: keys.0.host: Ask for this site too'],
+    [{ host: 'https://api.example.com' }, 'error plugin.json: keys.0.host: This has to be the exact name'],
+    [{ host: 'api.example.com:8443' }, 'error plugin.json: keys.0.host: This has to be the exact name'],
+    [{ header: undefined, prefix: undefined }, 'error plugin.json: keys.0: Say how it goes along'],
+    [{ query: 'key' }, 'error plugin.json: keys.0: Say how it goes along'],
+    [{ header: undefined, query: 'key' }, 'error plugin.json: keys.0.prefix: Only a header'],
+    [{ header: undefined, prefix: undefined, query: 'key' }, 'warning plugin.json: keys.0.query: Services often write addresses in their logs.'],
+    [{ prefix: 'a\r\nHost: x' }, 'error plugin.json: keys.0.prefix'],
+    ...['Host', 'Cookie', 'Connection', 'Content-Length', 'Transfer-Encoding', 'X-Forwarded-For'].map((header): [object, string] => [{ header }, `error plugin.json: keys.0.header: No key can go in the header “${header}”`]),
+  ];
+  for (const [change, message] of bad) {
+    manifest({ permissions, needs: '1.1', keys: [{ ...key, ...change }] });
+    expect([change, await wrong()]).toEqual([change, expect.stringContaining(message)]);
+  }
+  manifest({ permissions, needs: '1.1', keys: [key, key] });
+  expect(await wrong()).toContain('There are two with the name “main”');
+  manifest({ permissions, keys: [key] });
+  expect(await wrong()).toContain('warning plugin.json: needs');
+  manifest({ settings: [{ id: 'k', name: 'API key', type: 'text' }] });
+  expect(await wrong()).toContain('warning plugin.json: settings.0: When this is for a key or password');
 });

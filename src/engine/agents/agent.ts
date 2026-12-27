@@ -185,8 +185,8 @@ export interface TurnEvents {
   alive(): void;
   /** Adds to the text with this key. A new key starts a new text. */
   text(key: string, piece: string): void;
-  /** Shows a step, or replaces it when the key was used before. */
-  step(key: string, step: Step): void;
+  /** Shows a step, or replaces it when the key was used before. A command can be done for the agent while it still runs: then `isEndKnown` is false. */
+  step(key: string, step: Step, isEndKnown?: boolean): void;
   /** The same for something that Puffin does itself before the agent begins. Unlike all else, it does not mean that the agent has the prompt. */
   ownStep(key: string, step: Step): void;
   /**

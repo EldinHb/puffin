@@ -18,6 +18,7 @@ As everywhere, **the sidebar chooses and the working area shows**. There is one 
 
 **The sidebar**, from the top:
 - **Needs you**, in this order: agents that cannot go on without you (question, approval, plan, team, repository, limit, disagreement, a schedule that cannot start), then your finished work, then your pull requests, then those of others. Within a kind the oldest is first. Nothing moves while the focus is in the list.
+- **When you have time**: questions that no agent waits for. Not counted. Gone when empty.
 - **Later**, closed, with its count. Gone when empty.
 - **For your information**: one row for each stretch between two summaries, such as "Since 09:00, 15 things were done", then "Yesterday", then "Older". No number, no dot, nothing to clear.
 
@@ -48,7 +49,7 @@ The test: *is everything you need to judge it on this screen?*
 
 ## Thirty pull requests in an hour
 Picture: `inbox-flood-light-1440.png`. The number says **3**.
-- Three or more of one kind from one project are **one row and count as one**: "14 reviews to look at". It opens as a list with the agent's finding for each, and "Start with the first" goes through them.
+- Three or more of one kind from one project are **one row and count as one**: "14 reviews to look at". It opens as a list with the agent's finding for each, and "Start with the first" goes through them. A line you have begun stays one line until one is left.
 - **There is no "Approve all".**
 - Reviews make no chats in the list of chats. You reach what the agent read and did from the pull request.
 - Two agents review at a time; your own pull requests go first. The rest says "Waits for its turn".
@@ -66,7 +67,7 @@ Picture: `inbox-flood-light-1440.png`. The number says **3**.
 | --- | --- |
 | Control B, then I | Open the Inbox from anywhere, at the first row |
 | J, K, or arrows in the list | Next, previous |
-| Enter | From the list into the card |
+| Enter | From the list into the card: to its main button when that only opens something (a result, a pull request, a schedule), else to the card itself |
 | 1 to 9 | Choose that answer |
 | A, D | Allow once, don't allow. Only for an approval |
 | R | Write your own answer |
@@ -75,6 +76,7 @@ Picture: `inbox-flood-light-1440.png`. The number says **3**.
 
 - **Letters work only in the Inbox**, never while you type, never by holding a key, and not in the first 0.4 seconds of a new card.
 - **No letter** for Always allow, Approve, Push and answer, Merge and Post. Those need Enter on their button.
+- **A second Enter never decides.** On an approval, a question, a plan, or a button that sends something, such as Approve, Merge or Post, Enter from the list stops at the card: nobody allows or answers what they did not read.
 - Focus stays where it was, in the list or on the card. A screen reader hears "Allowed. Next: noor and the agent do not agree, 2 of 5".
 - F6 and Tab work as everywhere. Settings, Keyboard lists these keys. Command K gets "Inbox" and "Pause pull requests".
 
@@ -90,6 +92,32 @@ Picture: `inbox-flood-light-1440.png`. The number says **3**.
 | Agent at the limit of its subscription | One row, "Claude Code is at its limit" / "7 pull requests wait". "Wait until 18:00" or "Let Codex do these" |
 | An agent failed | Puffin tries once more after a minute. Then one row, "The agent could not finish this", with what went wrong, "Try again" and "Leave it" |
 | Paused | A line above the list, "Agents do nothing on pull requests now. You paused them at 13:24.", with "Go on" |
+
+## Questions in view
+Pictures: `asks-*.png`. An agent asks something, goes on, and the question is far up. So **what a chat asks stays right above its reply box** until it is settled. This is no second list: it is only about the chat you look at, from the same status.
+
+**The line.** "Question: How long should old readings stay?", or "Needs you:", in the colour of what waits, when the agent cannot go on. With several: "3 open", and the first of them: those that block, then the oldest. It is there **only while the first line of the card in the chat is out of view**, so nothing shows twice.
+- It holds all that an agent asks. Not finished work: that stands at the end already.
+- **Open,** it has the same card, one at a time, at most about half the pane high, with "Show in the chat". What you typed in one is in the other. A click on a plan or a team goes to its card, which is too long for here. The closed line never gives an approval.
+- **It starts closed,** and keeps per chat what you did. A new question changes only the count: it does not open, take the focus or change your card. *Doubt:* starting open. Closed, because an open card covers half of what you read, and the line already says the question.
+- **Nothing jumps.** It grows upwards; the reply box and what you scrolled to stay. It never goes while your focus is in it.
+
+**A question the agent does not wait for** always says what it does until you answer: "The agent goes on: 'I keep them for 30 days.'" Next to the answers is **"Fine as it is"**: one click, settled. At most three of these per chat; then the agent decides by itself or takes one back. Your answer reaches it at its next step. After its turn an answer starts it again, and the card says so; "Fine as it is" does not. The answer also stands at the end of the chat, as your message with the question above it.
+
+| When it is overtaken | Then |
+| --- | --- |
+| The agent takes it back | "Not needed any more", with its reason, in its place. At each new turn it hears which are open |
+| Its turn ends, you stop it, or Puffin restarts | One that blocked closes, as today. One that did not stays |
+| You accept the result | It says "1 question still open. This was made with 'I keep them for 30 days.' Accept agrees with that." Settled. Throw away closes it too |
+| You write something else, and one question blocks | Your words are the answer. The reply box says "Answer, or write something else" |
+| The same, but an approval or several things wait | The message waits: "Waits for your answer above". Words are never a yes to an approval |
+| The same, and nothing blocks | A normal message. If it answers the question, the agent takes that back |
+
+**A question in plain words.** Puffin does not guess: agents are told to use the tool. For the rest every message has **"Keep in view"** (a pin, on hover and focus). It then stands in the same place, as "Kept:", with "Reply to this" and "Take it away", and goes when you reply there. The line shows what you selected, or else the first sentence with a question mark. It is your own note: not in the Inbox, not counted.
+
+**In the Inbox** a question that nobody waits for stands under **"When you have time"**: not counted, no notification, same card. The list of chats says "Working · 1 question". **When the turn is over it moves to Needs you and counts**, because now nothing goes on without you. A result with an open question is one row, the question; once settled, the result takes its place.
+
+**Keyboard, screen reader, small panes.** Control B, then Q opens it in the pane with the focus. In it 1 to 9, A and D work as in the Inbox; Escape makes it one line and goes to the reply box, and so does the last answer. It is a region "Open questions"; a new one is read once, politely. Each pane has its own line, one row at every width: only the question is cut. In a pane lower than 420 pixels an open card takes all room above the reply box.
 
 # 2. Pull requests
 
@@ -240,6 +268,7 @@ One pull request can differ for "Your own", in its tab. People and bots whose co
 - **A record of what was done**, kept 30 days: when, project, pull request, what, link, whether others can see it, by itself or after your yes, and the facts that allowed it, with the commit.
 - **Pull requests of all projects together:** the account behind each commit and push, target branch, lines, files with their kind, both names and what they are (link, submodule, LFS, executable), checks per commit, who approved which commit and whether they can write, who asks your review, whether GitHub merges by itself or by a queue, open threads, and who has the ball.
 - **For each review:** the commit it read, what it found, and the outcome of every rule. **For the trial:** that, plus what you did on GitHub, so that other rules can be tried on the past.
+- **For each question:** whether the agent waits for it, what it does until then, and how it ended (answered, fine as it is, taken back and why). One that nobody waits for outlives its turn, a stop and a restart. **Per chat:** what you keep in view.
 - **Settings** per repository, per pull request, and for all; the pause.
 - **Keys** of plugins: only whether there is one, since when, last used.
 
@@ -249,6 +278,8 @@ One pull request can differ for "Your own", in its tab. People and bots whose co
 
 **Actions**
 - Answer everything on a card in the Inbox by the same calls as in the chat, refused when it was answered already. Put away for later and bring back.
+- An agent, of every kind, can ask without waiting (always with what it does until then), take a question back, and hear at a new turn which are open. Claude Code's own tool for questions always waits, so it needs Puffin's tool beside it. The answer goes in at the next step, or starts a turn; once, also when given in two places.
+- A message answers the one question that blocks. It never answers an approval.
 - Reply to a thread, solve it, open it again. Approve one exact commit. Merge one exact commit. All that goes out goes once: written down before, checked after and after a restart, and stopped when it is not sure.
 - Pause at once. Remove a project and bring it back for 14 days. Allow and change the mode in one step. Keep, use and forget a key: bound to one plugin and one address. The plugin names the service, Puffin fills in the address.
 
@@ -266,6 +297,7 @@ One pull request can differ for "Your own", in its tab. People and bots whose co
 | Number at Projects and chats | **Moves** to the Inbox |
 | Number at Schedules | **Goes.** A schedule that cannot start is a row in the Inbox. The word in the list of schedules stays |
 | Quiet chats in the list ("needs you is at the top already") | They now say "Needs you" at the end of the row |
+| A message sent while a question blocks waits behind it | It is the answer to that question |
 | Icon in a tab, purple card on the board, bar in a pull request | **Stay:** a word about the thing itself, from the same status |
 | Notification for each chat, run and schedule | Only for chats you wrote in. The rest goes with the summary |
 | Quieter mark of a plugin from outside | Stays. It cannot put rows in the Inbox: a stranger's plugin should not reach your one list |
@@ -298,7 +330,7 @@ Each step is useful without the next.
 6. **Rules and trial.** Approves nothing yet.
 7. **Approving by itself, then merging.** Small by then, because rules, record, pause and trial are there.
 
-Keys for plugins stand apart and can go beside any step.
+Keys for plugins stand apart and can go beside any step. So do questions in view: the line for what blocks is useful alone, then questions that nobody waits for, then "Keep in view".
 
 # 8. For you to decide
 Built as recommended unless you say otherwise.

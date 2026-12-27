@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import { fitsField, KB, Manifest, MB, NEED_WHICH, PLUGIN_API, plainOf, PRODUCT, fileSize, surfacesLeft, surfacesOfOther, unreadable, visible, type Finding } from '../protocol/index.ts';
+import { askedBy, fitsField, KB, Manifest, MB, NEED_WHICH, PLUGIN_API, plainOf, PRODUCT, fileSize, surfacesLeft, surfacesOfOther, unreadable, visible, type Finding } from '../protocol/index.ts';
 import { toolName } from './plugin-agents.ts';
 import { hashOf, isPlain, readFolder, shown, type PluginFiles } from '../system/plugin-files.ts';
 
@@ -41,6 +41,7 @@ export function checkPlugin({ files, fault }: PluginFiles, reserved: { id: strin
     checkTheme(manifest, files, say);
     checkAdds(manifest, files, say);
     checkAgent(manifest, files, say);
+    checkKeys(manifest, say);
     checkRights(manifest, (where, message) => say('error', where, message));
   }
   return { manifest, findings, files, hash };
@@ -226,6 +227,29 @@ function checkRights({ permissions }: Manifest, fault: Fault) {
     const which = NEED_WHICH[right];
     if (which) fault(`plugin.json: permissions.${index}`, `“${right}” has to say which: { "right": "${right}", "${which}": [ … ] }.`);
   }
+}
+
+/** Those that say where a request goes and how, or that Puffin fills in itself. */
+const NOT_FOR_KEYS = /^(host|connection|keep-alive|content-.*|transfer-encoding|te|trailer|upgrade|expect|cookie2?|set-cookie|origin|referer|user-agent|accept.*|via|forwarded|range|if-.*|date|sec-.*|proxy-.*|x-(forwarded|real|original|http-method|rewrite|host).*)$/;
+/** A field for a key that the plugin itself would read. */
+const ASKS_KEY = /\b(api[\s_-]?key|access[\s_-]?key|token|secret|password|passphrase|credentials?)\b/i;
+
+function checkKeys({ keys, permissions, settings, needs }: Manifest, say: (level: Finding['level'], where: string, message: string) => void) {
+  const fault = (where: string, message: string) => say('error', `plugin.json: keys.${where}`, message);
+  const sites = askedBy(permissions).get('network') ?? new Set();
+  for (const [index, { id, host, header, prefix, query }] of keys.entries()) {
+    if (keys.findIndex((one) => one.id === id) !== index) fault(`${index}.id`, `There are two with the name “${shown(id)}”.`);
+    if (!sites.has(host)) fault(`${index}.host`, `Ask for this site too: { "right": "network", "hosts": ["${host}"] } in permissions.`);
+    if ((header === undefined) === (query === undefined)) {
+      fault(String(index), 'Say how it goes along: "header", such as "Authorization", or "query" when the service takes nothing else.');
+      continue;
+    }
+    if (header !== undefined && NOT_FOR_KEYS.test(header.toLowerCase())) fault(`${index}.header`, `No key can go in the header “${header}”.`);
+    if (query !== undefined && prefix) fault(`${index}.prefix`, 'Only a header can have something before the key.');
+    if (query !== undefined) say('warning', `plugin.json: keys.${index}.query`, 'Services often write addresses in their logs. Use "header" when this one takes a key there.');
+  }
+  if (keys.length && needs === undefined) say('warning', 'plugin.json: needs', `Say "needs": "1.1", because keys came with that. An older ${PRODUCT} then says so.`);
+  for (const [index, { type, name, about }] of settings.entries()) if (type === 'text' && ASKS_KEY.test(`${name} ${about ?? ''}`)) say('warning', `plugin.json: settings.${index}`, 'When this is for a key or password: name it in “keys”. The plugin reads all settings, and what it reads can end up anywhere.');
 }
 
 function checkTheme({ theme }: Manifest, files: Map<string, Buffer>, say: (level: Finding['level'], where: string, message: string) => void) {

@@ -1,12 +1,17 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ProblemError, workerOf, type ChatState, type Item, type NeedsYouItem, type ResultItem, type Waiting } from '../../protocol/index.ts';
 import { openChanges } from '../changes/open.ts';
-import { openChat, problems, sendText } from '../chat/actions.ts';
+import { isEmptyDraft, openChat, problems, sendDraft } from '../chat/actions.ts';
 import { Approval, AskedRepository, Limit, Plan, Question } from '../chat/Ask.tsx';
-import { useAnswering, useTyped } from '../chat/answering.ts';
+import { useAnswering } from '../chat/answering.ts';
+import { PointsAt } from '../chat/Composer.tsx';
+import { ENGINE_STOPPED } from '../chat/Conversation.tsx';
+import { drafts, setDraft } from '../chat/drafts.ts';
 import { Entering } from '../chat/Entering.tsx';
 import { Markdown } from '../chat/markdown/Markdown.tsx';
 import { Notice } from '../chat/Notice.tsx';
+import { DraftFiles } from '../chat/Files.tsx';
+import { coming, files } from '../chat/files.ts';
 import { Files, Tests } from '../chat/Result.tsx';
 import { whyUnanswered } from '../chat/turns.ts';
 import { loadChat, request, useEngine } from '../client.ts';
@@ -23,10 +28,10 @@ import { openTerminalFor } from '../plugins/terminal/terminals.ts';
 import { openPreview, studioOf } from '../studio/studio.ts';
 import { iconOf, nameOf } from './words.ts';
 import { openPlace, placeButton } from './open.ts';
-import { chosen, choose, seeChat } from './inbox.ts';
+import { chosen, choose, haveRead } from './inbox.ts';
 
 /** The thing itself: the same card as in the chat where all that is needed to judge it fits here, and else what it is, in short. */
-export function Card({ one, isInView }: { one: Waiting; isInView: boolean }) {
+export function Card({ one, isInView, tabId }: { one: Waiting; isInView: boolean; tabId: string }) {
   const chat = useEngine((state) => state.chats.get(one.chatId ?? ''));
   const isLoaded = useLoaded(chat);
   if (one.wait) return <PluginCard one={one} />;
@@ -35,7 +40,7 @@ export function Card({ one, isInView }: { one: Waiting; isInView: boolean }) {
   return (
     <>
       {one.kind !== 'answer' && one.kind !== 'review' && <LastWords chat={chat} before={item} />}
-      {item ? <ItemCard item={item} chat={chat} one={one} /> : one.kind === 'answer' ? <Answer one={one} chat={chat} isInView={isInView} /> : one.kind === 'failed' || one.kind === 'agent-limit' ? <Failed one={one} chat={chat} /> : <Stuck one={one} chat={chat} />}
+      {item ? <ItemCard item={item} chat={chat} one={one} /> : one.kind === 'answer' ? <Answer one={one} chat={chat} isInView={isInView} tabId={tabId} /> : one.kind === 'failed' || one.kind === 'cut' || one.kind === 'agent-limit' ? <Failed one={one} chat={chat} /> : <Stuck one={one} chat={chat} />}
     </>
   );
 }
@@ -120,7 +125,7 @@ function Short({ one, id, children }: { one: Waiting; id: string; children: Reac
       </h3>
       {children}
       <div className="row">
-        <button type="button" className="filled" onClick={() => openPlace(one)}>
+        <button type="button" className="filled" data-opens onClick={() => openPlace(one)}>
           {placeButton(one)}
         </button>
       </div>
@@ -158,7 +163,7 @@ function ResultCard({ item, one }: { item: ResultItem; one: Waiting }) {
           </div>
         ))}
         <div className="row end">
-          <button type="button" className="filled" onClick={() => open()}>
+          <button type="button" className="filled" data-opens onClick={() => open()}>
             {isPlugin ? 'Look at the plugin' : 'Look at the changes'}
           </button>
         </div>
@@ -171,12 +176,14 @@ function ResultCard({ item, one }: { item: ResultItem; one: Waiting }) {
 /** Long enough to have seen that it is there. */
 const SEEN_AFTER = 1000;
 
-/** An agent that said something and asked nothing. It goes once the user has seen it and went on. */
-function Answer({ one, chat, isInView }: { one: Waiting; chat: ChatState; isInView: boolean }) {
+/** An agent that said something and asked nothing. It goes once the user has seen it and went on. What they typed is the draft of the chat, and while there is one it stays. */
+function Answer({ one, chat, isInView, tabId }: { one: Waiting; chat: ChatState; isInView: boolean; tabId: string }) {
   const { give } = useAnswering();
-  const [text, setText] = useTyped(one.id);
   const front = useStore(isFront);
   const chatId = chat.chat.id;
+  const text = useStore(drafts, (all) => all[chatId] ?? '');
+  const isAdding = useStore(coming, (all) => all.some(({ key }) => key === chatId));
+  const hasFiles = useStore(files, (all) => Boolean(all[chatId])) || isAdding;
   const said = useMemo(() => chat.items.filter((item) => item.turnId === one.version && item.kind === 'text' && item.from === 'agent').at(-1), [chat.items, one.version]);
   const since = useRef(0);
   useEffect(() => {
@@ -186,20 +193,20 @@ function Answer({ one, chat, isInView }: { one: Waiting; chat: ChatState; isInVi
   useEffect(() => {
     if (!isInView) return;
     return () => {
-      if (!since.current || Date.now() - since.current < SEEN_AFTER) return;
+      if (!since.current || Date.now() - since.current < SEEN_AFTER || !isEmptyDraft(chatId)) return;
       if (chosen.get()?.one?.id === one.id) choose(null);
-      seeChat(chatId, one.version);
+      haveRead(chatId, { id: one.id, version: one.version });
     };
   }, [isInView, chatId, one.id, one.version]);
 
+  const canSend = Boolean(text.trim()) || hasFiles;
   const send = (event: FormEvent) => {
     event.preventDefault();
-    if (!text.trim()) return;
+    if (!canSend) return;
     void give(
       chatId,
       async () => {
-        if (!(await sendText(chatId, text.trim()))) throw problemOf(chatId);
-        setText('');
+        if (!(await sendDraft(chatId))) throw problemOf(chatId);
       },
       'Sent',
     );
@@ -207,13 +214,15 @@ function Answer({ one, chat, isInView }: { one: Waiting; chat: ChatState; isInVi
   return (
     <>
       {said?.kind === 'text' ? <Markdown text={said.text} isStreaming={false} /> : <p className="dim">It is done, and said nothing.</p>}
+      <PointsAt tabId={tabId} draftKey={chatId} />
+      <DraftFiles tabId={tabId} draftKey={chatId} />
       <form className="reply" onSubmit={send}>
-        <input className="input" data-letter="R" aria-keyshortcuts="R" aria-label="Reply" placeholder="Reply" value={text} onChange={(event) => setText(event.target.value)} />
-        <button className="filled" disabled={!text.trim()}>
+        <input className="input" data-letter="R" aria-keyshortcuts="R" aria-label="Reply" placeholder="Reply" value={text} onChange={(event) => setDraft(chatId, event.target.value)} />
+        <button className="filled" disabled={!canSend}>
           Send
         </button>
       </form>
-      <p className="dim">It goes away once you have seen it.</p>
+      <p className="dim">{canSend ? 'It stays here until you send this or take it out.' : 'It goes away once you have seen it.'}</p>
     </>
   );
 }
@@ -224,6 +233,7 @@ function problemOf(chatId: string): Error {
   return problem ? new ProblemError(problem.code, problem.message, problem.fix) : new Error('not sent');
 }
 
+/** A turn that did not come to its end: the agent could not, or Puffin itself was gone. */
 function Failed({ one, chat }: { one: Waiting; chat: ChatState }) {
   const { give } = useAnswering();
   const chatId = chat.chat.id;
@@ -234,14 +244,15 @@ function Failed({ one, chat }: { one: Waiting; chat: ChatState }) {
         <Icon name={iconOf(one)} />
         {nameOf(one)}
       </h3>
+      {one.kind === 'cut' && <p>{ENGINE_STOPPED} What it did until then is still there.</p>}
       {problem && (
         <p>
           <Words text={[problem.message, problem.until !== undefined && `It is over ${moment(problem.until)}.`, problem.fix].filter(Boolean).join(' ')} />
         </p>
       )}
       <div className="row">
-        <button type="button" className="filled" onClick={() => void give(chatId, () => request('continueChat', { chatId }), 'It tries again')}>
-          Try again
+        <button type="button" className="filled" onClick={() => void give(chatId, () => request('continueChat', { chatId }), 'It goes on')}>
+          Continue
         </button>
         <button type="button" className="text" onClick={() => void give(chatId, () => request('seeChat', { chatId, turnId: one.version }), 'Left')}>
           Leave it
@@ -286,12 +297,12 @@ function PluginCard({ one }: { one: Waiting }) {
       )}
       <div className="row">
         {hasTerminal ? (
-          <button type="button" className="filled" onClick={() => openTerminalFor(one.projectId)}>
+          <button type="button" className="filled" data-opens onClick={() => openTerminalFor(one.projectId)}>
             Open a terminal
           </button>
         ) : (
           place && (
-            <button type="button" className="filled" onClick={() => openPlace(one)}>
+            <button type="button" className="filled" data-opens onClick={() => openPlace(one)}>
               {place}
             </button>
           )

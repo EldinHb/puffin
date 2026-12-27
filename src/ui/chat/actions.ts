@@ -93,7 +93,7 @@ export function newChat() {
 }
 
 export const isUntouched = (tab: Tab) => tab.kind === 'chat' && tab.about === null && isEmptyDraft(tab.id);
-const isEmptyDraft = (key: string) => !drafts.get()[key] && !points.get()[key] && !filesOf(key).length && !isAdding(key);
+export const isEmptyDraft = (key: string) => !drafts.get()[key] && !points.get()[key] && !filesOf(key).length && !isAdding(key);
 const isAdding = (key: string) => coming.get().some((one) => one.key === key);
 
 /** Closes the tab of a chat. Text in one that never started would be lost, so that can be undone. */
@@ -267,14 +267,17 @@ async function start(tabId: string, asked?: Start) {
   });
 }
 
-/** Sends the draft. The box is emptied at once, and gets its text back when the engine refuses it. */
-export async function sendDraft(chatId: string) {
+/** Sends the draft. The box is emptied at once, and gets its text back when the engine refuses it. False when it was not sent. */
+export async function sendDraft(chatId: string): Promise<boolean> {
   const isWaiting = isAdding(chatId);
-  if (!(await whenAdded(chatId))) return problems.get()[chatId] && tellNotSent(chatId);
-  if (!engineState().chats.has(chatId)) return; // Removed meanwhile. It is in the box when the chat comes back.
+  if (!(await whenAdded(chatId))) {
+    if (problems.get()[chatId]) tellNotSent(chatId);
+    return false;
+  }
+  if (!engineState().chats.has(chatId)) return false; // Removed meanwhile. It is in the box when the chat comes back.
   const text = drafts.get()[chatId]?.trim() ?? '';
   const files = filesOf(chatId);
-  if (!text && !files.length) return;
+  if (!text && !files.length) return false;
   const isSent = await attempt(chatId, async () => {
     needConnection();
     const pointed = points.get()[chatId];
@@ -284,6 +287,7 @@ export async function sendDraft(chatId: string) {
     await deliver(putOnItsWay(chatId, text, null, { pointed, files }));
   });
   if (!isSent && isWaiting && engineState().chats.has(chatId)) tellNotSent(chatId);
+  return isSent;
 }
 
 /** Sends a text that the user chose with a button, apart from what they typed. */

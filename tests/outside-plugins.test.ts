@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { countDays } from '../src/engine/days.ts';
 import { OutsidePlugins } from '../src/engine/outside-plugins.ts';
 import type { FetchPlugin } from '../src/engine/plugin-git.ts';
+import { PluginKeys } from '../src/engine/plugin-keys.ts';
 import { Plugins } from '../src/engine/plugins.ts';
 import { rescue } from '../src/engine/rescue.ts';
 import { Store } from '../src/engine/store.ts';
@@ -28,7 +29,7 @@ async function start(top = mkdtempSync(join(tmpdir(), 'puffin-outside-')), fetch
     if (isDown()) throw new Error('crashed');
     return write(work);
   };
-  const plugins = new Plugins(store, null as never, null as never, [], join(top, 'kept'));
+  const plugins = new Plugins(store, null as never, null as never, [], join(top, 'kept'), new PluginKeys(join(top, 'plugin-keys.json')));
   const outside = new OutsidePlugins(store, plugins, join(top, 'plugins'), fetch, RESERVED);
   await outside.start();
   return {
