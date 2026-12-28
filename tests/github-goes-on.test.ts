@@ -1,0 +1,191 @@
+import { existsSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test } from 'vitest';
+import type { ResultItem } from '../src/protocol/index.ts';
+import { eventually, naming, stop } from './engine-client.ts';
+import { accepted, AT, connected, drafted, github, inputs, open, plugin, pullItems, refusal, repo, run, works } from './github-client.ts';
+import { doneOf, wentOut } from './went-out.ts';
+import { git, gitIn, home, project, settled, write } from './worktree-client.ts';
+
+// A chat goes on after its pull request is open: more work goes to it after a click, and a pull request comes from any branch.
+
+const onGitHub = (branch = 'warm') => gitIn(repo.git, 'for-each-ref', '--format=%(objectname)', `refs/heads/${branch}`);
+const here = (branch = 'warm') => git('rev-parse', branch);
+const posts = () => github.calls.filter((name) => /^P(OST|ATCH)/.test(name)).length;
+
+/** The pull request is open, and the next work of the chat is accepted on top of its branch. */
+async function wentOn() {
+  const made = await drafted();
+  const { client, chatId } = made;
+  await open(client, made.item);
+  works((input) => writeFileSync(join(input.repositories[0].folder, 'more.txt'), 'more\n'));
+  await client.ask('sendMessage', { chatId, text: 'Make it warmer' });
+  await settled(client, chatId, 3);
+  const result = client.chat(chatId).items.findLast((item): item is ResultItem => item.kind === 'result')!;
+  await client.ask('acceptResult', naming(result));
+  const { repositoryId } = result.repositories[0]!;
+  const list = async () => (await client.ask('loadBranches', { chatId, looks: true })).repositories[0]!.branches.find(({ name }) => name === 'warm')!;
+  const { pull, toPush } = await list();
+  const params = { ...naming(result), repositoryId, url: pull!.url, commit: toPush!.commit, count: toPush!.count };
+  return { ...made, result, list, params, push: (more: object = {}) => client.call(plugin, 'pushToPull', { ...params, ...more }), before: onGitHub() };
+}
+
+/** Somebody else has a clone. */
+function other(work: (folder: string) => void) {
+  const folder = join(home, 'other');
+  gitIn(home, 'clone', '-q', '-b', 'warm', repo.git, folder);
+  work(folder);
+}
+function commitIn(folder: string, path: string) {
+  write(path, `${path}\n`, folder);
+  gitIn(folder, 'add', path);
+  gitIn(folder, 'commit', '-qm', path, '--', path);
+}
+
+test('the accepted work goes to its pull request after a click, once, and nothing that came later', async () => {
+  const { client, list, params, push, before, commit } = await wentOn();
+  expect([before, params.count, params.commit]).toEqual([commit, 1, here()]);
+  // Accept alone sends nothing.
+  expect(await wentOut(client)).toEqual(['yes: push', 'yes: open']);
+  git('switch', '-q', 'warm');
+  commitIn(project, 'later.txt');
+  await push();
+  expect([onGitHub(), git('log', '-1', '--format=%s', 'warm')]).toEqual([params.commit, 'later.txt']);
+  await push(); // Twice is once.
+  expect(await wentOut(client, 'more.txt')).toEqual(['yes: push', 'yes: open', 'yes: push']);
+  expect((await doneOf(client)).at(-1)).toMatchObject({ commit: params.commit, about: 'warm', facts: ['You sent it to the pull request in the chat.', `It went to pull request ${repo.pulls[0]!.number} of ${AT}.`] });
+  expect((await list()).toPush).toBeUndefined();
+});
+
+test('only what the user saw goes, and only to the pull request that they saw', async () => {
+  const { push, before, params, commit } = await wentOn();
+  const number = repo.pulls[0]!.number;
+  expect(await refusal(push({ commit }))).toContain('not the work that was accepted');
+  expect(await refusal(push({ url: params.url.replace(/\d+$/, String(number + 1)) }))).toContain('does not come from warm');
+  expect(await refusal(push({ count: 2 }))).toContain('would send 1 commit, and not the 2 that you saw');
+  for (const [state, words] of [['CLOSED', 'is closed by now'], ['MERGED', 'is merged by now']] as const) {
+    repo.pulls[0]!.state = state;
+    expect(await refusal(push())).toContain(words);
+  }
+  // From a fork, with a branch of the same name.
+  Object.assign(repo.pulls[0]!, { state: 'OPEN', from: 'sam/greenhouse' });
+  expect(await refusal(push())).toContain('does not come from warm');
+  expect(onGitHub()).toBe(before);
+});
+
+test('it never takes anything away on the remote, also not when that moves at the last moment', async () => {
+  const { push, params } = await wentOn();
+  other((folder) => {
+    commitIn(folder, 'theirs.txt');
+    gitIn(folder, 'push', '-q', 'origin', 'warm');
+  });
+  const theirs = onGitHub();
+  expect(await refusal(push())).toContain('The remote has commits on warm that this work does not have');
+  expect(onGitHub()).toBe(theirs);
+  git('fetch', '-q', 'origin'); // Known here changes nothing.
+  expect(await refusal(push())).toContain('The remote has commits on warm');
+  expect(onGitHub()).toBe(theirs);
+  gitIn(repo.git, 'update-ref', '-d', 'refs/heads/warm');
+  expect(await refusal(push())).toContain('has no branch warm any more');
+  expect([onGitHub(), here()]).toEqual(['', params.commit]);
+});
+
+test('a key in the messages is asked about first', async () => {
+  const { client, chatId, before } = await wentOn();
+  works((input) => writeFileSync(join(input.repositories[0].folder, 'third.txt'), 'third\n'));
+  await client.ask('sendMessage', { chatId, text: 'And more' });
+  await settled(client, chatId, 4);
+  const result = client.chat(chatId).items.findLast((item): item is ResultItem => item.kind === 'result')!;
+  const { repositoryId } = result.repositories[0]!;
+  await client.ask('acceptResult', { ...naming(result), messages: [{ repositoryId, message: 'With PASSWORD=mice-and-cheese' }] });
+  const params = { ...naming(result), repositoryId, url: `https://github.com/${AT}/pull/${repo.pulls[0]!.number}`, commit: here(), count: 2 };
+  expect(await client.call(plugin, 'pushToPull', params).then(() => '', (error: { problem?: { code: string }; message: string }) => error.problem?.code ?? error.message)).toMatch(/key/);
+  expect(onGitHub()).toBe(before);
+  await client.call(plugin, 'pushToPull', { ...params, isMeant: true });
+  expect(onGitHub()).toBe(params.commit);
+});
+
+/** Another branch of the chat, apart from "warm", that was never pushed; the chat stands there. */
+async function secondBranch() {
+  const { client, chatId } = await accepted();
+  const { repositoryId } = client.chat(chatId).chat.repositories[0]!;
+  works((input) => writeFileSync(join(input.repositories[0].folder, 'cold.txt'), 'cold\n'));
+  expect(await client.ask('chooseBranch', { chatId, places: [{ repositoryId, branch: null }] })).toEqual({ buildsOn: [] });
+  await client.ask('sendMessage', { chatId, text: 'Make it cold' });
+  await settled(client, chatId, 2);
+  const result = client.chat(chatId).items.findLast((item): item is ResultItem => item.kind === 'result')!;
+  await client.ask('acceptResult', { ...naming(result), newBranch: 'cold' });
+  const draft = (branch: string) => client.call(plugin, 'draftBranchPulls', { chatId, places: [{ repositoryId, branch }] });
+  return { client, chatId, draft };
+}
+
+test('a pull request from another branch than the chat stands on has exactly the commits that the user saw', async () => {
+  const { client, chatId, draft } = await secondBranch();
+  // The user added one themselves, and that belongs to the branch.
+  git('switch', '-q', 'warm');
+  commitIn(project, 'mine.txt');
+  const head = here();
+  await draft('warm');
+  await draft('warm'); // Twice is once.
+  await eventually(() => expect(pullItems(client, chatId)).toHaveLength(1));
+  const [item] = pullItems(client, chatId);
+  expect(item).toMatchObject({ state: 'open', drafts: [{ branch: 'warm', base: 'main', commits: { count: 2, subjects: ['mine.txt', 'Make it warm'] }, opened: null }] });
+  expect(inputs.at(-1)!.prompt).toContain(`git log ${here('main').slice(0, 12)}..${head.slice(0, 12)}`);
+  expect([posts(), onGitHub()]).toEqual([0, '']); // Until the user says so.
+  commitIn(project, 'later.txt');
+  await open(client, item!);
+  expect([onGitHub(), onGitHub('cold')]).toEqual([head, '']);
+  expect(repo.pulls).toMatchObject([{ head: 'warm', base: 'main', headOid: head }]);
+  expect(client.chat(chatId).chat.repositories[0]!.worktree!.target).toBe('cold');
+  expect(client.chat(chatId).chat.repositories[0]!.branches).toMatchObject([{ name: 'warm', pull: { number: repo.pulls[0]!.number } }, { name: 'cold' }]);
+  expect(await refusal(draft('warm'))).toContain('is open already');
+  repo.pulls[0]!.state = 'MERGED';
+  expect(await refusal(draft('warm'))).toContain('is merged already');
+});
+
+test('a pull request comes only from a branch of the chat that is there and has something', async () => {
+  const { draft, client, chatId } = await secondBranch();
+  git('branch', 'mine', 'warm');
+  expect(await refusal(draft('mine'))).toContain('mine is not a branch of this chat');
+  expect(await refusal(draft('main'))).toContain('main is not a branch of this chat');
+  git('branch', '-f', 'warm', 'main');
+  expect(await refusal(draft('warm'))).toContain('warm has nothing that main does not have');
+  git('branch', '-D', 'warm');
+  expect(await refusal(draft('warm'))).toContain('not there any more');
+  expect([posts(), pullItems(client, chatId).length]).toEqual([0, 0]);
+});
+
+test('a branch on a merged one goes to where that one went', async () => {
+  const { client, chatId, item, repositoryId } = await wentOn().then((one) => ({ ...one, repositoryId: one.params.repositoryId }));
+  works((input) => writeFileSync(join(input.repositories[0].folder, 'top.txt'), 'top\n'));
+  await client.ask('sendMessage', { chatId, text: 'On top' });
+  await settled(client, chatId, 4);
+  const result = client.chat(chatId).items.findLast((one): one is ResultItem => one.kind === 'result')!;
+  await client.ask('acceptResult', { ...naming(result), newBranch: 'top', buildsOn: ['warm'] });
+  const draft = () => client.call(plugin, 'draftBranchPulls', { chatId, places: [{ repositoryId, branch: 'top' }] });
+  await draft();
+  const drafts = () => pullItems(client, chatId).filter(({ id }) => id !== item.id);
+  await eventually(() => expect(drafts()).toHaveLength(1));
+  expect(drafts()[0]).toMatchObject({ drafts: [{ branch: 'top', base: 'warm' }] });
+  await client.call(plugin, 'drop', naming(drafts()[0]!));
+  repo.pulls[0]!.state = 'MERGED';
+  await client.ask('loadBranches', { chatId, looks: true });
+  await draft();
+  await eventually(() => expect(drafts()).toHaveLength(2));
+  expect(drafts()[1]).toMatchObject({ drafts: [{ branch: 'top', base: 'main' }] });
+});
+
+test('the engine stops right after it sent to the pull request: it is there once, and once in the record', async () => {
+  const { client, params } = await wentOn();
+  const hook = join(repo.git, 'hooks/post-receive');
+  const flag = join(home, 'received');
+  writeFileSync(hook, `#!/bin/sh\ntouch '${flag}'\nsleep 1\n`, { mode: 0o755 });
+  void client.call(plugin, 'pushToPull', params).catch(() => {});
+  await eventually(() => expect(existsSync(flag)).toBe(true));
+  stop();
+  await run();
+  const again = await connected();
+  await eventually(() => expect(onGitHub()).toBe(params.commit));
+  await again.call(plugin, 'pushToPull', params);
+  expect(await wentOut(again)).toEqual(['yes: push', 'yes: open', 'yes: push']);
+});

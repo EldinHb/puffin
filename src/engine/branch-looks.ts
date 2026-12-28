@@ -59,7 +59,7 @@ export class BranchLooks {
       const before = this.seen.get(key);
       const [tip, pull] = await Promise.allSettled([this.tip(repository, place), this.pull(repositoryId, name, known?.url)]);
       for (const one of [tip, pull]) if (one.status === 'rejected') problem ??= toProblem(one.reason);
-      const seen = { tip: tip.status === 'fulfilled' ? tip.value : (before?.tip ?? tracking), tracking };
+      const seen = { tip: tip.status === 'fulfilled' ? tip.value : (before?.tracking === tracking ? before.tip : tracking), tracking }; // A fetch or a push since says more than an older look.
       this.seen.set(key, seen);
       if (pull.status === 'fulfilled' && pull.value) known = { ...this.note(chat.id, repositoryId, name, pull.value), seenAt: Date.now() };
     }
