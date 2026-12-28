@@ -1,55 +1,134 @@
 import { useEffect } from 'react';
-import type { BranchesOf } from '../../protocol/index.ts';
-import { onBack, onBranches, request } from '../client.ts';
+import { toProblem, type BranchesOf, type Params, type Problem } from '../../protocol/index.ts';
+import { engineState, onBack, onBranches, request, subscribe } from '../client.ts';
 import { isRecord } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
 import { createStore, useStore } from '../lib/store.ts';
+import { forgetUndo, showSnack, type Undo } from '../shell/state.ts';
 
-// The branches that the work of a chat can go to, and the name that the user typed for a new one.
+// The branches that the work of a chat can go to, on which one it goes on, and the name that the user typed for a new one.
 
 /** By chat. Null when the engine cannot say it now. */
-const known = createStore<Record<string, BranchesOf[] | null | undefined>>({});
-/** How many cards look at it, by chat. */
+export const knownBranches = createStore<Record<string, BranchesOf[] | null | undefined>>({});
+/** Chats for which Puffin asks the remotes and GitHub now. */
+export const looking = createStore<readonly string[]>([]);
+/** How many places show it, by chat. */
 const followed = new Map<string, number>();
-/** Of the last question, so that an older answer does not take its place. */
-const asked = new Map<string, number>();
+/** By chat, so that an older answer does not take the place of a newer one. */
+const answered = new Map<string, number>();
+let count = 0;
 
 async function ask(chatId: string, looks: boolean) {
-  const number = (asked.get(chatId) ?? 0) + 1;
-  asked.set(chatId, number);
-  const answer = await request('loadBranches', { chatId, looks }).then(({ repositories }) => repositories, () => null);
-  if (asked.get(chatId) === number) known.set((now) => ({ ...now, [chatId]: answer ?? now[chatId] ?? null }));
+  const asked = ++count;
+  const answer = await request('loadBranches', { chatId, ...(looks && { looks }) }).then(({ repositories }) => repositories, () => null);
+  // What the remotes say is newer than any answer that did not ask them, also when that was asked later.
+  if (!looks && asked < (answered.get(chatId) ?? 0)) return;
+  answered.set(chatId, looks ? ++count : asked);
+  knownBranches.set((now) => ({ ...now, [chatId]: answer ?? now[chatId] ?? null }));
 }
 
-/** What this computer knows comes at once, and after it what the remote says. */
-async function open(chatId: string) {
-  await ask(chatId, false);
-  await ask(chatId, true);
+const looks = new Map<string, Promise<void>>();
+
+/** Asks the remotes and GitHub, once at a time. Such as when the user opens something about it, and after a push. */
+export function lookAtBranches(chatId: string): Promise<void> {
+  const going = looks.get(chatId);
+  if (going) return going;
+  looking.set((now) => [...now, chatId]);
+  const look = ask(chatId, true).finally(() => {
+    looks.delete(chatId);
+    looking.set((now) => now.filter((id) => id !== chatId));
+  });
+  looks.set(chatId, look);
+  return look;
 }
 
 onBranches((chatId) => followed.has(chatId) && void ask(chatId, false));
 onBack(() => {
-  for (const chatId of followed.keys()) void open(chatId);
+  for (const chatId of followed.keys()) void ask(chatId, false);
 });
 
-/** Undefined until the engine said it. */
-export function useBranches(chatId: string, isWanted: boolean): BranchesOf[] | null | undefined {
+/** Undefined until the engine said it. What this computer knows comes at once, and with `looksToo` after it what the remotes say. */
+export function useBranches(chatId: string, isWanted: boolean, looksToo = false): BranchesOf[] | null | undefined {
   useEffect(() => {
     if (!isWanted) return;
     const count = followed.get(chatId) ?? 0;
     followed.set(chatId, count + 1);
-    if (!count) void open(chatId);
+    const first = count ? Promise.resolve() : ask(chatId, false);
+    if (looksToo) void first.then(() => lookAtBranches(chatId));
     return () => {
       const left = followed.get(chatId)! - 1;
       if (left) followed.set(chatId, left);
       else followed.delete(chatId);
     };
-  }, [chatId, isWanted]);
-  return useStore(known, (all) => all[chatId]);
+  }, [chatId, isWanted, looksToo]);
+  return useStore(knownBranches, (all) => all[chatId]);
 }
 
-/** Such as after a push, of which only the remote knows. */
-export const lookAtBranches = (chatId: string) => ask(chatId, true);
+// ---- Going on with another one ----
+
+type Places = Params<'chooseBranch'>['places'];
+
+export interface Refusal {
+  /** The branches without which the work that is not accepted yet cannot be there. */
+  buildsOn: string[];
+  /** Why it did not work for another reason. */
+  problem: Problem | null;
+}
+
+/** Chats that go to another branch now. */
+export const moving = createStore<readonly string[]>([]);
+
+/** With null for something separate, from the default branch. Every repository that has the branch goes along, and the others stay. Null when it is done. */
+export async function goOnWith(chatId: string, name: string | null): Promise<Refusal | null> {
+  const chat = engineState().chats.get(chatId)?.chat;
+  if (!chat || moving.get().includes(chatId)) return null;
+  const own = chat.repositories.filter(({ worktree, branches }) => worktree && (name === null || branches?.some((one) => one.name === name)));
+  const places = own.map(({ repositoryId }) => ({ repositoryId, branch: name }));
+  const before = own.map(({ repositoryId, worktree }) => ({ repositoryId, branch: worktree!.target }));
+  const refusal = await choose(chatId, places);
+  if (refusal) return refusal;
+  const target = engineState().chats.get(chatId)?.chat.repositories.find(({ repositoryId }) => repositoryId === own[0]?.repositoryId)?.worktree?.target;
+  const undo = { name: name === null ? 'Go back to the branch from before' : `Go back from ${name}`, run: () => void goBack(chatId, before) };
+  showSnack(name === null ? `Your next message starts from ${target ?? 'the default branch'}` : `Your next message goes on with ${name}`, undo);
+  forgetAfterMessage(chatId, undo);
+  return null;
+}
+
+async function choose(chatId: string, places: Places): Promise<Refusal | null> {
+  moving.set((now) => [...now, chatId]);
+  try {
+    const { buildsOn } = await request('chooseBranch', { chatId, places });
+    return buildsOn.length ? { buildsOn, problem: null } : null;
+  } catch (error) {
+    return { buildsOn: [], problem: toProblem(error) };
+  } finally {
+    moving.set((now) => now.filter((id) => id !== chatId));
+  }
+}
+
+async function goBack(chatId: string, before: Places) {
+  const refusal = await choose(chatId, before);
+  if (refusal) showSnack(refusal.problem?.message ?? 'The work needs the branch that it is on now, so nothing changed.');
+}
+
+/** From the next message on the work is there, and undo would take it along. */
+function forgetAfterMessage(chatId: string, undo: Undo) {
+  const last = engineState().chats.get(chatId)?.turns.at(-1)?.id;
+  const stop = subscribe(() => {
+    const now = engineState().chats.get(chatId);
+    if (now && (!now.loaded || now.turns.at(-1)?.id === last)) return;
+    stop();
+    forgetUndo(undo);
+  });
+}
+
+/** Brings the newer commits of the remote into a branch that is not open in the folder of the user. */
+export const getNewer = (chatId: string, repositoryId: string, branch: string) => request('getNewerCommits', { chatId, repositoryId, branch });
+
+// ---- The name of a new one ----
+
+/** The chat whose open result asks for the name of a new branch, because the user chose that where another way is the first one. */
+export const namingIn = createStore<string | null>(null);
 
 /** The names for a new branch that the user typed and that Accept did not use yet, by chat. A newer result can suggest another one, and this one stays. Kept over a restart. */
 export const typedBranches = savedStore<Record<string, string>>('branch-names', {}, (saved) =>

@@ -7,7 +7,7 @@ import { drawNow } from '../lib/focus.ts';
 import { useStore } from '../lib/store.ts';
 import { listed } from '../lib/text.ts';
 import { openMenu } from '../shell/state.ts';
-import { typeBranch, typedBranches, useBranches } from './branches.ts';
+import { namingIn, typeBranch, typedBranches, useBranches } from './branches.ts';
 import { accept, moveTo, throwAway } from './results.ts';
 import { waysFor, type Ways } from './ways.ts';
 
@@ -32,12 +32,14 @@ function useSuggestion({ id, chatId, turnId, branch, repositories }: ResultItem,
 
 /** Why this asks something, and the ways to accept, with the one first that fits where the work stands. */
 export function AcceptWays({ item, chat, isReady, isWaiting }: { item: ResultItem; chat: Chat | undefined; /** Nothing goes on, and nothing is wrong. */ isReady: boolean; isWaiting: boolean }) {
-  const places = useBranches(item.chatId, true);
+  const places = useBranches(item.chatId, true, true);
   const suggested = useSuggestion(item, places);
   const typed = useStore(typedBranches, (all) => all[item.chatId]);
   const [text, setText] = useState<string | null>(null);
   /** The user chose a new branch where another way is the first one. */
-  const [isAsked, setAsked] = useState(false);
+  const isAsked = useStore(namingIn, (chatId) => chatId === item.chatId);
+  const setAsked = (is: boolean) => namingIn.set(is ? item.chatId : null);
+  useEffect(() => () => namingIn.set((now) => (now === item.chatId ? null : now)), [item.chatId]);
   /** The branches without which the work cannot be where the user wanted it. */
   const [needs, setNeeds] = useState<string[]>([]);
   const more = useRef<HTMLButtonElement>(null);
@@ -48,17 +50,18 @@ export function AcceptWays({ item, chat, isReady, isWaiting }: { item: ResultIte
   const isNaming = isAsked || first === 'new';
   const name = text ?? typed ?? suggested ?? '';
 
-  // What one click does, but for what the user typed. When that changes under the pointer, a click that was meant for before does nothing.
-  const does = isKnown ? JSON.stringify([isNaming, first, target, isNaming && text === null && name]) : null;
-  const did = useRef<string>(null);
+  // What one click does. When that changes under the pointer, a click that was meant for before does nothing. What the user typed is no surprise.
+  const does = isKnown ? JSON.stringify([isNaming, first, target, needs]) : null;
+  const filledIn = isKnown && isNaming && text === null ? name : null;
+  const did = useRef<{ does: string; filledIn: string | null }>(null);
   useLayoutEffect(() => {
-    if (does === null || did.current === does) return;
-    if (did.current !== null) {
-      row.current!.dataset.answers = '';
-      arrived(row.current!);
-    }
-    did.current = does;
-  }, [does]);
+    if (does === null) return;
+    const before = did.current;
+    did.current = { does, filledIn };
+    if (!before || (before.does === does && (before.filledIn === null || filledIn === null || before.filledIn === filledIn))) return;
+    row.current!.dataset.answers = '';
+    arrived(row.current!);
+  }, [does, filledIn]);
 
   if (!isKnown) return <div className="row end waits" />;
 
@@ -129,7 +132,7 @@ export function AcceptWays({ item, chat, isReady, isWaiting }: { item: ResultIte
         )}
         <Main {...{ ways, into, isNaming, isReady, isOff }} hasName={name.trim() !== ''} needs={needs} onInto={() => void accept(item)} onMain={() => void move(null)} onChoose={askWhich} onBuild={askName} />
         {first === 'into' && !isNaming && (
-          <button ref={more} type="button" className="icon" aria-label="Another way to accept" data-tip="Another way to accept" aria-haspopup="menu" aria-disabled={isOff} onClick={(event) => !isWaiting && askOther(event.currentTarget)}>
+          <button ref={more} type="button" className="icon" data-steps aria-label="Another way to accept" data-tip="Another way to accept" aria-haspopup="menu" aria-disabled={isOff} onClick={(event) => !isWaiting && askOther(event.currentTarget)}>
             <Icon name="keyboard_arrow_down" />
           </button>
         )}
@@ -152,29 +155,30 @@ function Main({ ways: { first, main }, into, isNaming, isReady, isOff, hasName, 
   onBuild: () => void;
 }) {
   const className = isReady ? 'filled' : 'tonal';
+  // Each is an element of its own. A button that a click turns into the one that sends the form would send it with that same click.
   if (isNaming) {
     return (
-      <button className={className} aria-disabled={isOff ?? (!hasName || undefined)}>
+      <button key="name" className={className} aria-disabled={isOff ?? (!hasName || undefined)}>
         Accept into a new branch
       </button>
     );
   }
   if (needs.length) {
     return (
-      <button type="button" className={className} aria-disabled={isOff} onClick={onBuild}>
+      <button key="build" type="button" className={className} aria-disabled={isOff} onClick={onBuild}>
         Build on {listed(needs)}
       </button>
     );
   }
   if (first === 'choose') {
     return (
-      <button type="button" className={className} aria-haspopup="menu" aria-disabled={isOff} onClick={(event) => !isOff && onChoose(event.currentTarget)}>
+      <button key="choose" type="button" className={className} aria-haspopup="menu" aria-disabled={isOff} onClick={(event) => !isOff && onChoose(event.currentTarget)}>
         Choose a new branch
       </button>
     );
   }
   return (
-    <button type="button" className={className} aria-disabled={isOff} onClick={first === 'main' ? onMain : onInto}>
+    <button key={first} type="button" className={className} aria-disabled={isOff} onClick={first === 'main' ? onMain : onInto}>
       {first === 'main' ? `Go on from ${main ?? 'the default branch'}` : into}
     </button>
   );

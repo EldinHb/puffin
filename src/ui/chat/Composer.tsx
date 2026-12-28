@@ -11,6 +11,7 @@ import { ownProjects, placed, placeOf } from '../lib/places.ts';
 import { tabById } from '../panes/workspace.ts';
 import { openMenu, type MenuItem } from '../shell/state.ts';
 import { askedIn, ofLastTurn } from './answers.ts';
+import { BranchChip } from './BranchList.tsx';
 import { attempt, modeOf, openFolder, problems, sendDraft, setLimit, setProblem, specialistsIn, startChat, stopTurn, takeBack } from './actions.ts';
 import { choices, choose, draftFrom, drafts, lastChoice, newChatLimit, resolve, setDraft, type Start } from './drafts.ts';
 import { canRead, linkIn, nameOf as nameOfSource, takeAlong } from '../plugins/git/github.ts';
@@ -91,7 +92,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
   }, [text]);
 
   return (
-    <form ref={form} className={cx('composer', chat && (chat.chat.repositories.length > 1 || hasFiles || isPointing || isLong) && 'stacked')} onSubmit={submit}>
+    <form ref={form} className={cx('composer', chat && (chat.chat.repositories.length > 1 || chat.chat.repositories.some(({ worktree, branches }) => worktree && branches?.length) || hasFiles || isPointing || isLong) && 'stacked')} onSubmit={submit}>
       {!chat && <About tabId={tabId} />}
       {!chat && <BasedOn tabId={tabId} />}
       <PointsAt tabId={tabId} draftKey={key} />
@@ -510,6 +511,7 @@ function ChatChips({ tabId, chat: state }: { tabId: string; chat: ChatState }) {
 
   return (
     <>
+      <BranchChip tabId={tabId} chat={chat} />
       <PreviewChip chat={chat} />
       <ModeChip tabId={tabId} />
       {agent && model && (

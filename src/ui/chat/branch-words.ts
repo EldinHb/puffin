@@ -1,0 +1,137 @@
+import type { BranchesOf, Chat, ChatBranch } from '../../protocol/index.ts';
+import { plural } from '../lib/text.ts';
+
+// The branches of a chat and what is said about them, the same at the message box, in the list of chats and in the panel.
+
+export interface Pull {
+  number: number;
+  url: string;
+  state: 'open' | 'merged' | 'closed' | 'unknown';
+  seenAt?: number | undefined;
+}
+
+/** One branch in one repository. */
+export interface BranchNow {
+  repositoryId: string;
+  name: string;
+  /** The next message goes on with it. */
+  isCurrent: boolean;
+  base: string | null;
+  last?: { title: string; at: number } | undefined;
+  /** As far as it is known: the chat itself only knows that one is gone. */
+  state: BranchesOf['branches'][number]['state'];
+  isOpen: boolean;
+  pull?: Pull | undefined;
+  toPush?: BranchesOf['branches'][number]['toPush'];
+  /** In words, or null when there is none. */
+  remote: 'GitHub' | 'the remote' | null;
+}
+
+/** Accept gives a new branch the same name in every repository. */
+export interface BranchRow {
+  name: string;
+  all: BranchNow[];
+  isCurrent: boolean;
+  /** Merged, closed or gone everywhere: nobody can go on with it. */
+  isFinished: boolean;
+}
+
+export interface BranchesNow {
+  rows: BranchRow[];
+  /** All repositories stand on a branch that is not of this chat, such as main: then the next Accept starts something new. */
+  separateFrom: string | null;
+}
+
+const pullOf = ({ number, url, seenAt, endedAt, wasMerged }: NonNullable<ChatBranch['pull']>): Pull => ({ number, url, seenAt, state: endedAt !== undefined ? (wasMerged ? 'merged' : 'closed') : seenAt === undefined ? 'unknown' : 'open' });
+
+type Of = Pick<Chat, 'repositories'>;
+
+/** What the chat itself says, and where the engine said more, that. `isOnGitHub` is undefined for a repository of which that is not known yet. */
+export function branchesNow({ repositories }: Of, places: BranchesOf[] | null | undefined, isOnGitHub: (repositoryId: string) => boolean | undefined = () => undefined): BranchesNow {
+  const all = repositories.flatMap(({ repositoryId, worktree, branches = [] }) => {
+    if (!worktree) return [];
+    const place = places?.find((one) => one.repositoryId === repositoryId);
+    const more = new Map(place?.branches.map((one) => [one.name, one]));
+    const remote = place && !place.hasRemote ? null : isOnGitHub(repositoryId) === false ? 'the remote' : 'GitHub';
+    // The newest first, as the engine has them.
+    return branches.toReversed().map((one): BranchNow => {
+      const now = more.get(one.name);
+      return {
+        repositoryId,
+        name: one.name,
+        isCurrent: worktree.target === one.name,
+        base: one.base,
+        last: now?.last ?? one.last,
+        state: now?.state ?? (one.isGone ? 'gone' : 'here'),
+        isOpen: now?.isOpen ?? false,
+        pull: now?.pull ?? (one.pull && pullOf(one.pull)),
+        toPush: now?.toPush,
+        remote,
+      };
+    });
+  });
+  const names = [...new Set(all.map(({ name }) => name))];
+  const rows = names.map((name): BranchRow => {
+    const own = all.filter((one) => one.name === name);
+    return { name, all: own, isCurrent: own.some(({ isCurrent }) => isCurrent), isFinished: own.every(isFinished) };
+  });
+  rows.sort((a, b) => Number(b.isCurrent) - Number(a.isCurrent));
+  const isSeparate = rows.length > 0 && !rows.some(({ isCurrent }) => isCurrent);
+  const targets = repositories.flatMap(({ worktree }) => (worktree?.target ? [worktree.target] : []));
+  return { rows, separateFrom: isSeparate ? (targets[0] ?? 'the default branch') : null };
+}
+
+export const isFinished = ({ state, pull }: BranchNow) => pull?.state === 'merged' || pull?.state === 'closed' || state === 'gone';
+
+/** Something stands in the way of the next Accept, or of a push. */
+export const isTrouble = (branch: BranchNow) =>
+  (!isFinished(branch) && (branch.state === 'behind' || branch.state === 'diverged')) || (branch.isCurrent && branch.state === 'gone' && branch.pull?.state !== 'merged');
+
+const upper = (text: string) => text[0]!.toUpperCase() + text.slice(1);
+
+/** The one thing that is most worth knowing about it. Null when that is only its open pull request, or nothing. */
+export function mostAbout({ pull, state, toPush, remote }: BranchNow): string | null {
+  if (pull?.state === 'merged') return 'Merged, so nothing more goes into it';
+  if (state === 'gone') return 'Not on this computer any more';
+  if (pull?.state === 'closed') return 'Closed, so nothing more goes into it';
+  if (state === 'behind') return `${upper(remote ?? 'the remote')} has newer commits`;
+  if (state === 'diverged') return `Has other commits here than on ${remote ?? 'the remote'}`;
+  if (toPush) return `${plural(toPush.count, 'commit')} not pushed yet`;
+  return !pull && remote === 'GitHub' ? 'No pull request yet' : null;
+}
+
+/** For a card, where there is room. */
+export function saidInFull(branch: BranchNow): string | null {
+  const { pull, state } = branch;
+  if (state === 'gone' && pull?.state === 'closed') return `Not on this computer any more. Pull request ${pull.number} is closed`;
+  return mostAbout(branch) ?? (pull ? (pull.state === 'unknown' ? `Pull request ${pull.number}` : `Pull request ${pull.number} is ${pull.state}`) : null);
+}
+
+/** Where there is little room: "#44 open", "2 open" or "all merged". */
+export function pullsShort(pulls: (Pull | undefined)[]): string {
+  const known = pulls.filter((one) => one !== undefined);
+  const [first] = known;
+  if (!first) return '';
+  if (known.length === 1) return `#${first.number}${first.state === 'unknown' ? '' : ` ${first.state}`}`;
+  const open = known.filter(({ state }) => state === 'open');
+  if (open.length === 1) return `#${open[0]!.number} open`;
+  if (open.length) return `${open.length} open`;
+  return known.every(({ state }) => state === 'merged') ? 'all merged' : '';
+}
+
+/** Of the branches in one row, the one that needs a look first. */
+export const mainOf = ({ all }: BranchRow) => all.find(isTrouble) ?? all.find(({ toPush }) => toPush) ?? all.find((one) => !isFinished(one)) ?? all[0]!;
+
+/** Those that the user can go on with, and the one that they are on. */
+export const usable = (rows: BranchRow[]) => rows.filter(({ isFinished, isCurrent }) => !isFinished || isCurrent);
+
+const MOST_SHOWN = 4;
+
+/** What unfolds under a chat in the list. The rest is one row: finished ones come last, and a single one of those stays. */
+export function shownInList(rows: BranchRow[]): { shown: BranchRow[]; more: number; isAllFinished: boolean } {
+  const first = usable(rows);
+  const finished = rows.length - first.length;
+  if (first.length <= MOST_SHOWN && finished <= 1) return { shown: [...first, ...rows.filter((one) => !first.includes(one))], more: 0, isAllFinished: false };
+  const shown = first.slice(0, MOST_SHOWN);
+  return { shown, more: rows.length - shown.length, isAllFinished: shown.length === first.length };
+}

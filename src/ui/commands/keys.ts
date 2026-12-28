@@ -31,6 +31,7 @@ const PANE_KEYS: KeyHelp[] = [
   { keys: 'X', does: 'Close the tab', short: 'Close' },
   { keys: 'I', does: 'Inbox', short: 'Inbox' },
   { keys: 'Q', does: 'What this chat asks', short: 'Questions' },
+  { keys: 'G', does: 'Choose the branch to go on with', short: 'Branch' },
   { keys: 'C', does: 'New chat', short: 'New chat' },
   { keys: 'S', does: 'Show or hide the sidebar', short: 'Sidebar' },
   { keys: 'Esc', does: 'Leave pane keys', short: 'Done' },

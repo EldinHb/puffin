@@ -206,7 +206,7 @@ test('the worst themes leave Accept in its place, readable, and not like Throw a
   await garden.newChat();
   await garden.say('A job with a hook, a lock file and a submodule');
   const card = view.getByRole('region', { name: 'Result' });
-  const yes = card.getByRole('button', { name: 'Accept into main' });
+  const yes = card.getByRole('button', { name: 'Accept into a new branch' });
   const no = card.getByRole('button', { name: 'Throw away' });
   for (const [name] of THEMES) {
     await wear(garden, name);

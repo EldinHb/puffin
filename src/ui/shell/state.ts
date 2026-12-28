@@ -45,12 +45,14 @@ interface Side {
   isOpen: boolean;
   /** Projects whose chats are folded away. */
   shut: string[];
+  /** The branches of the open chat do not stand below it. One choice for all chats. */
+  hidesBranches?: boolean;
 }
 
 /** At first launch the sidebar is hidden, because there is nothing to choose yet. */
 export const side = savedStore<Side>('side', { category: 'chats', isOpen: false, shut: [] }, (saved) => {
   if (!isRecord(saved) || typeof saved.isOpen !== 'boolean' || !isTextList(saved.shut)) return null;
-  return { category: typeof saved.category === 'string' ? saved.category : 'chats', isOpen: saved.isOpen, shut: saved.shut };
+  return { category: typeof saved.category === 'string' ? saved.category : 'chats', isOpen: saved.isOpen, shut: saved.shut, hidesBranches: saved.hidesBranches === true };
 });
 
 const shownOf = (all: Category[], id: string) => all.find((one) => one.id === id) ?? CHATS;
@@ -70,6 +72,8 @@ export const chooseCategory = (category: string) =>
 export const toggleSide = () => side.set((now) => ({ ...now, isOpen: !now.isOpen }));
 
 export const showSide = (category: string) => side.set((now) => ({ ...now, category, isOpen: true }));
+
+export const toggleBranches = () => side.set((now) => ({ ...now, hidesBranches: !now.hidesBranches }));
 
 export const toggleProject = (id: string) =>
   side.set((now) => ({ ...now, shut: now.shut.includes(id) ? now.shut.filter((one) => one !== id) : [...now.shut, id] }));

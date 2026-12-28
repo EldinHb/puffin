@@ -358,7 +358,7 @@ test('Accept says what the agent chose while its question is open, and settles t
   const result = inChat(garden, 'Result');
   await expect(result).toContainText('1 question still open. This was made with “I keep them for 30 days.” Accept agrees with that.');
   await shoot(garden, 'asks-result-light');
-  await result.getByRole('button', { name: /^Accept into/ }).click();
+  await result.getByRole('button', { name: 'Accept into main' }).click();
   await expect(garden.view).toContainText('You accepted the work, made with “I keep them for 30 days.”');
 });
 

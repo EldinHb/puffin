@@ -4,6 +4,10 @@ import { hasResultProblem } from '../chat/results.ts';
 import { newChat, openChat, removeChat } from '../chat/actions.ts';
 import { howMany, programCount } from '../chat/programs.ts';
 import { withoutOldRuns } from '../chat/runs.ts';
+import { BranchName } from '../chat/BranchName.tsx';
+import { branchesNow, isTrouble, mainOf, mostAbout, pullsShort, shownInList, type BranchesNow, type BranchRow, type Pull } from '../chat/branch-words.ts';
+import { knownBranches } from '../chat/branches.ts';
+import { openBranches } from '../chat/open-branches.ts';
 import { request, useEngine } from '../client.ts';
 import { chatCommands, projectCommands, run } from '../commands/commands.ts';
 import { Icon } from '../components/Icon.tsx';
@@ -14,7 +18,7 @@ import { cx, goesOnAt, plural } from '../lib/text.ts';
 import { useIsPast } from '../lib/useNow.ts';
 import { activeTab } from '../panes/workspace.ts';
 import { pluginsOn } from '../plugins/registry.ts';
-import { openMenu, renaming, showSnack, side, toggleProject } from './state.ts';
+import { openMenu, renaming, showSnack, side, toggleBranches, toggleProject } from './state.ts';
 import { SideScroll, useIsShown } from './Sidebar.tsx';
 
 export function ChatList() {
@@ -111,6 +115,10 @@ export const ChatRow = memo(function ChatRow({ chatId }: { chatId: string }) {
     return now ? programCount(now) : 0;
   });
   const isShown = useIsShown('chat', chatId);
+  // Only what the open chat asked for its message box anyway. The list itself asks nobody.
+  const places = useStore(knownBranches, (all) => (isShown ? all[chatId] : null));
+  const branches = useMemo(() => (chat ? branchesNow(chat, places) : NO_BRANCHES), [chat, places]);
+  const hidesBranches = useStore(side, ({ hidesBranches = false }) => hidesBranches);
   const isRenaming = useStore(renaming, (id) => id === chatId);
   const more = useRef<HTMLButtonElement>(null);
   const row = useRef<HTMLButtonElement>(null);
@@ -123,10 +131,16 @@ export const ChatRow = memo(function ChatRow({ chatId }: { chatId: string }) {
       `Chat: ${chat.title}`,
       chatCommands(chatId).map((command) => ({ text: command.name.replace(' this chat', ''), icon: command.icon, run: () => (command.leaves ? command.run() : run(command)) })),
     );
+  // With one branch, the line of the chat says it all.
+  const canFold = isShown && branches.rows.length + (branches.separateFrom ? 1 : 0) > 1;
+  const isUnfolded = canFold && !hidesBranches;
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === 'F2') renaming.set(chatId);
+    if (canFold && event.key === (hidesBranches ? 'ArrowRight' : 'ArrowLeft')) toggleBranches();
     if (event.key === 'Delete' || event.key === 'Backspace') {
-      const next = (row.current!.parentElement!.nextElementSibling ?? row.current!.parentElement!.previousElementSibling)?.querySelector('button');
+      const rows = [...row.current!.closest('section')!.querySelectorAll('.chatrow')];
+      const at = rows.indexOf(row.current!.parentElement!);
+      const next = (rows[at + 1] ?? rows[at - 1])?.querySelector('button');
       void removeChat(chatId, () => next?.focus());
     }
   };
@@ -136,25 +150,107 @@ export const ChatRow = memo(function ChatRow({ chatId }: { chatId: string }) {
   const about = [hasProblem && status, running > 0 && howMany(running)].filter(Boolean).join('. ') || undefined;
 
   return (
-    <div
-      className="chatrow"
-      onContextMenu={(event) => {
-        event.preventDefault();
-        showMenu();
-      }}
-    >
-      <button ref={row} type="button" data-chat={chatId} data-tip={about} aria-description={about} className={cx('item', isShown && 'cur')} aria-current={isShown || undefined} onClick={() => openChat(chatId)} onKeyDown={onKeyDown}>
-        <span className="t">{chat.title}</span>
-        {running > 0 && <Icon name="terminal" className="running" />}
-        {hasProblem && <Icon name="error" className="problem" />}
-        {!isQuiet && <small className={cx(state === 'working' && 'working', state === 'needs-you' && 'needed')}>{state === 'needs-you' ? 'Needs you' : canGoOn ? 'Can go on again' : status}</small>}
-      </button>
-      <button ref={more} type="button" className="icon" aria-label={`More for ${chat.title}`} aria-haspopup="menu" onClick={showMenu}>
-        <Icon name="more_horiz" />
-      </button>
-    </div>
+    <>
+      <div
+        className={cx('chatrow', canFold && 'folds')}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          showMenu();
+        }}
+      >
+        <button ref={row} type="button" data-chat={chatId} data-tip={about} aria-description={about} className={cx('item', branches.rows.length > 0 && 'lined', isShown && 'cur')} aria-current={isShown || undefined} aria-expanded={canFold ? isUnfolded : undefined} onClick={() => openChat(chatId)} onKeyDown={onKeyDown}>
+          <span className="first">
+            <span className="t">{chat.title}</span>
+            {running > 0 && <Icon name="terminal" className="running" />}
+            {hasProblem && <Icon name="error" className="problem" />}
+            {!isQuiet && <small className={cx(state === 'working' && 'working', state === 'needs-you' && 'needed')}>{state === 'needs-you' ? 'Needs you' : canGoOn ? 'Can go on again' : status}</small>}
+          </span>
+          {branches.rows.length > 0 && !isUnfolded && <BranchLine rows={branches.rows} />}
+        </button>
+        {canFold && (
+          <button type="button" className="icon fold" aria-label={`${isUnfolded ? 'Hide' : 'Show'} the branches of ${chat.title}`} onClick={toggleBranches}>
+            <Icon name={isUnfolded ? 'keyboard_arrow_down' : 'chevron_right'} />
+          </button>
+        )}
+        <button ref={more} type="button" className="icon dots" aria-label={`More for ${chat.title}`} aria-haspopup="menu" onClick={showMenu}>
+          <Icon name="more_horiz" />
+        </button>
+      </div>
+      {isUnfolded && <BranchesBelow chatId={chatId} title={chat.title} branches={branches} />}
+    </>
   );
 });
+
+const NO_BRANCHES: BranchesNow = { rows: [], separateFrom: null };
+
+const Pulls = ({ pulls }: { pulls: (Pull | undefined)[] }) => {
+  const text = pullsShort(pulls);
+  return (
+    text && (
+      <span className="pl">
+        <Icon name="merge" />
+        {text}
+      </span>
+    )
+  );
+};
+
+/** All that a chat has, in one line. */
+const BranchLine = ({ rows }: { rows: BranchRow[] }) => (
+  <span className="line">
+    <Icon name="call_split" />
+    {rows.length > 1 ? <span className="many">{rows.length} branches</span> : <BranchName name={rows[0]!.name} />}
+    <Pulls pulls={rows.flatMap(({ all }) => all.map(({ pull }) => pull))} />
+  </span>
+);
+
+/** Of the open chat, each branch. A click only shows it in the panel. */
+function BranchesBelow({ chatId, title, branches: { rows, separateFrom } }: { chatId: string; title: string; branches: BranchesNow }) {
+  const { shown, more, isAllFinished } = shownInList(rows);
+  return (
+    <div className="branchesof" role="group" aria-label={`Branches of ${title}`}>
+      {separateFrom && (
+        <button type="button" className="item sub is-now" onClick={() => openBranches(chatId)}>
+          <Icon name="check_circle" filled className="nowmark" />
+          <span className="t">
+            <span className="many">New branch, from {separateFrom}</span>
+            <span className="line">
+              <em>Goes on here</em>
+            </span>
+          </span>
+        </button>
+      )}
+      {shown.map((row) => (
+        <BranchItem key={row.name} row={row} onOpen={() => openBranches(chatId, row.name)} />
+      ))}
+      {more > 0 && (
+        <button type="button" className="item sub rest" onClick={() => openBranches(chatId)}>
+          {more} more{isAllFinished && ', finished'}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function BranchItem({ row: { name, all, isCurrent, isFinished }, row, onOpen }: { row: BranchRow; onOpen: () => void }) {
+  const main = mainOf(row);
+  const isWrong = isTrouble(main);
+  const pulls = all.map(({ pull }) => pull);
+  // What its pull request became says enough, and is shorter.
+  const said = isFinished && main.pull ? null : mostAbout(main);
+  return (
+    <button type="button" className={cx('item sub', isCurrent && 'is-now')} aria-label={[name, isCurrent && 'goes on here', said ?? pullsShort(pulls)].filter(Boolean).join(', ')} onClick={onOpen}>
+      <Icon name={isWrong ? 'error' : isCurrent ? 'check_circle' : 'call_split'} filled={isCurrent && !isWrong} className={isWrong ? 'trouble' : isCurrent ? 'nowmark' : undefined} />
+      <span className="t">
+        <BranchName name={name} />
+        <span className="line">
+          {isCurrent && !said && <em>Goes on here</em>}
+          {said ? <span className="many">{said}</span> : <Pulls pulls={pulls} />}
+        </span>
+      </span>
+    </button>
+  );
+}
 
 /** The title as a text box. Enter or leaving it saves, Escape does not. After a key, the focus is on the chat again. */
 function Rename({ chat }: { chat: Chat }) {

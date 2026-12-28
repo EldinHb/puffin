@@ -333,6 +333,10 @@ test('work that needs the commits of its branch cannot be separate, and can go i
   await shoot(garden, 'needs');
   await expect(main(garden)).toHaveText('Build on fix/one');
   await main(garden).click();
+  await expect(branchBox(garden)).toBeFocused(); // One click only asks for the name.
+  await expect(main(garden)).toHaveText('Accept into a new branch');
+  await garden.page.waitForTimeout(500);
+  await expect(view.locator('.accepted')).toHaveCount(1);
   await main(garden).click();
   await expect(view.locator('.accepted').last()).toContainText('Accepted into the new branch fix/two');
 });
@@ -386,7 +390,11 @@ async function openPull(garden: Puffin) {
 for (const isRefused of [false, true]) {
   test(`what is accepted into the branch of a pull request is pushed there after a yes${isRefused ? ', and a refusal stays on the card' : ''}`, async ({ garden }) => {
     const { page, view } = garden;
-    await garden.say(`A job to push${isRefused ? ', push refused' : ''}`);
+    await garden.say('A job');
+    // The played repository goes by the title. In a message, this word lets the agent ask something.
+    await page.locator('#side .item').first().press('F2');
+    await page.getByRole('textbox', { name: 'Title of this chat' }).fill(`A job to push${isRefused ? ', push refused' : ''}`);
+    await page.keyboard.press('Enter');
     await acceptInNewBranch(garden, 'fix/one');
     await openPull(garden);
     await garden.say('More');
