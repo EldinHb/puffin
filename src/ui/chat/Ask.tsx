@@ -380,7 +380,7 @@ function endOf({ meanwhile, answer, settled }: QuestionItem): { icon: 'check' | 
     case 'fine':
       return { icon: 'check', said: `You said it is fine as it is: “${meanwhile}”` };
     case 'taken-back':
-      return { icon: 'close', said: `Not needed any more. {from ? <Exact text={from.name} /> : 'The agent'} says: “${settled.why}”` };
+      return { icon: 'close', said: `Not needed any more. The agent says: “${settled.why}”` };
     case 'accepted':
       return { icon: 'check', said: `You accepted the work, made with “${meanwhile}”` };
     case 'thrown-away':
