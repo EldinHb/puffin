@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test } from 'vitest';
-import type { AnyPull, PullSettings } from '../src/plugins/git/contract.ts';
+import { asKept, settingsIn, type AnyPull, type PullSettings } from '../src/plugins/git/contract.ts';
 import { judgeMerge } from '../src/plugins/git/merges.ts';
 import type { Now } from '../src/plugins/git/pull-facts.ts';
 import { eventually, folder, online, stop, type TestClient } from './engine-client.ts';
@@ -46,13 +46,79 @@ async function nothing() {
   expect([sent(), pull.state]).toEqual([0, 'OPEN']);
 }
 
-test('merging stays off until the user chooses it, also when the rest is on', async () => {
+test('until the user chooses something it asks, and merges nothing by itself', async () => {
   ready();
   const on = await turnedOn({});
-  await eventually(() => expect(on.one()?.status.is).toBe('to-merge'));
+  await eventually(() => expect(on.one()).toMatchObject({ status: { is: 'to-merge' }, merge: { stops: [] } }));
   await nothing();
-  expect(on.one()?.merge).toBeUndefined();
   expect(await wentOut(on.client)).toEqual([]);
+});
+
+test.each<[string, (on: On) => Promise<unknown>]>([
+  ['“Never”', (on) => set(on, { merge: 'never' })],
+  ['agents off', (on) => set(on, { isOn: false })],
+  ['“Nothing” for this one', (on) => on.client.call(plugin, 'setPull', { url: URL, own: 'nothing' })],
+  ['Pause', (on) => on.client.call(plugin, 'pausePulls', { isPaused: true })],
+])('the click of the user works with %s, and still only for exactly what they saw', async (_, chooses) => {
+  ready();
+  const on = await turnedOn({});
+  await eventually(() => expect(on.one()).toBeDefined());
+  await chooses(on);
+  await eventually(() => expect(on.one()?.merge?.stops).toEqual([]));
+  await nothing();
+  for (const other of [{ commit: 'a'.repeat(40) }, { base: 'release' }, { way: 'merge' }]) expect(await click(on, other)).toBe('Look at it again, it changed.');
+  expect(sent()).toBe(0);
+  expect(await click(on)).toBe('It was done.');
+  expect(await wentOut(on.client)).toEqual(['yes: merge']);
+});
+
+const thread = () => pull.threads!.push({ id: 'T1', resolved: false, path: 'a.txt', line: 1, comments: [{ id: 'r1', author: 'kim', body: 'Wait.' }] });
+test.each<[string, string, () => void]>([
+  ['nobody approved it', 'waits-review', () => (pull.checks = 'SUCCESS')],
+  ['a check failed that need not pass', 'check-failed', () => {
+    ready();
+    Object.assign(pull, { checks: 'FAILURE', mergeState: 'UNSTABLE' });
+  }],
+  ['a comment is open', 'comments', () => {
+    ready();
+    thread();
+  }],
+])('%s, and GitHub allows it: only a click that names that goes over it', async (_, status, change) => {
+  change();
+  const on = await turnedOn({ isOn: false, merge: 'by-itself' });
+  await eventually(() => expect(on.one()).toMatchObject({ status: { is: status } }));
+  await eventually(() => expect(on.one()?.merge?.stops.length).toBeGreaterThan(0));
+  const { stops } = on.one()!.merge!;
+  expect(stops.every(({ isForUser }) => isForUser)).toBe(true);
+  expect(await click(on)).toBe('Look at it again, it changed.');
+  expect(await click(on, { over: stops.map((stop) => ({ ...stop, why: 'Something else.' })) })).toBe('Look at it again, it changed.');
+  await set(on, { isOn: true, own: 'nothing' });
+  await nothing(); // Not by itself.
+  expect(await click(on, { over: stops })).toBe('It was done.');
+  expect((await doneOf(on.client))[0]!.facts).toEqual(expect.arrayContaining(stops.map(({ why }) => `You merged it although: ${why}`)));
+  expect((await doneOf(on.client))[0]!.facts).not.toContain('All checks passed on it, and no comment was open.');
+});
+
+test('something new in the way since the user looked is not gone over, and neither is what GitHub does not allow', async () => {
+  ready();
+  thread();
+  const on = await turnedOn({ isOn: false });
+  await eventually(() => expect(on.one()?.merge?.stops).toHaveLength(1));
+  const over = on.one()!.merge!.stops;
+  pull.checks = 'FAILURE';
+  expect(await click(on, { over })).toBe('Look at it again, it changed.');
+  Object.assign(pull, { checks: 'SUCCESS', mergeState: 'BLOCKED' });
+  const blocked = { rule: 'allowed', why: 'The rules of the repository do not allow it yet.', about: null };
+  for (const isForUser of [false, true]) expect(await click(on, { over: [...over, { ...blocked, isForUser }] })).toBe('Look at it again, it changed.');
+  await eventually(() => expect(on.one()).not.toHaveProperty('merge'));
+  expect(sent()).toBe(0);
+});
+
+test('“never” counts when the user chose it, and not when it is only what an earlier version stored', () => {
+  const old = { isOn: true, own: 'by-itself', merge: 'never' };
+  expect([settingsIn(undefined).merge, settingsIn(old), settingsIn({ ...old, merge: 'by-itself' }).merge]).toEqual(['ask', { ...settingsIn({}), isOn: true, own: 'by-itself', merge: 'ask' }, 'by-itself']);
+  const other = asKept(old, { approve: 'never' });
+  expect([settingsIn(other).merge, settingsIn(asKept(other, { merge: 'never' })).merge, settingsIn(asKept(asKept(other, { merge: 'never' }), { approve: 'try' })).merge]).toEqual(['ask', 'never', 'never']);
 });
 
 test('it asks, and merges exactly what the user saw', async () => {
@@ -148,8 +214,7 @@ test('“Nothing” for this one, “Never” and paused: nothing is merged by i
   ready();
   const on = await turnedOn({ merge: 'never' });
   await eventually(() => expect(on.one()?.status.is).toBe('to-merge'));
-  expect(on.one()?.merge).toBeUndefined();
-  expect(await click(on)).toBe('Look at it again, it changed.');
+  await nothing();
   await on.client.call(plugin, 'pausePulls', { isPaused: true });
   await set(on, { merge: 'by-itself' });
   await nothing();
@@ -213,19 +278,6 @@ test.each<PullSettings['merge']>(['never', 'ask', 'by-itself'])('with “%s” t
   await eventually(() => expect(wait()).toMatchObject({ title: 'Ready to merge' }));
   expect(wait()).not.toHaveProperty('blocked');
   expect(wait()!.version).not.toBe(version);
-});
-
-test('with “Never” only what GitHub does not allow is in the way, and not what Puffin wants for a merge', async () => {
-  pull.checks = 'SUCCESS';
-  pull.decision = 'APPROVED';
-  review('APPROVE', 'robot[bot]');
-  const on = await turnedOn({ merge: 'never' });
-  await eventually(() => expect(github.calls).toContain('Now'));
-  await nothing();
-  expect(on.one()).toMatchObject({ status: { is: 'to-merge' } });
-  expect(on.one()).not.toHaveProperty('blocked');
-  await set(on, { merge: 'ask' });
-  await eventually(() => expect(on.one()).toMatchObject({ blocked: expect.stringContaining('Nobody else who can write there') as string }));
 });
 
 test.each<[string, (on: On) => Promise<unknown>]>([

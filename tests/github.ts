@@ -30,11 +30,12 @@ export interface Pull {
   from: string;
   draft: boolean;
   author: string;
-  threads?: { id: string; resolved: boolean; path: string; line: number; comments: Remark[] }[];
+  threads?: { id: string; resolved: boolean; /** The code changed since. */ outdated?: boolean; /** It came with a review of this kind. */ with?: string; path: string; line: number; comments: Remark[] }[];
   /** How many threads there are that it does not give. */
   olderThreads?: number;
   comments?: Remark[];
-  verdicts?: Remark[];
+  /** What somebody wrote with a review. `state` as GitHub calls it, and else only a comment. */
+  verdicts?: (Remark & { state?: string })[];
   /** Whom GitHub asks for a review. Each request is noted in `requests`. */
   asked?: string[];
   requests?: string[];
@@ -274,7 +275,7 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
         if (!pull) return answer({ issueOrPullRequest: null });
         const old = { id: 't1', createdAt: '2026-12-23T10:00:00Z', viewerDidAuthor: false, state: 'SUBMITTED', body: 'Why?', author: person('noor') };
         const remark = (one: Remark) => ({ ...about(one), id: one.id, createdAt: one.at ?? AT, state: one.pending ? 'PENDING' : 'SUBMITTED' });
-        return answer({ issueOrPullRequest: {
+        return answer({ defaultBranchRef: { name: 'main' }, issueOrPullRequest: {
           __typename: 'PullRequest', number: pull.number, url: urlOf(at, pull), title: pull.title, ...about(pull), state: pull.state, headRefOid: pull.headOid, baseRefName: pull.base, comments: list((pull.comments ?? []).map(remark)),
           reviews: list([{ ...about({ body: 'Looks fine.\r\n', author: 'robot[bot]' }), id: 'r1', submittedAt: AT }, { ...about({ body: 'Not sent yet', author: this.me }), id: 'r2', submittedAt: null }]),
           reviewThreads: list([{ id: 'T0', isResolved: true, viewerCanReply: true, viewerCanResolve: false, viewerCanUnresolve: true, path: 'a.txt', line: null, originalLine: 2, start: { nodes: [old] }, comments: list([old]) },
@@ -341,9 +342,9 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
     return {
       number: one.number, url: urlOf(at, one), title: one.title, state: one.state, updatedAt: this.changedAt(one), headRefName: one.head, headRefOid: this.headOf(one), baseRefName: one.base, viewerDidAuthor: one.author === this.me, headRepository: { nameWithOwner: one.from },
       reviewRequests: { nodes: (one.asked ?? []).map((login) => ({ requestedReviewer: { login } })) },
-      reviewThreads: page((one.threads ?? []).map((thread) => ({ id: thread.id, isResolved: thread.resolved, viewerCanResolve: true, path: thread.path, line: thread.line, originalLine: thread.line, ...this.within(thread.comments.map((it) => ({ ...remark('discussion_r')(it), state: 'SUBMITTED' }))) }))),
+      reviewThreads: page((one.threads ?? []).map((thread) => ({ id: thread.id, isResolved: thread.resolved, isOutdated: thread.outdated ?? false, viewerCanResolve: true, path: thread.path, line: thread.line, originalLine: thread.line, ...this.within(thread.comments.map((it) => ({ ...remark('discussion_r')(it), state: 'SUBMITTED', pullRequestReview: { state: thread.with ?? 'COMMENTED' } }))) }))),
       comments: page((one.comments ?? []).map(remark('issuecomment-'))),
-      reviews: page((one.verdicts ?? []).map((it) => ({ ...remark('pullrequestreview-')(it), state: 'COMMENTED', submittedAt: AT }))),
+      reviews: page((one.verdicts ?? []).map((it) => ({ ...remark('pullrequestreview-')(it), state: it.state ?? 'COMMENTED', submittedAt: AT }))),
     };
   }
 
@@ -384,7 +385,7 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
     }
     if (kind === 'merge') {
       const { sha, merge_method: way } = given as unknown as { sha: string; merge_method: string };
-      if (pull!.state !== 'OPEN' || (pull!.mergeState ?? 'CLEAN') !== 'CLEAN') return refused(405, { message: 'Pull Request is not mergeable' });
+      if (pull!.state !== 'OPEN' || !['CLEAN', 'UNSTABLE'].includes(pull!.mergeState ?? 'CLEAN')) return refused(405, { message: 'Pull Request is not mergeable' });
       if (sha !== this.headOf(pull!)) return refused(409, { message: 'Head branch was modified. Review and try the merge again.' });
       Object.assign(pull!, { state: 'MERGED', mergedBy: this.me, merged: { oid: 'e'.repeat(40), way } });
       return done({ sha: 'e'.repeat(40), merged: true, message: 'Pull Request successfully merged' });

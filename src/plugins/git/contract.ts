@@ -166,10 +166,20 @@ export const PullSettings = z.object({
   comments: z.enum(['ask', 'post']).default('ask'),
   /** "try": Puffin approves nothing, and shows which ones it would have by the rules. "by-itself": it approves those. It goes back to "try" by itself: see `wentBack`. */
   approve: z.enum(['never', 'try', 'by-itself']).default('try'),
-  /** The user's own, once somebody else approved the last commit. "ask": it waits for the user, with `merge` of the pull request. */
-  merge: z.enum(['never', 'ask', 'by-itself']).default('never'),
+  /** What Puffin does without being told with the user's own, once somebody else approved the last commit. "ask": it waits for the user. The click of the user works with each of them: see `merge` of the pull request. */
+  merge: z.enum(['never', 'ask', 'by-itself']).default('ask'),
 });
 export type PullSettings = z.infer<typeof PullSettings>;
+/**
+ * What is stored of them. In the first versions "never" was the usual choice for merging, and every other choice stored it too. So it
+ * only counts when the user chose it since: asking sends nothing.
+ */
+const KeptSettings = PullSettings.partial().extend({ choseMerge: z.boolean().optional() });
+export function settingsIn(stored: unknown): PullSettings {
+  const { choseMerge, merge, ...kept } = KeptSettings.parse(stored ?? {});
+  return PullSettings.parse({ ...kept, merge: merge === 'never' && !choseMerge ? undefined : merge });
+}
+export const asKept = (stored: unknown, change: Partial<PullSettings>) => ({ ...KeptSettings.parse(stored ?? {}), ...change, ...(change.merge !== undefined && { choseMerge: true }) });
 
 /** Which one works. */
 export const Chosen = z.object({ agentId: id, modelId: id, effortId: id.nullable() });
@@ -232,6 +242,16 @@ export type DiffLine = z.infer<typeof DiffLine>;
 export const Way = z.enum(['merge', 'squash', 'rebase']);
 export type Way = z.infer<typeof Way>;
 const MERGE_RULES = ['approval', 'comments', 'checks', 'target', 'allowed'] as const;
+export const MergeStop = z.object({
+  rule: z.enum(MERGE_RULES),
+  /** A sentence of Puffin. */
+  why: z.string(),
+  /** An account, as a quotation. */
+  about: z.string().nullable(),
+  /** GitHub allows the merge all the same, so only Puffin itself stops for it. The user can go over it: `over` of `mergePull` names it. */
+  isForUser: z.boolean().optional(),
+});
+export type MergeStop = z.infer<typeof MergeStop>;
 /** What a merge would bring where, for one of the user's own that is ready. */
 export const Merge = z.object({
   /** These three are what the user says yes to: `mergePull` names them. */
@@ -239,7 +259,7 @@ export const Merge = z.object({
   /** Who approved exactly this commit, and counts: a person who can write there, and not the user. */
   approvedBy: z.array(z.string()),
   /** What is in the way, the most telling first. Empty: it can be merged. */
-  stops: z.array(z.object({ rule: z.enum(MERGE_RULES), /** A sentence of Puffin. */ why: z.string(), /** An account, as a quotation. */ about: z.string().nullable() })),
+  stops: z.array(MergeStop),
 });
 export type Merge = z.infer<typeof Merge>;
 
@@ -267,6 +287,15 @@ export const NOT_WHOLE: Record<NonNullable<WholeChange['not']>, string> = {
   'not-read': 'Puffin could not read all of it.',
 };
 
+/** Open threads, requests for changes and failed checks. `takeBefore` answers it, and `beforeInWords` asks it. */
+export const Before = z.object({
+  comments: z.number().int(),
+  checks: z.number().int(),
+  /** The comments, the newest first, and at most ten. Words of others: only for the eyes of the user, in the window. */
+  from: z.array(z.object({ author: Person, /** Its first words. */ text: z.string(), url: z.string(), path: z.string().nullable(), /** This asked for changes. */ isRequest: z.boolean() })),
+});
+export type Before = z.infer<typeof Before>;
+
 export const AnyPull = PullRequest.omit({ cannotWatch: true }).extend({
   /** The newest commit. */
   head: z.string(),
@@ -281,9 +310,14 @@ export const AnyPull = PullRequest.omit({ cannotWatch: true }).extend({
   problem: Problem.nullable(),
   /** Of others, once the agent read the newest commit: the rules that do not hold for approving it, the most telling first. Empty: Puffin would approve it. Absent when that is not known, or the user chose "never". */
   stops: z.array(Stop).optional(),
-  /** Of the user's own that are approved and ready, unless the user chose "never" for merging. */
+  /**
+   * Of the user's own, whatever they chose for merging and also where agents are off: once it is ready ("to-merge" and "left-ready"),
+   * and else as soon as GitHub allows a merge and no agent is at it. Then only stops with `isForUser` are in it.
+   */
   merge: Merge.optional(),
-  /** For "to-merge": why it cannot be merged now, a sentence of Puffin. Also when the user chose "never" for merging, and then only what GitHub does not allow. Absent when nothing is known to be in the way. */
+  /** What was there before agents were on for it and can still ask for something. It is a question beside the status. */
+  before: Before.optional(),
+  /** For "to-merge": why GitHub does not allow it now, a sentence of Puffin. Absent when nothing is known to be in the way. */
   blocked: z.string().optional(),
   /** The chat to open: the one that made it, or that has its review. `itemId` is the card that waits in it. */
   chat: z.object({ chatId: id, turnId: id.nullable(), itemId: id.nullable() }).nullable(),
@@ -482,12 +516,12 @@ export const git = contract({
     setPull: { permission: null, params: z.strictObject({ url: z.string(), own: Own.nullable().optional(), agent: Chosen.nullable().optional() }), result: nothing },
     /** At once, in all projects, and also after a restart. What is being sent is finished. By hand all still works. After it everything is judged again. */
     pausePulls: { permission: null, params: z.strictObject({ isPaused: z.boolean() }), result: nothing },
-    /** The answer to status "before". No leaves them as they are; what is new in them counts. */
+    /** The answer to `before` of the pull request. No leaves them as they are; what is new in them counts. */
     takeBefore: { permission: null, params: z.strictObject({ url: z.string(), isYes: z.boolean() }), result: nothing },
     /** One of someone else, now, whatever the settings say. The user's own: `startReview`. */
     reviewPull: { permission: null, params: z.strictObject({ url: z.string() }), result: nothing },
-    /** The click of the user on one that is ready. It names what `merge` of the pull request shows; anything else is refused with "outdated", and so is what is not ready any more. Also while everything is paused. */
-    mergePull: { permission: null, params: z.strictObject({ url: z.string(), commit: z.string(), base: z.string(), way: Way }), result: nothing },
+    /** The click of the user. It names what `merge` of the pull request shows, with `over` its `stops` when there are any; anything else is refused with "outdated", and so is what GitHub does not allow. Also while everything is paused, and whatever the setting says. */
+    mergePull: { permission: null, params: z.strictObject({ url: z.string(), commit: z.string(), base: z.string(), way: Way, over: z.array(MergeStop).optional() }), result: nothing },
     /** "Not this one". It is quiet until something changes in it. */
     leaveMerge: { permission: null, params: z.strictObject({ url: z.string(), commit: z.string() }), result: nothing },
     /** In the user's own words and name. `sendId` is one of the window, the same when it is tried again: then Puffin first looks whether it is there. The agent leaves this thread alone after it. */

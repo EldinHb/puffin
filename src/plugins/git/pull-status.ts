@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { AnyPull, WentBack } from './contract.ts';
+import type { AnyPull, Before, WentBack } from './contract.ts';
 import { type PluginWait, type Problem, type ReviewItem, WatchItem } from '../../protocol/index.ts';
 
 // Who has the ball in a pull request, and the words for it. The list, its tab and the chats all read this.
@@ -24,8 +24,6 @@ export const PullStatus = z.discriminatedUnion('is', [
   z.object({ is: z.literal('changed-often') }),
   /** The agent needs the user, for this reason. */
   z.object({ is: z.literal('stopped'), why: WatchItem.shape.why }),
-  /** From before the user turned it on. `takeBefore` answers it. */
-  z.object({ is: z.literal('before'), comments: count, checks: count }),
   /** Nobody works on these by itself. */
   z.object({ is: z.literal('comments'), comments: count }),
   z.object({ is: z.literal('changes-asked'), who }),
@@ -62,7 +60,7 @@ export const BALLS = ['you', 'agent', 'others', 'done'] as const;
 export type Ball = (typeof BALLS)[number];
 
 const BALL: Record<PullStatus['is'], Ball> = {
-  left: 'you', ready: 'you', 'to-merge': 'you', reviewed: 'you', 'changed-often': 'you', 'changed-after': 'you', stopped: 'you', before: 'you', comments: 'you', 'changes-asked': 'you', 'check-failed': 'you', 'asks-review': 'you',
+  left: 'you', ready: 'you', 'to-merge': 'you', reviewed: 'you', 'changed-often': 'you', 'changed-after': 'you', stopped: 'you', comments: 'you', 'changes-asked': 'you', 'check-failed': 'you', 'asks-review': 'you',
   works: 'agent', sends: 'agent', reviews: 'agent', turn: 'agent', paused: 'agent', 'agent-limit': 'agent', trouble: 'agent',
   'waits-review': 'others', checks: 'others', draft: 'others', others: 'others', 'left-ready': 'others',
   posted: 'done', approved: 'done', merged: 'done', closed: 'done',
@@ -116,10 +114,6 @@ export function inWords(status: PullStatus): string {
     case 'changed-often': return 'This changed 3 times since the first review';
     case 'changed-after': return 'Changed after the approval';
     case 'stopped': return STOPPED[status.why];
-    case 'before': {
-      const { comments, checks } = status;
-      return comments ? `${plural(comments, 'comment')} ${comments === 1 ? 'was' : 'were'} there before` : checks === 1 ? 'A check had failed before' : `${checks} checks had failed before`;
-    }
     case 'comments': return plural(status.comments, 'open comment');
     case 'changes-asked': return status.who.length ? `${listed(status.who)} ${status.who.length === 1 ? 'asks' : 'ask'} for changes` : 'Somebody asks for changes';
     case 'check-failed': return 'A check failed';
@@ -148,6 +142,10 @@ export function inWords(status: PullStatus): string {
   }
 }
 
+/** The question about what was there before agents were on. It stands beside the status, and never takes its place. */
+export const beforeInWords = ({ comments, checks }: Pick<Before, 'comments' | 'checks'>) =>
+  comments ? `Should the agent work on ${comments === 1 ? 'an older comment' : `${comments} older comments`}?` : `Should the agent fix ${checks === 1 ? 'a check that failed' : `${checks} checks that failed`} before?`;
+
 export function backInWords({ is, who }: WentBack): string {
   if (is === 'rules') return 'You changed the rules, so Puffin approves nothing by itself here until you turn it on again.';
   const what = { 'changes-asked': `${who ?? 'somebody'} asked for changes`, dismissed: `${who ?? 'somebody'} took that approval back`, reverted: 'it was taken back', 'not-read': 'so much came into the default branch after it that it is not sure whether it was taken back' }[is];
@@ -163,10 +161,14 @@ export function backOf(repositoryId: string, { source, at, ...back }: WentBack, 
 /** With these a yes without words sends the round of `roundId`, so it names what goes: its `commit`, and each of its answers. */
 export const sendsRound = (why: WatchItem['why']) => why === 'ready' || why === 'sensitive' || why === 'unknown-send';
 
-const isGroup = (is: PullStatus['is']): is is Exclude<NonNullable<PluginWait['group']>, 'went-back'> => is !== 'left' && is !== 'ready' && is !== 'reviewed' && BALL[is] === 'you';
+const isGroup = (is: PullStatus['is']): is is Exclude<NonNullable<PluginWait['group']>, 'went-back' | 'before'> => is !== 'left' && is !== 'ready' && is !== 'reviewed' && BALL[is] === 'you';
 
 /** For the Inbox: what is under "Waits for you" where agents are on. What has a card in a chat is there with that. */
-export function waitOf({ source, status, chat, since, head, problem, blocked }: Pick<AnyPull, 'source' | 'status' | 'chat' | 'since' | 'head' | 'problem' | 'blocked'>, projectId: string | null): PluginWait | null {
-  if (!isGroup(status.is) || chat?.itemId) return null;
-  return { id: `pull:${source.url}`, version: JSON.stringify([head, status, blocked]), since, projectId, title: blocked ? 'Cannot be merged yet' : inWords(status), about: `Pull request ${source.number}`, problem, note: null, opens: { tabId: 'pull-request', about: source.url }, group: status.is, ...(blocked && { blocked }), source };
+export function waitOf({ source, status, chat, since, head, problem, blocked, before, review }: Pick<AnyPull, 'source' | 'status' | 'chat' | 'since' | 'head' | 'problem' | 'blocked' | 'before' | 'review'>, projectId: string | null): PluginWait | null {
+  if (chat?.itemId) return null;
+  const about = { id: `pull:${source.url}`, since, projectId, about: `Pull request ${source.number}`, problem, note: null, opens: { tabId: 'pull-request', about: source.url }, source };
+  if (isGroup(status.is)) return { ...about, version: JSON.stringify([head, status, blocked]), title: blocked ? 'Cannot be merged yet' : inWords(status), group: status.is, ...(blocked && { blocked }) };
+  // Once it is approved, what is older holds nothing up. While an agent is at it, it waits for the end of that.
+  if (!before || review === 'approved' || ballOf(status) !== 'others') return null;
+  return { ...about, version: JSON.stringify(['before', before.from.map(({ url }) => url), before.checks]), title: beforeInWords(before), group: 'before' };
 }

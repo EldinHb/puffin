@@ -99,11 +99,11 @@ test('nothing is read or approved until the user turns it on, and then approving
   const { client, repositoryId } = await opened();
   await client.call(plugin, 'setPullsForAll', { leavesPart: false, reviewer: agentIds });
   const at = await place(client);
-  await eventually(() => expect(at().settings).toMatchObject({ isOn: false, approve: 'try', merge: 'never', comments: 'ask', own: 'prepare' }));
+  await eventually(() => expect(at().settings).toMatchObject({ isOn: false, approve: 'try', merge: 'ask', comments: 'ask', own: 'prepare' }));
   await nothing(one);
   expect(turns).toBe(0);
   // What is not stored is the careful choice, also of an older version.
-  expect([PullSettings.parse({}), PullSettings.parse({ isOn: true })]).toMatchObject([{ isOn: false, approve: 'try', merge: 'never' }, { isOn: true, approve: 'try', merge: 'never' }]);
+  expect([PullSettings.parse({}), PullSettings.parse({ isOn: true })]).toMatchObject([{ isOn: false, approve: 'try', merge: 'ask' }, { isOn: true, approve: 'try', merge: 'ask' }]);
   await client.call(plugin, 'setPulls', { repositoryId, isOn: true });
   const on = await follow(client, repositoryId);
   await is(on, 38, 'alone');
@@ -431,7 +431,7 @@ test('Puffin starts with trying it out, and only the user turns more on', async 
   const on = await turnedOn();
   const at = await place(on.client);
   await is(on, 38, 'alone');
-  expect(at().settings).toMatchObject({ approve: 'try', merge: 'never' });
+  expect(at().settings).toMatchObject({ approve: 'try', merge: 'ask' });
   await nothing(one);
   expect(await refusal(on.client.call(plugin, 'setPulls', { repositoryId: 'other', approve: 'by-itself' }))).toBe('You do not trust this folder.');
   expect(existsSync(folder)).toBe(true);

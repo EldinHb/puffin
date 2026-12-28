@@ -190,7 +190,7 @@ A project without checks says "This project has no checks, so nothing here is sa
 - **It goes back by itself.** When someone asks for changes in something Puffin approved, or it is reverted, approving stops in that project: "Puffin approved this, and ravi asked for changes. It approves nothing here until you look."
 
 ## Merging
-Only your own. **Never** (default), **Ask me**, or **By itself**. Always needed: a person with write access approved exactly the last commit (not a bot, not the author, not your own account), all checks passed on that same commit, no comment is open, and the repository allows it for you without going around its rules. Puffin asks again right before. If it is merged already, nothing happens. Puffin uses the way of merging of the repository, and does not delete the branch.
+Only your own. **Never**, **Ask me** (default), or **By itself**. This is about what Puffin does or asks without being told: your own click works with each of them, as soon as GitHub allows it, and names what Puffin itself would have waited for. Always needed for Puffin itself: a person with write access approved exactly the last commit (not a bot, not the author, not your own account), all checks passed on that same commit, no comment is open, and the repository allows it for you without going around its rules. Puffin asks again right before. If it is merged already, nothing happens. Puffin uses the way of merging of the repository, and does not delete the branch.
 
 The question has the fixed look of approvals: "Merge pull request 36 into main?" with its title as a quotation, the commit and the three facts. "Not this one" is quiet until something changes. With "Never" the tab of one that is ready says so, with "Merge on GitHub" and "Change in Settings". Honest limit, in the text of the choice: Puffin cannot know whether a colleague looked themselves or let an agent approve.
 
@@ -214,7 +214,7 @@ A page of the plugin Git, gone when that is off. The first part is per repositor
 | Reviews of others | When my review is asked; All of them; Nothing | When my review is asked |
 | When it has comments | Ask me first; Post them by itself | Ask me first |
 | Approve what is safe | Never; Try it out first; By itself | Try it out first |
-| Merge your own | Never; Ask me; By itself | Never |
+| Merge your own | Never; Ask me; By itself | Ask me |
 | *All projects:* Agent for reviews | agent and model | that of new chats |
 | Leave part of the subscription for you | on, off | on: agents stop with pull requests at 80% of the week |
 | Last line of what agents write | text | the present line |

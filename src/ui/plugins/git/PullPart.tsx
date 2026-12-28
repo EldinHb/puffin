@@ -65,15 +65,15 @@ export function PullPart({ pull, isPaused, place: { login, settings } }: { pull:
         )}
       </div>
       {pull.blocked && !pull.merge && <p>{pull.blocked}</p>}
-      {status.is === 'before' && (
+      {pull.before && (
         <div className="setting">
-          <span>Work on {status.comments + status.checks === 1 ? 'this' : 'these'} too?</span>
+          <span>Work on {pull.before.comments + pull.before.checks === 1 ? 'this' : 'these'} too?</span>
           <span className="row">
             <button type="button" className="text" aria-disabled={isBusy || undefined} onClick={() => void takeBefore(source.url, false)}>
-              Leave {status.comments + status.checks === 1 ? 'it' : 'them'}
+              Leave {pull.before.comments + pull.before.checks === 1 ? 'it' : 'them'}
             </button>
             <button type="button" className="tonal" aria-disabled={isBusy || undefined} onClick={() => void takeBefore(source.url, true)}>
-              Work on {status.comments + status.checks === 1 ? 'it' : 'them'}
+              Work on {pull.before.comments + pull.before.checks === 1 ? 'it' : 'them'}
             </button>
           </span>
         </div>

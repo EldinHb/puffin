@@ -5,7 +5,7 @@ import { ProblemError, type Problem, type PullRequestItem, type ReviewItem, type
 import { Followers } from '../followers.ts';
 import { changedMeanwhile, fakeChange, isChanged } from './fake-change.ts';
 import { fakePulls, headOf, REPLIED } from './fake-pulls.ts';
-import { git as contract, manifest, type Commit, type GitFile, type GitState, type PullRequest, type Thread, MEANS, MOST_ROUNDS, NOT_WITH, type Watch, SIGNATURE } from './contract.ts';
+import { git as contract, manifest, type AnyPull, type Commit, type GitFile, type GitState, type PullRequest, type Thread, MEANS, MOST_ROUNDS, NOT_WITH, type Watch, SIGNATURE } from './contract.ts';
 import { Otherwise } from './outward.ts';
 import { sendsRound, watchedThere, WORKED_ON, type PullStatus } from './pull-status.ts';
 import { mustName, projectOf, signed } from './shared.ts';
@@ -85,8 +85,8 @@ const PULLS: { number: number; title: string; isMine: boolean; says: Remark[]; s
 ];
 
 /** What the list of all pull requests plays, beside what is watched. */
-const ALL: { number: number; title: string; by: string; status: PullStatus; checks?: PullRequest['checks']; review?: PullRequest['review'] }[] = [
-  ...PULLS.filter(({ isMine }) => isMine).map(({ number, title }) => ({ number, title, by: 'sam', review: 'changes-asked' as const, status: ({ 42: { is: 'works', comments: 2, who: ['noor'], checks: 0, round: 1, of: 3 }, 43: { is: 'before', comments: 1, checks: 0 }, 44: { is: 'works', comments: 0, who: [], checks: 1, round: 2, of: 3 }, 45: { is: 'turn' } } as Record<number, PullStatus>)[number] ?? { is: 'waits-review' as const, who: ['noor'] } })),
+const ALL: { number: number; title: string; by: string; status: PullStatus; before?: AnyPull['before']; checks?: PullRequest['checks']; review?: PullRequest['review'] }[] = [
+  ...PULLS.filter(({ isMine }) => isMine).map(({ number, title }) => ({ number, title, by: 'sam', review: 'changes-asked' as const, ...(number === 43 && { before: { comments: 1, checks: 0, from: [{ author: NOOR, text: 'Can it also wait for the rain?', url: sourceOf('pull-request', 43, '').url, path: 'src/water/plan.ts', isRequest: false }] } }), status: ({ 42: { is: 'works', comments: 2, who: ['noor'], checks: 0, round: 1, of: 3 }, 43: { is: 'waits-review', who: ['noor'] }, 44: { is: 'works', comments: 0, who: [], checks: 1, round: 2, of: 3 }, 45: { is: 'turn' } } as Record<number, PullStatus>)[number] ?? { is: 'waits-review' as const, who: ['noor'] } })),
   { number: 36, title: 'Sort the plants by thirst', by: 'sam', status: { is: 'to-merge' }, review: 'approved' },
   { number: 37, title: 'A colour for each bed', by: 'sam', status: { is: 'checks' }, checks: 'running' },
   { number: 38, title: 'Read the forecast in parts', by: 'noor', status: { is: 'reviewed', comments: 2 } },
@@ -249,6 +249,7 @@ export const fakeGit = (pace = 15) => ({
       const isClean = number === 39;
       const itemId = host.chats.addItem(one.chatId, {
         kind: 'review', source: sourceOf('pull-request', number, pullOf(number).title), commit: one.commit, isClean, text: isClean ? 'I read all of it, and would change nothing.' : 'Two things before this can go in.', problem: null, posted: null, state: 'open',
+        looked: { said: 'Two other places read the forecast, `src/plan.ts` and `src/frost.ts`. Both still work. No test reads it in parts.', files: ['src/frost.ts', 'src/plan.ts', 'tests/forecast.test.ts'], more: 0, rules: { branch: 'main', given: ['AGENTS.md', '.claude/rules/tests.md'], read: ['AGENTS.md'], changed: isClean ? [] : ['CLAUDE.md'] } },
         comments: isClean ? [] : [
           { id: 'r1', path: 'src/forecast.ts', line: 14, side: 'new', code: 'for (const part of parts) await read(part);', text: 'This reads one part after the other. Together would be faster.' },
           { id: 'r2', path: 'src/forecast.ts', line: 31, side: 'old', code: 'if (!parts.length) return [];', text: 'Without this line an empty forecast fails.' },
