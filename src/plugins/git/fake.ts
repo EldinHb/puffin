@@ -396,7 +396,7 @@ export const fakeGit = (pace = 15) => ({
     return {
       read: async (sources) => {
         signedIn();
-        if (existsSync(SLOW)) await wait(1500);
+        if (existsSync(SLOW)) await sleep(1500, undefined, { signal: stopping.signal });
         return sources.map(({ number }) => ({ text: ISSUES.find((one) => one.source.number === number)?.text ?? 'The warning used the date of the server.', isCut: false }));
       },
       calls: {
@@ -516,7 +516,7 @@ export const fakeGit = (pace = 15) => ({
         },
         read: ({ repositoryId: given, link }) => {
           signedIn();
-          const repositoryId = given ?? host.repositories()[0]?.id ?? null;
+          const repositoryId = given ?? (link.includes('/garden/greenhouse/') ? (host.repositories()[0]?.id ?? null) : null);
           const number = Number(/(\d+)\D*$/.exec(link)?.[1]);
           const issue = ISSUES.find((one) => one.source.number === number);
           if (issue) return { source: issue.source, repositoryId, author: issue.author, isMine: false, at: Date.now() - 30 * HOUR, text: issue.text, threads: [], notShown: { comments: 0, reviews: 0, threads: 0 } };

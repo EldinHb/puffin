@@ -1,5 +1,5 @@
 import { wanted } from './asks.ts';
-import { ProblemError, repositoriesOf, toProblem, type Agent, type Attachment, type Pointed, type Problem } from '../../protocol/index.ts';
+import { ProblemError, repositoriesOf, toProblem, type Agent, type Attachment, type Pointed, type Problem, type Source } from '../../protocol/index.ts';
 import { engineState, onBack, request, subscribe } from '../client.ts';
 import { drawNow, focusInside, panelElement } from '../lib/focus.ts';
 import { isTextList } from '../lib/check.ts';
@@ -13,6 +13,7 @@ import { remember, removal, say, side, showSnack } from '../shell/state.ts';
 import { nameFrom, PREVIEW } from '../studio/names.ts';
 import { addRest } from './add-files.ts';
 import { coming, filesOf, leaving, returnFiles, setFiles, whyGone } from './files.ts';
+import { linksOf, returnLinks, setLinks } from './linked.ts';
 import { modesFor, type ModeChoice } from './modes.ts';
 import { addPoint, points, setPoint } from './pointed.ts';
 import { isWorking } from './turns.ts';
@@ -78,7 +79,8 @@ export const openNewChat = () => openTab('chat', null, { isIt: isNew });
 /** The start of a plugin: a new one, one like the plugin `from`, or another chat about the one in this project. */
 export function openPluginStart(from: string | null = null, projectId: string | null = null) {
   const { id } = openTab('chat', null, { isIt: (tab) => canBegin(tab) && Boolean(choices.get()[tab.id]?.studio) });
-  choose(id, { studio: { from }, projectId, source: null });
+  choose(id, { studio: { from }, projectId });
+  setLinks(id, []);
   focusInside(id);
 }
 
@@ -95,7 +97,7 @@ export function newChat() {
 }
 
 export const isUntouched = (tab: Tab) => tab.kind === 'chat' && tab.about === null && isEmptyDraft(tab.id);
-export const isEmptyDraft = (key: string) => !drafts.get()[key] && !points.get()[key] && !filesOf(key).length && !isAdding(key);
+export const isEmptyDraft = (key: string) => !drafts.get()[key] && !points.get()[key] && !filesOf(key).length && !linksOf(key).length && !isAdding(key);
 const isAdding = (key: string) => coming.get().some((one) => one.key === key);
 
 /** Closes the tab of a chat. Text in one that never started would be lost, so that can be undone. */
@@ -107,6 +109,7 @@ export function closeChat(tab: Tab) {
   const text = tab.about === null ? drafts.get()[tab.id] : undefined;
   const pointed = points.get()[tab.id];
   const files = filesOf(tab.id);
+  const sources = linksOf(tab.id);
   const choice = choices.get()[tab.id];
   const adding = coming.get().filter(({ key }) => key === tab.id);
   close(tab.id);
@@ -114,22 +117,23 @@ export function closeChat(tab: Tab) {
   forgetDraft(tab.id);
   if (adding.length) coming.set((now) => now.filter((one) => !adding.includes(one)));
   // One that is being sent goes on, and its chat comes in the sidebar.
-  if ((!text && !pointed && !files.length && !adding.length) || isStarting(tab.id)) return;
+  if ((!text && !pointed && !files.length && !sources.length && !adding.length) || isStarting(tab.id)) return;
   showSnack('You closed a message you had not sent.', {
     name: 'Bring back the message you closed',
     run: () => {
-      const { id } = putInNewChat({ text: text ?? '', pointed, files }, choice);
+      const { id } = putInNewChat({ text: text ?? '', pointed, files, sources }, choice);
       if (adding.length) addRest(id, adding);
       focusInside(id);
     },
   });
 }
 
-function putInNewChat({ text, pointed, files }: { text: string; pointed: Pointed | null | undefined; files: Attachment[] }, choice: Partial<Choice> | null | undefined) {
+function putInNewChat({ text, pointed, files, sources }: { text: string; pointed: Pointed | null | undefined; files: Attachment[]; sources: Source[] }, choice: Partial<Choice> | null | undefined) {
   const tab = openNewChat();
   addToDraft(tab.id, text);
   addPoint(tab.id, pointed);
   returnFiles(tab.id, files);
+  returnLinks(tab.id, sources);
   if (choice) choose(tab.id, choice);
   return tab;
 }
@@ -240,12 +244,19 @@ function goneSince(asked: Start, choice: Choice, { project, agent, model }: Star
   return null;
 }
 
+/** What a message is about does not say what to do with it. */
+function onlyLinks(key: string) {
+  const all = linksOf(key);
+  if (all.length) setProblem(key, { code: 'invalid', message: `Say what the agent should do with ${all.length > 1 ? 'these links' : 'this link'}.`, fix: null });
+}
+
 /** `asked` is what the message was for when the user chose Send, for one that waited. */
 async function start(tabId: string, asked?: Start) {
   const text = drafts.get()[tabId]?.trim() ?? '';
   const files = filesOf(tabId);
   // A second Enter must not start another chat.
-  if ((!text && !files.length) || isStarting(tabId)) return;
+  if (isStarting(tabId)) return;
+  if (!text && !files.length) return onlyLinks(tabId);
   const choice = choices.get()[tabId] ?? lastChoice.get();
   const now = resolve(engineState(), choice);
   const gone = asked && goneSince(asked, choice, now);
@@ -264,7 +275,7 @@ async function start(tabId: string, asked?: Start) {
     if (!model) throw new ProblemError('agent-unavailable', `${agent.name} has no models to choose from.`, 'Choose another agent, or start Puffin again.');
     const projectId = project?.id ?? (await beginPlugin(tabId, text || files[0]!.name.replace(/\.[^.]*$/, ''), choice.studio!.from));
     if (!projectId) return;
-    await deliver(putOnItsWay(tabId, text, { projectId, agentId: agent.id, modelId: model.id, effortId, modeId, limit, repositories: !project || repositories === project.repositories ? null : repositories, source: choice.source }, { pointed: points.get()[tabId], files }));
+    await deliver(putOnItsWay(tabId, text, { projectId, agentId: agent.id, modelId: model.id, effortId, modeId, limit, repositories: !project || repositories === project.repositories ? null : repositories }, { pointed: points.get()[tabId], files, sources: linksOf(tabId) }));
     readWarnings(agent);
   });
 }
@@ -280,7 +291,10 @@ export async function sendDraft(chatId: string): Promise<boolean> {
   if (!engineState().chats.has(chatId)) return false; // Removed meanwhile. It is in the box when the chat comes back.
   const text = drafts.get()[chatId]?.trim() ?? '';
   const files = filesOf(chatId);
-  if (!text && !files.length) return false;
+  if (!text && !files.length) {
+    onlyLinks(chatId);
+    return false;
+  }
   const isSent = await attempt(chatId, async () => {
     needConnection();
     const pointed = points.get()[chatId];
@@ -288,8 +302,10 @@ export async function sendDraft(chatId: string): Promise<boolean> {
     const repliesTo = askedIn(engineState().chats.get(chatId))?.id === answers ? answers : undefined;
     setDraft(chatId, '');
     setPoint(chatId, null);
+    const sources = linksOf(chatId);
     setFiles(chatId, []);
-    await deliver(putOnItsWay(chatId, text, null, { pointed, files, repliesTo }));
+    setLinks(chatId, []);
+    await deliver(putOnItsWay(chatId, text, null, { pointed, files, sources, repliesTo }));
   });
   if (!isSent && isWaiting && engineState().chats.has(chatId)) tellNotSent(chatId);
   return isSent;
@@ -341,7 +357,7 @@ export function startPointed(projectId: string, text: string, pointed: Pointed) 
 
 /** Waits until the engine has the message, and does what follows from that. */
 async function deliver(message: Sending) {
-  const { key, text, start, pointed, files, repliesTo } = message;
+  const { key, text, start, pointed, files, sources, repliesTo } = message;
   const isFirst = engineState().chats.size === 0;
   try {
     const chatId = await carryOut(message);
@@ -353,6 +369,7 @@ async function deliver(message: Sending) {
       setDraft(key, text);
       setPoint(key, pointed);
       setFiles(key, files);
+      setLinks(key, sources);
       choose(key, { ...start, stop: { at: start.limit } });
       bringBack(key);
       tellNotSent(key);
@@ -365,15 +382,17 @@ async function deliver(message: Sending) {
       if (isEmpty) beginDraft(key, repliesTo ?? null);
       addPoint(key, pointed);
       returnFiles(key, files);
+      returnLinks(key, sources);
     }
     throw (isMissing && (await whyGone(files))) || error;
   }
 }
 
 /** The empty chat in this tab is a real one now. */
-function began(tabId: string, chatId: string, { text, files }: Sending, isFirst: boolean) {
+function began(tabId: string, chatId: string, { text, files, sources }: Sending, isFirst: boolean) {
   const typedSince = drafts.get()[tabId];
   const addedSince = filesOf(tabId).filter(({ id }) => !files.some((one) => one.id === id));
+  const linkedSince = linksOf(tabId).filter(({ url }) => !sources.some((one) => one.url === url));
   if (tabById(tabId)) {
     retarget(tabId, chatId);
     remember(`chat:${chatId}`);
@@ -383,6 +402,7 @@ function began(tabId: string, chatId: string, { text, files }: Sending, isFirst:
   forgetDraft(tabId);
   if (typedSince && typedSince.trim() !== text) setDraft(chatId, typedSince);
   returnFiles(chatId, addedSince);
+  returnLinks(chatId, linkedSince);
   coming.set((now) => (now.some(({ key }) => key === tabId) ? now.map((one) => (one.key === tabId ? { ...one, key: chatId } : one)) : now));
   if (isFirst) side.set((now) => ({ ...now, isOpen: true }));
 }
@@ -412,10 +432,11 @@ export function modeOf(tab: Tab): { all: ModeChoice[]; nowId: string | null; has
 
 export async function takeBack(chatId: string, messageId: string) {
   await attempt(chatId, async () => {
-    const { text, pointed, files } = await request('takeBackMessage', { chatId, messageId });
+    const { text, pointed, files, sources } = await request('takeBackMessage', { chatId, messageId });
     addToDraft(chatId, text);
     addPoint(chatId, pointed);
     returnFiles(chatId, files);
+    returnLinks(chatId, sources);
   });
 }
 

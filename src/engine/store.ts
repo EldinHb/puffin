@@ -149,6 +149,10 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   `,
   // Nothing is different in the tables. A question can stay open after its turn, and an older app would let it expire, or show it as one that holds up the agent.
   '',
+  // Kept free for the specialists.
+  '',
+  // Nothing is different in the tables. A message can be about several issues and pull requests, and an older app would forget all but the first.
+  '',
 ];
 
 /** An app with a lower one does not open the database. See "What an older version can read" in docs/development.md. */

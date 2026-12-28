@@ -1,9 +1,10 @@
-import { Access, Source, type Agent, type AgentModel, type ClientState, type Project, type ProjectRepository } from '../../protocol/index.ts';
+import { Access, type Agent, type AgentModel, type ClientState, type Project, type ProjectRepository } from '../../protocol/index.ts';
 import { isRecord, isTextList, isTextRecord } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
 import { ownProjects } from '../lib/places.ts';
 import { beginDraft } from './answers.ts';
 import { setFiles } from './files.ts';
+import { setLinks } from './linked.ts';
 import { startingMode } from './modes.ts';
 import { setPoint } from './pointed.ts';
 
@@ -46,13 +47,11 @@ export interface Choice {
   repositories: ProjectRepository[] | null;
   /** Also only for this one. In dollars; `at` null is no limit. Null is what the settings say. */
   stop: { at: number | null } | null;
-  /** The issue or pull request that the first message is about. Of this one as well. */
-  source: Source | null;
   /** The chat makes a plugin, new or from this one that is there. Its project comes with the first message. */
   studio: { from: string | null } | null;
 }
 
-export const NO_CHOICE: Choice = { projectId: null, agentId: null, modelId: null, effortId: null, modeId: null, repositories: null, stop: null, source: null, studio: null };
+export const NO_CHOICE: Choice = { projectId: null, agentId: null, modelId: null, effortId: null, modeId: null, repositories: null, stop: null, studio: null };
 
 const isLimit = (one: unknown) => typeof one === 'number' && Number.isFinite(one) && one > 0;
 
@@ -72,7 +71,6 @@ const readChoice = (saved: unknown): Choice | null => {
     modeId: read('modeId'),
     repositories: Array.isArray(saved.repositories) && saved.repositories.length > 0 && saved.repositories.every(isInList) ? saved.repositories : null,
     stop: isRecord(saved.stop) && (saved.stop.at === null || isLimit(saved.stop.at)) ? { at: saved.stop.at as number | null } : null,
-    source: Source.safeParse(saved.source).data ?? null,
     studio: isRecord(saved.studio) ? { from: typeof saved.studio.from === 'string' ? saved.studio.from : null } : null,
   };
 };
@@ -91,7 +89,7 @@ export function choose(tabId: string, change: Partial<Choice>) {
   // Another project has repositories of its own.
   const next = { ...now, ...(change.projectId !== undefined && change.projectId !== now.projectId && { repositories: null }), ...change };
   choices.set((now) => ({ ...now, [tabId]: next }));
-  lastChoice.set((last) => ({ ...next, projectId: next.studio ? last.projectId : next.projectId, modeId: null, repositories: null, stop: null, source: null, studio: null }));
+  lastChoice.set((last) => ({ ...next, projectId: next.studio ? last.projectId : next.projectId, modeId: null, repositories: null, stop: null, studio: null }));
 }
 
 /** Forgets a tab that is gone. */
@@ -99,6 +97,7 @@ export function forgetDraft(key: string) {
   setDraft(key, '');
   setPoint(key, null);
   setFiles(key, []);
+  setLinks(key, []);
   choices.set((now) => without(now, key));
 }
 
