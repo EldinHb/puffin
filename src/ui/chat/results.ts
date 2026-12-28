@@ -10,7 +10,7 @@ import { forgetUndo, say, showSnack, type Undo } from '../shell/state.ts';
 import { attempt, setProblem } from './actions.ts';
 import { addToDraft, drafts, setDraft } from './drafts.ts';
 import { filesOf, returnFiles, setFiles } from './files.ts';
-import { typeBranch } from './branches.ts';
+import { chooseBranch, typeBranch } from './branches.ts';
 import { linksOf, returnLinks, setLinks } from './linked.ts';
 import { changedMessages, forgetMessages, markUnused } from './messages.ts';
 import { tellReplaced } from './replaced.ts';
@@ -138,7 +138,9 @@ export async function moveTo(result: ResultItem, branch: string | null): Promise
   let missing: string[] | null = null;
   await deal(result, 'Putting it on another branch', null, async () => {
     const places = result.repositories.map(({ repositoryId }) => ({ repositoryId, branch }));
-    missing = (await request('chooseBranch', { chatId: result.chatId, places })).buildsOn;
+    const refusal = await chooseBranch(result.chatId, places);
+    if (refusal?.problem) throw new ProblemError(refusal.problem.code, refusal.problem.message, refusal.problem.fix);
+    missing = refusal?.buildsOn ?? [];
     renew(result);
     if (!missing.length) say('The work is there now. Look at it, then accept.');
   });

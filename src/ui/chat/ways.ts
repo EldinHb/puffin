@@ -28,7 +28,7 @@ const only = (names: (string | null)[]) => (new Set(names).size === 1 ? names[0]
 function wrongWith({ name, state, pull }: Branch): string | null {
   if (pull?.state === 'closed') return `Pull request ${pull.number} of ${name} is closed.`;
   if (state === 'gone') return `The branch ${name} is not there any more.`;
-  if (state === 'behind') return `${name} has newer commits on the remote. Pull it first, or choose a new branch.`;
+  if (state === 'behind') return `${name} has newer commits on the remote. Get those first, or choose a new branch.`;
   if (state === 'diverged') return `${name} has other commits on the remote than here. Bring the two together first, or choose a new branch.`;
   return null;
 }

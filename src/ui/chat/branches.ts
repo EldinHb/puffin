@@ -1,9 +1,10 @@
 import { useEffect } from 'react';
-import { toProblem, type BranchesOf, type Params, type Problem } from '../../protocol/index.ts';
+import { ProblemError, toProblem, type BranchesOf, type Params, type Problem } from '../../protocol/index.ts';
 import { engineState, onBack, onBranches, request, subscribe } from '../client.ts';
 import { isRecord } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
 import { createStore, useStore } from '../lib/store.ts';
+import { listed } from '../lib/text.ts';
 import { forgetUndo, showSnack, type Undo } from '../shell/state.ts';
 
 // The branches that the work of a chat can go to, on which one it goes on, and the name that the user typed for a new one.
@@ -80,6 +81,8 @@ export interface Refusal {
 
 /** Chats that go to another branch now. */
 export const moving = createStore<readonly string[]>([]);
+/** What comes of that, by chat. */
+const moves = new Map<string, Promise<Refusal | null>>();
 
 /** With null for something separate, from the default branch. Every repository that has the branch goes along, and the others stay. Null when it is done. */
 export async function goOnWith(chatId: string, name: string | null): Promise<Refusal | null> {
@@ -88,7 +91,7 @@ export async function goOnWith(chatId: string, name: string | null): Promise<Ref
   const own = chat.repositories.filter(({ worktree, branches }) => worktree && (name === null || branches?.some((one) => one.name === name)));
   const places = own.map(({ repositoryId }) => ({ repositoryId, branch: name }));
   const before = own.map(({ repositoryId, worktree }) => ({ repositoryId, branch: worktree!.target }));
-  const refusal = await choose(chatId, places);
+  const refusal = await chooseBranch(chatId, places);
   if (refusal) return refusal;
   const target = engineState().chats.get(chatId)?.chat.repositories.find(({ repositoryId }) => repositoryId === own[0]?.repositoryId)?.worktree?.target;
   const undo = { name: name === null ? 'Go back to the branch from before' : `Go back from ${name}`, run: () => void goBack(chatId, before) };
@@ -97,21 +100,31 @@ export async function goOnWith(chatId: string, name: string | null): Promise<Ref
   return null;
 }
 
-async function choose(chatId: string, places: Places): Promise<Refusal | null> {
+export function chooseBranch(chatId: string, places: Places): Promise<Refusal | null> {
+  const move = request('chooseBranch', { chatId, places })
+    .then(({ buildsOn }) => (buildsOn.length ? { buildsOn, problem: null } : null), (error: unknown) => ({ buildsOn: [], problem: toProblem(error) }))
+    .finally(() => {
+      moves.delete(chatId);
+      moving.set((now) => now.filter((id) => id !== chatId));
+    });
+  moves.set(chatId, move);
   moving.set((now) => [...now, chatId]);
-  try {
-    const { buildsOn } = await request('chooseBranch', { chatId, places });
-    return buildsOn.length ? { buildsOn, problem: null } : null;
-  } catch (error) {
-    return { buildsOn: [], problem: toProblem(error) };
-  } finally {
-    moving.set((now) => now.filter((id) => id !== chatId));
-  }
+  return move;
+}
+
+export const whyNot = ({ buildsOn, problem }: Refusal): Problem => problem ?? { code: 'invalid', message: `The work that is not accepted yet needs ${listed(buildsOn)}, so this chat goes on there.`, fix: null };
+
+/** The engine takes no message while the chat goes to another branch. One that was meant for a branch where the chat cannot go is not for the one where it stays, so then this throws. */
+export async function whenMoved(chatId: string) {
+  const refusal = await moves.get(chatId);
+  if (!refusal) return;
+  const { code, message, fix } = whyNot(refusal);
+  throw new ProblemError(code, `${message} Your message was not sent.`, fix);
 }
 
 async function goBack(chatId: string, before: Places) {
-  const refusal = await choose(chatId, before);
-  if (refusal) showSnack(refusal.problem?.message ?? 'The work needs the branch that it is on now, so nothing changed.');
+  const refusal = await chooseBranch(chatId, before);
+  if (refusal) showSnack(whyNot(refusal).message);
 }
 
 /** From the next message on the work is there, and undo would take it along. */
