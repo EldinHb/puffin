@@ -1,7 +1,7 @@
 import type { BranchPlace } from './chat-branches.ts';
 import type { Left } from './from-before.ts';
 import type { Closed, Ran } from './run-command.ts';
-import { ProblemError, type BranchesOf, type ChangedRepository, type Chat, type FileDiff, type Kept, type Problem, type Repository, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
+import { ProblemError, type BranchesOf, type ChangedFile, type ChangedRepository, type Chat, type FileDiff, type Kept, type Problem, type Repository, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
 
 /** An Accept that is half done is only finished as it was asked for. */
 export class HalfDoneError extends ProblemError {}
@@ -24,6 +24,18 @@ export interface Quiet {
  * and what is to be done are written down in one step. From there it only goes forward: call `finishPut` right after
  * it, and whatever needs the copies next does the same, also in the next engine.
  */
+export interface BranchChanges {
+  base: string;
+  commit: string;
+  files: ChangedFile[];
+}
+export interface BranchFile {
+  repositoryId: string;
+  branch: string;
+  commit: string;
+  path: string;
+}
+
 export interface Copies {
   /** The commands of what an agent left running in the copies of a chat, which can change files at any moment. Whoever knows it sets this. */
   stillRuns?: (chatId: string) => string[];
@@ -75,6 +87,9 @@ export interface Copies {
   accept(chat: Chat, result: ResultItem, newBranch?: string, buildsOn?: string[]): Promise<{ accepted: Accepted[]; problem: Problem | null }>;
   /** Where the work of this chat can go, in each of its copies. The chat comes from `withBranches`. Only with `looks` it asks the remotes. */
   branches(chat: Chat, looks: boolean): Promise<BranchesOf[]>;
+  /** What a branch of the chat changes since it began. The chat comes from `withBranches`. */
+  branchChanges(chat: Chat, repositoryId: string, branch: string): Promise<BranchChanges>;
+  branchDiff(chat: Chat, where: BranchFile): Promise<FileDiff>;
   /** Moves a branch of the chat that is open nowhere forward to the newest commit of its remote. Returns how many commits came. No file changes. */
   getNewer(chat: Chat, repositoryId: string, branch: string): Promise<number>;
   /**

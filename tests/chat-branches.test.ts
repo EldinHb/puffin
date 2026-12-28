@@ -65,3 +65,14 @@ test('work that builds on the branch is said, and nothing changes', async () => 
   expect(await client.ask('chooseBranch', { chatId, places: [{ repositoryId, branch: 'main' }] })).toEqual({ buildsOn: ['fix/one'] });
   expect(client.chat(chatId).chat.repositories[0]!.worktree!.target).toBe('fix/one');
 });
+
+test('a window shows all that a branch changes, also after a merge, and only for branches of the chat', async () => {
+  const { client, chatId, repositoryId } = await accepted('with a picture and a merged pull');
+  const at = { chatId, repositoryId, branch: 'fix/one' };
+  const { base, commit, files } = await client.ask('loadBranchChanges', at);
+  expect([base, files.length > 3]).toEqual(['main', true]);
+  expect(await client.ask('loadBranchDiff', { ...at, commit, path: files[0]!.path })).toMatchObject({ omitted: null, before: expect.any(String) as string });
+  expect(await client.ask('loadBranchDiff', { ...at, commit, path: 'assets/tomato.png' })).toMatchObject({ omitted: 'binary' });
+  expect(await client.request('loadBranchDiff', { ...at, commit, path: '../secret' })).toMatchObject({ problem: { code: 'not-found' } });
+  expect(await client.request('loadBranchChanges', { ...at, branch: 'main' })).toMatchObject({ problem: { code: 'not-found' } });
+});

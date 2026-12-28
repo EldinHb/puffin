@@ -1386,12 +1386,27 @@ export class Chats {
     return all;
   }
 
+  async loadBranchChanges({ chatId, repositoryId, branch }: Params<'loadBranchChanges'>) {
+    const { copies, chat } = this.branchesIn(chatId);
+    return copies.branchChanges(chat, repositoryId, branch);
+  }
+
+  async loadBranchDiff({ chatId, ...where }: Params<'loadBranchDiff'>) {
+    const { copies, chat } = this.branchesIn(chatId);
+    return copies.branchDiff(chat, where);
+  }
+
+  private branchesIn(chatId: string) {
+    const chat = this.chat(chatId);
+    if (!this.copies || chat.worksInFolder) throw new ProblemError('invalid', 'This chat works in the folder itself, so this is not possible.');
+    return { copies: this.copies, chat: withBranches(this.store, chat) };
+  }
+
   /** Also while the agent works: its copy stays as it is. */
   async getNewerCommits({ chatId, repositoryId, branch }: Params<'getNewerCommits'>): Promise<number> {
-    const chat = this.chat(chatId);
+    const { copies, chat } = this.branchesIn(chatId);
     checkIsOfUser(chat);
-    if (!this.copies || chat.worksInFolder) throw new ProblemError('invalid', 'This chat works in the folder itself, so this is not possible.');
-    return this.copies.getNewer(withBranches(this.store, chat), repositoryId, branch);
+    return copies.getNewer(chat, repositoryId, branch);
   }
 
   chooseBranch(chatId: string, places: BranchPlace[]): Promise<string[]> {

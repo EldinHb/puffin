@@ -25,6 +25,7 @@ const STILL: Record<string, number> = {
   'src/engine/agents/agent-guard.ts': 1,
   'src/engine/agents/agent.ts': 1,
   'src/engine/agents/antigravity-rules.ts': 1,
+  'src/engine/agents/chat-choice.ts': 1,
   'src/engine/agents/claude-hooks.ts': 1,
   'src/engine/agents/claude-rules.ts': 1,
   'src/engine/agents/codex-commands.ts': 1,

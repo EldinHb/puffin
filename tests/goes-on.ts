@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { afterAll } from 'vitest';
 import type { ResultItem } from '../src/protocol/index.ts';
 import { git, idOf, open, reset, resultIn } from './two-homes.ts';
 
@@ -35,15 +36,24 @@ export async function acceptedOnce(home: string) {
   return one;
 }
 
+const places: string[] = [];
+afterAll(() => {
+  for (const place of places) rmSync(place, { recursive: true, force: true });
+});
+
 /** A remote for one repository, with the branches that it has, and a folder of somebody else. */
 export function withRemote(folder: string, ...branches: string[]) {
-  const remote = `${folder}-remote`;
+  const base = join(import.meta.dirname, '../.test-work');
+  mkdirSync(base, { recursive: true });
+  const place = realpathSync.native(mkdtempSync(join(base, 'g-'))); // Not in the temporary folder, where Puffin does not push.
+  places.push(place);
+  const remote = join(place, 'remote.git');
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote]);
   git(folder, 'remote', 'add', 'origin', remote);
   git(folder, 'push', '-q', '-u', 'origin', ...branches);
   git(folder, 'remote', 'set-head', 'origin', 'main');
-  execFileSync('git', ['clone', '-q', remote, `${folder}-other`]);
-  return `${folder}-other`;
+  execFileSync('git', ['clone', '-q', remote, join(place, 'other')]);
+  return join(place, 'other');
 }
 
 export function theyPush(other: string, branch: string, file: string, text = 'theirs\n') {

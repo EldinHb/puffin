@@ -8,7 +8,7 @@ import { forAll, git, idOf, NAMES, NEW, OLD, useHomes } from './two-homes.ts';
 
 // After an Accept into a new branch the chat goes on: there, in a second branch apart from it, or back where it was.
 
-useHomes();
+useHomes(undefined, 1);
 const LIMIT = { timeout: 300_000 };
 const alone = (work: (home: string) => Promise<void>) => forAll(1, (home) => work(home).then(() => ''));
 const second = (copy: string) => writeFileSync(join(copy, 'second.txt'), 'second\n');
@@ -28,7 +28,7 @@ test('the next work goes on top of the new branch, and the one of the user stays
     expect([subjectsOf(folder, `main..${FIRST}`).length, subjectsOf(folder, 'main').length, git(folder, 'branch', '--show-current')]).toEqual([2, 1, 'main']);
     expect(readFileSync(join(folder, 'mine.txt'), 'utf8')).toBe('mine\n');
   }
-  expect(one.store.chat('c')!.repositories[0]!.branches).toEqual([{ name: FIRST, base: 'main' }]);
+  expect(one.store.chat('c')!.repositories[0]!.branches).toMatchObject([{ name: FIRST, base: 'main', last: { title: 'The work' } }]);
   one.store.close();
 }));
 
@@ -41,7 +41,7 @@ test('another new branch says that it has the commits of the first one, and othe
   expect(git(join(home, 'api'), 'branch', '--list', 'fix/two')).toBe('');
   await one.results.accept({ ...id, newBranch: 'fix/two', buildsOn: [FIRST] });
   expect(subjectsOf(join(home, 'api'), 'main..fix/two')).toHaveLength(2);
-  expect(one.store.chat('c')!.repositories[0]!.branches).toEqual([{ name: FIRST, base: 'main' }, { name: 'fix/two', base: FIRST }]);
+  expect(one.store.chat('c')!.repositories[0]!.branches).toMatchObject([{ name: FIRST, base: 'main' }, { name: 'fix/two', base: FIRST }]);
   one.store.close();
 }));
 
@@ -105,6 +105,42 @@ test('what others pushed to the branch is seen before anything goes in, and the 
   one.store.close();
 }));
 
+test('newer commits come to a branch that is open nowhere, and nothing else of the user changes', LIMIT, () => alone(async (home) => {
+  const one = await acceptedOnce(home);
+  const api = join(home, 'api');
+  const other = withRemote(api, 'main', FIRST);
+  const { repositoryId } = one.store.chat('c')!.repositories[0]!;
+  const get = (branch = FIRST) => one.copies.getNewer(withBranches(one.store, one.store.chat('c')!), repositoryId, branch);
+  const mine = () => [git(api, 'status', '--porcelain=v2', '--branch'), git(api, 'stash', 'list'), git(api, 'rev-parse', 'main'), readFileSync(join(api, 'mine.txt'), 'utf8'), git(api, 'for-each-ref', 'refs/puffin/newer')];
+  const before = mine();
+  expect(await get()).toBe(0);
+  theyPush(other, FIRST, 'theirs.txt');
+  theyPush(other, FIRST, 'more.txt');
+  expect(await get()).toBe(2);
+  expect([git(api, 'rev-parse', FIRST), mine()]).toEqual([git(other, 'rev-parse', FIRST), before]);
+  expect((await branches(one))[0]!.branches[0]).toMatchObject({ state: 'here', last: { title: 'theirs in more.txt' } });
+  await expect(get('main')).rejects.toEqual(refused('not-found', /main is not a branch of this chat/));
+
+  // Open in another folder of the user: its files would not follow.
+  git(api, 'worktree', 'add', '-q', join(home, 'second'), FIRST);
+  theyPush(other, FIRST, 'third.txt');
+  const at = git(api, 'rev-parse', FIRST);
+  await expect(get()).rejects.toEqual(refused('invalid', /is open in a folder of yours/));
+  expect([git(api, 'rev-parse', FIRST), git(join(home, 'second'), 'status', '--porcelain')]).toEqual([at, '']);
+  // Both have a commit: it never makes a merge.
+  writeFileSync(join(home, 'second/own.txt'), 'own\n');
+  git(join(home, 'second'), 'add', '.');
+  git(join(home, 'second'), 'commit', '-qm', 'own');
+  git(api, 'worktree', 'remove', join(home, 'second'));
+  const own = git(api, 'rev-parse', FIRST);
+  await expect(get()).rejects.toEqual(refused('diverged', /other commits on the remote/));
+  expect([git(api, 'rev-parse', FIRST), mine()]).toEqual([own, before]);
+  git(api, 'branch', '-qD', FIRST);
+  await expect(get()).rejects.toEqual(refused('cannot-accept', /not there any more/));
+  expect(git(api, 'branch', '--list', FIRST)).toBe('');
+  one.store.close();
+}));
+
 test('without a connection the work comes in, and the card says that nobody looked', LIMIT, () => alone(async (home) => {
   const one = await acceptedOnce(home);
   const api = join(home, 'api');
@@ -122,9 +158,11 @@ test('after a merge the new work goes on the newest default branch, and what was
   const states = new Map<string, PullNow['state']>();
   const ids = one.store.chat('c')!.repositories.map(({ repositoryId }) => repositoryId);
   one.copies.pullOf = (id, branch) => Promise.resolve(branch === FIRST && states.has(id) ? pull(states.get(id)!) : null);
+  const others = new Map<string, string>();
   for (const name of NAMES) {
     const folder = join(home, name);
     const other = withRemote(folder, 'main', FIRST);
+    others.set(name, other);
     git(other, 'merge', '-q', '--squash', `origin/${FIRST}`);
     git(other, 'commit', '-qm', 'One (#7)');
     git(other, 'push', '-q', 'origin', 'main');
@@ -142,14 +180,14 @@ test('after a merge the new work goes on the newest default branch, and what was
   for (const name of NAMES) {
     const folder = join(home, name);
     expect([subjectsOf(folder, 'origin/main..fix/two').length > 1, git(folder, 'rev-parse', 'main')]).toEqual([true, git(folder, 'rev-parse', 'origin/main')]); // Known here is only the old one.
-    expect(subjectsOf(`${folder}-other`, 'main')).toContain('One (#7)');
+    expect(subjectsOf(others.get(name)!, 'main')).toContain('One (#7)');
     expect(subjectsOf(folder, 'fix/two')).toEqual([expect.any(String), 'One (#7)', 'start']);
   }
   expect(one.store.chat('c')!.repositories[0]).toMatchObject({ onRemote: expect.any(String) as string, branches: [{ name: FIRST, pull: { number: 7, wasMerged: true, endedAt: expect.any(Number) as number } }, { name: 'fix/two', base: 'main' }] });
   // It stays in the list, also when the branch is gone and nobody can ask.
   git(join(home, 'api'), 'branch', '-qD', FIRST);
   one.copies.pullOf = () => Promise.reject(new Error('offline'));
-  expect((await branches(one))[0]!.branches).toContainEqual(expect.objectContaining({ name: FIRST, state: 'gone', pull: { number: 7, url: pull('merged').url, state: 'merged' } }));
+  expect((await branches(one))[0]!.branches).toContainEqual(expect.objectContaining({ name: FIRST, state: 'gone', pull: expect.objectContaining({ number: 7, url: pull('merged').url, state: 'merged' }) as object }));
   one.store.close();
 }));
 
@@ -162,7 +200,7 @@ test('a closed pull request takes no more work, and one that was opened again do
   await expect(one.results.accept(id)).rejects.toEqual(refused('cannot-accept', /Pull request 7 of fix\/one is closed/));
   state = 'open';
   await one.results.accept(id);
-  expect(one.store.chat('c')!.repositories[0]!.branches![0]!.pull).toEqual({ number: 7, url: pull('open').url });
+  expect(one.store.chat('c')!.repositories[0]!.branches![0]!.pull).toEqual({ number: 7, url: pull('open').url, seenAt: expect.any(Number) as number });
   one.store.close();
 }));
 

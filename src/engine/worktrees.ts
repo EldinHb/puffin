@@ -10,10 +10,11 @@ import { branchOf, commitAsUser, commitAt, hiddenCommit, isAncestor, mergeFrom, 
 import { cloneFiles, cloneFolder } from './clone.ts';
 import { clashesIn, clashesOf, inNewCopy, isOpen, namesOf, stillClashing, stillOpen, toAdd, unfinishedIn, withClashes, withSolved, type Clash } from './clashes.ts';
 import { alsoHas, hasOther, refusalOf } from './branch-refusals.ts';
+import { beganAt, tipIn } from './branch-changes.ts';
 import { branchesIn, placeOf, type Branches } from './branch-state.ts';
 import { BranchLooks } from './branch-looks.ts';
 import { afterNewBranch, type BranchPlace } from './chat-branches.ts';
-import { HalfDoneError, type Accepted, type Copies, type Finished, type PullOf, type Quiet, type Recovered, type Stands, type TellSaved, type Unsaid } from './copies.ts';
+import { HalfDoneError, type Accepted, type BranchChanges, type BranchFile, type Copies, type Finished, type PullOf, type Quiet, type Recovered, type Stands, type TellSaved, type Unsaid } from './copies.ts';
 import { gitPlacesOf, runsOwnHook } from './folder.ts';
 import { finder, LIMITS, hideListed, ignoredThen, listedIn, listNow, notesOnListed, numbersIn, walkCopies, walkTheirs, withListed, withoutListed, type Elsewhere, type Large, type Listed, type Numbers, type Walked } from './from-before.ts';
 import { capture, changedFiles, checkpointCommit, deleteCheckpoint, entriesOf, fillWorktree, git, GitError, gitFoldersOf, inOneCase, isBinaryText, isSameEntry, linkTo, orElse, putWorktree, replaceKept, repositoryOf, uncommittedIn, withEntries, withEntriesOf, withoutSubmodules, type Entry } from './git.ts';
@@ -38,6 +39,7 @@ import { AwayError, checkTake, clearLeft, doTake, findLate, InTheWay, isByGit, i
 
 /** A larger file is not shown line by line, in bytes. */
 const LARGEST_DIFF = 1024 * 1024;
+const notOfChat = (branch: string) => new ProblemError('not-found', `${visible(branch)} is not a branch of this chat. Nothing was changed.`);
 /** More than this is not worth naming one by one. */
 const MOST_MISSING = 20;
 /** Of one Accept, in the list of what is kept. The folder has the others. */
@@ -1017,9 +1019,40 @@ export class Worktrees implements Copies {
     }));
   }
 
+  async branchChanges(chat: Chat, repositoryId: string, branch: string): Promise<BranchChanges> {
+    const { all, one, made, repository } = await this.branchIn(chat, repositoryId, branch);
+    const commit = tipIn(all, branch);
+    const { base, from } = await this.sinceItBegan(chat, repository, all, repositoryId, made, commit);
+    return { base, commit, files: await this.changes(one, from, commit) };
+  }
+
+  async branchDiff(chat: Chat, { repositoryId, branch, commit, path }: BranchFile): Promise<FileDiff> {
+    const { all, one, made, repository } = await this.branchIn(chat, repositoryId, branch);
+    if (!(await commitAt(repository, commit)) || !(await isAncestor(repository, commit, tipIn(all, branch)))) throw new ProblemError('outdated', `${branch} changed since you looked.`, 'Look at its changes again.');
+    const { from } = await this.sinceItBegan(chat, repository, all, repositoryId, made, commit);
+    if (!(await this.changes(one, from, commit)).some((file) => file.path === path)) throw new ProblemError('not-found', `${visible(path)} is not in the changes of ${branch}.`);
+    const { folder, top } = one.worktree;
+    return this.sidesOf(repository, relative(top, join(folder, path)), from, commit);
+  }
+
+  private async branchIn(chat: Chat, repositoryId: string, branch: string) {
+    const one = this.all(chat).find((it) => it.repositoryId === repositoryId);
+    const made = one?.branches?.find(({ name }) => name === branch);
+    if (!one || !made) throw notOfChat(branch);
+    const repository = await this.repositoryOf(repositoryId);
+    return { one, made, repository, all: await branchesIn(repository) };
+  }
+
+  private async sinceItBegan(chat: Chat, repository: string, all: Branches, repositoryId: string, { name, base }: ChatBranch, commit: string) {
+    const on = base ?? all.trunk;
+    if (on === null || on === name) throw new ProblemError('not-found', `Puffin does not know on which branch ${name} began, so it cannot show what it changes.`);
+    const first = this.store.items(chat.id).flatMap((item) => (item.kind === 'result' ? item.repositories : [])).findLast((it) => it.repositoryId === repositoryId && it.accepted?.isNewBranch && it.accepted.branch === name)?.accepted;
+    return { base: on, from: await beganAt(repository, all, name, commit, on, first?.commit ?? null) };
+  }
+
   async getNewer(chat: Chat, repositoryId: string, branch: string): Promise<number> {
     const one = chat.repositories.find((it) => it.repositoryId === repositoryId);
-    if (!one?.branches?.some(({ name }) => name === branch)) throw new ProblemError('not-found', `${visible(branch)} is not a branch of this chat. Nothing was changed.`);
+    if (!one?.branches?.some(({ name }) => name === branch)) throw notOfChat(branch);
     const repository = await this.repositoryOf(repositoryId);
     return this.queue.run([repository], async () => {
       const all = await branchesIn(repository);
