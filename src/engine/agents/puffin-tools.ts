@@ -110,6 +110,13 @@ export const isMember = ({ team }: Pick<TurnInput, 'team'>) => team?.role === 'w
 
 const TEXT = z.string().trim().min(1);
 
+/** When a lead brings a team. Tried with real turns: without the words about size it did all of a small project alone, also what others could misuse. */
+const WHEN = (startsItself: boolean) => [
+  `Use it when the user asks for something new that takes different skills: people get a screen or flow for it, and it also changes what is kept or who can reach what. Also for large parts that can be done side by side. ${startsItself ? 'Start it' : 'Read what you need, and propose it'} before you change files.`,
+  startsItself ? 'Not when the project is so small that you would be done sooner.' : 'That the project is small, or that you could do it alone, is no reason to leave it out.',
+  'Do not use it for one part, such as a fix, a setting or one small screen, or when the user wants you to do it alone: then do it yourself.',
+].join(' ');
+
 /** What the agent of this turn can do with a team, by its role. All names begin with "team_", but for the one that asks the user. */
 export function teamTools(team: TeamCalls | null): PuffinTool[] {
   if (!team) return [];
@@ -142,14 +149,14 @@ export function teamTools(team: TeamCalls | null): PuffinTool[] {
         'propose_team',
         [
           `${team.startsItself ? 'Lets' : 'Proposes to the user that'} several specialists do this work, each in a copy of its own, with you as their lead.`,
-          'Every one of them has to read the project again, so a team costs several times as much as you alone.',
-          team.onlyAsked ? 'Use it only when the user asked for a team, or for a specialist to do the work.' : 'Use it when large parts can be done side by side, or when the work needs different skills in turn, such as a design before its screen is built. Otherwise do it yourself, and ask for a look when another eye helps. When the user wants you to do it alone, do not use it.',
+          `Every one of them has to read the project again, so a team costs several times as much as you alone.${team.startsItself || team.onlyAsked ? '' : ' The user weighs that on the card, not you, and a no costs nothing.'}`,
+          team.onlyAsked ? 'Use it only when the user asked for a team, or for a specialist to do the work.' : WHEN(team.startsItself),
           `${team.startsItself ? 'It starts at once: the user chose not to be asked, and can stop it.' : 'The user sees the plan and says yes or no.'} When they only want a review of the work that is there, give no tasks.`,
           ...(builders.length ? [`For tasks there are:${list(builders)}`] : []),
           ...(others.length ? [`These only read, so they can only be reviewers:${list(others)}`] : []),
         ].join('\n'),
         {
-          reason: TEXT.describe('For the user, in one or two sentences: why this needs more than one. When it does not and they asked for it, say that. Who gets which agent and model is up to the user, on the card.'),
+          reason: TEXT.describe('For the user, in one or two sentences: why this needs more than one. When they asked for a team and you alone would be done sooner, say that, and that a team costs several times as much. Who gets which agent and model is up to the user, on the card.'),
           tasks: TASKS.describe('At most 8, for at most 4 who build. Tasks at the same time should not change the same files.'),
           reviewers: z.array(z.object({ specialist: TEXT, why: z.string().trim().max(60).optional().describe('For the user, in a few words.') })).default([]).describe('Who looks at all the work at the end, at most 2. Leave out for only the usual one. Add one for what it is good at, when something can really go wrong there.'),
           user_words: z.string().trim().nullable().default(null).describe('When the user asked for a team, a review or a specialist: the words with which they did, copied exactly.'),
