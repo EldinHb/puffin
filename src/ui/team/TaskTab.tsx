@@ -1,26 +1,24 @@
-import { useEffect, useRef } from 'react';
-import { toProblem, type Item, type StepItem, type Task, type TestRun } from '../../protocol/index.ts';
+import { useRef } from 'react';
+import type { Task, TestRun } from '../../protocol/index.ts';
 import { DiffFile } from '../changes/DiffFile.tsx';
 import { fileKey } from '../changes/open.ts';
 import { goToAsk, openChat } from '../chat/actions.ts';
-import { Allowed } from '../chat/Ask.tsx';
 import { FileButtons } from '../chat/Files.tsx';
 import { Markdown } from '../chat/markdown/Markdown.tsx';
 import { Notice } from '../chat/Notice.tsx';
 import { FileFacts, Tests } from '../chat/Result.tsx';
-import { otherModels, saidIn, turnsOf } from '../chat/turns.ts';
-import { Work } from '../chat/Work.tsx';
-import { loadChat, request, useEngine } from '../client.ts';
+import { request, useEngine } from '../client.ts';
 import { Delta } from '../components/Delta.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { AgentMark } from '../components/Mark.tsx';
-import { useProblem } from '../lib/problems.ts';
 import { withNames } from '../lib/text.ts';
 import type { Tab } from '../panes/workspace.ts';
 import { Messages, StopOne, useMembers, useMessages } from './AgentsTab.tsx';
+import { AtLimit } from './AtLimit.tsx';
 import { useMade } from './follow.ts';
 import { rowOf } from './members.ts';
 import { taskOf } from './open.ts';
+import { WorkOf } from './WorkOf.tsx';
 
 /** One task of a team: what has to be done, what came of it, and every step. */
 export function TaskTab({ tab: { about } }: { tab: Tab }) {
@@ -35,7 +33,7 @@ export function TaskTab({ tab: { about } }: { tab: Tab }) {
   const isTeamAtWork = useEngine((state) => state.chats.get(task?.chatId ?? '')?.chat.team?.state === 'working');
   const title = useEngine((state) => state.chats.get(task?.chatId ?? '')?.chat.title);
   if (!task || !row) return null; // The tab is about to close.
-  const { status, worker, look, asks } = row;
+  const { status, worker, look, asks, limit } = row;
   const own = messages?.filter(({ taskId }) => taskId === task.id) ?? [];
   const member = members.find(({ chat }) => chat.id === task.workerId);
   const isAtIt = member?.chat.lead?.taskId === task.id;
@@ -54,6 +52,7 @@ export function TaskTab({ tab: { about } }: { tab: Tab }) {
           </button>
           {member && isAtIt && isTeamAtWork && <StopOne chatId={task.chatId} workerId={task.workerId} name={worker} isWorking={member.isWorking} isStopped={member.isStopped} />}
         </div>
+        {limit && <AtLimit chatId={task.chatId} taskId={task.id} limit={limit} />}
         <section>
           <h3>What has to be done</h3>
           <Markdown text={withNames(task.text)} isStreaming={false} />
@@ -61,7 +60,7 @@ export function TaskTab({ tab: { about } }: { tab: Tab }) {
         </section>
         {task.question && (
           <section>
-            <h3>{worker} asks the lead</h3>
+            <h3>{worker} asks your agent</h3>
             <Markdown text={withNames(task.question)} isStreaming={false} />
           </section>
         )}
@@ -164,42 +163,6 @@ function Changes({ task: { id: taskId, changes, handedInAt, takenInAt }, scrolle
 
 /** The turns of the worker from the start of this task to the start of its next one. */
 function Steps({ task, worker }: { task: Task; worker: string }) {
-  const chat = useEngine((state) => taskOf(`${task.chatId}/${task.id}`, state)?.worker);
   const until = useEngine((state) => Math.min(...(state.chats.get(task.chatId)?.team?.tasks ?? []).flatMap((one) => (one.workerId === task.workerId && one.startedAt !== null && one.startedAt > task.startedAt! ? [one.startedAt] : []))));
-  const mustLoad = useEngine((state) => state.connection === 'online') && chat?.loaded === false;
-  const [problem, setProblem] = useProblem();
-  useEffect(() => {
-    if (!mustLoad) return;
-    loadChat(task.workerId).then(
-      () => setProblem(null),
-      (error: unknown) => setProblem(toProblem(error)),
-    );
-  }, [task.workerId, mustLoad, setProblem]);
-  const views = chat?.loaded ? turnsOf(chat).filter(({ turn: { startedAt } }) => startedAt >= task.startedAt! && startedAt < until) : [];
-  return (
-    <section>
-      <h3>What {worker} did</h3>
-      {problem && <Notice problem={problem} />}
-      {views.map(({ turn, items }) => (
-        <div key={turn.id} className="turn">
-          {saidIn(items).map((said) => {
-            if (Array.isArray(said)) return <Allowed key={said[0]!.id} items={said} />;
-            if (said.kind !== 'text' || said.from === 'user') return null; // The text of the task, or a question that stands in the chat.
-            return (
-              <div key={said.id} className="msg">
-                <Markdown text={withNames(said.text)} isStreaming={turn.state === 'working' && said === items.at(-1)} />
-              </div>
-            );
-          })}
-          <div className="msg">
-            <Work turn={turn} steps={items.filter((item): item is StepItem => item.kind === 'step')} others={otherModels(turn, items)} isWaiting={isAsking(items)} />
-          </div>
-          {turn.problem && <Notice problem={turn.problem} />}
-        </div>
-      ))}
-    </section>
-  );
+  return <WorkOf workerId={task.workerId} name={worker} isAbout={({ startedAt }) => startedAt >= task.startedAt! && startedAt < until} />;
 }
-
-/** It waits for the user, in the chat. */
-const isAsking = (items: Item[]) => items.some((item) => item.kind === 'approval' && item.state === 'open');

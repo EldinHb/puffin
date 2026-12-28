@@ -1,9 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import { PRODUCT, type Access, type ApprovalItem, type AskItem, type LimitItem, type PlanItem, type QuestionItem, type RepositoryItem } from '../../protocol/index.ts';
 import { FixedIcon, Icon } from '../components/Icon.tsx';
+import { AgentMark } from '../components/Mark.tsx';
 import { request, useEngine } from '../client.ts';
 import { cx } from '../lib/text.ts';
 import { openMenu } from '../shell/state.ts';
+import type { Asker } from '../team/members.ts';
 import { useAnswering, useTicked, useTyped } from './answering.ts';
 import { Entering } from './Entering.tsx';
 import { Exact, ReadAll } from './Exact.tsx';
@@ -21,12 +23,12 @@ const naming = ({ chatId, turnId, id }: AskItem | LimitItem) => ({ chatId, turnI
 const letter = (hasKeys: boolean, key: string) => hasKeys && { 'data-letter': key, 'aria-keyshortcuts': key };
 
 /** `unanswered` says why there is no answer, for when it is too late to give one. `from` is for what a worker of a team asks: it stands in the chat of the lead. */
-export function Approval({ item, unanswered, from }: { item: ApprovalItem; unanswered: string; from?: { chatId: string; name: string } }) {
+export function Approval({ item, unanswered, from }: { item: ApprovalItem; unanswered: string; from?: Asker | undefined }) {
   if (item.state !== 'open') return <AnsweredApproval item={item} unanswered={unanswered} />;
   return <OpenApproval item={item} from={from} />;
 }
 
-function OpenApproval({ item, from }: { item: ApprovalItem; from: { chatId: string; name: string } | undefined }) {
+function OpenApproval({ item, from }: { item: ApprovalItem; from: Asker | undefined }) {
   const { isInbox, hasKeys, give: carryOut } = useAnswering();
   const agent = useEngine(({ chats, agents }) => agents.find(({ id }) => id === chats.get(item.chatId)?.chat.agentId)?.name) ?? 'The agent';
   const who = item.byAgent ? agent : PRODUCT;
@@ -39,7 +41,7 @@ function OpenApproval({ item, from }: { item: ApprovalItem; from: { chatId: stri
         <FixedIcon name="shield" /> {who} asks for your approval
         {from && (
           <>
-            , for <Exact text={from.name} />
+            , for <AgentMark {...from.look} isFixed /> <Exact text={from.name} />
           </>
         )}
         {item.helper && (
@@ -57,11 +59,11 @@ function OpenApproval({ item, from }: { item: ApprovalItem; from: { chatId: stri
         </pre>
       </ReadAll>
       <p className="why">
-        <Exact text={whoAndWhy(who, item)} />
+        <Exact text={whoAndWhy(who, item, from !== undefined)} />
       </p>
       {item.note && (
         <p className="why">
-          The agent says: “<Exact text={item.note} />”
+          {from ? <Exact text={from.name} /> : 'The agent'} says: “<Exact text={item.note} />”
         </p>
       )}
       {item.always && !item.isTool && (
@@ -71,7 +73,7 @@ function OpenApproval({ item, from }: { item: ApprovalItem; from: { chatId: stri
       )}
       {inChat && (
         <p className="why">
-          You can also allow <Exact text={inChat} /> for the rest of this chat. Then {PRODUCT} does not ask for those while the chat is in Auto, and {agent} still checks each one itself. {PRODUCT} keeps asking for the default branch, a push with force, deleting, merging, releases and publishing.
+          You can also allow <Exact text={inChat} /> for the rest of this chat. Then {PRODUCT} does not ask for those while the chat is in Auto, and {agent} still checks each one itself. {PRODUCT} keeps asking for the default branch, a push with force, deleting, merging, releases and publishing, and each time a helper agent wants to send something.
         </p>
       )}
       <div className="answers">
@@ -378,7 +380,7 @@ function endOf({ meanwhile, answer, settled }: QuestionItem): { icon: 'check' | 
     case 'fine':
       return { icon: 'check', said: `You said it is fine as it is: “${meanwhile}”` };
     case 'taken-back':
-      return { icon: 'close', said: `Not needed any more. The agent says: “${settled.why}”` };
+      return { icon: 'close', said: `Not needed any more. {from ? <Exact text={from.name} /> : 'The agent'} says: “${settled.why}”` };
     case 'accepted':
       return { icon: 'check', said: `You accepted the work, made with “${meanwhile}”` };
     case 'thrown-away':

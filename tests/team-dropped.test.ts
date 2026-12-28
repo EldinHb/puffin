@@ -211,7 +211,7 @@ test('taken out at a hand-in, it tells apart what the dropped task left and what
   expect(ofDropped).toEqual(['long.txt']);
   const told = steps();
   expect(told).toHaveLength(2);
-  expect(told[0]).toMatch(/^Keep what was done for the dropped task\. .*They were for a task that the lead dropped/);
+  expect(told[0]).toMatch(/^Keep what was done for the dropped task\. .*They were for a task that your agent dropped/);
   expect(told[1]).toMatch(/^Leave work of the dropped task in the copy\. .*long\.txt/);
   expect(told[1]).not.toContain('other.txt');
   // Handed in again with nothing solved, it is still known where each came from.

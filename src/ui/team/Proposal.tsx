@@ -1,7 +1,7 @@
-import { useState } from 'react';
-import type { Agent, Attachment, ProposedWorker, TeamItem } from '../../protocol/index.ts';
+import { Fragment, useState, type ReactNode } from 'react';
+import { chosenFor, nearlyFull, onlineWords, pastWords, specialistsFor, stagesOf, type Attachment, type ProposedWorker, type TeamItem } from '../../protocol/index.ts';
 import { answer } from '../chat/actions.ts';
-import { effortItems, modelItems, shortName } from '../chat/Composer.tsx';
+import { effortItems, modelItems, withWhat } from '../chat/Composer.tsx';
 import { FileButtons } from '../chat/Files.tsx';
 import { Entering } from '../chat/Entering.tsx';
 import { limitChoices, limitItems, limitName, raised } from '../chat/limit.ts';
@@ -10,18 +10,13 @@ import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { AgentMark } from '../components/Mark.tsx';
 import { Switch } from '../components/Switch.tsx';
-import { listed, plural, withNames } from '../lib/text.ts';
+import { cx, listed, plural, withNames } from '../lib/text.ts';
 import { openMenu, type MenuItem } from '../shell/state.ts';
 import { AtWork } from './AtWork.tsx';
 import { useMade } from './follow.ts';
-import { broughtBy, lookOf, peopleBefore } from './members.ts';
-import { ASKS, modelOf, otherwise, unpriced, whyNotMode, withAgent, withModel, type Choice, type TeamMode } from './plan.ts';
-
-const nameOf = (agents: Agent[], one: Choice) => {
-  const agent = agents.find(({ id }) => id === one.agentId);
-  const model = modelOf(agents, one);
-  return [agent?.name ?? one.agentId, model && shortName(model.name)].filter(Boolean).join(', ');
-};
+import { broughtBy, lookOf, peopleBefore, workersOf } from './members.ts';
+import { ASKS, namesOf, otherwise, sameMaker, unpriced, whyNotMode, withAgent, withModel, type Choice, type TeamMode } from './plan.ts';
+import { lookOfSpecialist, type Look } from './specialists.ts';
 
 /** The agent proposes a team. After your yes the same place shows how it does. */
 export function TeamProposal({ item, unanswered }: { item: TeamItem; unanswered: string }) {
@@ -46,40 +41,85 @@ export function TeamProposal({ item, unanswered }: { item: TeamItem; unanswered:
   );
 }
 
+/** Why a reviewer is there, when the agent of the chat does not say it. */
+const whyReviewer = (agentId: string, builders: { agentId: string }[]) => (builders.some((one) => one.agentId === agentId) ? 'reads what others built' : 'a different agent than the ones that built it');
+
 function OpenProposal({ item }: { item: TeamItem }) {
-  const { chatId, turnId, id: itemId, workers, isMore = false } = item;
+  const { chatId, turnId, id: itemId, workers, tasks, isMore = false } = item;
   const agents = useEngine((state) => state.agents);
-  const [chosen, setChosen] = useState<Record<string, Choice>>({});
+  const specialists = useEngine((state) => state.specialists);
+  const chat = useEngine((state) => state.chats.get(chatId)!.chat);
+  const [chosen, setChosen] = useState<Record<string, Choice & { note: string | null }>>({});
   const [mode, setMode] = useState<TeamMode>(item.mode === 'auto' ? 'edits' : item.mode);
-  const [withReview, setReview] = useState(true);
+  /** Names of those that only read, and that the user does not want. */
+  const [left, setLeft] = useState<string[]>([]);
   /** Undefined leaves the limit of the chat as it is. */
   const [limit, setLimit] = useState<number | null | undefined>(undefined);
   const [text, setText] = useState('');
-  const ofChat = useMade((state) => state.chats.get(chatId)?.chat.limit ?? null);
+  const [openedAt] = useState(() => Date.now());
   const used = useMade((state) => {
     const chat = state.chats.get(chatId);
     return (chat && totalUse(chat)?.dollars) ?? 0;
   });
   const there = useMade((state) => peopleBefore(state.chats.get(chatId), item));
+  /** Who builds in the team that these join. */
+  const atWork = useMade((state) => {
+    const lead = isMore ? state.chats.get(chatId) : undefined;
+    return lead ? workersOf(lead).flatMap(({ chat }) => (chat.lead!.isReviewer ? [] : [chat.title])) : [];
+  });
   const setups = useMade((state) => state.chats.get(chatId)?.chat.repositories.flatMap(({ repositoryId }) => state.repositories.find(({ id }) => id === repositoryId)?.setup ?? []) ?? []);
 
-  const choiceOf = ({ name, agentId, modelId, effortId }: ProposedWorker): Choice => chosen[name] ?? { name, agentId, modelId, effortId };
-  const team = workers.filter(({ isReviewer }) => withReview || !isReviewer);
-  const builders = workers.filter(({ isReviewer }) => !isReviewer).map(choiceOf);
-  const reviewer = workers.find(({ isReviewer }) => isReviewer);
-  const give = (isYes: boolean) =>
-    void answer(chatId, () =>
-      request('answerTeam', { chatId, turnId, itemId, answer: isYes ? { workers: workers.map(choiceOf), mode, withReview, ...(limit !== undefined && { limit }) } : null, text: text.trim() || null }),
+  const known = specialistsFor(specialists, chat.projectId);
+  const choiceOf = ({ name, specialistId, agentId, modelId, effortId }: ProposedWorker): Choice => {
+    const now = chosen[name] ?? { specialistId, agentId, modelId, effortId };
+    return { name, ...(now.specialistId && { specialistId: now.specialistId }), agentId: now.agentId, modelId: now.modelId, effortId: now.effortId };
+  };
+  const names = namesOf(workers, chosen, specialists, atWork);
+  const team = workers.filter(({ isReviewer, name }) => !isReviewer || !left.includes(name));
+  const proposed = workers.filter(({ isReviewer }) => !isReviewer);
+  const builders = proposed.map(choiceOf);
+  const reviewers = workers.filter(({ isReviewer }) => isReviewer);
+  const withReview = team.some(({ isReviewer }) => isReviewer);
+  /** Who built it can be another than in the plan, and then what the plan says about the reviewer is old. */
+  const isBuiltAsProposed = proposed.every(({ agentId }, index) => agentId === builders[index]!.agentId);
+  const noteOf = ({ name, note, isReviewer }: ProposedWorker, choice: Choice) => {
+    if (!isReviewer) return chosen[name] ? chosen[name].note : (note ?? null);
+    const isSame = sameMaker(agents, choice, builders);
+    return isSame && !chosen[name] && isBuiltAsProposed && note ? note : isSame;
+  };
+  const lookNow = (worker: ProposedWorker) => lookOf({ ...worker, ...choiceOf(worker), name: names[worker.name]! }, there + workers.indexOf(worker));
+
+  const give = (isYes: boolean) => {
+    // Without anybody who reads, all are named: the answer says that nobody reviews.
+    const chosenTeam = (withReview ? team : workers).map(choiceOf);
+    return void answer(chatId, () =>
+      request('answerTeam', { chatId, turnId, itemId, answer: isYes ? { workers: chosenTeam, mode, withReview, ...(limit !== undefined && { limit }) } : null, text: text.trim() || null }),
     );
+  };
 
   const pickWorker = (anchor: HTMLElement, worker: ProposedWorker) => {
     const now = choiceOf(worker);
     const agent = agents.find(({ id }) => id === now.agentId);
-    const set = (next: Choice) => setChosen((all) => ({ ...all, [worker.name]: next }));
+    const set = (next: Choice, note: string | null = null) => setChosen((all) => ({ ...all, [worker.name]: { ...next, note } }));
     const efforts = agent ? effortItems(agent, now.modelId, now.effortId, (effortId) => set({ ...now, effortId })) : [];
-    openMenu(anchor, `Agent for ${worker.name}`, [
+    const cannot = item.withoutAgents.map(({ agentId }) => ({ agentId, why: 'cannot work in this team' }));
+    const others = worker.isReviewer ? reviewers.filter((one) => one !== worker).map((one) => choiceOf(one).specialistId) : [];
+    const choices = specialists.filter((one) => known.includes(one) || one.id === now.specialistId).filter((one) => !worker.isReviewer || !one.mayChange);
+    openMenu(anchor, `Who does it: ${names[worker.name]}`, [
+      ...(choices.length ? [{ head: 'Specialist' }] : []),
+      ...choices.map((one): MenuItem => ({
+        text: one.name,
+        icon: lookOfSpecialist(one.id, one.name).icon,
+        checked: one.id === now.specialistId,
+        cannot: !worker.isReviewer && !one.mayChange ? 'Only reads, and this task changes files' : others.includes(one.id) ? 'Looks at it already' : null,
+        run: () => {
+          if (one.id === worker.specialistId) return setChosen((all) => Object.fromEntries(Object.entries(all).filter(([name]) => name !== worker.name)));
+          const { note, ...choice } = chosenFor(one, chat, agents, worker.isReviewer ? builders.map(({ agentId }) => agentId) : [], cannot);
+          set({ name: worker.name, specialistId: one.id, ...choice }, note);
+        },
+      })),
       { head: 'Agent' },
-      ...agents.map((one): MenuItem => ({ text: one.name, checked: one.id === now.agentId, cannot: item.withoutAgents.find(({ agentId }) => agentId === one.id)?.reason ?? one.problem?.message ?? null, run: () => set(withAgent(now, one)) })),
+      ...agents.map((one): MenuItem => ({ text: one.name, sub: worker.isReviewer && one.staysOnline ? onlineWords(one) : null, checked: one.id === now.agentId, cannot: item.withoutAgents.find(({ agentId }) => agentId === one.id)?.reason ?? one.problem?.message ?? null, run: () => set(withAgent(now, one)) })),
       ...(agent ? [{ head: 'Model' }, ...modelItems(anchor, agent, now.modelId, (modelId) => set(withModel(now, agent, agent.models.find(({ id }) => id === modelId)!)))] : []),
       ...(efforts.length ? [{ head: 'Effort' }, ...efforts] : []),
     ]);
@@ -92,61 +132,90 @@ function OpenProposal({ item }: { item: TeamItem }) {
     );
 
   // From the chat, until the user chooses something here.
-  const now = limit === undefined ? ofChat : limit;
+  const now = limit === undefined ? chat.limit : limit;
   const offered = used < item.suggestedLimit ? item.suggestedLimit : raised({ limit: item.suggestedLimit, used });
   const pickLimit = (anchor: HTMLElement) =>
     openMenu(anchor, 'Limit', limitItems(limitChoices(now, used, null, offered), null, setLimit));
 
+  const chip = (worker: ProposedWorker) => {
+    const choice = choiceOf(worker);
+    return (
+      <button type="button" className="chip" aria-haspopup="menu" aria-label={`${names[worker.name]}: ${withWhat(agents, choice)}. Change`} onClick={(event) => pickWorker(event.currentTarget, worker)}>
+        <span>{withWhat(agents, choice, chat.agentId)}</span>
+        <Icon name="keyboard_arrow_down" />
+      </button>
+    );
+  };
+  const reasonOf = (worker: ProposedWorker, why: string | undefined) => (choiceOf(worker).specialistId === worker.specialistId ? why : 'you chose this one');
+
   const facts = [
-    isMore
-      ? `${listed(team.map(({ name }) => name))} ${team.length === 1 ? 'joins the team, in a copy of its own' : 'join the team, each in a copy of its own'}. The others go on as they are.`
-      : `${plural(team.length, 'agent')} ${team.length === 1 ? 'works' : 'work'}, each in a copy of its own.`,
+    isMore && `${listed(team.map(({ name }) => names[name]!))} ${team.length === 1 ? 'joins the team, in a copy of its own' : 'join the team, each in a copy of its own'}. The others go on as they are.`,
+    !isMore && team.length > 1 && `${team.length} agents work on this, so it uses about ${team.length} times as much as one.`,
+    pastWords(item.past),
     setups.length > 0 && `Each copy first runs ${listed(setups.map((one) => `“${one}”`))}.`,
-    withReview && reviewer && `${reviewer.name} can only read, and did not write any of it.`,
     item.mode === 'auto' && 'This chat is in Auto, but agents in a team do not get that.',
-    ...otherwise(agents, builders, mode),
-    now !== null && unpriced(agents, team.map(choiceOf)),
+    ...otherwise(agents, builders.map((one) => ({ ...one, name: names[one.name]! })), mode),
+    unpriced(agents, team.map(choiceOf)),
   ].filter(Boolean);
 
+  const seen: string[] = [];
   return (
     <Entering as="section" kind="grow" className="card teamplan" id={itemId} label={isMore ? 'Plan for more workers' : 'Plan for a team'}>
       <h3>{isMore ? 'More for the team to do' : 'Plan'}</h3>
-      <ol className="tasks">
-        {item.tasks.map(({ title, text, worker, after, files }) => {
-          const index = workers.findIndex(({ name }) => name === worker);
-          return (
-            <PlanTask key={title} title={title} text={text} files={files} sub={[worker, after.length > 0 && `after ${listed(after.map((one) => `“${one}”`))}`].filter(Boolean).join(', ')}>
-              <AgentMark {...lookOf(worker, there + index, false)} />
-            </PlanTask>
-          );
-        })}
-        {reviewer && (
-          <li className={withReview ? undefined : 'off'}>
-            <AgentMark {...lookOf(reviewer.name, 0, true)} />
-            <span>
-              <b>Review the work</b>
-              <small>{withReview ? reviewer.name : 'Nobody looks at it but you'}</small>
-            </span>
-            <Switch isOn={withReview} label="Review the work" onChange={setReview} />
-          </li>
-        )}
-      </ol>
-      <h3>{isMore ? 'New in the team' : 'Team'}</h3>
-      <div className="row">
-        {team.map((worker) => (
-          <button key={worker.name} type="button" className="chip" aria-haspopup="menu" onClick={(event) => pickWorker(event.currentTarget, worker)}>
-            <span>
-              {worker.name}: {nameOf(agents, choiceOf(worker))}
-            </span>
-            <Icon name="keyboard_arrow_down" />
-          </button>
+      <div className="tasks">
+        {stagesOf(item).map((stage, index) => (
+          <Fragment key={index}>
+            <h4>{stage.name}</h4>
+            <ol className="tasks">
+              {stage.tasks.map((title) => {
+                const { text, worker: name, why, after, files } = tasks.find((one) => one.title === title)!;
+                const worker = workers.find((one) => one.name === name)!;
+                const isAgain = seen.includes(name);
+                seen.push(name);
+                // What it waits for in this plan is clear from the order. The team of now can do some of it.
+                const waits = after.filter((one) => !tasks.some((other) => other.title === one));
+                const reason = reasonOf(worker, why);
+                return (
+                  <PlanTask
+                    key={title}
+                    title={title}
+                    text={text}
+                    files={files}
+                    look={lookNow(worker)}
+                    sub={`${[names[name], reason].filter(Boolean).join(': ')}${waits.length ? `, after ${listed(waits.map((one) => `“${one}”`))}` : ''}`}
+                    beside={isAgain ? <span className="again">{names[name]} again</span> : chip(worker)}
+                    note={isAgain ? null : noteOf(worker, choiceOf(worker))}
+                  />
+                );
+              })}
+              {stage.reviewers.map((name) => {
+                const worker = workers.find((one) => one.name === name)!;
+                const isLeft = left.includes(name);
+                const note = noteOf(worker, choiceOf(worker));
+                const reason = reasonOf(worker, worker.why ?? whyReviewer(choiceOf(worker).agentId, builders));
+                return (
+                  <li key={name} className={cx('planrow', isLeft && 'off')}>
+                    <div className="task still">
+                      <AgentMark {...lookNow(worker)} />
+                      <span>
+                        <b>{REVIEW}</b>
+                        <small>{!isLeft ? `${names[name]}: ${reason}` : withReview ? `Without ${names[name]}` : 'Nobody looks at it but you'}</small>
+                      </span>
+                    </div>
+                    {!isLeft && chip(worker)}
+                    <Switch isOn={!isLeft} label={reviewers.length > 1 ? `${REVIEW}: ${names[name]}` : REVIEW} onChange={(isOn) => setLeft((all) => (isOn ? all.filter((one) => one !== name) : [...all, name]))} />
+                    {!isLeft && <NoteLine note={note} />}
+                  </li>
+                );
+              })}
+            </ol>
+          </Fragment>
         ))}
-        <button type="button" className="chip" aria-haspopup="menu" aria-label={`How much they ask: ${ASKS[mode].name}`} data-tip={ASKS[mode].description} onClick={(event) => pickMode(event.currentTarget)}>
-          <span>{ASKS[mode].name}</span>
-          <Icon name="keyboard_arrow_down" />
-        </button>
       </div>
-      <p className="dim">{facts.join(' ')}</p>
+      {nearlyFull(agents, team.map((one) => choiceOf(one).agentId), openedAt).map((one) => (
+        <NoteLine key={one} note={one} />
+      ))}
+      {facts.length > 0 && <p className="dim">{facts.join(' ')}</p>}
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -159,6 +228,11 @@ function OpenProposal({ item }: { item: TeamItem }) {
         </button>
       </form>
       <div className="row end">
+        <button type="button" className="chip" aria-haspopup="menu" aria-label={`How much they ask: ${ASKS[mode].name}`} data-tip={ASKS[mode].description} onClick={(event) => pickMode(event.currentTarget)}>
+          <span>{ASKS[mode].name}</span>
+          <Icon name="keyboard_arrow_down" />
+        </button>
+        <span className="grow" />
         <button type="button" className="text" aria-haspopup="menu" aria-label={`Limit: ${limitName(now)}`} onClick={(event) => pickLimit(event.currentTarget)}>
           {limitName(now)}
           <Icon name="keyboard_arrow_down" />
@@ -174,19 +248,31 @@ function OpenProposal({ item }: { item: TeamItem }) {
   );
 }
 
+const REVIEW = 'Review the work';
+
+const NoteLine = ({ note }: { note: string | null }) =>
+  note && (
+    <p className="dim warn">
+      <Icon name="error" />
+      <span>{note}</span>
+    </p>
+  );
+
 /** One task in words of the agent. Opens to all that has to be done. */
-function PlanTask({ title, text, files, sub, children }: { title: string; text: string; files: Attachment[] | undefined; sub: string; children: React.ReactNode }) {
+function PlanTask({ title, text, files, look, sub, beside, note }: { title: string; text: string; files: Attachment[] | undefined; look: Look; sub: string; /** Who does it, to change. */ beside?: ReactNode; note?: string | null }) {
   const [isOpen, setOpen] = useState(false);
   return (
-    <li>
+    <li className="planrow">
       <button type="button" className="task" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
-        {children}
+        <AgentMark {...look} />
         <span>
           <b>{title}</b>
           <small>{sub}</small>
         </span>
-        <Icon name="chevron_right" />
+        {!beside && <Icon name="chevron_right" />}
       </button>
+      {beside}
+      {note && <NoteLine note={note} />}
       {isOpen && <p className="dim">{withNames(text)}</p>}
       {isOpen && <FileButtons files={files} />}
     </li>
@@ -197,40 +283,47 @@ function PlanTask({ title, text, files, sub, children }: { title: string; text: 
 function Approved({ item }: { item: TeamItem }) {
   const [isOpen, setOpen] = useState(false);
   const agents = useEngine((state) => state.agents);
+  const ofChat = useEngine((state) => state.chats.get(item.chatId)?.chat.agentId);
   // What was chosen is with the workers. Of an earlier team only the proposal is left.
-  const { team, there } = useMade((state) => {
+  const { came, there } = useMade((state) => {
     const lead = state.chats.get(item.chatId);
-    return { team: lead ? broughtBy(lead, item).map(({ chat }) => ({ name: chat.title, agentId: chat.agentId, modelId: chat.modelId, effortId: chat.effortId, isReviewer: chat.lead!.isReviewer })) : [], there: peopleBefore(lead, item) };
+    return { came: lead ? [...broughtBy(lead, item)].map(([key, { chat }]) => ({ ...chat.lead!, key, name: chat.title, agentId: chat.agentId, modelId: chat.modelId, effortId: chat.effortId })) : [], there: peopleBefore(lead, item) };
   });
-  const count = item.tasks.length + team.filter(({ isReviewer }) => isReviewer).length;
+  const team = came.length ? came : item.workers.map((one) => ({ ...one, key: one.name }));
+  const reviewers = team.filter(({ isReviewer }) => isReviewer);
+  const row = (worker: string, why: string | undefined) => {
+    const index = item.workers.findIndex(({ name }) => name === worker);
+    const now = team.find(({ key }) => key === worker) ?? item.workers[index]!;
+    const isAsProposed = now.specialistId === item.workers[index]!.specialistId;
+    return { look: lookOf(now, there + index), sub: `${[now.name, isAsProposed && why].filter(Boolean).join(': ')} · ${withWhat(agents, now, ofChat)}` };
+  };
+  const what = item.isByItself ? 'Started by itself' : item.isMore ? 'You added to the team' : 'You approved the plan';
   return (
     <Entering as="div" kind="rise" className="msg" id={`${item.id}-answer`}>
       <button type="button" className="fold" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
         <Icon name="chevron_right" />
         <span>
-          {item.isMore ? 'You added to the team' : 'You approved the plan'}: {plural(count, 'task')}
-          {team.length > 0 && `, ${plural(team.length, 'agent')}`}
+          {what}: {plural(item.tasks.length + reviewers.length, 'task')}, {plural(team.length, 'agent')}
         </span>
       </button>
       {isOpen && (
-        <div className="fold-body">
-          <ol className="tasks">
-            {item.tasks.map(({ title, text, worker, files }) => (
-              <PlanTask key={title} title={title} text={text} files={files} sub={worker}>
-                <AgentMark {...lookOf(worker, there + item.workers.findIndex(({ name }) => name === worker), false)} />
-              </PlanTask>
-            ))}
-          </ol>
-          {team.length > 0 && (
-            <ul className="row">
-              {team.map((one) => (
-                <li key={one.name} className="chip flat">
-                  {one.name}: {nameOf(agents, one)}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+        <ol className="tasks fold-body">
+          {item.tasks.map(({ title, text, worker, why, files }) => (
+            <PlanTask key={title} title={title} text={text} files={files} {...row(worker, why)} />
+          ))}
+          {reviewers.map(({ key, agentId }) => {
+            const { look, sub } = row(key, item.workers.find(({ name }) => name === key)?.why ?? whyReviewer(agentId, team.filter(({ isReviewer }) => !isReviewer)));
+            return (
+              <li key={key}>
+                <AgentMark {...look} />
+                <span>
+                  <b>{REVIEW}</b>
+                  <small>{sub}</small>
+                </span>
+              </li>
+            );
+          })}
+        </ol>
       )}
     </Entering>
   );

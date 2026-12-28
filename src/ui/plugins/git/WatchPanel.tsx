@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { MEANS_THEN, SIGNATURE, type PullRequest, type Thread, type Watch } from '../../../plugins/git/contract.ts';
 import { openChat } from '../../chat/actions.ts';
-import { agentItems, Chip, effortItems, effortName, modelItems, shortName } from '../../chat/Composer.tsx';
+import { agentItems, Chip, effortItems, effortName, modelItems } from '../../chat/Composer.tsx';
 import { lastChoice, resolve } from '../../chat/drafts.ts';
 import { limitChoices, limitItems, limitName, whyNoLimit } from '../../chat/limit.ts';
 import { Notice } from '../../chat/Notice.tsx';
@@ -9,7 +9,7 @@ import { engineState, useEngine } from '../../client.ts';
 import { Words } from '../../components/Words.tsx';
 import { drawNow, focusInside } from '../../lib/focus.ts';
 import { useStore } from '../../lib/store.ts';
-import { listed, plural } from '../../lib/text.ts';
+import { listed, plural, shortName } from '../../lib/text.ts';
 import { openMenu } from '../../shell/state.ts';
 import { isOnWatch, nameOfAuthor, projectWith, pulls, talkAbout, watches, watchOf } from './github.ts';
 import { useCall } from './proposals.ts';

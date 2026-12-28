@@ -1,5 +1,5 @@
-import { workerMode, type Agent, type AgentModel, type ProposedWorker, type WorkerMode } from '../../protocol/index.ts';
-import { listed } from '../lib/text.ts';
+import { uniqueName, workerMode, type Agent, type AgentModel, type ProposedWorker, type Specialist, type WorkerMode } from '../../protocol/index.ts';
+import { listed, shortName } from '../lib/text.ts';
 
 // What the user can choose for a team before it starts, and what that comes down to.
 
@@ -11,11 +11,11 @@ export const ASKS: Record<TeamMode, { name: string; description: string }> = {
   edits: { name: 'Accept edits', description: 'Edits in their own copies go through. Most commands ask.' },
 };
 
-export type Choice = Pick<ProposedWorker, 'name' | 'agentId' | 'modelId' | 'effortId'>;
+export type Choice = Pick<ProposedWorker, 'name' | 'specialistId' | 'agentId' | 'modelId' | 'effortId'>;
 
 /** The effort stays when the other model has it too. */
 export function withModel(one: Choice, agent: Agent, model: AgentModel): Choice {
-  return { name: one.name, agentId: agent.id, modelId: model.id, effortId: model.efforts.some(({ id }) => id === one.effortId) ? one.effortId : model.defaultEffortId };
+  return { ...one, agentId: agent.id, modelId: model.id, effortId: model.efforts.some(({ id }) => id === one.effortId) ? one.effortId : model.defaultEffortId };
 }
 
 export const withAgent = (one: Choice, agent: Agent): Choice => withModel(one, agent, agent.models.find(({ id }) => id === agent.defaultModelId) ?? agent.models[0]!);
@@ -41,6 +41,20 @@ export function otherwise(agents: Agent[], builders: Choice[], wanted: TeamMode)
 
 /** Whose work a limit does not count. */
 export function unpriced(agents: Agent[], all: Choice[]): string | null {
-  const names = all.filter((one) => modelOf(agents, one)?.hasPrice === false).map(({ name }) => name);
-  return names.length ? `The limit does not count ${listed(names)}, because Puffin does not know what ${names.length === 1 ? 'that model costs' : 'those models cost'}.` : null;
+  const models = all.map((one) => modelOf(agents, one)).filter((model) => model?.hasPrice === false);
+  const names = [...new Set(models.map((model) => shortName(model!.name)))];
+  return !names.length ? null : names.length === 1 ? `The price of ${names[0]} is not known, so a limit does not count it.` : `The prices of ${listed(names)} are not known, so a limit does not count them.`;
+}
+
+/** By the name in the plan, what each is called now. The user can have put another specialist in the place of one. `there` are the names of who builds in the team already. The engine gives the same names (`begin` in `teams.ts`). */
+export function namesOf(workers: Pick<ProposedWorker, 'name' | 'specialistId'>[], chosen: Record<string, Choice>, specialists: Pick<Specialist, 'id' | 'name'>[], there: string[] = []): Record<string, string> {
+  const other = ({ name, specialistId }: (typeof workers)[number]) => (chosen[name]?.specialistId === specialistId ? undefined : specialists.find(({ id }) => id === chosen[name]?.specialistId)?.name);
+  const names: Record<string, string> = Object.fromEntries(workers.flatMap((one) => (other(one) === undefined ? [[one.name, one.name]] : [])));
+  for (const one of workers) names[one.name] ??= uniqueName(other(one)!, [...there, ...Object.values(names)]);
+  return names;
+}
+
+/** The agent that reviews also built a part of it. */
+export function sameMaker(agents: Agent[], reviewer: Choice, builders: Choice[]): string | null {
+  return builders.some(({ agentId }) => agentId === reviewer.agentId) ? `${agentOf(agents, reviewer)?.name ?? 'This agent'} built a part of this too, and now also checks it.` : null;
 }

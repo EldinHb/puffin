@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { Problem } from './problem.ts';
+import { Strength, WithSpecialists } from './specialists.ts';
 
 // Stored records are read back through these schemas. A field that is added later
 // needs a default, so that what is already stored keeps loading.
@@ -431,19 +432,23 @@ export const Chat = z.object({
   removedAt: time.nullable().default(null),
   /** It was not removed by itself but with its project, so it stays longer and comes back with that. */
   wentWithProject: z.boolean().optional(),
-  /** Its last team, since the user approved it. The agent of this chat is the lead. */
+  /** When its agent asks specialists. Not there in a chat from before that choice: use `withSpecialistsOf`. */
+  withSpecialists: WithSpecialists.optional(),
+  /** Its last team, since the user approved it or it began by itself. The agent of this chat is the lead. */
   team: Team.optional(),
   /**
-   * This is a worker in the team of another chat, and never in the list of chats. The user can read along,
+   * This is a worker in the team of another chat, or a specialist that looks at something for it, and never in the list of chats. The user can read along,
    * stop it and go on with it (stopTurn, continueChat), but not write to it, and it has no result.
    */
   lead: z
     .object({
       chatId: id,
-      /** The team, as in `chat.team.itemId` of the lead. A chat can have had one before. */
+      /** The team, as in `chat.team.itemId` of the lead. A chat can have had one before. Of who only ever looked: the item "look" with which that began. */
       itemId: id,
-      /** What it is called in the team, such as "Backend". Unique there. */
+      /** What it is called in the team, such as "Backend" or "Frontend 2". Unique there. */
       name: z.string(),
+      /** The specialist that it is. `loadInstructions` has the words with which it began. The specialist can be changed or gone since. */
+      specialistId: id.optional(),
       /** It can only read. */
       isReviewer: z.boolean(),
       /** The task that it is at. It does one at a time. */
@@ -660,17 +665,66 @@ export const LimitItem = z.object({
 });
 export type LimitItem = z.infer<typeof LimitItem>;
 
-/** A member of a team, as it is proposed. */
-export const ProposedWorker = z.object({
+/** Whether a specialist still knows what it did in this chat. "fresh": it was here, but its memory is lost, so it begins with its last summary. */
+const before = z.enum(['remembers', 'fresh']);
+
+/**
+ * A specialist looks at one thing for the lead, and only reads. It is one line in the chat (`lookWords`) that opens to all of this.
+ * Its steps are in the chat `workerId`, as those of a worker: show them with Read along. Nothing of it waits for the user.
+ */
+export const LookItem = z.object({
+  ...itemBase,
+  kind: z.literal('look'),
+  specialistId: id,
+  /** What it was called then. */
   name: z.string(),
+  /** What it has to answer, and why the lead asks. The words of the lead. */
+  question: z.string(),
+  why: z.string(),
+  workerId: id,
+  /** Its turn in that chat. Null until it began. */
+  workTurnId: id.nullable(),
   agentId: id,
   modelId: id,
   effortId: id.nullable(),
+  /** Such as that the agent that it wanted is not there. A sentence of Puffin. */
+  note: z.string().nullable(),
+  before: before.nullable(),
+  /** "waiting": others are at work, and it begins when there is a place. */
+  state: z.enum(['waiting', 'working', 'done', 'failed', 'stopped']),
+  /** What it says, as Markdown. Not checked. Null until it is done. Can be empty when all of it is in `remarks`. */
+  answer: z.string().nullable(),
+  /** Each thing that it found, the most important first. Also Markdown. */
+  remarks: z.array(z.string()),
+  /** Files that changed while it looked, so that what it says about them may be old. Say so. */
+  changed: z.array(z.string()),
+  problem: Problem.nullable(),
+  /** Null when its agent did not say. */
+  usage: Usage.nullable(),
+  startedAt: time.nullable(),
+  endedAt: time.nullable(),
+});
+export type LookItem = z.infer<typeof LookItem>;
+
+/** A member of a team, as it is proposed. */
+export const ProposedWorker = z.object({
+  name: z.string(),
+  /** Not there in a plan from before there were specialists. */
+  specialistId: id.optional(),
+  /** Of who only reads: why, in a few words. The others have it with each task. */
+  why: z.string().optional(),
+  /** Such as that the agent that it wanted is not there. A sentence of Puffin, about the choice below. Another choice of the user makes it old: `chosenFor` has the new one. */
+  note: z.string().optional(),
+  before: before.optional(),
+  agentId: id,
+  modelId: id,
+  effortId: id.nullable(),
+  /** It only reads, and looks at the work of all others at the end. There can be two. */
   isReviewer: z.boolean(),
 });
 export type ProposedWorker = z.infer<typeof ProposedWorker>;
 
-/** The agent proposes a team and waits. Nothing of it starts before the user says yes. */
+/** The agent proposes a team and waits. Nothing of it starts before the user says yes, unless `isByItself`. `stagesOf` has the order. */
 export const TeamItem = z.object({
   ...itemBase,
   kind: z.literal('team'),
@@ -679,9 +733,16 @@ export const TeamItem = z.object({
   /** The user can choose another agent, model and effort for each. The reviewer is one that Puffin adds. */
   workers: z.array(ProposedWorker),
   /** Titles and texts are the agent's words. `after` has the titles of the tasks that it waits for. The review is not in here. */
-  tasks: z.array(z.object({ title: z.string(), text: z.string(), worker: z.string(), after: z.array(z.string()), /** What the worker gets of the files in this chat. */ files })),
+  tasks: z.array(z.object({ title: z.string(), text: z.string(), /** Why this one does it, in a few words of the agent. */ why: z.string().optional(), worker: z.string(), after: z.array(z.string()), /** What the worker gets of the files in this chat. */ files })),
   /** The team is at work already, and the lead wants more workers in it. Then there is no reviewer in `workers`, and a yes changes nothing else. */
   isMore: z.boolean().optional(),
+  /**
+   * Nobody was asked: the user chose “By itself” for this chat, and that is the yes. It is "answered" from the start, and never waits.
+   * Show one line, “Started by itself: 4 tasks, 4 agents”, that opens to the plan.
+   */
+  isByItself: z.boolean().optional(),
+  /** What the last teams of the user used, in dollars: at most three, of which the price is known. `pastWords` says it. */
+  past: z.object({ count: z.number().int(), least: z.number(), most: z.number() }).optional(),
   /** Agents that cannot work in this team, each with the reason in words. Show them, but do not offer them. */
   withoutAgents: z.array(z.object({ agentId: id, reason: z.string() })),
   /** What to choose first for how much they ask. */
@@ -948,7 +1009,7 @@ export const RoundItem = z.object({
 });
 export type RoundItem = z.infer<typeof RoundItem>;
 
-export const Item = z.discriminatedUnion('kind', [TextItem, StepItem, QuestionItem, ApprovalItem, PlanItem, RepositoryItem, LimitItem, ResultItem, PullRequestItem, ReviewItem, WatchItem, RoundItem, TeamItem]);
+export const Item = z.discriminatedUnion('kind', [TextItem, StepItem, QuestionItem, ApprovalItem, PlanItem, RepositoryItem, LimitItem, ResultItem, PullRequestItem, ReviewItem, WatchItem, RoundItem, TeamItem, LookItem]);
 export type Item = z.infer<typeof Item>;
 /** What an agent waits for during its turn. */
 export type AskItem = QuestionItem | ApprovalItem | PlanItem | RepositoryItem | TeamItem;
@@ -968,6 +1029,8 @@ export const Task = z.object({
   title: z.string(),
   /** What has to be done, in the words of the lead. */
   text: z.string(),
+  /** Why its worker does it, in a few words of the lead. */
+  why: z.string().optional(),
   /** What its worker gets of the files in the chat of the lead. */
   files,
   /** Ids of the tasks that have to be in the work of the lead first. */
@@ -994,6 +1057,11 @@ export const Task = z.object({
     .nullable(),
   /** Its tests or the setup of its copy wait until those of this team are done, because they run one at a time on the whole computer. Null when nothing waits. */
   waitsFor: z.object({ chatId: id, title: z.string(), what: z.enum(['tests', 'setup']) }).nullable().optional(),
+  /**
+   * Its agent is at the limit of the subscription, and the others go on. `until` is null when the agent does not say. `instead` is who
+   * could do it now: “Let Claude Code do it” is `letOtherDo` with it. Puffin never changes the agent by itself. Null when it does not wait.
+   */
+  waitsForAgent: z.object({ agentId: id, agentName: z.string(), until: time.nullable(), /** It is not at a limit: it cannot be held to only reading here. Only another agent helps. */ cannotReview: z.boolean().optional(), instead: z.object({ agentId: id, agentName: z.string(), modelId: id, effortId: id.nullable() }).nullable() }).nullable().optional(),
   /** Repositories of which its worker heard that the tests, which failed already, say something else with its work. It hears that once. */
   heardOfNewFailures: z.array(id).optional(),
   /** What it changed, as it was handed in. */
@@ -1001,7 +1069,7 @@ export const Task = z.object({
   /** When it came into the work of the lead. For a review: when it was over. */
   takenInAt: time.nullable(),
   /** What the reviewer found in it, the last round last. Not checked. */
-  findings: z.array(z.object({ text: z.string(), round: z.number().int(), isSolved: z.boolean() })),
+  findings: z.array(z.object({ text: z.string(), round: z.number().int(), isSolved: z.boolean(), /** The chat of the reviewer. Not known of an older one. */ by: id.optional() })),
   /** A review saw the work as it is now. Null again when something in it changes, and always when the team has no review. */
   reviewedAt: time.nullable(),
   /** The lead took it out of the plan, or the team ended without it. */
@@ -1058,6 +1126,8 @@ export const AgentModel = Choice.extend({
   hasPrice: z.boolean().default(true),
   /** Modes of the agent that do not go with this model, each with the reason in words. Show them, but do not offer them. */
   withoutModes: z.array(z.object({ modeId: id, reason: z.string() })).default([]),
+  /** The one that this agent has for hard work, or for all else. Of each at most one; none when Puffin does not know its models. */
+  strength: Strength.optional(),
 });
 export type AgentModel = z.infer<typeof AgentModel>;
 
@@ -1091,6 +1161,8 @@ export const Agent = Choice.extend({
   warnings: z.array(z.string()).default([]),
   /** Whether a message reaches it while it works. If not, the message waits for the end of the turn. */
   takesMessages: z.boolean().default(true),
+  /** Who only reads is closed off from the internet, but not with this agent. Say `onlineWords` where the user chooses or sees it. */
+  staysOnline: z.boolean().optional(),
   /** What the user has used of their subscription, as the agent itself says it. Absent when it does not say. */
   subscription: z
     .object({

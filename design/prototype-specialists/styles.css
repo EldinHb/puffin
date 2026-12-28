@@ -1,0 +1,33 @@
+/* Only what the app does not have yet. */
+.tasks h4 { font: 600 var(--t-small) var(--font); color: var(--on-surface-variant); margin: 8px 0 2px; }
+.tasks li.planrow { display: flex; flex-wrap: wrap; padding: 0; gap: 0 8px; }
+.planrow > .task { flex: 1 1 240px; width: auto; min-width: 0; margin-right: 0; }
+.planrow > .chip { flex: none; }
+.planrow > .dim { flex-basis: 100%; }
+.teamplan .warn { color: var(--on-surface); display: flex; gap: 6px; align-items: flex-start; }
+.teamplan .warn .ic { width: 16px; height: 16px; flex: none; margin-top: 1px; }
+@container (max-width: 520px) { .planrow > .task { flex-basis: 100%; } .planrow > .chip { margin-left: 35px; } }
+.person { flex-wrap: nowrap; }
+.person > .mark { flex: none; }
+.prompt.person > div:nth-child(2) { flex: 1; min-width: 0; }
+.person.off > :is(.mark, div:nth-child(2)) { opacity: .7; }
+.person small { white-space: normal; }
+@container (max-width: 480px) { .prompt.person { flex-flow: row wrap; } .prompt.person > div:nth-child(2) { flex-basis: calc(100% - 60px); } .prompt.person > .row { flex-basis: 100%; } }
+.person .row { align-items: center; gap: 8px; }
+.when { display: grid; gap: 10px; padding: 16px 18px; border-radius: var(--r-l); background: var(--card); }
+.when b { font-weight: 560; }
+.promptform .check { flex-direction: row; justify-content: space-between; align-items: center; }
+.promptform textarea { min-height: 190px; }
+.look { width: 100%; display: flex; gap: 11px; align-items: center; text-align: left; padding: 4px 8px; margin-left: -8px; border-radius: var(--r-m); }
+.look:hover { background: var(--surface-container-high); }
+.look > span:not(.mark) { flex: 1; min-width: 0; }
+.look small { display: block; color: var(--on-surface-variant); }
+.look > .ic { width: 18px; height: 18px; flex: none; color: var(--on-surface-variant); }
+.look[aria-expanded=true] > .ic { transform: rotate(90deg); }
+.lookbody { margin-left: 35px; padding: 12px 16px; border-radius: var(--r-l); background: var(--card); display: grid; gap: 10px; }
+.lookbody ol { padding-left: 20px; display: grid; gap: 6px; list-style: decimal; }
+.limitrow { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding-left: 43px; }
+.sub-says { padding-left: 35px; }
+.turn > .bubbles { align-self: flex-end; }
+.choices { align-items: flex-end; gap: 10px; }
+.labelled { display: grid; gap: 4px; justify-items: start; font-size: var(--t-small); }

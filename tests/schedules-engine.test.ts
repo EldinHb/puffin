@@ -9,7 +9,7 @@ import { identify } from '../src/engine/leftovers.ts';
 import { ScriptedCopies } from '../src/engine/scripted-copies.ts';
 import type { AgentAdapter } from '../src/engine/agents/agent.ts';
 import type { Item, TeamItem } from '../src/protocol/index.ts';
-import { eventually, firstOf, folder, naming, online, openTrusted, replaced, start, stop, until, type TestClient } from './engine-client.ts';
+import { agentThat, eventually, firstOf, folder, naming, online, openTrusted, replaced, start, stop, until, type TestClient } from './engine-client.ts';
 
 // Scheduled runs in a real engine, with a clock that the test sets.
 
@@ -84,10 +84,12 @@ test('a run lasts until its team is done: no second run beside it, also not whil
   let chats: Host['chats'];
   const real = schedulesPlugin(clock);
   const client = await again({ pace: 5, plugin: { ...real, start: (host) => ((chats = host.chats), real.start(host)) } });
-  const scheduleId = await make(client, 'Share a garden, with a team: approval');
+  const scheduleId = await make(client, 'Share a garden, with a team');
   const shown = await last(client);
   const runs = () => [...client.state.chats.values()].filter(({ chat }) => chat.schedule);
   const { chatId } = await client.call(part, 'runNow', { scheduleId });
+  await eventually(() => expect(client.chat(chatId).turns.at(-1)?.state).toBe('done'));
+  await client.ask('sendMessage', { chatId, text: 'Now with a team: approval' }); // Only the user can want one.
   await until(client, chatId, 'Proposes a team');
   expect(chats!.now(chatId)).toBe('asking');
   const said: string[] = [];
@@ -239,4 +241,20 @@ test('what a run leaves running ends with its turn', async () => {
   await until(client, chatId, 'Done');
   expect(identify(Number(readFileSync(place, 'utf8')))).toBeNull();
   expect(client.chat(chatId)).not.toHaveProperty('programs');
+});
+
+test('a run never begins a team, also when new chats do that by themselves, and has no tool for it', async () => {
+  const tools: string[][] = [];
+  const agent = agentThat((input) => (tools.push(input.tools!.map(({ name }) => name)), Promise.resolve()));
+  const client = await again({ agent });
+  await client.ask('setWithSpecialists', { withSpecialists: 'itself' });
+  const scheduleId = await make(client, 'Share a garden, with a team', false);
+  const { chatId } = await client.call(part, 'runNow', { scheduleId });
+  await eventually(() => expect(client.chat(chatId).turns.at(-1)?.state).toBe('done'));
+  expect(tools[0]).not.toContain('propose_team');
+  expect(tools[0]).not.toContain('ask_specialist'); // Nobody sees that it asks, or stops it.
+  await client.ask('sendMessage', { chatId, text: 'Now with a team' }); // The user is there.
+  await eventually(() => expect(tools).toHaveLength(2));
+  expect(tools[1]).toContain('propose_team');
+  expect(tools[1]).toContain('ask_specialist');
 });

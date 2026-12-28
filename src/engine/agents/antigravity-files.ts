@@ -39,7 +39,11 @@ export function notAsTrusted(copy: string, origin: string): string | undefined {
   return [...antigravityFiles(copy)].find(([path, fingerprint]) => trusted.get(path) !== fingerprint)?.[0];
 }
 
-const HOME = join(homedir(), '.gemini');
+/** Where it keeps its settings and conversations. */
+export const antigravityHome = () => join(homedir(), '.gemini');
+
+/** What in there decides what it may do and starts, also in a turn after this one. */
+export const antigravitySettings = () => ['config', 'GEMINI.md', 'plugins', ...['settings.json', 'hooks.json', 'plugins'].map((name) => `antigravity-cli/${name}`)].map((name) => join(antigravityHome(), name));
 
 export interface UserSettings {
   /** As its list of models names it. */
@@ -49,13 +53,13 @@ export interface UserSettings {
 }
 
 /** Whether Antigravity still has the memory of it. */
-export const hasConversation = (id: string) => existsSync(join(HOME, 'antigravity-cli/conversations', `${id}.db`));
+export const hasConversation = (id: string) => existsSync(join(antigravityHome(), 'antigravity-cli/conversations', `${id}.db`));
 
-export const userSettings = (home = HOME) => readJson(join(home, 'antigravity-cli/settings.json')) as UserSettings;
+export const userSettings = (home = antigravityHome()) => readJson(join(home, 'antigravity-cli/settings.json')) as UserSettings;
 
 /** The commands that hooks of the user or the project start, in the shape that `hookScripts` reads. */
 export function hooksFor(folder: string): { all: { hooks: object[] }[] } {
-  const files = [join(HOME, 'config/hooks.json'), ...[...antigravityFiles(folder).keys()].filter((path) => path.endsWith('hooks.json')).map((path) => join(folder, path))];
+  const files = [join(antigravityHome(), 'config/hooks.json'), ...[...antigravityFiles(folder).keys()].filter((path) => path.endsWith('hooks.json')).map((path) => join(folder, path))];
   const commands = (value: unknown): string[] => {
     if (typeof value !== 'object' || value === null) return [];
     const { command } = value as { command?: unknown };

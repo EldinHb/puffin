@@ -4,8 +4,8 @@ import { Notice } from '../chat/Notice.tsx';
 import { promptsOfPlugins } from '../chat/prompts.ts';
 import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
-import { ownProjects, placed, placeOf } from '../lib/places.ts';
 import { useProblem } from '../lib/problems.ts';
+import { useProjectNames } from '../lib/project-names.ts';
 import { openMenu, showSnack } from '../shell/state.ts';
 
 const NEW = 'new';
@@ -86,15 +86,8 @@ export function Prompts() {
 
 const save = ({ id, name, text, projectId }: Omit<Prompt, 'id'> & { id?: string | undefined }) => request('savePrompt', { ...(id && { id }), name, text, projectId });
 
-function useProjects() {
-  const projects = useEngine((state) => state.projects);
-  const repositories = useEngine((state) => state.repositories);
-  const all = placed(ownProjects(projects), repositories);
-  return all.map((project) => ({ id: project.id, name: [project.name, placeOf(project, all)].filter(Boolean).join(', ') }));
-}
-
 function PromptRow({ prompt: { id, name, text, projectId }, onEdit, onRemove }: { prompt: Prompt; onEdit: () => void; onRemove: () => void }) {
-  const project = useProjects().find((one) => one.id === projectId);
+  const project = useProjectNames().find((one) => one.id === projectId);
   return (
     <li className="prompt" aria-labelledby={`prompt-${id}`}>
       <div>
@@ -115,7 +108,7 @@ function PromptRow({ prompt: { id, name, text, projectId }, onEdit, onRemove }: 
 }
 
 function PromptForm({ prompt, onClose }: { prompt?: Prompt; onClose: () => void }) {
-  const projects = useProjects();
+  const projects = useProjectNames();
   const first = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(prompt?.name ?? '');
   const [text, setText] = useState(prompt?.text ?? '');

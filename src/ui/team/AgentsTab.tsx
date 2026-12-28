@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { toProblem, type AgentMessage, type Chat } from '../../protocol/index.ts';
 import { attempt } from '../chat/actions.ts';
-import { shortName } from '../chat/Composer.tsx';
+import { withWhat } from '../chat/Composer.tsx';
 import { Entering } from '../chat/Entering.tsx';
 import { Markdown } from '../chat/markdown/Markdown.tsx';
 import { Notice } from '../chat/Notice.tsx';
@@ -12,10 +12,11 @@ import { Icon } from '../components/Icon.tsx';
 import { AgentMark } from '../components/Mark.tsx';
 import { markSeen } from '../lib/motion.ts';
 import { useProblem } from '../lib/problems.ts';
-import { listed, plural, withNames } from '../lib/text.ts';
+import { listed, plural, shortName, withNames } from '../lib/text.ts';
 import type { Tab } from '../panes/workspace.ts';
 import { useMade } from './follow.ts';
-import { LEAD, membersOf, ownUse, PUFFIN, workersOf, type Member } from './members.ts';
+import { Instructions } from './Instructions.tsx';
+import { inText, LEAD, membersOf, ownUse, PUFFIN, workersOf, type Member } from './members.ts';
 
 /** Brings what the agents of a team wrote, also again after a lost connection. */
 export function useMessages(chatId: string) {
@@ -44,13 +45,14 @@ export function AgentsTab({ tab }: { tab: Tab }) {
   const { messages, problem } = useMessages(chatId);
   const members = useMembers(chatId);
   const [who, setWho] = useState<string | null>(null);
+  const one = members.find(({ chat }) => chat.id === who && chat.lead);
   const isAtWork = useEngine((state) => state.chats.get(chatId)?.chat.team?.state === 'working');
   const { scroller, content } = useStickyScroll(isAtWork);
   const shown = messages?.filter(({ from, to }) => who === null || from === who || to.includes(who)) ?? [];
   return (
     <div className="scroll talk" ref={scroller} tabIndex={0} data-first role="region" aria-label="What the agents say">
       <div className="col" ref={content}>
-        <p className="dim">You can read along. To say something, write to the lead in the chat.</p>
+        <p className="dim">You can read along. To say something, write to your agent in the chat.</p>
         <div className="row" role="group" aria-label="Show">
           {[{ id: null, name: 'Everyone' }, ...members.map(({ chat, name }) => ({ id: chat.id, name }))].map(({ id, name }) => (
             <button key={name} type="button" className="chip" aria-pressed={who === id} onClick={() => setWho(id)}>
@@ -58,12 +60,33 @@ export function AgentsTab({ tab }: { tab: Tab }) {
             </button>
           ))}
         </div>
+        {one && <About key={one.chat.id} member={one} />}
         <Use chatId={chatId} members={members} />
         {problem && <Notice problem={problem} />}
         {messages && <Messages messages={shown} members={members} />}
         {messages && !shown.length && <p className="dim">Nothing yet.</p>}
       </div>
     </div>
+  );
+}
+
+/** The one that the user chose to read: what it is good at, what it runs on, and the words that it began with. */
+function About({ member: { chat, name } }: { member: Member }) {
+  const agents = useEngine((state) => state.agents);
+  const line = useEngine((state) => state.specialists.find(({ id }) => id === chat.lead?.specialistId)?.line);
+  const used = useMade((state) => state.chats.get(chat.lead!.chatId)?.team?.workers.flatMap((one) => (one.chat.id === chat.id ? (ownUse(one) ?? []) : []))[0] ?? null);
+  return (
+    <section className="when" aria-label={`About ${name}`}>
+      <p>
+        <b>{name}</b>
+        {line && ` · ${line}`}
+      </p>
+      <p className="dim">
+        {withWhat(agents, chat)}
+        {used && ` · ${describeUse(used)}`}
+      </p>
+      {chat.lead!.specialistId && <Instructions chatId={chat.id} />}
+    </section>
   );
 }
 
@@ -86,7 +109,7 @@ function Said({ message: { id, from, to, kind, isAnswer, text, taskId, createdAt
       <AgentMark {...(from === null ? PUFFIN : (writer?.look ?? LEAD))} />
       <div>
         <p className="from">
-          <b>{from === null ? 'Puffin' : nameOf(from)}</b> {what} {isToAll ? 'everyone' : listed(to.map(nameOf))} <time>{new Date(createdAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</time>
+          <b>{from === null ? 'Puffin' : nameOf(from)}</b> {what} {isToAll ? 'everyone' : listed(to.map((one) => inText(nameOf(one))))} <time>{new Date(createdAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</time>
         </p>
         <Markdown text={withNames(text)} isStreaming={false} />
       </div>

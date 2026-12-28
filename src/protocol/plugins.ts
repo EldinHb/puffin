@@ -115,6 +115,8 @@ export const ForAgents = z.strictObject({
   skills: z.array(z.strictObject({ id, name: z.string(), /** When an agent has to read it. */ when: z.string(), file: z.string().max(200).regex(/^[\w-]+(\/[\w-]+)*\.md$/, 'an .md file in its folder'), /** What is in that file. Puffin puts it here. */ text: z.string().default('') })).max(10).default([]),
   /** Beside the prompts of the user, who can change the text before sending it. */
   prompts: z.array(z.strictObject({ id, name: z.string(), text: z.string() })).max(20).default([]),
+  /** Specialists that the lead can ask for a look. They only read, and get no rights of the plugin. Each is off until the user saw all its words and turned it on. */
+  specialists: z.array(z.strictObject({ id, name: z.string(), /** What it is good at, in one line. */ line: z.string(), model: z.enum(['strong', 'everyday']).default('strong'), file: z.string().max(200).regex(/^[\w-]+(\/[\w-]+)*\.md$/, 'an .md file in its folder'), /** What is in that file. Puffin puts it here. */ text: z.string().default('') })).max(10).default([]),
 });
 export type ForAgents = z.infer<typeof ForAgents>;
 
@@ -196,7 +198,7 @@ export type Manifest = z.infer<typeof Manifest>;
 export const stampOf = ({ permissions, keys, accounts }: Manifest, tool: PluginTool) => JSON.stringify([tool, permissions, keys, accounts]);
 
 /** Of what an outside plugin can use. The first number is `api`. Within it things are only added. */
-export const PLUGIN_API = '1.2';
+export const PLUGIN_API = '1.3';
 
 /**
  * A plugin from outside that asks something of Puffin or of another plugin, with exactly which version, and the project

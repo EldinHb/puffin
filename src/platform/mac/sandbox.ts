@@ -17,6 +17,11 @@ export const sandbox: Sandbox = {
 
   sealed: (program, args) => [PROGRAM, ['-p', sealing(program), program, ...args]],
 
+  looking: ([program, args], { writes, guarded, closed, open }) => [
+    PROGRAM,
+    ['-p', ['(version 1)(allow default)(deny file-write*)', rule('allow file-write*', [...writes, '/dev']), rule('deny file-write*', guarded), rule('deny file-read*', closed), rule('allow file-read*', [...open, ...writes]), '(allow file-read-metadata)(deny lsopen)(deny appleevent-send)(deny job-creation)'].join('\n'), program, ...args],
+  ],
+
   // They always make files with a UUID as name among the temporary ones too.
   reading: ([program, args], room) => [
     PROGRAM,

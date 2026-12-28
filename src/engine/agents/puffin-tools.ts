@@ -103,12 +103,19 @@ export const messageTool = (events: TurnEvents, { repositories }: Pick<TurnInput
 
 /** In a chat with copies. Someone in a team needs neither: only the lead speaks to the user, and its work is one result. */
 export const copyTools = (events: TurnEvents, input: TurnInput, onAdded: (repository: TurnRepository) => string | Promise<string>): PuffinTool[] =>
-  isMember(input) ? [] : [messageTool(events, input), ...(input.isAlone ? [] : [repositoryTool(events, input, onAdded)])];
+  isMember(input) || input.isLook ? [] : [messageTool(events, input), ...(input.isAlone ? [] : [repositoryTool(events, input, onAdded)])];
 
 /** A worker or reviewer in a team. */
 export const isMember = ({ team }: Pick<TurnInput, 'team'>) => team?.role === 'worker' || team?.role === 'reviewer';
 
 const TEXT = z.string().trim().min(1);
+
+/** When a lead brings a team. Tried with real turns: without the words about size it did all of a small project alone, also what others could misuse. */
+const WHEN = (startsItself: boolean) => [
+  `Use it when the user asks for something new that takes different skills: people get a screen or flow for it, and it also changes what is kept or who can reach what. Also for large parts that can be done side by side. ${startsItself ? 'Start it' : 'Read what you need, and propose it'} before you change files.`,
+  startsItself ? 'Not when the project is so small that you would be done sooner.' : 'That the project is small, or that you could do it alone, is no reason to leave it out.',
+  'Do not use it for one part, such as a fix, a setting or one small screen, or when the user wants you to do it alone: then do it yourself.',
+].join(' ');
 
 /** What the agent of this turn can do with a team, by its role. All names begin with "team_", but for the one that asks the user. */
 export function teamTools(team: TeamCalls | null): PuffinTool[] {
@@ -128,25 +135,33 @@ export function teamTools(team: TeamCalls | null): PuffinTool[] {
   const TASKS = z.array(z.object({
     title: TEXT.describe('A few words, and different for each.'),
     text: TEXT.describe('Everything the worker has to know. It does not see this conversation: name the files, the interfaces with the other tasks, what the user wants, and when it is done. When it needs a file that the user added, write the whole path: then it gets that file.'),
-    worker: TEXT.describe('The name of the worker.'),
+    worker: TEXT.describe(team.role === 'none' ? 'The name of a specialist that may change files. It does its tasks one by one and remembers them. For two of the same kind side by side: “Frontend” and “Frontend 2”.' : 'The name of the worker.'),
+    why: z.string().trim().max(60).optional().describe('For the user, in a few words: why this one does it.'),
     after: z.array(TEXT).default([]).describe('Titles of the tasks that have to be done before it can begin. As few as possible.'),
   })).default([]);
-  const WORKERS = z.array(z.object({
-    name: TEXT.describe('What it is called in the team, such as Backend.'),
-    agent: TEXT.nullable().default(null).describe('claude, codex or antigravity. Leave out for the same as you.'),
-  })).default([]);
+  const list = (all: TeamCalls['specialists']) => all.map(({ name, line }) => `\n- ${name}: ${line}`).join('');
+  const builders = team.specialists.filter(({ mayChange }) => mayChange);
+  const others = team.specialists.filter(({ mayChange }) => !mayChange);
   switch (team.role) {
     case 'none':
+      if (!team.specialists.length) return [];
       return [define(
         'propose_team',
-        `Proposes to the user that several agents do this work together, each in a copy of its own, with you as their lead. Usually do NOT use it: every agent has to read the project again, so a team costs several times as much, and one agent is the better choice for nearly everything. It only makes sense when the user asks for a team, or when the work is large and has parts of an hour or so that touch different files and need nothing of each other. The user sees the plan and says yes or no. You can also ask only for a review by another agent, when the user wants that: then give no workers and no tasks.`,
+        [
+          `${team.startsItself ? 'Lets' : 'Proposes to the user that'} several specialists do this work, each in a copy of its own, with you as their lead.`,
+          `Every one of them has to read the project again, so a team costs several times as much as you alone.${team.startsItself || team.onlyAsked ? '' : ' The user weighs that on the card, not you, and a no costs nothing.'}`,
+          team.onlyAsked ? 'Use it only when the user asked for a team, or for a specialist to do the work.' : WHEN(team.startsItself),
+          `${team.startsItself ? 'It starts at once: the user chose not to be asked, and can stop it.' : 'The user sees the plan and says yes or no.'} When they only want a review of the work that is there, give no tasks.`,
+          ...(builders.length ? [`For tasks there are:${list(builders)}`] : []),
+          ...(others.length ? [`These only read, so they can only be reviewers:${list(others)}`] : []),
+        ].join('\n'),
         {
-          reason: TEXT.describe('For the user, in one or two sentences: why more than one agent is worth it here. When it is not and they asked for it, say that.'),
-          workers: WORKERS.describe('At most 4. A worker does its tasks one by one and remembers them, so give it those that belong together. Puffin adds a reviewer.'),
-          tasks: TASKS.describe('At most 8. Tasks at the same time should not change the same files.'),
-          user_asked: z.boolean().describe('The user asked for a team, or for a review by another agent, in so many words.'),
+          reason: TEXT.describe('For the user, in one or two sentences: why this needs more than one. When they asked for a team and you alone would be done sooner, say that, and that a team costs several times as much. Who gets which agent and model is up to the user, on the card.'),
+          tasks: TASKS.describe('At most 8, for at most 4 who build. Tasks at the same time should not change the same files.'),
+          reviewers: z.array(z.object({ specialist: TEXT, why: z.string().trim().max(60).optional().describe('For the user, in a few words.') })).default([]).describe('Who looks at all the work at the end, at most 2. Leave out for only the usual one. Add one for what it is good at, when something can really go wrong there.'),
+          user_words: z.string().trim().nullable().default(null).describe('When the user asked for a team, a review or a specialist: the words with which they did, copied exactly.'),
         },
-        ({ user_asked: userAsked, ...plan }) => team.propose({ ...plan, userAsked }),
+        ({ user_words: userWords, ...plan }) => team.propose({ ...plan, userWords }),
       )];
     case 'lead':
       return [
@@ -163,18 +178,17 @@ export function teamTools(team: TeamCalls | null): PuffinTool[] {
         ),
         define(
           'propose_team',
-          'Asks the user for more workers in your team. Only when the work cannot go on well with those that are there: every agent costs about as much as you do. Until the user answers, nothing comes into your copy.',
+          `Asks the user for more specialists in your team. Only when the work cannot go on well with those that are there: every one costs about as much as you do. Until the user answers, nothing comes into your copy. There are:${list(builders)}`,
           {
             reason: TEXT.describe('For the user, in one or two sentences: why the team needs them.'),
-            workers: WORKERS.describe('Only the new ones. With those that are there, at most 4.'),
-            tasks: TASKS.describe('At least one for each new worker.'),
+            tasks: TASKS.describe('At least one for somebody who is not in the team yet: use the name of the specialist as worker, or such as “Frontend 2” for a second one. With those that are there, at most 4 who build.'),
           },
-          (plan) => team.propose({ ...plan, userAsked: false }),
+          (plan) => team.propose(plan),
         ),
       ];
     case 'worker':
       return [
-        define('team_hand_in', 'Hands in your task when it is done. Puffin then brings your work together with that of the others and runs the tests, so do not wait for them. End your turn after it.', { summary: TEXT.describe('For the lead and for tasks that wait for this one: what is there now and how to use it, in at most 1,500 characters. Nothing about how you got there.') }, ({ summary }) => say(() => team.handIn(summary))),
+        define('team_hand_in', 'Hands in your task when it is done. Puffin then brings your work together with that of the others and runs the tests, so do not wait for them. End your turn after it.', { summary: TEXT.describe('For the lead and for tasks that wait for this one: what is there now and how to use it. Nothing about how you got there. A design goes in here as a whole. At most 8,000 characters.') }, ({ summary }) => say(() => team.handIn(summary))),
         askLead,
         message,
       ];

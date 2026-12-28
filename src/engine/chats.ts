@@ -11,6 +11,7 @@ import {
   visible,
   withoutKeys,
   waitsForUser,
+  withSpecialistsOf,
   MOST_FILES,
   MOST_IN_VIEW,
   type ChangedFile,
@@ -49,7 +50,7 @@ import { IN_BACKGROUND, type AgentAdapter, type Always, type Answer, type Plan, 
 import type { Copies } from './copies.ts';
 import { inWords, told, type Files } from './files.ts';
 import { checkFolder, type ProjectSettings } from './folder.ts';
-import { newestSubjects, pathsBetween } from './commits.ts';
+import { newestSubjects, pathsBetween, treeOf } from './commits.ts';
 import { capture, changedFiles, deleteCheckpoint, GitError, repositoryOf, saveCheckpoint } from './git.ts';
 import { planGitChange, type GitRequest } from './git-tool.ts';
 import { makeQuiet, ProcessTree, type Command } from './leftovers.ts';
@@ -65,7 +66,11 @@ import { factsFor, factsInWords, forgetFacts, keepFacts, keepSubject, subjectsOf
 import { Results, titleFrom } from './results.ts';
 import { isTooOld, newId, type Store } from './store.ts';
 import { aboutBefore } from './take-over.ts';
-import { fromAgents, Teams } from './teams.ts';
+import type { play, StageTurn } from './stage.ts';
+import type { Specialists } from './specialists.ts';
+import { memoryInWords, memoryOf } from './memory.ts';
+import { aboutLook, howItWorks, Looks, onlyReads, whyNotAsked, type LookTurn } from './looks.ts';
+import { fromAgents, Teams, TIMES } from './teams.ts';
 import { explained } from '../system/problems.ts';
 
 /** What an agent may do by itself in each kind of mode, the least first. */
@@ -146,6 +151,8 @@ interface RunningTurn {
   fault: unknown;
   /** The agent still waited for what it left running. */
   isAwaited: boolean;
+  /** It only looks at the work of another agent. */
+  look: LookTurn | null;
   /** When the agent last gave a sign of life. */
   aliveAt: number;
   /** Steps that are going on, by the agent's own key, and since when. */
@@ -171,6 +178,10 @@ export class Chats {
   lowRoom: LowRoom | null = null;
   /** What the agent of a chat gets from the plugins. */
   toolsFor: (chatId: string, turn: ToolTurn) => AgentTool[] = () => [];
+  /** Who the agents of chats can ask. Set before the first turn. */
+  specialists: Specialists | null = null;
+  /** Only for the fake agent. */
+  play: typeof play | null = null;
   /** What the user says about the project, as this agent gets it. */
   notesFor: (chat: Chat) => string | null = ({ projectId }) => this.store.project(projectId)?.notes ?? null;
   private isFinding = false;
@@ -194,6 +205,7 @@ export class Chats {
   private readonly lookedAt = new Map<string, number>();
   private readonly results: Results | null;
   private readonly teams: Teams | null;
+  private readonly looks: Looks | null;
   /** What agents left running for the user. */
   readonly programs: Programs;
   /** By chat: tests that Puffin runs for itself. */
@@ -211,25 +223,45 @@ export class Chats {
     if (files) files.onNotPassed = (to, { name }) => {
       const lead = this.leadOf(to);
       const turn = store.lastTurn(lead.id);
-      const who = to.lead ? `“${to.lead.name}”` : 'the lead';
+      const who = to.lead ? `“${to.lead.name}”` : 'your agent';
       if (turn) this.addItem(turn, { kind: 'step', action: 'other', title: `Could not give ${name} to ${who}`, detail: null, about: `Puffin could not copy this file for ${who}, so that agent works without it. Look whether the disk has room and answers, then add the file again.`, note: null, helper: null, output: null, state: 'failed' });
       if (to.lead) this.teams?.tell(lead.id, `Puffin could not copy the file “${name}” for ${who}, who works without it. The user knows. Tell ${who} in words what is in it, if that helps.`);
     };
     this.results = copies && new Results(store, copies);
+    const cannotLook = (agentId: string) => (this.agents.get(agentId)?.adapter.onlyLooks ? null : 'cannot be kept from changing files here');
     this.teams = copies && new Teams(store, copies, {
       agents: () => this.agentList(),
+      cannotLook,
+      specialists: () => this.specialists!.list(),
       filesIn: (leadId, text) => (this.files?.namedOf(leadId, text) ?? []).slice(0, MOST_FILES),
       start: (chat, text, prompt) => this.startTurn(chat, [newMessage(text)], { startedBy: 'team', prompt }),
-      resume: (chat) => this.startTurn(chat, null, { startedBy: 'team' }),
+      resume: (chat) => {
+        this.teams!.goesAgain(chat);
+        const { number } = this.store.lastTurn(chat.id)!;
+        const isNew = chat.tookOver?.turn === number && this.store.session(chat.id) === null;
+        return this.startTurn(chat, null, { startedBy: 'team', ...(isNew && { said: this.askedLast(chat) }) });
+      },
+      handOver: (chat, { agentId, modelId, effortId }) => {
+        const next = this.handedOver(chat, this.agent(agentId).agent, { modelId, effortId }, this.store.lastTurn(chat.id)!, 0);
+        const unsent = this.store.prompt(chat.id);
+        if (unsent) this.store.setPrompt(chat.id, withoutKeys(unsent), this.store.isPromptOfUser(chat.id));
+        this.store.handOver(chat.id, chat.agentId, null);
+        this.store.putChat(next);
+      },
+      limitOf: (agentId) => {
+        const all = [...this.store.chats(), ...this.store.allWorkers()].map((chat) => ({ chat, turns: [this.store.lastTurn(chat.id)].flatMap((turn) => turn ?? []) }));
+        return limitOf({ agents: this.agentList(), chats: all }, agentId, Date.now())?.until;
+      },
       stop: (chatId) => this.stopTurn(chatId),
       forget: (chatId) => this.forget(chatId),
       isRunning: (chatId) => this.running.has(chatId) || this.changing.has(chatId),
       silence: (chatId) => {
         const running = this.running.get(chatId);
-        if (!running?.input || running.waiting.size) return null; // Its copies are being made, or the user has to answer.
+        if (!running?.input || running.waiting.size || this.looks?.isAwaited(chatId)) return null; // Its copies are being made, or the user or a specialist has to answer.
         return { since: running.aliveAt, doing: [...running.doing.values()] };
       },
       hold: (chatId, work) => this.hold(chatId, work),
+      onPlace: () => this.looks?.next(),
       showWork: (chatId) => {
         const turn = this.store.lastTurn(chatId);
         if (!turn || this.running.has(chatId)) return; // Its end shows it.
@@ -239,14 +271,28 @@ export class Chats {
         this.results!.markUnseen(chatId);
       },
     });
+    this.looks = this.teams && new Looks(store, {
+      agents: () => this.agentList(),
+      cannotLook,
+      specialists: () => this.specialists?.list() ?? [],
+      start: (chat, text, look) => this.startTurn(chat, [newMessage(text)], { startedBy: 'team', prompt: fromAgents(`The lead asks: ${text}`), look }),
+      stop: (chatId) => this.stopTurn(chatId),
+      hasPlace: (leadId) => this.teams!.hasPlace(leadId),
+      isHanging: (chatId, now) => {
+        const { input, aliveAt, doing } = this.running.get(chatId) ?? {};
+        if (!input) return false;
+        return doing!.size ? [...doing!.values()].some(({ since }) => now - since >= TIMES.command) : now - aliveAt! >= TIMES.silence;
+      },
+    });
   }
 
   /** Brings the records in order after a crash, and looks up the agents. */
   async start(adapters: AgentAdapter[]) {
     const ended = await this.programs.takeUp((chatId) => this.store.chat(chatId)?.removedAt === null);
     const brokenOff = this.store.workingTurns();
+    const looked = new Set(brokenOff.filter((turn) => this.isLook(turn)).map(({ id }) => id));
     for (const turn of brokenOff) {
-      this.endTurn(turn, { state: 'stopped', stoppedBy: 'engine', isUnseen: !this.store.chat(turn.chatId)!.worksInFolder });
+      this.endTurn(turn, { state: 'stopped', stoppedBy: 'engine', isUnseen: !looked.has(turn.id) && !this.store.chat(turn.chatId)!.worksInFolder });
       if (this.store.isPromptOfUser(turn.chatId)) this.sayNotSent(turn);
     }
     for (const [chatId, programs] of ended) this.sayEnded(chatId, programs, 'This ended while Puffin’s engine was away. Ask the agent to start it again when you need it.');
@@ -254,14 +300,21 @@ export class Chats {
       await this.results.start().catch((error: unknown) => logFault('bringing results in order', error));
       // What the agent did until then is in its copy. Large ones take a while, and nobody waits for it.
       this.teams!.start();
-      for (const turn of brokenOff) if (!this.changing.has(turn.chatId)) void this.showWithoutTurn(this.results, turn);
+      for (const turn of brokenOff) if (!looked.has(turn.id) && !this.changing.has(turn.chatId)) void this.showWithoutTurn(this.results, turn);
     }
+    const watch = setInterval(() => (this.store.isOpen ? this.looks?.watch() : clearInterval(watch)), TIMES.look).unref();
     // After that: a file of the user can still lie away from its place until then.
     await this.purge();
     void this.checkRoom();
     this.adapters = adapters;
     // Looking a real agent up takes a second or two, and the window need not wait for it.
     void this.findAgents();
+  }
+
+  /** This turn only looked at the work of another agent, so it changed nothing and cannot go on by itself. */
+  private isLook({ id, chatId }: Turn): boolean {
+    const { lead } = this.store.chat(chatId)!;
+    return !!lead && this.store.items(lead.chatId).some((item) => item.kind === 'look' && item.workTurnId === id);
   }
 
   /** Changes the copies of a chat while its agent does not work. What the user writes meanwhile waits. */
@@ -665,6 +718,7 @@ export class Chats {
       repositories: list.map((one) => ({ ...one, worktree: null, ...(ofOthers && { ofOthers }) })),
       worksInFolder: false,
       limit: limit ?? null,
+      withSpecialists: params.withSpecialists ?? this.specialists?.withSpecialists ?? 'ask',
       used: null,
       rewoundAt: null,
       removedAt: null,
@@ -683,7 +737,7 @@ export class Chats {
     checkTogether(this.store, list);
   }
 
-  async updateChat({ chatId, title, modelId, effortId, modeId, limit, repositories }: Params<'updateChat'>) {
+  async updateChat({ chatId, title, modelId, effortId, modeId, limit, withSpecialists, repositories }: Params<'updateChat'>) {
     const chat = this.chat(chatId);
     if (modeId !== undefined || repositories) checkIsOfUser(chat);
     const choice: Partial<Chat> =
@@ -699,6 +753,7 @@ export class Chats {
     // The agent first: when it refuses the mode, the chat must not say that it has it.
     if (choice.modeId && choice.modeId !== chat.modeId) await this.running.get(chatId)?.setMode?.(choice.modeId);
     if (limit !== undefined) choice.limit = limit;
+    if (withSpecialists !== undefined) choice.withSpecialists = withSpecialists;
     const changed = { ...this.chat(chatId), ...choice };
     this.store.write(() => {
       this.store.putChat(changed);
@@ -966,11 +1021,14 @@ export class Chats {
     const worker = this.store.chat(chatId);
     const chat = worker?.lead && worker.removedAt === null ? worker : this.chat(chatId);
     checkIsOfUser(chat);
+    const before = this.store.lastTurn(chatId);
+    if (chat.lead && (this.store.item(chat.lead.itemId)?.kind === 'look' || (before && this.isLook(before)))) throw new ProblemError('invalid', 'Your agent went on without the answer of this specialist.', 'Write to your agent when you want it to ask again.');
     if (chat.lead && this.store.chat(chat.lead.chatId)?.team?.state !== 'working') throw new ProblemError('invalid', 'The team of this agent stopped.', 'Choose Continue in the chat of the team.');
     if (!chat.lead && this.store.lastTurn(chatId)?.state === 'done' && this.teams?.resume(chatId)) return;
     const last = this.store.lastTurn(chatId)?.state;
     if (last === 'done') throw new ProblemError('nothing-to-continue', 'The agent already finished.', 'Send a message instead.');
     if (last === undefined && !chat.waiting.length) throw new ProblemError('nothing-to-continue', 'There is nothing to go on with.', 'Send a message instead.'); // All of it was rewound.
+    if (chat.lead) this.teams?.goesAgain(chat);
     this.startTurn(chat, null, { startedBy: chat.lead && 'team' });
     if (!chat.lead) this.teams?.resume(chatId);
   }
@@ -1170,7 +1228,7 @@ export class Chats {
   /** The user stops this agent, and with it the team that it leads. */
   stop(chatId: string) {
     const chat = this.store.chat(chatId);
-    if (chat?.lead && this.running.has(chatId)) this.teams?.stopped(chat);
+    if (chat?.lead && this.running.has(chatId) && !this.running.get(chatId)!.look) this.teams?.stopped(chat);
     if (chat && !chat.lead) this.teams?.pause(chatId, null);
     this.stopTurn(chatId);
   }
@@ -1269,6 +1327,15 @@ export class Chats {
     } finally {
       resolve(said);
     }
+  }
+
+  async letOtherDo(params: Params<'letOtherDo'>) {
+    this.chat(params.chatId);
+    // Asked now, because the user is there: a task that went over and then fails is worse.
+    const signedOut = await this.signedOut(params.agentId);
+    if (signedOut) throw new ProblemError(signedOut.code, signedOut.message, signedOut.fix);
+    if (!this.teams) throw new ProblemError('too-late', 'This task does not wait for its agent any more.');
+    this.teams.letOtherDo(params);
   }
 
   loadTaskDiff(params: Params<'loadTaskDiff'>) {
@@ -1505,7 +1572,7 @@ export class Chats {
   }
 
   /** Stores the chat with its new turn, and lets the agent begin. Null goes on with the last turn. False when the limit comes first. */
-  private startTurn(chat: Chat, messages: WaitingMessage[] | null, { messageId, startedBy, said, prompt: given, commit, also }: { /** Stored together with the turn. */ also?: () => void; messageId?: string; startedBy?: Turn['startedBy']; /** Text of others, for the agent. */ said?: string; /** Instead of the messages. */ prompt?: string; /** To begin on, in a clean copy. */ commit?: string } = {}): boolean {
+  private startTurn(chat: Chat, messages: WaitingMessage[] | null, { messageId, startedBy, said, prompt: given, commit, look = null, also }: { look?: LookTurn | null; /** Stored together with the turn. */ also?: () => void; messageId?: string; startedBy?: Turn['startedBy']; /** Text of others, for the agent. */ said?: string; /** Instead of the messages. */ prompt?: string; /** To begin on, in a clean copy. */ commit?: string } = {}): boolean {
     this.checkIsFree(chat.id);
     const { adapter, agent } = this.agent(chat.agentId);
     // Whether somebody is signed in, only the turn itself can say.
@@ -1553,7 +1620,7 @@ export class Chats {
     });
     void this.files?.tidy(chat.id).catch((error: unknown) => logFault('deleting files that the user took out', error));
 
-    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, first: prompt, isFirstOfUser, isCarried, handed: [], addresses: new Set(), always: new Map(), forChat: new Map(), messages: new Map(), subjects: new Map(), input: null, processes: [], isAtLimit: false, unseen: null, hasNews: false, hasShown: false, fault: null, isAwaited: false, aliveAt: Date.now(), doing: new Map(), commands: new Map() };
+    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, first: prompt, isFirstOfUser, isCarried, handed: [], addresses: new Set(), always: new Map(), forChat: new Map(), messages: new Map(), subjects: new Map(), input: null, processes: [], isAtLimit: false, unseen: null, hasNews: false, hasShown: false, fault: null, isAwaited: false, aliveAt: Date.now(), doing: new Map(), commands: new Map(), look };
     this.running.set(chat.id, running);
     const { signal } = running.stop;
     signal.addEventListener('abort', () => {
@@ -1596,7 +1663,10 @@ export class Chats {
         try {
           this.goOnAfter(turn, end);
         } finally {
-          if (this.store.isOpen) this.teams?.ended(this.store.chat(chat.id)!, this.store.lastTurn(chat.id)!, running.hasNews);
+          if (this.store.isOpen && look) {
+            this.looks!.ended(this.store.lastTurn(chat.id)!, look);
+            this.teams!.placeIsFree();
+          } else if (this.store.isOpen) this.teams?.ended(this.store.chat(chat.id)!, this.store.lastTurn(chat.id)!, running.hasNews);
         }
       })
       .catch((error: unknown) => logFault('the end of a turn', error));
@@ -1614,8 +1684,10 @@ export class Chats {
 
   /** Keeps the code as it was, lets the agent work, and shows what the work changed, however it ended. */
   private async work(turn: Turn, settings: Map<string, ProjectSettings>, prompt: string | null, adapter: AgentAdapter, running: RunningTurn, events: TurnEvents & { flush(): void }, commit?: string) {
+    if (running.look) return this.lookAt(turn, settings, prompt, adapter, running, events);
     const { signal } = running.stop;
     const chat = this.store.chat(turn.chatId)!;
+    if (chat.lead?.isReviewer && !adapter.onlyLooks) throw new ProblemError('agent-unavailable', 'This agent cannot be kept from changing files here, so it cannot review.', 'Let another agent do it.');
     const all = this.repositoriesOf(chat);
     for (const { folder } of all) checkFolder(folder, 'choose Continue');
     if (!chat.worksInFolder) await this.results?.finishAccepts(chat.id);
@@ -1638,36 +1710,13 @@ export class Chats {
       }, running);
       if (!isKept) for (const one of repositories) one.hasCheckpoint = false; // Then the agent asks more.
     }
-    const given = prompt && this.files ? await this.files.arrive(prompt, chat, signal) : prompt;
-    signal.throwIfAborted();
-    if (given !== prompt && this.store.isOpen) {
-      running.first = given; // This is what the agent gets, and says to have.
-      this.keepPrompt(chat.id, running);
-    }
+    const given = await this.arrived(await this.withMemory(turn, prompt), chat, running);
     await this.programs.lookNow();
     const over = new AbortController();
     const givenNow = () => this.givenNow(turn, adapter, repositories, running, events, over.signal);
     try {
-      for (let tries = 1, unsent = given; ; tries++) {
-        const input: TurnInput = { ...givenNow(), prompt: unsent, session: this.store.session(turn.chatId), isRewound: this.store.isEarlierSession(turn.chatId) };
-        running.input = input;
-        running.aliveAt = Date.now();
-        try {
-          await adapter.run(input, events);
-          if (!signal.aborted) this.forget(turn.chatId); // It is done with all of it.
-          break;
-        } catch (error) {
-          if (!(error instanceof ProblemError) || !isSignedOut(error.problem) || running.hasShown) throw error;
-          if (tries === SIGN_IN.tries) {
-            this.empty.add(turn.id);
-            throw error;
-          }
-          await sleep(SIGN_IN.pause, undefined, { signal });
-          unsent = running.first; // As with Continue: null when its session has it.
-        } finally {
-          running.setMode = null; // What the user chooses now is for the next try.
-        }
-      }
+      if (given && (await this.play?.(this.onStage(turn, running, events), given))) return this.forget(turn.chatId);
+      await this.letWork(turn, prompt, given, adapter, running, events, givenNow);
     } finally {
       over.abort();
       // What stays can still change files. Those are in the next result.
@@ -1694,6 +1743,119 @@ export class Chats {
     }
   }
 
+  /** For a specialist that was in this chat before, at its first turn. */
+  private async withMemory({ chatId, number }: Turn, prompt: string | null): Promise<string | null> {
+    const chat = this.store.chat(chatId)!;
+    const memory = number === 1 && prompt !== null && chat.lead ? memoryOf(this.store, chat.lead.chatId, chat.lead.specialistId, chat.agentId, chat.title, chatId) : null;
+    if (!memory) return prompt;
+    const before = this.store.session(chatId) === null ? 'fresh' : 'remembers';
+    const changed = before === 'remembers' ? await this.changedSince(chat.lead!.chatId, memory.at) : null;
+    return joined([fromAgents(memoryInWords({ ...memory, before }, changed)), prompt]);
+  }
+
+  /** Files in the work of this chat that changed since the turn that went on at this time began. Null when that is not known. */
+  private async changedSince(chatId: string, at: number): Promise<string[] | null> {
+    const chat = this.store.chat(chatId)!;
+    const turn = this.store.turns(chatId).findLast(({ startedAt }) => startedAt <= at);
+    if (!turn?.checkpointId) return null;
+    const all = await Promise.all(chat.repositories.map(async ({ repositoryId, worktree }) => {
+      const kept = this.store.checkpointIn(repositoryId, chatId, turn.checkpointId!);
+      const { name, folder } = this.store.repository(repositoryId)!;
+      if (!kept || (!worktree?.isReady && !chat.worksInFolder)) return null;
+      const top = worktree?.top ?? kept.repository; // Which knows the checkpoint too, and its new files are only there.
+      const { tree } = await capture(top);
+      const files = await changedFiles(top, worktree?.folder ?? folder, await treeOf(top, kept.commit), tree);
+      return files.map(({ path }) => (chat.repositories.length > 1 ? `${name}/${path}` : path));
+    })).catch((error: unknown) => (logFault('looking what changed since a specialist was here', error), [null]));
+    return all.some((one) => one === null) ? null : all.flatMap((one) => one!);
+  }
+
+  /** With the files that it names. */
+  private async arrived(prompt: string | null, chat: Chat, running: RunningTurn): Promise<string | null> {
+    const { signal } = running.stop;
+    const given = prompt && this.files ? await this.files.arrive(prompt, chat, signal) : prompt;
+    signal.throwIfAborted();
+    if (given !== running.first && this.store.isOpen) {
+      running.first = given; // This is what the agent gets, and says to have.
+      this.keepPrompt(chat.id, running);
+    }
+    return given;
+  }
+
+  private async letWork(turn: Turn, prompt: string | null, given: string | null, adapter: AgentAdapter, running: RunningTurn, events: TurnEvents, givenNow: () => Omit<TurnInput, 'prompt' | 'session' | 'isRewound'>) {
+    const { signal } = running.stop;
+    for (let tries = 1, unsent = given; ; tries++) {
+      const input: TurnInput = { ...givenNow(), prompt: unsent, session: this.store.session(turn.chatId), isRewound: this.store.isEarlierSession(turn.chatId) };
+      running.input = input;
+      running.aliveAt = Date.now();
+      try {
+        await adapter.run(input, events);
+        if (!signal.aborted) this.forget(turn.chatId); // It is done with all of it.
+        return;
+      } catch (error) {
+        // Its agent does not have the memory of the last time any more, so it begins without.
+        if (error instanceof ProblemError && turn.number === 1 && input.isRewound && input.session !== null && this.store.session(turn.chatId) === null && !running.hasShown && !signal.aborted) {
+          this.teams!.forgot(this.store.chat(turn.chatId)!);
+          this.looks!.forgot(turn.chatId);
+          unsent = await this.arrived(await this.withMemory(turn, prompt), this.store.chat(turn.chatId)!, running);
+          continue;
+        }
+        if (!(error instanceof ProblemError) || !isSignedOut(error.problem) || running.hasShown) throw error;
+        if (tries === SIGN_IN.tries) {
+          this.empty.add(turn.id);
+          throw error;
+        }
+        await sleep(SIGN_IN.pause, undefined, { signal });
+        unsent = running.first; // As with Continue: null when its session has it.
+      } finally {
+        running.setMode = null; // What the user chooses now is for the next try.
+      }
+    }
+  }
+
+  /** A specialist looks at the work of the lead, in the folders of the lead. Nothing is made or kept for it, because nothing can change. */
+  private async lookAt(turn: Turn, settings: Map<string, ProjectSettings>, prompt: string | null, adapter: AgentAdapter, running: RunningTurn, events: TurnEvents) {
+    const look = running.look!;
+    const { signal } = running.stop;
+    const chat = this.store.chat(turn.chatId)!;
+    const lead = this.store.chat(look.leadId)!;
+    if (!adapter.onlyLooks) throw new ProblemError('agent-unavailable', 'This agent cannot be kept from changing files here.');
+    const repositories = await Promise.all(this.repositoriesOf(lead).flatMap((one): Promise<TurnRepository>[] => {
+      const { worktree, ofOthers } = lead.repositories.find(({ repositoryId }) => repositoryId === one.id)!;
+      if (!lead.worksInFolder && !worktree?.isReady) return []; // The lead does not have it yet either.
+      const { texts } = settings.get(one.id) ?? NO_SETTINGS;
+      const top = worktree ? Promise.resolve(realPath(worktree.top)) : findRepository(this.store, one).catch(() => null);
+      return [top.then((repository) => ({
+        id: one.id, name: one.name, folder: realPath(worktree?.folder ?? one.folder), origin: one.folder, repository, access: 'read', isOfOthers: ofOthers !== undefined, hasCheckpoint: true, sandbox: true,
+        settings: ofOthers ? [] : texts.map(onlyForbids), servers: [], allowRules: [],
+      }))];
+    }));
+    if (!repositories.length) throw new ProblemError('not-found', 'There is no copy to look at yet.');
+    const given = await this.arrived(await this.withMemory(turn, prompt), chat, running);
+    // Not of a folder without git. Then nobody hears whether something changed.
+    const now = () => Promise.all(repositories.map(async ({ repository }) => repository && (await capture(repository).catch(() => null))?.tree));
+    const before = await now();
+    signal.throwIfAborted();
+    const instructions = this.store.instructions(chat.id).at(-1)!.text;
+    const input = {
+      repositories: repositories as [TurnRepository], about: aboutLook(chat.title, instructions, repositories, adapter.staysOnline), innerProjects: this.innerIn(repositories, () => true), notes: this.notesFor(chat), modelId: chat.modelId, effortId: chat.effortId, modeId: chat.modeId,
+      signal, isAlone: true, isLook: true, nobodyAnswers: true, team: null, ...(this.files && { files: this.files.forTurn(chat.id, adapter.seesVideo ?? false) }), tools: [this.looks!.answerTool(look)],
+    };
+    try {
+      await this.letWork(turn, prompt, given, adapter, running, events, () => input);
+    } finally {
+      await Promise.all(running.processes.map((one) => one.end()));
+      const after = await now();
+      const changed = await Promise.all(repositories.map(async ({ repository, folder, name }, index) => {
+        const [one, other] = [before[index], after[index]];
+        if (!repository || !one || !other) return [];
+        const files = await changedFiles(repository, folder, one, other).catch(() => []);
+        return files.map(({ path }) => (repositories.length > 1 ? `${name}/${path}` : path));
+      }));
+      look.changed = changed.flat();
+    }
+  }
+
   /** What the agent did not show to have goes along with what is sent next. */
   private keepPrompt = (chatId: string, { first, isFirstOfUser, handed }: RunningTurn) =>
     this.store.setPrompt(chatId, joined([first, ...handed.map(({ text }) => text)]), (first !== null && isFirstOfUser) || handed.some(({ isOfUser }) => isOfUser));
@@ -1702,6 +1864,22 @@ export class Chats {
     const running = this.running.get(chatId);
     if (running) Object.assign(running, { first: null, handed: [] });
     this.store.setPrompt(chatId, null);
+  }
+
+  private onStage(turn: Turn, running: RunningTurn, events: TurnEvents): StageTurn {
+    const chat = this.store.chat(turn.chatId)!;
+    return {
+      store: this.store,
+      chat,
+      turn,
+      agents: this.agentList(),
+      specialists: this.specialists!.list(),
+      signal: running.stop.signal,
+      add: (item) => this.addItem(turn, item),
+      say: (text) => events.text(newId(), text),
+      ask: (item) => this.waitForUser<string>(turn, running, item),
+      begin: (item, answer) => this.store.write(() => void this.teams!.begin(this.store.chat(chat.id)!, item, answer)),
+    };
   }
 
   private sayNotSent(turn: Turn) {
@@ -1739,10 +1917,48 @@ export class Chats {
   private teamCalls(turn: Turn, running: RunningTurn): TeamCalls | null {
     const chat = this.store.chat(turn.chatId)!;
     if (!this.teams || chat.worksInFolder || chat.byItself) return null;
-    return this.teams.callsFor(chat, (plan: Plan) => {
-      const item: Omit<TeamItem, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'> = this.teams!.propose(this.store.chat(chat.id)!, plan);
+    const isAlone = () => withSpecialistsOf(this.store.chat(chat.id)!) === 'alone';
+    const calls = this.teams.callsFor(chat, { onlyAsked: isAlone(), startsItself: this.startsItself(turn) }, async (plan: Plan) => {
+      const notAsked = plan.userWords ? whyNotAsked(plan.userWords, this.wordsOfUser(chat.id), calls.specialists.map(({ name }) => name)) : null;
+      if (notAsked) throw new ProblemError('invalid', notAsked, 'Copy the words with which they asked for it, or leave them out when they did not.');
+      const isAsked = !!plan.userWords;
+      if (!isAsked && isAlone() && calls.role === 'none') throw new ProblemError('invalid', 'In this chat you propose a team only when the user asks for one, and gives their words with it.', 'Do it yourself.');
+      const item: Omit<TeamItem, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'> = this.teams!.propose(this.store.chat(chat.id)!, plan, isAsked);
+      if (!item.isMore && this.startsItself(turn)) return this.beginByItself(turn, running, item);
       return this.waitForUser<string>(turn, running, item);
     });
+    // Nobody is there to stop it.
+    return calls.role === 'none' && this.isUnattended(turn) ? null : calls;
+  }
+
+  /**
+   * “By itself” is a yes to the start of a team, and to nothing else. It counts for what the user wrote and not for what came of that:
+   * else a team that is done could be followed by the next, without end. In Plan mode the user wants to see a plan first.
+   */
+  private startsItself(turn: Turn): boolean {
+    const chat = this.store.chat(turn.chatId)!;
+    return withSpecialistsOf(chat) === 'itself' && (turn.startedBy ?? 'user') === 'user' && !this.isUnattended(turn) && this.kindOfMode(chat.id) !== 'plan';
+  }
+
+  /** The same as a yes on the card, with everything as it was proposed. */
+  private beginByItself(turn: Turn, running: RunningTurn, plan: Omit<TeamItem, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'>): string {
+    running.stop.signal.throwIfAborted();
+    const mode = plan.mode === 'ask' ? 'ask' : 'edits';
+    const answer = { workers: plan.workers.map(({ name, agentId, modelId, effortId }) => ({ name, agentId, modelId, effortId })), mode, withReview: true } as const;
+    return this.store.write(() => {
+      const item = this.addItem(turn, { ...plan, mode, isByItself: true, state: 'answered', answer: { isStarted: true, text: null } }) as TeamItem;
+      this.teams!.check(item, answer);
+      return this.teams!.begin(this.store.chat(turn.chatId)!, item, answer);
+    });
+  }
+
+  /** Puffin began it, by a schedule or for a pull request. */
+  private isUnattended = (turn: Turn) => this.isRun(turn) || turn.startedBy === 'watch' || turn.startedBy === 'puffin';
+
+  /** What the user wrote in this chat, and not what came from elsewhere in turns that Puffin began. */
+  private wordsOfUser(chatId: string): string[] {
+    const ofUser = new Set(this.store.turns(chatId).flatMap(({ id, startedBy = 'user' }) => (startedBy === 'user' ? [id] : [])));
+    return this.store.items(chatId).flatMap((item) => (item.kind === 'text' && item.from === 'user' && ofUser.has(item.turnId) ? [item.text] : [])).slice(-1);
   }
 
   /** Of a schedule, until the user writes in it. What its team does afterwards belongs to it too. */
@@ -1756,6 +1972,7 @@ export class Chats {
     const { modelId, effortId, agentId, byItself, lead, repositories: listed } = chat;
     const { signal } = running.stop;
     const team = this.teamCalls(turn, running);
+    const isReview = lead?.isReviewer ?? false;
     const ask = (item: Omit<QuestionItem, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'>) => {
       signal.throwIfAborted();
       events.flush();
@@ -1764,23 +1981,36 @@ export class Chats {
     const now = repositories.map((one) => {
       const { sandbox, allowed } = repository(this.store, one.id);
       const access = listed.find(({ repositoryId }) => repositoryId === one.id)?.access ?? 'read'; // Taken out of the chat.
-      return { ...one, access, sandbox: sandbox || byItself !== undefined, allowRules: one.isOfOthers || byItself ? [] : rulesFor(allowed, agentId), chatRules: one.isOfOthers || byItself ? [] : rulesFor(allowed, agentId, chat.id) };
+      // Who reviews is held to only reading in the same way as who looks.
+      if (isReview) return { ...one, access: 'read' as const, sandbox: true, settings: one.settings.map(onlyForbids), servers: [], allowRules: [] };
+      const isOfUser = !one.isOfOthers && !byItself;
+      // What the user allows for a chat is for the agent they talk to there, and not for who works for it.
+      return { ...one, access, sandbox: sandbox || byItself !== undefined, allowRules: isOfUser ? rulesFor(allowed, agentId) : [], ...(isOfUser && !lead && { chatRules: rulesFor(allowed, agentId, chat.id) }) };
     });
+    const onlyAsked = () => (withSpecialistsOf(this.store.chat(chat.id)!) === 'alone' ? this.wordsOfUser(chat.id) : null);
+    const looks = byItself || lead || this.isUnattended(turn) ? [] : (this.looks?.toolFor(turn, AbortSignal.any([signal, over]), (item) => {
+      events.flush();
+      return this.addItem(turn, item);
+    }, onlyAsked) ?? []);
     return {
-      repositories: now as [TurnRepository], ...this.around(turn, now, running), notes: this.notesFor(chat), modelId, effortId, modeId: this.modeOfTurn(turn, adapter), signal, isAlone: byItself !== undefined, opened: byItself?.open, nobodyAnswers: byItself !== undefined || lead !== undefined || this.isRun(turn), team, ...(!byItself && this.files && { files: this.files.forTurn(turn.chatId, adapter.seesVideo ?? false) }),
-      tools: [...(lead ? [] : this.toolsFor(turn.chatId, this.toolTurn(turn, AbortSignal.any([signal, over]), now, events))), ...(byItself || lead ? [] : askTools(this.store, chat.id, ask, signal)), ...teamTools(team)],
+      repositories: now as [TurnRepository], ...this.around(turn, now, running), notes: this.notesFor(chat), modelId, effortId, modeId: this.modeOfTurn(turn, adapter), signal, isAlone: byItself !== undefined || isReview, ...(isReview && { isLook: true }), opened: byItself?.open, nobodyAnswers: byItself !== undefined || lead !== undefined || this.isRun(turn), team, ...(!byItself && this.files && { files: this.files.forTurn(turn.chatId, adapter.seesVideo ?? false) }),
+      tools: [...(lead ? [] : this.toolsFor(turn.chatId, this.toolTurn(turn, AbortSignal.any([signal, over]), now, events))), ...(byItself || lead ? [] : askTools(this.store, chat.id, ask, signal)), ...looks, ...teamTools(team)],
     };
   }
 
   /** What the agent has to know about these repositories together. */
   private around(turn: Turn, repositories: TurnRepository[], running: RunningTurn): Pick<TurnInput, 'about' | 'innerProjects'> {
     const chat = this.store.chat(turn.chatId)!;
-    const innerProjects = this.store.repositories().flatMap((one) => {
-      const outer = repositories.find(({ id, origin }) => id !== one.id && isInside(origin, one.folder));
-      return outer ? [{ folder: join(outer.folder, relative(outer.origin, one.folder)), settings: this.isOnPull(chat, outer.id) ? settingsIfTrusted(this.store, one).map(onlyForbids) : settingsIfTrusted(this.store, one) }] : [];
-    });
-    const about = [aboutCopies(chat, repositories, running.subjects), this.maySee(chat) ? aboutPrograms(this.programs.of(chat.id), this.agent(chat.agentId).adapter.leavesRunning ?? IN_BACKGROUND) : 'What you leave running in the background is ended when your turn ends.', chat.byItself || chat.lead ? null : aboutAsks(this.store, chat), chat.tookOver ? aboutBefore(chat.tookOver, this.store.turns(chat.id), this.store.items(chat.id)) : null];
+    const innerProjects = this.innerIn(repositories, (id) => chat.lead?.isReviewer || this.isOnPull(chat, id));
+    const about = [aboutCopies(chat, repositories, running.subjects), this.maySee(chat) ? aboutPrograms(this.programs.of(chat.id), this.agent(chat.agentId).adapter.leavesRunning ?? IN_BACKGROUND) : chat.lead?.isReviewer ? onlyReads(this.agent(chat.agentId).adapter.staysOnline) : 'What you leave running in the background is ended when your turn ends.', chat.byItself || chat.lead ? null : aboutAsks(this.store, chat), howItWorks(this.store.instructions(chat.id).at(-1)?.text), chat.tookOver ? aboutBefore(chat.tookOver, this.store.turns(chat.id), this.store.items(chat.id)) : null];
     return { about: about.filter((text) => text !== null).join('\n\n'), innerProjects };
+  }
+
+  private innerIn(repositories: TurnRepository[], onlyForbid: (repositoryId: string) => boolean): TurnInput['innerProjects'] {
+    return this.store.repositories().flatMap((one) => {
+      const outer = repositories.find(({ id, origin }) => id !== one.id && isInside(origin, one.folder));
+      return outer ? [{ folder: join(outer.folder, relative(outer.origin, one.folder)), settings: onlyForbid(outer.id) ? settingsIfTrusted(this.store, one).map(onlyForbids) : settingsIfTrusted(this.store, one) }] : [];
+    });
   }
 
   /** One repository as the agent gets it, with its copy made and set up. */
@@ -2149,7 +2379,8 @@ export class Chats {
       hasBegun = true;
       running.hasShown ||= isShown;
     };
-    const isAlone = store.chat(turn.chatId)!.byItself !== undefined;
+    const isAlone = store.chat(turn.chatId)!.byItself !== undefined || running.look !== null;
+    const isReview = store.chat(turn.chatId)!.lead?.isReviewer ?? false; // It has the lead for its questions.
     const nobody = () => Promise.reject(new ProblemError('invalid', NOBODY));
     const wait = <T extends AnyAnswer>(item: NewItem, always?: Always, forChat?: Always) => {
       begun();
@@ -2209,7 +2440,7 @@ export class Chats {
         showStep(key, given);
       },
       approve: async ({ title, detail, reason, note, helper, address, always, repositoryId = store.chat(turn.chatId)!.repositories[0]!.repositoryId, inAuto = false, isTool = false, byAgent = false, forChat }) => {
-        if (isAlone) return false; // Also not an address that the user allowed the project.
+        if (isAlone || isReview) return false; // Also not an address that the user allowed the project.
         const isAllowed = () => running.addresses.has(address!) || store.repository(repositoryId)?.addresses.some((one) => one.address === address);
         if (address !== undefined && isAllowed()) return true;
         const allowed = await wait<boolean>({
@@ -2369,7 +2600,7 @@ export class Chats {
   /** What a worker can do, or undefined when this is not one. */
   private asWorker(turn: Turn): TeamCalls | undefined {
     const chat = this.store.chat(turn.chatId)!;
-    return chat.lead && this.teams!.callsFor(chat, () => Promise.reject(new ProblemError('invalid', 'You are in a team already.')));
+    return chat.lead && this.teams!.callsFor(chat, { onlyAsked: false, startsItself: false }, () => Promise.reject(new ProblemError('invalid', 'You are in a team already.')));
   }
 
   /** Closes a turn with everything in it that was still open. */
@@ -2378,6 +2609,7 @@ export class Chats {
       this.expireQuestions(turn);
       for (const item of this.store.itemsOfTurn(turn.id)) {
         if (item.kind === 'step' && item.state === 'working') this.store.putItem({ ...item, state: 'stopped' });
+        if (item.kind === 'look' && (item.state === 'working' || item.state === 'waiting')) this.store.putItem({ ...item, state: 'stopped', endedAt: Date.now() });
       }
       const now = this.store.lastTurn(turn.chatId)!;
       this.store.putTurn({ ...now, endedAt: Date.now(), ...end });
@@ -2443,7 +2675,7 @@ export class Chats {
   private chat(id: string): Chat {
     const chat = this.store.chat(id);
     if (!chat || chat.removedAt !== null) throw new ProblemError('not-found', 'This chat does not exist any more.');
-    if (chat.lead) throw new ProblemError('invalid', 'This agent works in a team, and only its lead speaks with you.', 'Write to the lead, in the chat of the team.');
+    if (chat.lead) throw new ProblemError('invalid', 'This agent works in a team, and only your agent speaks with you.', 'Write to your agent, in the chat of the team.');
     return chat;
   }
 

@@ -1270,7 +1270,7 @@ export class Worktrees implements Copies {
         saved = await this.saveFiles(chat, one, top, now!, known, dropped && 'What an agent of a team did for a task that was dropped.');
       }
       const both = dropped ? clashes.filter((clash) => isOpen(clash) && clash.isOfDropped).map(({ path }) => path) : [];
-      if (dropped) this.tellKept(chat, saved, 'They were for a task that the lead dropped', 'Keep what was done for the dropped task');
+      if (dropped) this.tellKept(chat, saved, 'They were for a task that your agent dropped', 'Keep what was done for the dropped task');
       else this.tellKept(chat, saved, `${this.someone(chat)} changed them in the copy before Puffin put its files there`);
       if (both.length) this.tell(chat, 'Leave work of the dropped task in the copy', `Other work changed the same lines, so Puffin could not tell them apart in ${namesOf(both)}. Both are there now, and the agent hears of it.`);
       await putWorktree(top, put);
@@ -1473,7 +1473,7 @@ export class Worktrees implements Copies {
   private async stateOf(chat: Chat, repositoryId: string) {
     const ids = [`now-${chat.id}`, `state-${chat.id}`, `ended-${chat.id}`, this.store.lastTurn(chat.id)?.id ?? ''];
     const [last] = ids.flatMap((id) => this.store.checkpointIn(repositoryId, chat.id, id) ?? []).sort((a, b) => b.createdAt - a.createdAt);
-    if (!last) throw new ProblemError('not-found', 'The lead of the team has no copy.', 'Write to the lead, then choose Continue.');
+    if (!last) throw new ProblemError('not-found', 'Your agent has no copy of its own any more.', 'Write to it, then choose Continue.');
     return { commit: last.commit, tree: await this.sharedTree(chat, repositoryId, last.commit), clashes: await clashesIn(last.repository, last.commit) };
   }
 

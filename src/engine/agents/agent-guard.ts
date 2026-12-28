@@ -68,6 +68,7 @@ export interface GuardTurn {
   hasToken: boolean;
   /** As in `TurnInput`. */
   isAlone?: boolean;
+  isLook?: boolean;
   files?: Pick<GivenFiles, 'folder' | 'all'>;
 }
 
@@ -115,6 +116,7 @@ export abstract class AgentGuard {
     return [this.folder, ...this.beside];
   }
 
+  /** What the user allowed for this chat. It is for the agent they talk to: a helper agent of it asks each time. */
   private get chatRules() {
     return this.turn.repositories.flatMap(({ chatRules }) => chatRules ?? []);
   }
@@ -145,7 +147,7 @@ export abstract class AgentGuard {
     return this.turn.repositories.filter(({ access }) => access === 'change');
   }
 
-  private does = (command: string, cwd: string) => whatItDoes(command, cwd, this.writable.map(({ folder }) => folder), this.rulesFor(command, cwd), this.turn.files?.folder);
+  protected does = (command: string, cwd: string) => whatItDoes(command, cwd, this.writable.map(({ folder }) => folder), this.rulesFor(command, cwd), this.turn.files?.folder);
 
   /** A worktree that Puffin made in this turn, after the user agreed. */
   addWorktree(path: string) {
@@ -186,7 +188,7 @@ export abstract class AgentGuard {
     const sending = this.turn.sandbox ? null : sendsSomething(command);
     const isAuto = this.modeId === 'auto';
     // In Auto the agent's own check judges what nobody can tell from the words.
-    const sends = isCertain(sending) ? !(isAuto && (await isChosen(this.chatRules, command, call.cwd, this.folders))) : sending?.kind === 'maybe' && (!isAuto || this.skipsCheck(command, call.cwd));
+    const sends = isCertain(sending) ? !(isAuto && call.helper === null && (await isChosen(this.chatRules, command, call.cwd, this.folders))) : sending?.kind === 'maybe' && (!isAuto || this.skipsCheck(command, call.cwd));
     const isTheirs = !this.turn.sandbox && this.turn.repositories.some(({ folder, origin }) => folder !== origin && worksIn(command, call.cwd, origin));
     const reason = sends ? (isCertain(sending) ? `${sending.reason} ${SENDS_REASON}` : sending!.reason) : isTheirs ? THEIRS_REASON : changesOneOf(this.turn.hookScripts, command, call.cwd) ? HOOK_REASON : this.runsOthers(call, command) ? OTHERS_REASON : this.unlessJudged(command, call.cwd, await this.losesWork(call, command));
     if (reason) {
@@ -327,7 +329,7 @@ export abstract class AgentGuard {
   private async ask(call: Known, command: string, reason: string | null, /** A push or a post in Auto. */ isSending = false): Promise<void> {
     call.wasAsked = true;
     const { chatRules } = call.at ?? this.turn.repositories[0]!;
-    const choice = isSending && chatRules ? await choiceFor(command, call.cwd, this.folders).catch(() => null) : null;
+    const choice = isSending && chatRules && call.helper === null ? await choiceFor(command, call.cwd, this.folders).catch(() => null) : null;
     const allowed = await this.approve({ title: 'Run a command', detail: command, reason, helper: call.helper, ...(choice && { forChat: { rule: choice.words, rules: choice.rules, onChosen: () => void chatRules!.push(...choice.rules) } }), ...(reason === null && { always: this.always(command, call.cwd), inAuto: !sendsSomething(command) }) }, call.at);
     if (!allowed) throw new NotAllowed(REFUSED);
     call.isAgreed = true;

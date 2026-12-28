@@ -3,7 +3,8 @@ import type { Change, Snapshot } from './messages.ts';
 import type { Problem } from './problem.ts';
 import type { Plugin } from './plugins.ts';
 import type { Agent, AgentMessage, ApprovalItem, AskItem, Chat, Item, Later, LimitItem, LowRoom, Program, Project, Prompt, PullRequestItem, QuestionItem, Repository, ResultItem, ReviewItem, Summary, Task, Turn, Usage, WatchItem } from './records.ts';
-import { isSeenLater, statusOf, testsOf, type Status } from './status.ts';
+import type { Specialist, WithSpecialists } from './specialists.ts';
+import { isSeenLater, statusOf, testsOf, waitWords, type Status } from './status.ts';
 
 /** A chat as the window knows it. */
 export interface ChatState {
@@ -13,7 +14,7 @@ export interface ChatState {
   /** In order, as are the items. */
   turns: Turn[];
   items: Item[];
-  /** Only when it has, or had, a team (`chat.team`). */
+  /** Only when it has, or had, a team (`chat.team`), or when a specialist looked. Who is in the team of now has its `chat.team.itemId` in `lead.itemId`. */
   team?: TeamState;
   /** What its agent left running, oldest first. Not there when nothing runs. */
   programs?: Program[];
@@ -39,6 +40,10 @@ export interface ClientState {
   agents: Agent[];
   plugins: Plugin[];
   prompts: Prompt[];
+  /** In the order of the page. For a lead: `specialistsFor`. */
+  specialists: Specialist[];
+  /** What new chats begin with. */
+  withSpecialists: WithSpecialists;
   /** Without the workers of teams: those are in the chat of their lead. Find any with `chatOf`. */
   chats: ReadonlyMap<string, ChatState>;
   /** The disk is nearly full, and what Puffin keeps takes a part of it. Say it, and offer the list of `listKept`. */
@@ -57,6 +62,8 @@ export const emptyState: ClientState = {
   agents: [],
   plugins: [],
   prompts: [],
+  specialists: [],
+  withSpecialists: 'ask',
   chats: new Map(),
   lowRoom: null,
   later: [],
@@ -105,6 +112,11 @@ export function chatOf({ chats }: Pick<ClientState, 'chats'>, id: string): ChatS
 /** The status of a chat, for every place that shows it. */
 export function chatStatus(chat: ChatState): Status {
   const status = statusOf({ turn: chat.turns.at(-1), need: needsOf(chat)[0], result: chat.items.findLast((item) => item.kind === 'result'), team: chat.chat.team });
+  // The chat hears of its team just before its workers and tasks come.
+  const { workers = [], tasks = [] } = chat.team ?? {};
+  const isWaiting = chat.chat.team?.state === 'working' && status.state === 'working' && [chat, ...workers].every(({ turns }) => turns.at(-1)?.state !== 'working');
+  const waiting = isWaiting ? tasks.find(({ waitsForAgent }) => waitsForAgent) : undefined;
+  if (waiting) return { state: 'working', text: waitWords(waiting.waitsForAgent!), icon: 'limit' };
   const { goesOn } = chat.chat;
   // It stands still, and the user chose how it goes on. `goesOn` has when, or with which agent.
   return goesOn && status.state === 'failed' && goesOn.turnId === chat.turns.at(-1)?.id ? { state: 'stopped', text: goesOn.with ? 'Waits for another agent' : 'Goes on by itself', icon: 'limit' } : status;
@@ -182,7 +194,7 @@ export function answeredBy(items: Item[]): QuestionItem | null {
 
 function fromSnapshot(snapshot: Snapshot): ClientState {
   const chats = new Map(snapshot.chats.map((chat) => [chat.id, withRecords(chat, snapshot)]));
-  return { ...emptyState, projects: snapshot.projects, repositories: snapshot.repositories, agents: snapshot.agents, plugins: snapshot.plugins, prompts: snapshot.prompts, chats, lowRoom: snapshot.lowRoom, later: snapshot.later, summary: snapshot.summary };
+  return { ...emptyState, projects: snapshot.projects, repositories: snapshot.repositories, agents: snapshot.agents, plugins: snapshot.plugins, prompts: snapshot.prompts, specialists: snapshot.specialists, withSpecialists: snapshot.withSpecialists, chats, lowRoom: snapshot.lowRoom, later: snapshot.later, summary: snapshot.summary };
 }
 
 /** A chat of which only the last things are known, with its team. */
@@ -215,6 +227,8 @@ function applyChange(state: ClientState, change: Change): ClientState {
       return { ...state, prompts: replace(state.prompts, change.prompt) };
     case 'prompt-removed':
       return { ...state, prompts: state.prompts.filter(({ id }) => id !== change.promptId) };
+    case 'specialists':
+      return { ...state, specialists: change.specialists, withSpecialists: change.withSpecialists };
     case 'low-room':
       return { ...state, lowRoom: change.lowRoom };
     case 'later':

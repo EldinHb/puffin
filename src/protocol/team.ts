@@ -1,6 +1,7 @@
+import type { Problem } from './problem.ts';
 import type { Agent, AgentMode, ResultItem, Task, WorkerMode } from './records.ts';
 import { teamAsks, type ChatState } from './state.ts';
-import { resultStatus, type Status } from './status.ts';
+import { resultStatus, waitWords, type Status } from './status.ts';
 
 /** The columns of the board, in order. */
 export type Column = 'plan' | 'build' | 'check' | 'finish';
@@ -12,6 +13,9 @@ export const COLUMNS: { id: Column; name: string }[] = [
 ];
 
 export type TaskStatus = Status & { column: Column };
+
+/** The team stopped because a task waits for its agent, and nobody else works. Then `letOtherDo` lets it go on. */
+export const stoppedForAgent = (problem: Problem | null) => problem?.code === 'agent-at-limit' || problem?.code === 'agent-unavailable';
 
 const NOT_BEGUN = { column: 'plan', state: 'new', icon: 'new' } as const;
 const DONE = { column: 'finish', state: 'done', icon: 'done' } as const;
@@ -28,23 +32,27 @@ export function taskStatus(chat: ChatState, task: Task): TaskStatus {
   const turn = isAtIt ? worker?.turns.at(-1) : undefined;
 
   if (task.takenInAt !== null) {
-    const review = tasks.find(({ isReview }) => isReview);
-    if (!task.isReview && review && task.reviewedAt === null) {
-      const isLooking = workers.find((one) => one.chat.id === review.workerId)?.turns.at(-1)?.state === 'working' && !isStopped;
-      return { column: 'check', state: isLooking ? 'working' : 'new', text: isLooking ? 'Being reviewed' : 'Waits for the review', icon: isLooking ? 'working' : 'new' };
+    const reviewers = tasks.flatMap(({ isReview, workerId }) => (isReview ? [workerId] : []));
+    if (!task.isReview && reviewers.length && task.reviewedAt === null) {
+      const isLooking = workers.some((one) => reviewers.includes(one.chat.id) && one.turns.at(-1)?.state === 'working') && !isStopped;
+      return { column: 'check', state: isLooking ? 'working' : 'new', text: isLooking ? 'Being reviewed' : 'Done, will be reviewed at the end', icon: isLooking ? 'working' : 'new' };
     }
     return finished(chat, task);
   }
 
   if (task.startedAt === null) {
-    const first = tasks.find(({ id, takenInAt }) => task.after.includes(id) && takenInAt === null);
-    if (first) return { ...NOT_BEGUN, text: task.isReview ? 'Waits for the others' : `Waits for “${first.title}”` };
+    const before = tasks.flatMap(({ id, title, takenInAt }) => (task.after.includes(id) && takenInAt === null ? [`“${title}”`] : []));
+    if (before.length) return { ...NOT_BEGUN, text: task.isReview ? 'Waits for the others' : `Waits for ${before.length > 1 ? `${before.slice(0, -1).join(', ')} and ` : ''}${before.at(-1)}` };
     return { ...NOT_BEGUN, text: isStopped ? 'Not started' : 'Waits for its turn' };
   }
 
   // A reviewer builds nothing.
   const column = task.isReview ? 'check' : 'build';
   if (isAtIt && teamAsks(chat).some(({ chatId }) => chatId === task.workerId)) return { column, state: 'needs-you', text: 'Asks for approval', icon: 'approval' };
+  // Also when the team stopped for it, because nobody knows until when: another agent can still do it.
+  if (task.waitsForAgent && (!isStopped || stoppedForAgent(chat.chat.team!.problem))) {
+    return { column, state: 'new', text: waitWords(task.waitsForAgent), icon: 'limit' };
+  }
   if (task.waitsFor && !isStopped) {
     const { chatId, title, what } = task.waitsFor;
     const whose = `${what === 'tests' ? 'the tests' : 'the setup'} of ${chatId === chat.chat.id ? 'another task' : `“${title}”`}`;
@@ -58,7 +66,7 @@ export function taskStatus(chat: ChatState, task: Task): TaskStatus {
   if (turn?.state === 'working') return { column, state: 'working', text: doing(task), icon: 'working' };
   if (turn?.state === 'failed') return { column, state: 'failed', text: 'Failed', icon: 'failed' };
   if (isStopped || turn?.state === 'stopped') return { column, state: 'stopped', text: 'Stopped', icon: 'stopped' };
-  if (task.question !== null) return { column, state: 'new', text: 'Waits for the lead', icon: 'new' };
+  if (task.question !== null) return { column, state: 'new', text: 'Waits for your agent', icon: 'new' };
   return { column, state: 'new', text: 'Waits for its turn', icon: 'new' };
 }
 
@@ -82,10 +90,13 @@ function finished(chat: ChatState, { isReview, findings }: Task): TaskStatus {
   return { ...DONE, text: isOver ? 'Done' : 'Waits for the others' };
 }
 
-/** How far a team is: how many of its tasks are finished. */
+/** Its work is in. A review can still send it back, and then it is not done any more. */
+export const isTaskDone = (chat: ChatState, task: Task) => task.takenInAt !== null || taskStatus(chat, task).column === 'finish';
+
+/** How far a team is: how many of its tasks are done. */
 export const progressOf = (chat: ChatState) => {
   const tasks = chat.team?.tasks ?? [];
-  return { done: tasks.filter((task) => taskStatus(chat, task).column === 'finish').length, all: tasks.length };
+  return { done: tasks.filter((task) => isTaskDone(chat, task)).length, all: tasks.length };
 };
 
 /**

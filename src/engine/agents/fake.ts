@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,6 +14,8 @@ import { ADDRESS_REASON, MODES, SENDS_REASON, type AgentAdapter, type Step, type
 
 /** While a file with this name is in the data folder, where the engine runs, nobody is signed in. */
 const SIGNED_OUT = 'signed-out';
+/** While a file with this name is there, it lost the memory of every specialist. */
+const FORGETS = 'forgets';
 /** With this one it only says so, and its turns work. */
 const SAYS_SIGNED_OUT = 'says-signed-out';
 const notSignedIn = () => new ProblemError('agent-not-signed-in', 'Nobody is signed in to the fake agent.', 'Sign in in a terminal. Then choose Continue.');
@@ -39,8 +42,8 @@ const KINDS = {
   fake: {
     name: 'Fake agent',
     models: [
-      { id: 'fake-large', name: 'Fake Large', efforts, defaultEffortId: 'medium', hasPrice: true, withoutModes: [] },
-      { id: 'fake-small', name: 'Fake Small', efforts: [], defaultEffortId: null, hasPrice: false, withoutModes: [{ modeId: 'auto', reason: 'Fake Small cannot judge by itself what is safe.' }] },
+      { id: 'fake-large', name: 'Fake Large', efforts, defaultEffortId: 'medium', hasPrice: true, withoutModes: [], strength: 'strong' as const },
+      { id: 'fake-small', name: 'Fake Small', efforts: [], defaultEffortId: null, hasPrice: false, withoutModes: [{ modeId: 'auto', reason: 'Fake Small cannot judge by itself what is safe.' }], strength: 'everyday' as const },
       { id: 'fake-mini-2', name: 'Fake Mini 2', efforts: [], defaultEffortId: null, hasPrice: false, withoutModes: [] },
       { id: 'fake-mini-1', name: 'Fake Mini 1', efforts: [], defaultEffortId: null, hasPrice: false, withoutModes: [] },
     ],
@@ -52,7 +55,7 @@ const KINDS = {
   },
   codex: {
     name: 'Fake Codex',
-    models: [{ id: 'fake-codex', name: 'Fake Codex Model', efforts, defaultEffortId: 'medium', hasPrice: false, withoutModes: [] }],
+    models: [{ id: 'fake-codex', name: 'Fake Codex Model', efforts, defaultEffortId: 'medium', hasPrice: false, withoutModes: [], strength: 'strong' as const }],
     // Other names for some of it, and no plan or auto.
     modes: [
       { id: 'read-only', name: 'Read only', kind: 'ask', description: 'Reads by itself, and asks before edits and commands.' },
@@ -66,14 +69,15 @@ const KINDS = {
   },
   antigravity: {
     name: 'Fake Antigravity',
-    models: [{ id: 'fake-gemini', name: 'Fake Gemini', efforts: [], defaultEffortId: null, hasPrice: true, withoutModes: [] }],
+    models: [{ id: 'fake-gemini', name: 'Fake Gemini', efforts: [], defaultEffortId: null, hasPrice: true, withoutModes: [], strength: 'everyday' as const }],
     modes: MODES.map((mode) => ({ ...mode, onlyBetweenTurns: mode.id === 'auto' })),
     defaultModeId: 'edits',
     warnings: ['Puffin was not tested with this version.', 'Your own settings allow “npm *” without a question.'],
     takesMessages: false,
+    staysOnline: true,
     subscription: undefined, // As the real one, which does not say.
   },
-} satisfies Record<string, Pick<Agent, 'name' | 'models' | 'modes' | 'defaultModeId' | 'warnings' | 'takesMessages'> & { subscription: unknown }>;
+} satisfies Record<string, Pick<Agent, 'name' | 'models' | 'modes' | 'defaultModeId' | 'warnings' | 'takesMessages' | 'staysOnline'> & { subscription: unknown }>;
 
 /**
  * An agent that follows a script, for development and tests. It costs nothing and touches no files.
@@ -93,6 +97,8 @@ export class FakeAgent implements AgentAdapter {
   get worksAlone() {
     return this.id !== 'antigravity';
   }
+
+  readonly onlyLooks = true;
 
   get mixesVoices() {
     return this.id === 'antigravity';
@@ -120,7 +126,28 @@ export class FakeAgent implements AgentAdapter {
     ]);
   }
 
-  async run({ prompt: given, repositories, tools = [], modelId, effortId, modeId, team, signal }: TurnInput, events: TurnEvents) {
+  /** Plays a specialist, by a word in the question. */
+  private async look(question: string, tools: TurnInput['tools'] = [], say: (text: string) => Promise<void>, step: (doing: Pick<Step, 'action' | 'title' | 'detail'>, output: string | null) => Promise<void>) {
+    await say('I look at the code first.');
+    await step({ action: 'read', title: 'Read a file', detail: 'src/garden.ts' }, null);
+    if (question.includes('slow')) for (let at = 0; at < 200; at++) await step({ action: 'read', title: 'Read a file', detail: 'src/readings.ts' }, null);
+    if (question.includes('fails')) throw atLimit(KINDS[this.id].name, 'You reached your limit.', Date.now() + 90 * 60_000);
+    if (question.includes('without the tool')) return say('It is clear.');
+    const tool = tools.find(({ name }) => name === 'propose_answer')!;
+    const isClear = question.includes('all is well');
+    await tool.call(z.object(tool.input).parse({ answer: isClear ? 'It is clear.' : '', remarks: isClear ? [] : ['The button says “OK”. Write “Share this garden”.', 'After a click nothing happens. Show “Copied”.'] }) as never);
+    await say('That was all.');
+  }
+
+  async run({ prompt: given, repositories, tools = [], modelId, effortId, modeId, team, signal, isLook, session }: TurnInput, events: TurnEvents) {
+    // Only who works for a lead: the others go on without a memory, as before.
+    if (isLook || team?.role === 'worker' || team?.role === 'reviewer') {
+      if (session !== null && existsSync(FORGETS)) {
+        events.session(null);
+        throw new ProblemError('agent-failed', `${KINDS[this.id].name} no longer has the memory of this chat.`, 'Choose Continue to go on without it.');
+      }
+      events.session(randomUUID());
+    }
     const [{ folder, sandbox, allowRules }] = repositories;
     const { models, modes, takesMessages } = KINDS[this.id];
     let prompt = given;
@@ -175,6 +202,22 @@ export class FakeAgent implements AgentAdapter {
     if (prompt === null) return say('I picked up where I was. Everything is finished now.');
     if (prompt.startsWith('The user answers your question:')) return say('Then I change that now.');
     const asks = (word: string) => prompt.toLowerCase().includes(word);
+
+    if (isLook && !team) return this.look(prompt.toLowerCase(), tools, say, step);
+
+    // "ask Designer: Is it clear?" on a line of its own asks a specialist; several lines ask at the same time. "in your words: …" goes with it.
+    const looks = [...prompt.matchAll(/^ask ([^:\n]+): (.+)$/gm)];
+    if (looks.length) {
+      await say('I ask first.');
+      const tool = tools.find(({ name }) => name === 'ask_specialist');
+      if (!tool) return say('There is nobody to ask.');
+      const heard = await Promise.all(looks.map(([, specialist, question]) =>
+        tool.call(z.object(tool.input).parse({ specialist, question, why: 'Another eye sees more.', user_words: /^in your words: (.+)$/m.exec(prompt)?.[1] ?? null }) as never).then((answer) => withoutMarks(typeof answer === 'string' ? answer : answer.text), (error: unknown) => {
+          signal.throwIfAborted();
+          return (error as Error).message;
+        })));
+      return say(`I heard: ${heard.join(' And: ')}`);
+    }
 
     if (team && (await this.team.play(folder, withoutMarks(prompt), team, { say, step, approve, ask: (question) => events.ask(question) }))) return;
 
@@ -285,10 +328,10 @@ export class FakeAgent implements AgentAdapter {
     if (asks('push') && !sandbox) {
       const branch = asks('own branch') ? 'frost' : 'main';
       const detail = `git push${asks('force') ? ' --force' : ''} origin ${branch}`;
-      const chatRules = repositories[0].chatRules ?? [];
+      const { chatRules } = repositories[0];
       const rules = ['push https://example.com/acme/garden'];
-      const forChat = mode === 'auto' && branch !== 'main' && !asks('force') ? { rule: 'pushes to acme/garden', rules, onChosen: () => void chatRules.push(...rules) } : undefined;
-      const isChosen = forChat !== undefined && rules.every((rule) => chatRules.includes(rule));
+      const forChat = chatRules && mode === 'auto' && branch !== 'main' && !asks('force') ? { rule: 'pushes to acme/garden', rules, onChosen: () => void chatRules.push(...rules) } : undefined;
+      const isChosen = forChat !== undefined && rules.every((rule) => chatRules!.includes(rule));
       if (!isChosen && !(await approve({ title: 'Run a command', detail, reason: `It pushes to a remote. ${SENDS_REASON}`, forChat }, true))) return say('Then I do not push.');
       await step({ action: 'command', title: 'Run a command', detail }, `To example.com:garden.git\n   1a2b3c4..5d6e7f8  ${branch} -> ${branch}`);
       return say('Pushed.');

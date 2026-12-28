@@ -41,51 +41,55 @@ beforeAll(() => {
 afterAll(() => rmSync(top, { recursive: true, force: true }));
 
 type Ask = Parameters<TurnEvents['approve']>[0];
+type Outcome = 'asks' | 'agent' | 'refused';
 type Agent = 'claude' | 'codex' | 'antigravity';
 const AGENTS: Agent[] = ['claude', 'codex', 'antigravity'];
 
 /** Hands one command to the check of an agent, and tells what Puffin asked. `chooses` is the answer "in this chat". */
-function checkOf(agent: Agent, { modeId = 'auto', allow = [] as string[], chooses = false, chatRules = [] as string[] } = {}) {
+function checkOf(agent: Agent, { modeId = 'auto', allow = [] as string[], chooses = false, chatRules = [] as string[] | null, helper = null as string | null, onlyReads = false } = {}) {
   const asked: Ask[] = [];
   const approve = (ask: Ask) => {
     asked.push(ask);
     if (chooses) ask.forChat?.onChosen();
     return Promise.resolve(chooses);
   };
-  const repository = { id: 'one', name: 'web', access: 'change' as const, folder, origin: folder, repository: folder, hasCheckpoint: true, allowRules: [] as string[], chatRules, sandbox: false, settings: [] as string[], servers: [] as string[] };
+  const repository = { id: 'one', name: 'web', access: 'change' as const, folder, origin: folder, repository: folder, hasCheckpoint: true, allowRules: [] as string[], ...(chatRules && { chatRules }), ...(onlyReads && { access: 'read' as const }), sandbox: onlyReads, settings: [] as string[], servers: [] as string[] };
   let count = 0;
   if (agent === 'claude') {
     const settings = join(top, `claude-${Math.random()}`);
     mkdirSync(settings);
     writeFileSync(join(settings, 'settings.json'), JSON.stringify({ permissions: { allow } }));
-    const places = { worktrees: [], closed: [], hasFilters: false, gitFolders: [], branches: new Map(), hookScripts: [] };
-    const guard = new Guard({ repositories: [repository], folder, hasCheckpoint: true, sandbox: false, modeId }, join(top, 'data'), places, { approve } as never, { id: modeId } as never, { hasToken: false, plans: join(top, 'plans'), say: () => {}, told: () => {} }, { refusal: () => null } as never, { CLAUDE_CONFIG_DIR: settings });
+    const places = { worktrees: [], closed: [], hasFilters: false, gitFolders: [], gitToRead: [], branches: new Map(), hookScripts: [] };
+    const guard = new Guard({ repositories: [repository], folder, hasCheckpoint: true, sandbox: onlyReads, modeId, ...(onlyReads && { isAlone: true, isLook: true }) }, join(top, 'data'), places, { approve } as never, { id: modeId } as never, { hasToken: false, plans: join(top, 'plans'), say: () => {}, told: () => {} }, { refusal: () => null } as never, { CLAUDE_CONFIG_DIR: settings });
     return {
       asked,
       ofSkill: async (command: string) => ((await guard.beforeSkillCommand({ hook_event_name: 'PreSkillShellCommand', tool_input: { command }, cwd: folder } as never, undefined, { signal: new AbortController().signal })) as { hookSpecificOutput?: { permissionDecision: string } }).hookSpecificOutput?.permissionDecision ?? 'runs',
-      run: async (command: string): Promise<'asks' | 'agent'> => {
+      run: async (command: string): Promise<Outcome> => {
         const id = String(++count);
         const signal = new AbortController().signal;
-        const said = (await guard.beforeTool({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, tool_use_id: id, cwd: folder } as never, id, { signal })) as { hookSpecificOutput?: { permissionDecision: string } };
+        const said = (await guard.beforeTool({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, tool_use_id: id, cwd: folder, ...(helper && { agent_id: 'h1', agent_type: helper }) } as never, id, { signal })) as { hookSpecificOutput?: { permissionDecision: string } };
+        if (said.hookSpecificOutput?.permissionDecision === 'deny') return 'refused';
         if (said.hookSpecificOutput?.permissionDecision !== 'ask') return 'agent';
         await guard.askUser('Bash', { command }, { signal, toolUseID: id } as never);
         return 'asks';
       },
     };
   }
-  const turn = { repositories: [repository], sandbox: false, hookScripts: [], hasToken: false, places: { worktrees: [], closed: [] } };
-  const see = async (work: () => Promise<unknown>): Promise<'asks' | 'agent'> => {
+  // Antigravity has its own wall while it looks, so it is not told of a sandbox.
+  const turn = { repositories: [repository], sandbox: onlyReads && agent === 'codex', hookScripts: [], hasToken: false, places: { worktrees: [], closed: [] }, ...(onlyReads && { isAlone: true, isLook: true }) };
+  const see = async (work: () => Promise<{ do: string }>): Promise<Outcome> => {
     const before = asked.length;
-    await work();
-    return asked.length > before ? 'asks' : 'agent';
+    const decision = await work();
+    return asked.length > before ? 'asks' : decision.do === 'refuse' ? 'refused' : 'agent';
   };
   if (agent === 'codex') {
     const guard: CodexGuard & AgentGuard = new CodexGuard(turn, join(top, 'data'), modeId, { approve }, () => Promise.resolve());
-    if (modeId === 'auto') guard.wall = 'auto';
-    return { asked, run: (command: string) => see(() => guard.before({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, tool_use_id: String(++count), cwd: folder })) };
+    if (onlyReads) guard.wall = 'sandbox';
+    else if (modeId === 'auto') guard.wall = 'auto';
+    return { asked, run: (command: string) => see(() => guard.before({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, tool_use_id: String(++count), cwd: folder, ...(helper && { agent_id: helper }) })) };
   }
   const guard = new AntigravityGuard(turn, join(top, 'data'), modeId, { approve }, allow.length ? 'count' : 'none', { allow, deny: [], denyElsewhere: [], ask: [] }, () => 'helper');
-  return { asked, run: (command: string) => see(() => guard.before({ id: String(++count), name: 'run_command', args: { CommandLine: command }, cwd: folder, helper: null })) };
+  return { asked, run: (command: string) => see(() => guard.before({ id: String(++count), name: 'run_command', args: { CommandLine: command }, cwd: folder, helper })) };
 }
 
 test('there are enough of them', () => {
@@ -211,3 +215,30 @@ test.each(AGENTS)('after a yes for the chat, Puffin leaves only that to the chec
     expect(other.asked[0]!.forChat).toBeUndefined();
   }
 });
+
+test.each(AGENTS)('a yes for the chat is not for a helper agent of %s: it asks each time, and offers nothing for the chat', async (agent) => {
+  const chatRules = ['push git@github.com:acme/web.git'];
+  expect(await checkOf(agent, { chatRules }).run('git push')).toBe('agent');
+  const { run, asked } = checkOf(agent, { chatRules, helper: 'Explore', chooses: true });
+  expect([await run('git push'), await run('git push -u origin frost')]).toEqual(['asks', 'asks']);
+  expect(asked.map(({ forChat, reason }) => [forChat, reason?.includes('goes out under your name')])).toEqual([[undefined, true], [undefined, true]]);
+  expect(chatRules).toHaveLength(1);
+});
+
+test.each(AGENTS)('where a chat has no such yes, as a worker of a team, %s is not offered one', async (agent) => {
+  const { run, asked } = checkOf(agent, { chatRules: null, chooses: true });
+  expect([await run('git push'), await run('git push -u origin frost')]).toEqual(['asks', 'asks']);
+  expect(asked.every(({ forChat }) => forChat === undefined)).toBe(true);
+});
+
+test.each(AGENTS)('who only looks or reviews with %s sends nothing, also in Auto and with a yes for the chat', async (agent) => {
+  const { run } = checkOf(agent, { onlyReads: true, chatRules: ['push git@github.com:acme/web.git'] });
+  for (const command of [...SENDING, ...NOT_CERTAIN]) {
+    // Codex runs what is no push behind its wall, where there is no network. The others do not run it, or ask, and nobody says yes to that.
+    if (agent !== 'codex' || isPush(command)) expect(await run(command), command).not.toBe('agent');
+  }
+  expect(await run('git push')).toBe('refused');
+  expect(await run('git log -3')).toBe('agent');
+});
+
+const isPush = (command: string) => sendsSomething(command)?.kind === 'push';

@@ -1,15 +1,19 @@
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { processes } from '../../platform/index.ts';
+import { processes, sandbox } from '../../platform/index.ts';
 import { ProblemError, toProblem, type Agent, type AgentMode } from '../../protocol/index.ts';
 import { killAfterLook, spawnRecorded } from '../leftovers.ts';
 import { logFault } from '../log.ts';
+import { realPath } from '../paths.ts';
+import { sightOf } from '../private.ts';
 import { IN_BACKGROUND, MODES, type AgentAdapter, type TurnEvents, type TurnInput, type TurnRepository } from './agent.ts';
 import { REFUSED } from './agent-guard.ts';
-import { antigravityFiles, hasConversation, hooksFor, notAsTrusted, userSettings } from './antigravity-files.ts';
+import { antigravityFiles, antigravityHome, antigravitySettings, hasConversation, hooksFor, notAsTrusted, userSettings } from './antigravity-files.ts';
 import { AntigravityGuard, type AgyCall } from './antigravity-guard.ts';
 import { checkAntigravity, findAntigravity, listModels, notSignedIn, readModels, TESTED } from './antigravity-program.ts';
 import { checkHook, type Subject } from './hook-check.ts';
@@ -20,10 +24,11 @@ import type { ToolInput } from './claude-tools.ts';
 import { instructionsFor, projectInstructions } from './codex-instructions.ts';
 import { inBase64 } from './given-files.ts';
 import { LinePeer, PeerEnded, RpcError } from './line-peer.ts';
-import { placesOf, type TurnPlaces } from './places.ts';
+import { placesOf, topOf, type TurnPlaces } from './places.ts';
 import { versionOf, type AgentProgram } from './program.ts';
 import { copyTools, isMember, type PuffinTool } from './puffin-tools.ts';
 import { HOOK_KEY, HOOK_TARGET, hookCommand, LONG_WAIT, NOT_CHECKED, startTurnServer, type TurnServer } from './turn-server.ts';
+import { withStrength } from './strength.ts';
 
 // Antigravity through `agy acp`, the one the user installed and signed in to. One turn is one process,
 // which resumes the conversation. It runs a hook of ours before each tool; see antigravity-guard.ts.
@@ -32,6 +37,8 @@ const NAME = 'Antigravity';
 const CONTINUE = 'Your last turn was broken off, and the commands that were still running were ended. The user wants you to finish that work now. Look at what is already done, run again what was cut off, and answer only when it is finished.';
 const RULES = 'You work inside Puffin, an app in which the user reads along. These instructions take the place of earlier ones from Puffin. For your own edits, prefer edit_file and write_file over a script, because then the user sees the change itself. To ask the user something, use ask_question. The user cannot use slash commands such as /artifact here: Puffin shows them your plan and asks what they think of it. The folder puffin-hooks in your workspace is not for you.';
 const MESSAGE_RULE = 'Before you end a turn in which you changed files, propose a commit message with the tool propose_commit_message of the MCP server puffin. That commits nothing: when the user asks for a commit, make it with git first.';
+/** While it only looks: see `inWall`. */
+const LOOK_RULES = 'You work inside Puffin, and only look. Use read_file, and run_command for commands that read files or git, with whole paths. Everything else is refused, so do not try it another way.';
 const NOT_ALLOWED = `${REFUSED} Go on without it, or say what you need.`;
 /** What `agy acp` says with -32000 when nobody is signed in. It uses that number for other faults too. */
 const NO_LOGIN = /authentication required|not (signed|logged) in/i;
@@ -45,7 +52,7 @@ const DESCRIPTIONS: Record<string, string> = {
   auto: 'Another model of Antigravity judges commands, and not you. Those with git or `gh` run outside its sandbox. What surely pushes or posts, and what no checkpoint has, still asks you. Not every account has this.',
   full: 'Asks nothing, also not before a push or a change to your own folder. Only the browser asks, once for each site where you signed in. Use it only where nothing can be lost.',
 };
-const AGY_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]!, onlyBetweenTurns: mode.id === 'auto', ...(mode.id === 'auto' && { notForWorkers: 'Nobody knows whether Antigravity would judge by what the lead says as if you said it.' }) }));
+const AGY_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]!, onlyBetweenTurns: mode.id === 'auto', ...(mode.id === 'auto' && { notForWorkers: 'Nobody knows whether Antigravity would judge by what your agent says as if you said it.' }) }));
 
 /** This file is in the folder of the turn as long as it is in Auto. */
 const IN_AUTO = 'auto';
@@ -77,6 +84,12 @@ export class AntigravityAgent implements AgentAdapter {
   readonly seesVideo = true;
   readonly mixesVoices = true;
   readonly saysWhatItRead = true;
+  /** Its own sandbox does not close its other tools, so the wall for a look is around all of it. */
+  get onlyLooks() {
+    return sandbox.can('commands') === true;
+  }
+  readonly staysOnline = true;
+
   readonly leavesRunning = `${IN_BACKGROUND} Do not let the tool itself put it in the background: then your turn ends only when it does, or when it is a server.`;
   private modelNames = new Map<string, string>();
   /** With our hook, a folder for each turn. */
@@ -89,12 +102,12 @@ export class AntigravityAgent implements AgentAdapter {
   }
 
   async describe(): Promise<Agent> {
-    const agent: Agent = { id: 'antigravity', name: NAME, models: [], defaultModelId: null, modes: AGY_MODES, defaultModeId: 'edits', problem: null, warnings: [], takesMessages: true };
+    const agent: Agent = { id: 'antigravity', name: NAME, models: [], defaultModelId: null, modes: AGY_MODES, defaultModeId: 'edits', problem: null, warnings: [], takesMessages: true, staysOnline: this.staysOnline };
     try {
       const program = await findAntigravity();
       agent.warnings = await checkAntigravity(program);
       const list = await listModels(program);
-      agent.models = readModels(list);
+      agent.models = withStrength('antigravity', readModels(list));
       this.modelNames = new Map(agent.models.map(({ id, name }) => [id, name]));
       // The settings have the name with the effort, as it is in the list.
       const { model } = userSettings();
@@ -116,8 +129,9 @@ export class AntigravityAgent implements AgentAdapter {
       if (run) await run.changeMode(id);
       else modeId = id;
     });
-    checkSandbox(turn);
-    const changed = notAsTrusted(work.folder, work.origin);
+    if (turn.isLook) checkWall();
+    else checkSandbox(turn);
+    const changed = turn.isLook ? undefined : notAsTrusted(work.folder, work.origin); // It starts elsewhere then.
     if (changed) {
       throw new ProblemError('not-trusted', `${changed} is not the same in the copy of this chat as in your own folder. Antigravity would use it, and you have only trusted yours.`, 'Accept the changes of this chat first, or put the file back as it was.');
     }
@@ -125,8 +139,13 @@ export class AntigravityAgent implements AgentAdapter {
     await checkHook(this.dataFolder, { agentId: 'antigravity', name: NAME, version: await versionOf(program), tested: TESTED, subject: antigravitySubject(program, turn.modelId, (pid) => events.process(pid)) }, events);
     const places = await placesOf(turn);
     turn.signal.throwIfAborted();
-    run = new AntigravityTurn(program, turn, events, places, this.dataFolder, join(this.hooksFolder, randomBytes(8).toString('hex')), modeId, this.modelNames.get(turn.modelId) ?? turn.modelId);
-    await run.work();
+    const room = turn.isLook ? await mkdtemp(join(realPath(tmpdir()), 'puffin-look-')) : null;
+    run = new AntigravityTurn(program, turn, events, places, this.dataFolder, join(this.hooksFolder, randomBytes(8).toString('hex')), modeId, this.modelNames.get(turn.modelId) ?? turn.modelId, room);
+    try {
+      await run.work();
+    } finally {
+      if (room) await rm(room, { recursive: true, force: true });
+    }
   }
 }
 
@@ -182,6 +201,10 @@ export const antigravitySubject = ({ path, env }: AgentProgram, model: string, p
     }
   },
 });
+
+function checkWall() {
+  if (sandbox.can('commands') !== true) throw new ProblemError('agent-unavailable', 'Puffin cannot keep Antigravity from changing files here, so it does not look.', 'Choose Claude Code or Codex for this specialist.');
+}
 
 /** With the sandbox on for one of them, all of it would have to be in there. */
 function checkSandbox({ repositories }: Pick<TurnInput, 'repositories'>) {
@@ -249,17 +272,19 @@ class AntigravityTurn {
     private readonly hookFolder: string,
     modeId: string,
     modelName: string,
+    /** Where it starts when it only looks: a folder with nothing in it. In that of the project it would start the hooks and servers there. */
+    private readonly room: string | null,
   ) {
     [this.repository] = turn.repositories;
     const { folder } = this.repository;
     this.beside = turn.repositories.slice(1).map((one) => one.folder);
     const { hasAllow, ...rulesOfUser } = userRules();
     const letsGo = ['always-proceed', 'proceed-in-sandbox'].includes(userSettings().toolPermission ?? '');
-    this.hasProjectHooks = [...antigravityFiles(folder).keys()].some((path) => /hooks\.json$|plugin/.test(path));
+    this.hasProjectHooks = room === null && [...antigravityFiles(folder).keys()].some((path) => /hooks\.json$|plugin/.test(path));
     const allowRules = this.hasProjectHooks ? 'rewritten' : !letsGo && hasAllow ? 'count' : 'none';
     this.tools = folder === this.repository.origin ? (turn.tools ?? []) : [...(turn.tools ?? []), ...copyTools(events, turn, (added) => this.takeIn(added))];
-    this.scripts = turn.repositories.flatMap(this.scriptsIn);
-    this.guard = new AntigravityGuard({ repositories: turn.repositories, sandbox: false, places, hookScripts: this.scripts, hasToken: false, files: turn.files }, dataFolder, modeId, events, allowRules, rulesOfUser, (conversation) => this.reader.helperName(conversation));
+    this.scripts = room === null ? turn.repositories.flatMap(this.scriptsIn) : [];
+    this.guard = new AntigravityGuard({ repositories: turn.repositories, sandbox: false, places, hookScripts: this.scripts, hasToken: false, isLook: turn.isLook, files: turn.files }, dataFolder, modeId, events, allowRules, rulesOfUser, (conversation) => this.reader.helperName(conversation));
     this.reader = new AntigravityReader(folder, this.beside, events, turn.modelId, modelName, this.guard.isNote);
   }
 
@@ -286,7 +311,8 @@ class AntigravityTurn {
     this.server = await startTurnServer(this.tools, (input) => this.onHook(input as unknown as HookInput));
     this.writeHooks();
     const args = ['acp', '--add-dir', join(this.hookFolder, 'puffin-hooks')];
-    const child = spawnRecorded(this.program.path, args, { cwd: this.repository.folder, env: { ...this.program.env, PUFFIN_TURN: this.hookFolder, ...HOOK_KEY } }, (pid) => this.events.process(pid));
+    const [path, given] = this.room === null ? [this.program.path, args] as const : this.inWall(args);
+    const child = spawnRecorded(path, given, { cwd: this.where, env: { ...this.program.env, PUFFIN_TURN: this.hookFolder, ...HOOK_KEY, ...(this.room !== null && { TMPDIR: this.room }) } }, (pid) => this.events.process(pid));
     this.kill = () => killAfterLook(child, () => this.events.findStarted());
     this.peer = new LinePeer(child, (method, params) => this.onNote(method, params), (method, params) => this.onRequest(method, params), { jsonrpc: '2.0' });
     let killTimer: NodeJS.Timeout | undefined;
@@ -327,6 +353,23 @@ class AntigravityTurn {
     }
   }
 
+  private get where() {
+    return this.room ?? this.repository.folder;
+  }
+
+  /** It writes only its own memory, and sees of the user only what it looks at. That holds for all its tools and commands, and also when our hook would not. */
+  private inWall(args: string[]) {
+    const { files, repositories } = this.turn;
+    const { closed, open } = sightOf(this.program.env);
+    const own = [dirname(realPath(this.program.path)), join(homedir(), 'Library/Keychains')]; // Its sign-in is in the keychain.
+    return sandbox.looking([this.program.path, args], {
+      writes: [antigravityHome(), this.room!].map((one) => realPath(one)),
+      guarded: [...repositories.map((one) => realPath(topOf(one))), ...antigravitySettings().map((one) => realPath(one))],
+      closed,
+      open: [...open, ...own, ...repositories.map((one) => realPath(topOf(one))), ...this.places.gitToRead, realPath(this.hookFolder), ...(files ? [realPath(files.folder)] : [])],
+    });
+  }
+
   /** The user chose another mode during the turn. */
   async changeMode(id: string) {
     const before = this.guard.modeId;
@@ -362,10 +405,10 @@ class AntigravityTurn {
   private async open() {
     const { folder } = this.repository;
     // Antigravity reads the instructions in the folder itself, but not those that git ignores and a copy does not have.
-    const append = instructionsFor(this.turn, folder !== this.repository.origin && !isMember(this.turn) ? `${RULES} ${MESSAGE_RULE}` : RULES, { names: ['GEMINI.md'], isOnlyLeftOut: true });
+    const append = this.room !== null ? instructionsFor(this.turn, LOOK_RULES, { names: ['GEMINI.md'] }) : instructionsFor(this.turn, folder !== this.repository.origin && !isMember(this.turn) ? `${RULES} ${MESSAGE_RULE}` : RULES, { names: ['GEMINI.md'], isOnlyLeftOut: true });
     const { url, authorization } = this.server;
     const servers = this.tools.length ? [{ type: 'http', name: 'puffin', url, headers: [{ name: 'Authorization', value: authorization }] }] : [];
-    const params = { cwd: folder, mcpServers: servers, _meta: { antigravity: { systemPrompt: { append } } } };
+    const params = { cwd: this.where, mcpServers: servers, _meta: { antigravity: { systemPrompt: { append } } } };
     // The conversation, and the last thing in it that still counts.
     const [before, messageId] = this.turn.session?.split('@') ?? [];
     // Without a message to go back to, nothing of it counts any more.
