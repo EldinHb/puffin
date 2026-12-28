@@ -73,8 +73,8 @@ export const BranchesOf = z.object({
     state: z.enum(['here', 'gone', 'behind', 'ahead', 'diverged']),
     /** As Puffin saw it last, at `seenAt`. "unknown" only when it never did. Accept into one that is merged or closed is refused. */
     pull: z.object({ number: z.number().int(), url: z.string(), state: z.enum(['open', 'merged', 'closed', 'unknown']), seenAt: z.number().optional() }).optional(),
-    /** With an open pull request: what `git.pushToPull` would send. `commit` is that of the newest `accepted` on this branch, and `subjects` the first lines of the newest 20 of its `count` commits: the user can have made some themselves. */
-    toPush: z.object({ commit: z.string(), count: z.number().int(), subjects: z.array(z.string()) }).optional(),
+    /** With an open pull request: what `git.pushToPull` would send. `subjects` has the first lines of the newest 20 of its `count` commits: the user can have made some themselves. `commit` is that of the newest `accepted` on this branch, and `result` names it. When that is on the remote already, or this chat accepted nothing there, it is the last commit of the branch, without `result`. */
+    toPush: z.object({ commit: z.string(), count: z.number().int(), subjects: z.array(z.string()), result: z.object({ turnId: id, itemId: id }).optional() }).optional(),
   })),
   /** Why Puffin could not look at the remote, or at the repository at all: then there are no `branches`. */
   problem: Problem.nullable(),

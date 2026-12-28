@@ -299,15 +299,12 @@ export class Pulls {
     return null;
   }
 
-  /** Sends the accepted commit to the pull request that the user saw, after their click. */
-  pushTo({ repositoryId, url, commit, count, isMeant, ...id }: ItemId & { repositoryId: string; url: string; commit: string; count: number; isMeant?: boolean }) {
+  /** Sends the commits to the pull request that the user saw, after their click. */
+  pushTo({ chatId, turnId, itemId, branch: asked, repositoryId, url, commit, count, isMeant }: { chatId: string; turnId?: string; itemId?: string; branch?: string; repositoryId: string; url: string; commit: string; count: number; isMeant?: boolean }) {
     const { host, own: ownGit, topOf } = this.tools;
     return this.turns.run(`${repositoryId}:${url}`, async () => {
-      const result = findItem(host, id, 'result');
-      const accepted = result.repositories.find((one) => one.repositoryId === repositoryId)?.accepted;
-      if (!accepted || accepted.commit !== commit) throw new ProblemError('invalid', 'This is not the work that was accepted. Nothing was sent.', 'Look at the result again.');
-      const { branch } = accepted;
       const top = await topOf(repositoryId);
+      const branch = turnId && itemId ? this.acceptedOn({ chatId, turnId, itemId }, repositoryId, commit) : await this.lastOf(chatId, repositoryId, top, asked, commit);
       const { own, base } = await placesOf(host, top);
       const pull = (await this.allOf({ own: own.address, at: base.address, branch })).find((one) => one.url === url);
       if (!pull) throw new ProblemError('not-found', `This pull request does not come from ${branch}. Nothing was sent.`, 'Look at the branches of this chat again.');
@@ -328,7 +325,7 @@ export class Pulls {
         await askAboutKeys(host, [await messagesOf(host, top, { commit, known: there, remote })], isMeant);
         await this.tools.out.send({
           thing: pushOf(part), what: 'push', url: null, by: 'yes',
-          about: { ...this.aboutOf({ repositoryId, repository: named(base.address) }, id.chatId), about: branch, commit, url: commitUrl(own.address, commit), facts: ['You sent it to the pull request in the chat.', `It went to pull request ${pull.number} of ${named(base.address)}.`] },
+          about: { ...this.aboutOf({ repositoryId, repository: named(base.address) }, chatId), about: branch, commit, url: commitUrl(own.address, commit), facts: ['You sent it to the pull request in the chat.', `It went to pull request ${pull.number} of ${named(base.address)}.`] },
           find: async () => ((await tip()) === commit ? commit : null),
           go: async () => {
             await doPush(ownGit, host, top, { remote, address: '', branch, commit, target, tracking: `refs/remotes/${remote}/${branch}`, known: there });
@@ -338,6 +335,20 @@ export class Pulls {
       });
       return {};
     });
+  }
+
+  /** The branch of this work. */
+  private acceptedOn(id: ItemId, repositoryId: string, commit: string): string {
+    const accepted = findItem(this.tools.host, id, 'result').repositories.find((one) => one.repositoryId === repositoryId)?.accepted;
+    if (!accepted || accepted.commit !== commit) throw new ProblemError('invalid', 'This is not the work that was accepted. Nothing was sent.', 'Look at the result again.');
+    return accepted.branch;
+  }
+
+  /** The user, or another chat, made the last commit there. */
+  private async lastOf(chatId: string, repositoryId: string, top: string, branch: string | undefined, commit: string): Promise<string> {
+    if (!branch || !this.branchesOf(chatId, repositoryId).some(({ name }) => name === branch)) throw new ProblemError('not-found', `${branch ? visible(branch) : 'This'} is not a branch of this chat. Nothing was sent.`);
+    if ((await ask((...args) => this.tools.host.git(top, args), 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`)) !== commit) throw new ProblemError('too-late', `${branch} has another last commit by now than the one that you saw. Nothing was sent.`, 'Look at the branches of this chat again.');
+    return branch;
   }
 
   /** What is there already, also from before a break, is not made again. */

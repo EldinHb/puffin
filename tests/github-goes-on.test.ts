@@ -45,6 +45,7 @@ function commitIn(folder: string, path: string) {
 test('the accepted work goes to its pull request after a click, once, and nothing that came later', async () => {
   const { client, list, params, push, before, commit } = await wentOn();
   expect([before, params.count, params.commit]).toEqual([commit, 1, here()]);
+  expect((await list()).toPush!.result).toEqual({ turnId: params.turnId, itemId: params.itemId });
   // Accept alone sends nothing.
   expect(await wentOut(client)).toEqual(['yes: push', 'yes: open']);
   git('switch', '-q', 'warm');
@@ -54,7 +55,8 @@ test('the accepted work goes to its pull request after a click, once, and nothin
   await push(); // Twice is once.
   expect(await wentOut(client, 'more.txt')).toEqual(['yes: push', 'yes: open', 'yes: push']);
   expect((await doneOf(client)).at(-1)).toMatchObject({ commit: params.commit, about: 'warm', facts: ['You sent it to the pull request in the chat.', `It went to pull request ${repo.pulls[0]!.number} of ${AT}.`] });
-  expect((await list()).toPush).toBeUndefined();
+  // Now what the user made themselves can go, and that is a click of its own.
+  expect((await list()).toPush).toEqual({ commit: here(), count: 1, subjects: ['later.txt'] });
 });
 
 test('only what the user saw goes, and only to the pull request that they saw', async () => {
@@ -226,4 +228,27 @@ test('after a merge the copy begins on what the remote has, and settings that ot
   await client.ask('acceptResult', { ...naming(result), newBranch: 'next' });
   expect(git('log', '--format=%s', '-3', 'next')).toBe('Go on\nWarm (#1)\nsettings');
   expect([git('rev-parse', 'main'), git('status', '--porcelain')]).toEqual(before);
+});
+
+test('commits of the user, or of another chat, go to the pull request too when they click, exactly those that they saw', async () => {
+  const { client, chatId, item } = await drafted();
+  await open(client, item);
+  git('switch', '-q', 'warm');
+  commitIn(project, 'mine.txt');
+  const { repositoryId } = item.drafts[0]!;
+  const seen = async () => (await client.ask('loadBranches', { chatId, looks: true })).repositories[0]!.branches.find(({ name }) => name === 'warm')!;
+  const { pull, toPush } = await seen();
+  expect(toPush).toEqual({ commit: here(), count: 1, subjects: ['mine.txt'] });
+  const before = onGitHub();
+  const params = { chatId, repositoryId, url: pull!.url, commit: toPush!.commit, count: 1 };
+  const push = (more: object) => client.call(plugin, 'pushToPull', { ...params, ...more });
+  expect(await refusal(push({}))).toContain('not a branch of this chat');
+  git('branch', 'other', 'warm');
+  expect(await refusal(push({ branch: 'other' }))).toContain('other is not a branch of this chat');
+  commitIn(project, 'later.txt');
+  expect(await refusal(push({ branch: 'warm' }))).toContain('another last commit by now than the one that you saw');
+  expect(onGitHub()).toBe(before);
+  const next = (await seen()).toPush!;
+  await push({ branch: 'warm', commit: next.commit, count: next.count });
+  expect([next.count, onGitHub(), (await seen()).toPush]).toEqual([2, here(), undefined]);
 });
