@@ -53,6 +53,17 @@ There is no `update_task` and no `finish`: the engine knows both.
 | Antigravity | Cannot run when the project's sandbox is on, or when hooks or servers differ in the copy | Not offered there |
 | Codex, Antigravity | Go to or from Auto only between turns | A change of mode counts from the next turn |
 
+### A look
+
+Before all that there is something smaller. The agent of a chat has the tool `ask_specialist`: one specialist, one question, and it waits for the answer (`src/engine/looks.ts`). Up to three in a turn, also at the same time. They count with the workers for the places: 3 in a chat, 6 in all.
+
+- **It is a hidden chat** with `lead`, like a worker, but without a copy, tasks or messages. It reads the folders of the lead as they are now, also what is not committed. You can read along and stop it alone; Stop of the lead stops all.
+- **It only reads,** whatever the mode of the chat is, and the engine holds it to that (`development.md`, “An adapter for another agent”). Where that is not certain, that agent does not look.
+- **The lead can hardly change something meanwhile,** because it waits. A program that it started can. So Puffin compares the files before and after, and names to the lead and in the chat what changed. It cannot do that for a folder without git.
+- **It gives its answer with `propose_answer`,** at most 8,000 characters. A longer one goes back to it. The lead decides what it takes over, and says so.
+- **With “Alone”, and in work that Puffin runs by itself,** the tool is there only for when you asked for it: the lead has to give your own words, and the engine looks whether you wrote them.
+- **After a crash** a look is over. The lead can ask again.
+
 ## 3. The work comes together
 
 1. **A worker's copy starts from the lead's**, as a commit, so its `git diff` shows only its own work. A task that waits for others starts when their work is in there.

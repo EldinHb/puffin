@@ -94,6 +94,8 @@ export class FakeAgent implements AgentAdapter {
     return this.id !== 'antigravity';
   }
 
+  readonly onlyLooks = true;
+
   get mixesVoices() {
     return this.id === 'antigravity';
   }
@@ -120,7 +122,20 @@ export class FakeAgent implements AgentAdapter {
     ]);
   }
 
-  async run({ prompt: given, repositories, tools = [], modelId, effortId, modeId, team, signal }: TurnInput, events: TurnEvents) {
+  /** Plays a specialist, by a word in the question. */
+  private async look(question: string, tools: TurnInput['tools'] = [], say: (text: string) => Promise<void>, step: (doing: Pick<Step, 'action' | 'title' | 'detail'>, output: string | null) => Promise<void>) {
+    await say('I look at the code first.');
+    await step({ action: 'read', title: 'Read a file', detail: 'src/garden.ts' }, null);
+    if (question.includes('slow')) for (let at = 0; at < 200; at++) await step({ action: 'read', title: 'Read a file', detail: 'src/readings.ts' }, null);
+    if (question.includes('fails')) throw atLimit(KINDS[this.id].name, 'You reached your limit.', Date.now() + 90 * 60_000);
+    if (question.includes('without the tool')) return say('It is clear.');
+    const tool = tools.find(({ name }) => name === 'propose_answer')!;
+    const isClear = question.includes('all is well');
+    await tool.call(z.object(tool.input).parse({ answer: isClear ? 'It is clear.' : '', remarks: isClear ? [] : ['The button says “OK”. Write “Share this garden”.', 'After a click nothing happens. Show “Copied”.'] }) as never);
+    await say('That was all.');
+  }
+
+  async run({ prompt: given, repositories, tools = [], modelId, effortId, modeId, team, signal, isLook }: TurnInput, events: TurnEvents) {
     const [{ folder, sandbox, allowRules }] = repositories;
     const { models, modes, takesMessages } = KINDS[this.id];
     let prompt = given;
@@ -175,6 +190,22 @@ export class FakeAgent implements AgentAdapter {
     if (prompt === null) return say('I picked up where I was. Everything is finished now.');
     if (prompt.startsWith('The user answers your question:')) return say('Then I change that now.');
     const asks = (word: string) => prompt.toLowerCase().includes(word);
+
+    if (isLook) return this.look(prompt.toLowerCase(), tools, say, step);
+
+    // "ask Designer: Is it clear?" on a line of its own asks a specialist; several lines ask at the same time. "in your words: …" goes with it.
+    const looks = [...prompt.matchAll(/^ask ([^:\n]+): (.+)$/gm)];
+    if (looks.length) {
+      await say('I ask first.');
+      const tool = tools.find(({ name }) => name === 'ask_specialist');
+      if (!tool) return say('There is nobody to ask.');
+      const heard = await Promise.all(looks.map(([, specialist, question]) =>
+        tool.call(z.object(tool.input).parse({ specialist, question, why: 'Another eye sees more.', user_words: /^in your words: (.+)$/m.exec(prompt)?.[1] ?? null }) as never).then((answer) => withoutMarks(typeof answer === 'string' ? answer : answer.text), (error: unknown) => {
+          signal.throwIfAborted();
+          return (error as Error).message;
+        })));
+      return say(`I heard: ${heard.join(' And: ')}`);
+    }
 
     if (team && (await this.team.play(folder, withoutMarks(prompt), team, { say, step, approve, ask: (question) => events.ask(question) }))) return;
 

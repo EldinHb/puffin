@@ -103,7 +103,7 @@ export const messageTool = (events: TurnEvents, { repositories }: Pick<TurnInput
 
 /** In a chat with copies. Someone in a team needs neither: only the lead speaks to the user, and its work is one result. */
 export const copyTools = (events: TurnEvents, input: TurnInput, onAdded: (repository: TurnRepository) => string | Promise<string>): PuffinTool[] =>
-  isMember(input) ? [] : [messageTool(events, input), ...(input.isAlone ? [] : [repositoryTool(events, input, onAdded)])];
+  isMember(input) || input.isLook ? [] : [messageTool(events, input), ...(input.isAlone ? [] : [repositoryTool(events, input, onAdded)])];
 
 /** A worker or reviewer in a team. */
 export const isMember = ({ team }: Pick<TurnInput, 'team'>) => team?.role === 'worker' || team?.role === 'reviewer';

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { core, type Contract } from '../plugin-api/index.ts';
-import { BOXES, COLOUR_TOKENS, CORE, LEAVES, Manifest, PLUGIN_API, PRODUCT, Theme } from '../protocol/index.ts';
+import { BOXES, COLOUR_TOKENS, CORE, LEAVES, Manifest, PLUGIN_API, PRODUCT, SPECIALIST_SIZES, Theme } from '../protocol/index.ts';
 import { openToOthers } from './plugin-gate.ts';
 
 // What an agent that makes a plugin can look up. The shapes come from the definitions that check the calls, so they
@@ -194,7 +194,7 @@ What the user asks says which parts it needs. Often it is more than one:
 - How ${PRODUCT} looks: a "theme". Read “theme”.
 - Something to see or to do on a screen: a tab with a panel. Read “panels”, “calls” and “preview”.
 - Something that their agents do, write down or look up: "agent.tools" and code. Read “agents” and “code”. A panel gives agents nothing, whatever it says.
-- Something that their agents should know: "agent.skills". Read “agents”.
+- Something that their agents should know: "agent.skills". Someone to look at their work: "agent.specialists". Read “agents”.
 
 The files that are here now are only an example with one tab. Change them, and take out what this plugin does not need: a theme has no tab, no command, no main.html and no main.js.
 
@@ -268,6 +268,7 @@ It is started when it is needed, and can be stopped at any moment. So keep with 
   });
 - "skills" need "agents:words": instructions in an .md file. "when" is the line by which an agent knows that it has to read them.
 - "prompts" need "agents:words": texts that the user can send.
+- "specialists" need "agents:words" and "needs": "1.3": someone with their own eye whom an agent can ask to look at its work, such as { "id": "words", "name": "Copy editor", "line": "reads what people will read", "model": "strong", "file": "words.md" }. "line" tells the agent when to ask it. The .md file says how it works, in ${SPECIALIST_SIZES.text.toLocaleString('en')} characters at most: what it looks at, in what order, and what it leaves alone. It only reads, and has no tools of the plugin. Each is off until the user turns it on.
 
 The user reads all these words before installing. Keep them short, and only about the work.`,
 

@@ -8,6 +8,8 @@ import type { Access, Agent, AgentMode, PlanItem, QuestionItem, ChangedFile, Ste
 export interface AgentAdapter {
   /** It can hold to `TurnInput.isAlone`. Without it no chat that Puffin runs by itself gets this agent. */
   worksAlone?: boolean;
+  /** It can hold to `TurnInput.isLook`. Without it no specialist looks with this agent. */
+  onlyLooks?: boolean;
   /** It can watch a video itself. The others get pictures from it. */
   readonly seesVideo?: boolean;
   /** It has no tool that opens a PDF. It gets the text of one in a file. */
@@ -103,6 +105,12 @@ export interface TurnInput {
    * allow rules of the user, and no sight of their keys and own files (see `private.ts`). What would ask in any other turn is refused.
    */
   isAlone?: boolean;
+  /**
+   * With `isAlone`: it looks at the work of another agent, and nobody made a copy for it. So the folders are those in which
+   * the other one may be working, and nothing in them can change, whatever the mode is. The system itself holds it to
+   * that, not only our check. When that is not possible the turn must fail. It does get `files`.
+   */
+  isLook?: boolean;
   /** Then: what the user opened for it, to read. Ports of this computer in it are not for the agent. */
   opened?: string[];
   /** The user may not be there to answer: a turn alone, one of a worker, and a run of a schedule. What asks waits all the same, but nothing asks that could also go another way. */

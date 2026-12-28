@@ -109,6 +109,7 @@ const ENDS_WITH_COMMAND = 'Codex ends everything that a command puts in the back
 
 export class CodexAgent implements AgentAdapter {
   readonly worksAlone = true;
+  readonly onlyLooks = true;
   /** It ends everything in the group of a command when that returns. Only what is still going on in a session lives on. */
   readonly leavesRunning = 'Run it as an ordinary command, without `&` or `nohup`, and leave its session open: with `&` it is ended as soon as your command returns.';
   readonly needsPdfText = true;
@@ -343,7 +344,7 @@ class CodexTurn {
       await greet(this.peer);
       const { config } = await this.peer.call<{ config: UserConfig }>('config/read', { includeLayers: false });
       await this.open(Object.keys(config.mcp_servers ?? {}));
-      const rules = [isAlone ? ALONE_RULES : RULES, ...(isAlone || isMember(this.turn) ? [] : [ASK_RULE]), ...(this.hasCopy && !isMember(this.turn) ? [MESSAGE_RULE] : []), ...(sandbox && !isAlone ? [isMember(this.turn) ? MEMBER_RULES : SANDBOX_RULES] : [])].join(' ');
+      const rules = [isAlone ? ALONE_RULES : RULES, ...(isAlone || isMember(this.turn) ? [] : [ASK_RULE]), ...(this.hasCopy && !isMember(this.turn) && !this.turn.isLook ? [MESSAGE_RULE] : []), ...(sandbox && !isAlone ? [isMember(this.turn) ? MEMBER_RULES : SANDBOX_RULES] : [])].join(' ');
       await this.talk(ofUser, instructionsFor(this.turn, rules, { names: config.project_doc_fallback_filenames ?? [], most: config.project_doc_max_bytes ?? undefined }));
       await this.events.findStarted();
       if (!signal.aborted && (await this.events.staysFor())) {
@@ -467,7 +468,7 @@ class CodexTurn {
     const all = (paths: string[], access: 'read' | 'write' | 'deny') => paths.map((path) => [path, access] as const);
     return Object.fromEntries([
       // Alone, what nobody names is closed, but ":minimal" has more than we want. A "deny" also hides that a folder is there, so not for those around the copy: git stops then.
-      ...(this.alone ? [...all([':minimal', ...system, ...this.alone.sight.open], 'read'), ...all(this.alone.sight.closed.filter((one) => ![...folders, this.alone!.room.folder, ...this.alone!.sight.open].some((path) => isInside(one, path))), 'deny')] : all([':root'], 'read')),
+      ...(this.alone ? [...all([':minimal', ...system, ...this.alone.sight.open, ...this.places.gitToRead], 'read'), ...all(this.alone.sight.closed.filter((one) => ![...folders, this.alone!.room.folder, ...this.alone!.sight.open].some((path) => isInside(one, path))), 'deny')] : all([':root'], 'read')),
       ...all([...(this.alone ? [this.alone.room.folder] : [':tmpdir', ':slash_tmp']), ...writable, ...gitFolders, ...ofWorktrees], 'write'),
       ...all([...closed, ...this.scripts, ...folders.flatMap((folder) => ['.codex', '.agents', '.claude', '.mcp.json'].map((name) => join(folder, name)))], 'read'),
       // Of what is in another, the inner one counts.

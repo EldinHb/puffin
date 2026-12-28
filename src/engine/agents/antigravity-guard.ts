@@ -27,6 +27,9 @@ export interface AgyCall {
 export type AgyAnswer = { do: 'ask' | 'force_ask' | 'judge'; outside?: boolean } | { do: 'refuse'; reason: string };
 
 const NO_INPUT = 'Puffin cannot check what goes into a command that runs. Stop it, and start it again with everything it needs.';
+const ONLY_LOOKS = 'You only look. Read files, and use commands that read files or git; everything else is refused, so do not try it another way.';
+/** What it has while it looks. */
+const LOOKS = new Set(['read_file', 'update_steps', 'list_resources', 'read_resource']);
 const WORKFLOW = 'This script can do everything that you can do on this computer, without another question.';
 /** They change nothing outside the conversation. */
 const HARMLESS = new Set(['ask_question', 'define_subagent', 'invoke_subagent', 'list_resources', 'manage_subagents', 'manage_task', 'read_resource', 'schedule', 'search_web', 'send_message', 'swarm', 'update_steps']);
@@ -136,6 +139,7 @@ export class AntigravityGuard extends AgentGuard {
 
   private async check(known: Known, call: AgyCall): Promise<Decision> {
     const { name, args } = call;
+    if (this.turn.isLook) return this.look(known, call);
     if (known.command !== null) return this.command(known, known.command);
     if (isUnreadable(call)) return (await this.askFor(call, known, UNREADABLE)) ? agreed(known) : { do: 'refuse', reason: REFUSED };
     if (this.isNote(call)) return agreed(known);
@@ -152,6 +156,19 @@ export class AntigravityGuard extends AgentGuard {
     if (name === 'manage_task' && args.Action === 'send_input') return { do: 'refuse', reason: NO_INPUT };
     if (name === 'run_workflow') return (await this.askFor(call, known, WORKFLOW)) ? agreed(known) : { do: 'refuse', reason: REFUSED };
     return HARMLESS.has(name) ? agreed(known) : PASS;
+  }
+
+  /** Nobody is there to answer, so what would ask is refused. The wall around it does not close the network. */
+  private async look(known: Known, call: AgyCall): Promise<Decision> {
+    const no: Decision = { do: 'refuse', reason: ONLY_LOOKS };
+    if (isUnreadable(call)) return no;
+    if (known.command !== null) {
+      if (this.does(known.command, known.cwd) !== 'reads') return no;
+      const decision = await this.command(known, known.command);
+      return decision.do === 'refuse' ? decision : agreed(known);
+    }
+    if (call.name === 'read_file') return this.read(known, call);
+    return LOOKS.has(call.name) || this.isNote(call) || isProposal(translated(call).tool) ? agreed(known) : no;
   }
 
   private async read(known: Known, call: AgyCall): Promise<Decision> {

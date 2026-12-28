@@ -198,7 +198,7 @@ export type Manifest = z.infer<typeof Manifest>;
 export const stampOf = ({ permissions, keys, accounts }: Manifest, tool: PluginTool) => JSON.stringify([tool, permissions, keys, accounts]);
 
 /** Of what an outside plugin can use. The first number is `api`. Within it things are only added. */
-export const PLUGIN_API = '1.2';
+export const PLUGIN_API = '1.3';
 
 /**
  * A plugin from outside that asks something of Puffin or of another plugin, with exactly which version, and the project
