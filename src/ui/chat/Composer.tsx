@@ -5,7 +5,7 @@ import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
 import { focusInside } from '../lib/focus.ts';
 import { usesOf } from './subscription.ts';
-import { cx, dollars, dollarsAtLeast, listed } from '../lib/text.ts';
+import { cx, dollars, dollarsAtLeast, listed, shortName } from '../lib/text.ts';
 import { useStore } from '../lib/store.ts';
 import { ownProjects, placed, placeOf } from '../lib/places.ts';
 import { tabById } from '../panes/workspace.ts';
@@ -459,8 +459,12 @@ export function effortItems(agent: Agent, modelId: string, effortId: string | nu
   return [...(model.defaultEffortId ? [] : [item(null, DEFAULT_EFFORT)]), ...model.efforts.map(({ id, name }) => item(id, name))];
 }
 
-/** "Default (recommended)" leaves no room for the folder. The menu has the whole name. */
-export const shortName = (name: string) => name.replace(/ \(.*\)$/, '');
+/** Which agent, model and effort, in words. The agent is not named where it is `ofChat`. */
+export function withWhat(agents: Agent[], { agentId, modelId, effortId }: { agentId: string; modelId: string; effortId: string | null }, ofChat?: string): string {
+  const agent = agents.find(({ id }) => id === agentId);
+  const model = agent?.models.find(({ id }) => id === modelId);
+  return [agentId !== ofChat && (agent?.name ?? agentId), model && shortName(model.name), agent && effortId && effortName(agent, modelId, effortId)].filter(Boolean).join(', ');
+}
 
 const DEFAULT_EFFORT = 'Default effort';
 export const effortName = (agent: Agent, modelId: string, effortId: string | null) =>

@@ -37,8 +37,8 @@ export function taskStatus(chat: ChatState, task: Task): TaskStatus {
   }
 
   if (task.startedAt === null) {
-    const first = tasks.find(({ id, takenInAt }) => task.after.includes(id) && takenInAt === null);
-    if (first) return { ...NOT_BEGUN, text: task.isReview ? 'Waits for the others' : `Waits for “${first.title}”` };
+    const before = tasks.flatMap(({ id, title, takenInAt }) => (task.after.includes(id) && takenInAt === null ? [`“${title}”`] : []));
+    if (before.length) return { ...NOT_BEGUN, text: task.isReview ? 'Waits for the others' : `Waits for ${before.length > 1 ? `${before.slice(0, -1).join(', ')} and ` : ''}${before.at(-1)}` };
     return { ...NOT_BEGUN, text: isStopped ? 'Not started' : 'Waits for its turn' };
   }
 

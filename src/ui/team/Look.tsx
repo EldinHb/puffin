@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { lookWords, type LookItem } from '../../protocol/index.ts';
 import { attempt, openChat } from '../chat/actions.ts';
-import { effortName, shortName } from '../chat/Composer.tsx';
+import { withWhat } from '../chat/Composer.tsx';
 import { Entering } from '../chat/Entering.tsx';
 import { Markdown } from '../chat/markdown/Markdown.tsx';
 import { loadChat, request, useEngine } from '../client.ts';
@@ -71,12 +71,12 @@ function Answer({ item: { answer, remarks, changed } }: { item: LookItem }) {
 }
 
 /** Why it was asked, and who did it with what. */
-function Facts({ item: { why, note, agentId, modelId, effortId, startedAt, endedAt, usage } }: { item: LookItem }) {
-  const agent = useEngine((state) => state.agents.find(({ id }) => id === agentId));
-  const model = agent?.models.find(({ id }) => id === modelId);
+function Facts({ item }: { item: LookItem }) {
+  const { why, note, startedAt, endedAt, usage } = item;
+  const agents = useEngine((state) => state.agents);
   const facts = [
     startedAt !== null && endedAt !== null && `Worked for ${duration(endedAt - startedAt)}`,
-    [agent?.name, model && shortName(model.name), agent && effortId && effortName(agent, modelId, effortId)].filter(Boolean).join(', '),
+    withWhat(agents, item),
     usage && (usage.dollars === null ? 'the price is not known' : dollars(usage.dollars)),
   ].filter(Boolean);
   return (

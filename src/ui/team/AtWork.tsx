@@ -8,6 +8,7 @@ import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { AgentMark } from '../components/Mark.tsx';
 import { plural, withNames } from '../lib/text.ts';
+import { AtLimit } from './AtLimit.tsx';
 import { useMade } from './follow.ts';
 import { rowOf, type TaskRow } from './members.ts';
 import { redBefore, proposalWaits } from './notes.ts';
@@ -68,18 +69,19 @@ const Progress = ({ done, all, isMoving }: { done: number; all: number; isMoving
 
 const Tasks = ({ chatId, rows }: { chatId: string; rows: TaskRow[] }) => (
   <ul className="tasks">
-    {rows.map(({ id, title, worker, look, status, asks }) => (
+    {rows.map(({ id, title, worker, look, status, asks, limit }) => (
       <li key={id}>
         <button type="button" className="task" data-task={id} onClick={() => openTask(chatId, id)}>
           <AgentMark {...look} isWorking={status.state === 'working'} />
           <span>
             <b>{title}</b>
             <small>
-              {worker} · {asks || status.state === 'failed' ? <b>{status.text}</b> : status.text}
+              {worker} · {asks || limit || status.state === 'failed' ? <b>{status.text}</b> : status.text}
             </small>
           </span>
           {status.column === 'finish' && <Icon name="check" className="good" />}
         </button>
+        {limit && <AtLimit chatId={chatId} taskId={id} limit={limit} />}
       </li>
     ))}
   </ul>

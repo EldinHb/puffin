@@ -14,6 +14,7 @@ import { AgentMark } from '../components/Mark.tsx';
 import { withNames } from '../lib/text.ts';
 import type { Tab } from '../panes/workspace.ts';
 import { Messages, StopOne, useMembers, useMessages } from './AgentsTab.tsx';
+import { AtLimit } from './AtLimit.tsx';
 import { useMade } from './follow.ts';
 import { rowOf } from './members.ts';
 import { taskOf } from './open.ts';
@@ -32,7 +33,7 @@ export function TaskTab({ tab: { about } }: { tab: Tab }) {
   const isTeamAtWork = useEngine((state) => state.chats.get(task?.chatId ?? '')?.chat.team?.state === 'working');
   const title = useEngine((state) => state.chats.get(task?.chatId ?? '')?.chat.title);
   if (!task || !row) return null; // The tab is about to close.
-  const { status, worker, look, asks } = row;
+  const { status, worker, look, asks, limit } = row;
   const own = messages?.filter(({ taskId }) => taskId === task.id) ?? [];
   const member = members.find(({ chat }) => chat.id === task.workerId);
   const isAtIt = member?.chat.lead?.taskId === task.id;
@@ -51,6 +52,7 @@ export function TaskTab({ tab: { about } }: { tab: Tab }) {
           </button>
           {member && isAtIt && isTeamAtWork && <StopOne chatId={task.chatId} workerId={task.workerId} name={worker} isWorking={member.isWorking} isStopped={member.isStopped} />}
         </div>
+        {limit && <AtLimit chatId={task.chatId} taskId={task.id} limit={limit} />}
         <section>
           <h3>What has to be done</h3>
           <Markdown text={withNames(task.text)} isStreaming={false} />

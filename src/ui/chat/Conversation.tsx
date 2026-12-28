@@ -1,6 +1,6 @@
 import { memo, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import type { ChatState, Item, Problem, StepItem, TextItem, Turn } from '../../protocol/index.ts';
-import { isUnhurried, teamAsks, waitsForUser, workerOf } from '../../protocol/index.ts';
+import { isUnhurried, teamAsks, waitsForUser } from '../../protocol/index.ts';
 import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { markSeen } from '../lib/motion.ts';
@@ -10,6 +10,7 @@ import { PullRequestCard, ReviewCard } from '../plugins/git/Cards.tsx';
 import { CameIn, Round, WatchCard } from '../plugins/git/WatchCards.tsx';
 import { FromTeam, TeamStopped } from '../team/AtWork.tsx';
 import { Look } from '../team/Look.tsx';
+import { askerOf } from '../team/members.ts';
 import { TeamProposal } from '../team/Proposal.tsx';
 import { attempt, problems } from './actions.ts';
 import { Allowed, Approval, AskedRepository, Limit, Plan, Question } from './Ask.tsx';
@@ -109,7 +110,7 @@ export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNe
             <TurnBlock key={view.turn.id} view={view} canContinue={!isAlone && index === shown.length - 1} canRewind={canRewind && (lastBefore === undefined || view.turn.number <= lastBefore)} kept={kept} />
           ))}
           {asked.map((item) => (
-            <Approval key={item.id} item={item} unanswered="" from={{ chatId: chat.chat.id, name: workerOf(chat, item)!.title }} />
+            <Approval key={item.id} item={item} unanswered="" from={askerOf(chat, item)} />
           ))}
           {team?.state === 'stopped' && chat.turns.at(-1)?.state === 'done' && !isAtLimit && <TeamStopped chatId={chat.chat.id} />}
           {rewoundAt !== null && <Rewound key={rewoundAt} chatId={chat.chat.id} at={rewoundAt} />}

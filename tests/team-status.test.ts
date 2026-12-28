@@ -31,6 +31,7 @@ test.each<[string, Scene]>([
   ['plan: Waits for its turn', { tasks: [aTask('one', { startedAt: null })] }],
   ['plan: Not started', { tasks: [aTask('one', { startedAt: null })], state: 'stopped' }],
   ['plan: Waits for “two”', { tasks: [aTask('one', { startedAt: null, after: ['two'] }), aTask('two', { number: 2 })] }],
+  ['plan: Waits for “two” and “three”', { tasks: [aTask('one', { startedAt: null, after: ['two', 'three'] }), aTask('two', { number: 2 }), aTask('three', { number: 3 })] }],
   ['plan: Waits for its turn', { tasks: [aTask('one', { startedAt: null, after: ['two'] }), aTask('two', { number: 2, ...taken })] }],
   ['build: Working', { tasks: [aTask('one')], turn: 'working' }],
   ['build: Asks for approval', { tasks: [aTask('one')], turn: 'working', items: [asks] }],

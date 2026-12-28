@@ -87,3 +87,6 @@ const OWN_FOLDER = /(?<![^\s"'“‘`(])(?:\/[^\n/"“”`]*[^\s/"“”`])*?\/[
 
 /** Agents name a file that the user added by its whole path. For the user its name says enough. */
 export const withNames = (text: string) => text.replace(OWN_FOLDER, '');
+
+/** Of a model. "Default (recommended)" leaves no room for what stands beside it. Its menu has the whole name. */
+export const shortName = (name: string) => name.replace(/ \(.*\)$/, '');

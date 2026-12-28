@@ -220,3 +220,71 @@ test('each way that a look can go says so in words', async ({ garden }) => {
   await expect(lookLine(garden, 'Frontend')).toContainText('Frontend, who worked here before, looks: “Why is it wider than the screen?”');
   await expect(lookLine(garden, 'Backend')).toContainText('Starts fresh, with its last summary');
 });
+
+const plan = (garden: Puffin) => garden.view.getByRole('region', { name: 'Plan for a team' });
+
+test('the plan names specialists in stages, another can take a task, and the review can be left out', async ({ garden }) => {
+  test.setTimeout(90_000);
+  const { page } = garden;
+  await begin(garden, 'team plan');
+  await expect(plan(garden).getByRole('heading', { level: 4 })).toHaveText(['First', 'Then, side by side', 'Then', 'At the end']);
+  await expect(plan(garden)).toContainText('Designer: the flow is new');
+  await expect(plan(garden)).toContainText('Reviewer: another maker than who built it');
+  await expect(plan(garden)).toContainText('5 agents each read the project, so expect about 5 times the use of one. Your last three teams used $2.10 to $5.80.');
+  await readable(garden, 'plan');
+  await garden.size(1440, 900);
+
+  // Who only reads cannot build, and says so.
+  await garden.asked(plan(garden));
+  await plan(garden).getByRole('button', { name: /^Backend: / }).click();
+  await expect(page.getByRole('menuitemradio', { name: /^Security/ })).toContainText('Only reads, and this task changes files');
+  await garden.settled();
+  if (shots) await page.screenshot({ path: `${shots}/plan-change.png` });
+  await page.getByRole('menuitemradio', { name: 'Frontend' }).click();
+  await expect(plan(garden)).toContainText('Frontend 2: you chose this one');
+
+  // The same maker checks its own work: said where it is chosen.
+  await plan(garden).getByRole('button', { name: /^Reviewer: / }).click();
+  await page.getByRole('menuitemradio', { name: 'Fake agent', exact: true }).click();
+  await expect(plan(garden)).toContainText('Fake agent built a part of it too, so the same maker checks its own work.');
+  await expect(plan(garden)).toContainText('Reviewer: reads what others built');
+  await plan(garden).getByRole('switch', { name: 'Review the work' }).click();
+  await expect(plan(garden)).toContainText('Nobody looks at it but you');
+  await expect(plan(garden).getByRole('button', { name: /^Reviewer: / })).toHaveCount(0);
+  await expect(plan(garden)).toContainText('4 agents each read the project');
+
+  await plan(garden).getByRole('button', { name: 'Approve and start' }).click();
+  const line = garden.view.getByRole('button', { name: 'You approved the plan: 4 tasks, 4 agents' });
+  await line.click();
+  await expect(garden.view.locator('.fold-body')).toContainText('Designer: the flow is new');
+});
+
+test('in a plan without one of the agents, another maker does its part and the menu says why', async ({ garden }) => {
+  await begin(garden, 'team plan without codex');
+  await expect(plan(garden).getByRole('button', { name: /^Reviewer: Fake Antigravity/ })).toBeVisible();
+  await garden.asked(plan(garden));
+  await plan(garden).getByRole('button', { name: /^Reviewer: / }).click();
+  await expect(garden.page.getByRole('menuitemradio', { name: /^Fake Codex/ })).toContainText('Nobody is signed in to Fake Codex.');
+  await garden.page.keyboard.press('Escape');
+  await readable(garden, 'plan-agent-missing');
+});
+
+test('a team that began by itself is one line, and a task whose agent is at its limit offers another', async ({ garden }) => {
+  test.setTimeout(90_000);
+  await begin(garden, 'team at a limit');
+  const card = garden.view.getByRole('region', { name: 'The team' });
+  await garden.view.getByRole('button', { name: 'Started by itself: 5 tasks, 5 agents' }).click();
+  await expect(garden.view.locator('.fold-body')).toContainText('Frontend: three states and the keyboard · Fake Codex, Fake Codex Model');
+  await garden.view.getByRole('button', { name: 'Started by itself: 5 tasks, 5 agents' }).click();
+  await expect(card).toContainText(/Frontend · Waits until .*\d\d:\d\d, Fake Codex is at its limit/);
+  await expect(card).toContainText('The others go on.');
+  await readable(garden, 'at-limit');
+  await garden.size(1440, 900);
+
+  await card.getByRole('button', { name: /^Build the dialog/ }).click();
+  await expect(garden.view.getByRole('region', { name: 'Task' }).getByRole('button', { name: 'Let Fake agent do it' })).toBeVisible();
+  await garden.tab('Show: team at a limit').click();
+  await card.getByRole('button', { name: 'Let Fake agent do it' }).press('Enter');
+  await expect(card).toContainText('This task does not wait for its agent any more.');
+  await expect(card.getByRole('button', { name: 'Let Fake agent do it' })).toBeFocused();
+});

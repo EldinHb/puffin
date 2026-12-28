@@ -3,7 +3,7 @@ import { WRITE_PULLS } from '../../src/plugins/git/contract.ts';
 import { Agent, emptyState, nextState, ResultItem, Task, TeamItem, type ChatState, type Item, type Team } from '../../src/protocol/index.ts';
 import { broughtBy, lookOf, membersOf, peopleBefore } from '../../src/ui/team/members.ts';
 import { redBefore, proposalWaits, teamNotes } from '../../src/ui/team/notes.ts';
-import { otherwise, unpriced, whyNotMode, withAgent, type Choice } from '../../src/ui/team/plan.ts';
+import { namesOf, otherwise, sameMaker, unpriced, whyNotMode, withAgent, type Choice } from '../../src/ui/team/plan.ts';
 import { aChat, aTurn } from '../records.ts';
 
 let boardOf: typeof import('../../src/ui/plugins/board/cards.ts').boardOf;
@@ -30,12 +30,26 @@ test('a way of asking is there as soon as one worker can have it, and who gets s
 test('another agent brings a model and an effort of its own, and says when a limit does not count it', () => {
   const next = withAgent(given('A', one), two);
   expect(next).toEqual({ name: 'A', agentId: 'Two', modelId: 'n', effortId: null });
-  expect(unpriced([one, two], [next, given('B', one)])).toBe('The limit does not count A, because Puffin does not know what that model costs.');
+  expect(unpriced([one, two], [next, given('B', one)])).toBe('The price of n is not known, so a limit does not count it.');
   expect(unpriced([one, two], [given('B', one)])).toBeNull();
 });
 
+test('another specialist in the plan brings its name, and two of one kind are told apart', () => {
+  const workers = [{ name: 'Backend', specialistId: 'backend' }, { name: 'Frontend', specialistId: 'frontend' }];
+  const all = [{ id: 'backend', name: 'Backend' }, { id: 'frontend', name: 'Frontend' }];
+  expect(namesOf(workers, {}, all)).toEqual({ Backend: 'Backend', Frontend: 'Frontend' });
+  expect(namesOf(workers, { Backend: { ...given('Backend', one), specialistId: 'frontend' } }, all)).toEqual({ Backend: 'Frontend 2', Frontend: 'Frontend' });
+});
+
+test('who reads what the same maker built says so', () => {
+  expect(sameMaker([one, two], given('R', one), [given('A', one), given('B', two)])).toBe('One built a part of it too, so the same maker checks its own work.');
+  expect(sameMaker([one, two], given('R', two), [given('A', one)])).toBeNull();
+});
+
+const who = (name: string, isReviewer = false) => ({ name, isReviewer });
+
 test('a name gives a picture, and two beside each other differ in shape', () => {
-  expect([lookOf('Backend', 0, false), lookOf('Interface', 1, false), lookOf('Someone', 2, false), lookOf('Reviewer', 0, true)]).toEqual([
+  expect([lookOf(who('Backend'), 0), lookOf(who('Interface'), 1), lookOf(who('Someone'), 2), lookOf(who('Reviewer', true), 0)]).toEqual([
     { shape: 'b', icon: 'database' }, { shape: 'c', icon: 'web' }, { shape: 'b', icon: 'build' }, { shape: 'd', icon: 'rule' },
   ]);
 });
@@ -105,7 +119,7 @@ test('who joins later is told apart from who was there, and keeps the picture of
   };
   const [before, after] = [lead('Backend', 'Reviewer'), lead('Backend', 'Reviewer', 'Writer')];
   expect([peopleBefore(before, first), peopleBefore(before, more), peopleBefore(after, more)]).toEqual([0, 2, 2]);
-  expect(membersOf(after).at(-1)!.look).toEqual(lookOf('Writer', peopleBefore(before, more), false));
+  expect(membersOf(after).at(-1)!.look).toEqual(lookOf(who('Writer'), peopleBefore(before, more)));
   expect([earlier, first, more].map((item) => broughtBy(after, item).map(({ chat }) => chat.title))).toEqual([[], ['Backend', 'Reviewer'], ['Writer']]);
 });
 

@@ -1,28 +1,26 @@
-import { needsOf, taskStatus, teamAsks, usedBy, waitsForUser, type Chat, type ChatState, type Task, type TaskStatus, type TeamItem } from '../../protocol/index.ts';
-import type { AgentShape } from '../components/Mark.tsx';
-import type { IconName } from '../icons/icons.ts';
+import { needsOf, taskStatus, teamAsks, usedBy, waitsForUser, workerOf, type Chat, type ChatState, type Item, type Task, type TaskStatus, type TeamItem } from '../../protocol/index.ts';
+import { lookOfSpecialist, tradeOf, type Look } from './specialists.ts';
 
 // Who is in a team and what each is at, for the card in the chat, the messages, a task and the board.
-
-export interface Look {
-  shape: AgentShape;
-  icon: IconName;
-}
 
 export const LEAD: Look = { shape: 'a', icon: 'star' };
 export const PUFFIN: Look = { shape: 'c', icon: 'settings' };
 
-/** By what the lead called them. Only for a picture, so a name that says nothing gets a tool. */
-const TRADES: [RegExp, IconName][] = [
-  [/back|server|api|data|store|import/i, 'database'],
-  [/front|interface|\bui\b|screen|design|web|page/i, 'web'],
-  [/test|check/i, 'checklist'],
-  [/doc|text|writ/i, 'description'],
-];
+interface Who {
+  name: string;
+  specialistId?: string | undefined;
+  isReviewer: boolean;
+}
 
-/** `index` is the place among the workers, so that two beside each other never look the same. */
-export const lookOf = (name: string, index: number, isReviewer: boolean): Look =>
-  isReviewer ? { shape: 'd', icon: 'rule' } : { shape: index % 2 ? 'c' : 'b', icon: TRADES.find(([words]) => words.test(name))?.[1] ?? 'build' };
+/** A specialist looks the same everywhere. For others `index` is the place among the workers, so that two beside each other never look the same. */
+export const lookOf = ({ name, specialistId, isReviewer }: Who, index: number): Look =>
+  specialistId ? lookOfSpecialist(specialistId, name) : isReviewer ? { shape: 'd', icon: 'rule' } : { shape: index % 2 ? 'c' : 'b', icon: tradeOf(name) };
+
+/** Of a member of a plan, before it is at work. */
+export const lookInPlan = (item: TeamItem, name: string, there: number): Look => {
+  const index = item.workers.findIndex((one) => one.name === name);
+  return lookOf(item.workers[index] ?? { name, isReviewer: false }, there + index);
+};
 
 /** Those of the last team of this chat. An earlier one is over for good. */
 export const workersOf = ({ chat, team }: ChatState): ChatState[] => (team?.workers ?? []).filter((one) => one.chat.lead?.itemId === chat.team?.itemId);
@@ -52,6 +50,21 @@ export interface Member {
   isStopped: boolean;
 }
 
+export interface Asker {
+  /** The chat of the lead, where it asks. */
+  chatId: string;
+  name: string;
+  look: Look;
+}
+
+/** Who of the team, or which specialist, asks this in the chat of the lead. */
+export function askerOf(lead: ChatState, item: Item): Asker | undefined {
+  const worker = workerOf(lead, item);
+  if (!worker) return undefined;
+  const index = workersOf(lead).findIndex(({ chat }) => chat.id === worker.id);
+  return { chatId: lead.chat.id, name: worker.title, look: lookOf({ ...worker.lead!, name: worker.title }, Math.max(0, index)) };
+}
+
 /** The lead first. */
 export function membersOf(lead: ChatState): Member[] {
   const stateOf = ({ turns, items }: ChatState) => {
@@ -60,7 +73,7 @@ export function membersOf(lead: ChatState): Member[] {
   };
   return [
     { chat: lead.chat, name: 'Lead', look: LEAD, ...stateOf(lead) },
-    ...workersOf(lead).map((one, index) => ({ chat: one.chat, name: one.chat.title, look: lookOf(one.chat.title, index, one.chat.lead!.isReviewer), ...stateOf(one) })),
+    ...workersOf(lead).map((one, index) => ({ chat: one.chat, name: one.chat.title, look: lookOf({ ...one.chat.lead!, name: one.chat.title }, index), ...stateOf(one) })),
   ];
 }
 
@@ -72,6 +85,8 @@ export interface TaskRow {
   status: TaskStatus;
   /** What the user has to answer for it to go on: an approval, or the result. */
   asks: string | null;
+  /** Its agent is at the limit of the subscription. `isAlone` when nobody else is at work meanwhile. */
+  limit: { instead: NonNullable<Task['waitsForAgent']>['instead']; isAlone: boolean } | null;
 }
 
 export function rowOf(lead: ChatState, task: Task): TaskRow {
@@ -81,7 +96,8 @@ export function rowOf(lead: ChatState, task: Task): TaskRow {
   // The work is over and waits to be accepted, in one result with that of the others.
   const isOver = lead.chat.team?.state === 'done' && status.column === 'finish' && !task.isReview;
   const result = isOver ? needsOf(lead).find(({ kind }) => kind === 'result') : undefined;
-  return { id: task.id, title: task.title, worker: worker?.name ?? '', look: worker?.look ?? lookOf('', 0, task.isReview), status, asks: (approval ?? result)?.id ?? null };
+  const isAlone = !lead.team?.tasks.some((other) => other.id !== task.id && taskStatus(lead, other).state === 'working');
+  return { id: task.id, title: task.title, worker: worker?.name ?? '', look: worker?.look ?? lookOf({ name: '', isReviewer: task.isReview }, 0), status, asks: (approval ?? result)?.id ?? null, limit: status.icon === 'limit' ? { instead: task.waitsForAgent?.instead ?? null, isAlone } : null };
 }
 
 /** What one member used by itself. */

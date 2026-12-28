@@ -37,26 +37,26 @@ test('the plan: who does what, how much they ask and the limit can be chosen, an
   await garden.waits('Proposes a team');
   // The chat has no limit, so none is chosen.
   await expect(plan(garden).getByRole('button', { name: 'Limit: No limit' })).toBeVisible();
-  await expect(plan(garden)).toContainText('3 agents work, each in a copy of its own.');
+  await expect(plan(garden)).toContainText('3 agents each read the project, so expect about 3 times the use of one.');
 
   await garden.asked();
   await plan(garden).getByRole('button', { name: /^Make the links/ }).click();
   await expect(plan(garden)).toContainText('Give every garden a link that shows it to others.');
   await pick(/^Backend:/, 'Fake Codex');
-  await expect(plan(garden).getByRole('button', { name: 'Backend: Fake Codex, Fake Codex Model' })).toBeVisible();
+  await expect(plan(garden).getByRole('button', { name: 'Backend: Fake Codex, Fake Codex Model, Medium. Change' })).toBeVisible();
   await pick(/^Limit/, '$10');
-  await expect(plan(garden)).toContainText('The limit does not count Backend and Frontend, because Puffin does not know what those models cost.');
+  await expect(plan(garden)).toContainText('The price of Fake Codex Model is not known, so a limit does not count it.');
   await plan(garden).getByRole('button', { name: /^How much they ask/ }).click();
   await expect(page.getByRole('menuitemradio')).toHaveText([/^Ask/, /^Accept edits/]);
   await page.keyboard.press('Escape');
   await pick(/^How much they ask/, /^Ask/);
   await plan(garden).getByRole('switch', { name: 'Review the work' }).click();
-  await expect(plan(garden)).toContainText('2 agents work');
+  await expect(plan(garden)).toContainText('2 agents each read the project');
   await expect(plan(garden).getByRole('button', { name: /^Reviewer:/ })).toHaveCount(0);
 
   await plan(garden).getByRole('button', { name: 'Approve and start' }).click();
   await page.getByRole('button', { name: 'You approved the plan: 3 tasks, 2 agents' }).click();
-  await expect(page.getByText('Backend: Fake Codex, Fake Codex Model')).toBeVisible();
+  await expect(page.getByText('Backend · Fake Codex, Fake Codex Model, Medium')).toBeVisible();
   await expect(page.getByText('The team finished 3 tasks')).toBeVisible({ timeout: 40_000 });
   await expect(page.locator('.composer:visible .use')).toHaveText(/ of \$10$/);
 
@@ -85,6 +85,8 @@ test('a team to its end, by keyboard: what agents say, one task, one result, and
   await expect(talk.locator('.say', { hasText: 'A link of a garden that was removed still works.' })).toContainText('Reviewer found something in “Make the links”, to Backend');
   await talk.getByRole('button', { name: 'Reviewer', exact: true }).press('Enter');
   await expect(talk.locator('.say', { hasText: 'Backend to Frontend' })).toHaveCount(0);
+  const about = talk.getByRole('region', { name: 'About Reviewer' });
+  await expect(about).toContainText(/, Fake .* tokens read/);
   await talk.getByRole('button', { name: 'What each agent used' }).press('Enter');
   await expect(talk.locator('.tasks li')).toHaveCount(4);
   await expect(talk.locator('.tasks li').first()).toContainText(/Lead.*tokens read/);
@@ -137,7 +139,7 @@ test('a team at work can get more workers: the card says so, has no review to ch
   await garden.asked();
   await more.getByRole('button', { name: 'Add to the team' }).press('Enter');
   await page.getByRole('button', { name: 'You added to the team: 1 task, 1 agent' }).press('Enter');
-  await expect(page.getByText('Writer: Fake agent, Fake Large')).toBeVisible();
+  await expect(page.getByText(/^Writer · Fake Large/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'You approved the plan: 4 tasks, 3 agents' })).toBeVisible();
   await page.getByRole('button', { name: 'The team finished 5 tasks' }).click({ timeout: 40_000 });
   await page.getByRole('button', { name: /^Read what the agents say/ }).click();

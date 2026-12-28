@@ -1,9 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import { PRODUCT, type Access, type ApprovalItem, type AskItem, type LimitItem, type PlanItem, type QuestionItem, type RepositoryItem } from '../../protocol/index.ts';
 import { FixedIcon, Icon } from '../components/Icon.tsx';
+import { AgentMark } from '../components/Mark.tsx';
 import { request, useEngine } from '../client.ts';
 import { cx } from '../lib/text.ts';
 import { openMenu } from '../shell/state.ts';
+import type { Asker } from '../team/members.ts';
 import { useAnswering, useTicked, useTyped } from './answering.ts';
 import { Entering } from './Entering.tsx';
 import { Exact, ReadAll } from './Exact.tsx';
@@ -20,12 +22,12 @@ const naming = ({ chatId, turnId, id }: AskItem | LimitItem) => ({ chatId, turnI
 const letter = (hasKeys: boolean, key: string) => hasKeys && { 'data-letter': key, 'aria-keyshortcuts': key };
 
 /** `unanswered` says why there is no answer, for when it is too late to give one. `from` is for what a worker of a team asks: it stands in the chat of the lead. */
-export function Approval({ item, unanswered, from }: { item: ApprovalItem; unanswered: string; from?: { chatId: string; name: string } }) {
+export function Approval({ item, unanswered, from }: { item: ApprovalItem; unanswered: string; from?: Asker | undefined }) {
   if (item.state !== 'open') return <AnsweredApproval item={item} unanswered={unanswered} />;
   return <OpenApproval item={item} from={from} />;
 }
 
-function OpenApproval({ item, from }: { item: ApprovalItem; from: { chatId: string; name: string } | undefined }) {
+function OpenApproval({ item, from }: { item: ApprovalItem; from: Asker | undefined }) {
   const { isInbox, hasKeys, give: carryOut } = useAnswering();
   const give = (allowed: boolean, more: { forProject?: boolean; toAuto?: boolean } = {}) =>
     carryOut(from?.chatId ?? item.chatId, () => request('answerApproval', { ...naming(item), allowed, ...more }), !allowed ? 'Not allowed' : more.forProject ? (item.isTool ? 'Agents do not ask for this tool any more' : 'Allowed for this project') : 'Allowed');
@@ -35,7 +37,7 @@ function OpenApproval({ item, from }: { item: ApprovalItem; from: { chatId: stri
         <FixedIcon name="shield" /> {PRODUCT} asks for your approval
         {from && (
           <>
-            , for <Exact text={from.name} />
+            , for <AgentMark {...from.look} isFixed /> <Exact text={from.name} />
           </>
         )}
         {item.helper && (
