@@ -19,18 +19,16 @@ const PLAYS = ['asks the lead', 'asks the user', 'approval', 'overlap', 'red tes
 const planFor = (prompt: string): Plan => {
   const plays = PLAYS.filter((word) => prompt.toLowerCase().includes(word));
   const isChain = prompt.toLowerCase().includes('chain');
+  const withSecurity = prompt.toLowerCase().includes('security');
   return {
     reason: 'The links and the button do not touch each other, so two agents can work at the same time.',
-    workers: [
-      { name: 'Backend', agent: null },
-      { name: 'Frontend', agent: 'codex' },
-    ],
     tasks: [
-      { title: 'Make the links', text: ['Give every garden a link that shows it to others.', ...plays.map((word) => `Play: ${word}.`), ...[...prompt.matchAll(/^- (\/.+?) \(\w+\//gm)].map(([, path]) => `Use ${path}`)].join('\n'), worker: 'Backend', after: [] },
-      { title: 'Draw the button', text: 'Draw a button “Share” in the header of the garden.', worker: 'Frontend', after: isChain ? ['Make the links'] : [] },
+      { title: 'Make the links', text: ['Give every garden a link that shows it to others.', ...plays.map((word) => `Play: ${word}.`), ...[...prompt.matchAll(/^- (\/.+?) \(\w+\//gm)].map(([, path]) => `Use ${path}`)].join('\n'), why: 'links that nobody can guess', worker: isChain ? 'Frontend' : 'Backend', after: [] },
+      { title: 'Draw the button', text: 'Draw a button “Share” in the header of the garden.', why: 'the keyboard too', worker: 'Frontend', after: isChain ? ['Make the links'] : [] },
       { title: 'Connect the two', text: 'Let the button copy the link.', worker: 'Frontend', after: ['Make the links', 'Draw the button'] },
     ],
-    userAsked: false,
+    ...(withSecurity && { reviewers: [{ specialist: 'Reviewer' }, { specialist: 'Security', why: 'others get a link' }] }),
+    userWords: /^in your words: (.+)$/m.exec(prompt)?.[1] ?? null,
   };
 };
 
@@ -73,8 +71,8 @@ export class FakeTeam {
         text = 'Frontend does it now.';
       }
       if (question.includes('more hands')) {
-        const answer = await team.propose({ reason: 'The texts are in five languages, and that is work for one more.', workers: [{ name: 'Writer', agent: null }], tasks: [{ title: 'Write the texts', text: 'Write the texts of the button in five languages.', worker: 'Writer', after: [] }], userAsked: false });
-        text = answer.startsWith('The user agreed') ? 'Writer does the texts.' : 'Do it alone.';
+        const answer = await team.propose({ reason: 'The texts are in five languages, and trying them is work for one more.', tasks: [{ title: 'Try the texts', text: 'Try the texts of the button in five languages.', why: 'five languages', worker: 'Tester', after: [] }] });
+        text = answer.startsWith('The user agreed') ? 'Tester does the texts.' : 'Do it alone.';
       }
       if (question.includes('the user')) {
         const { choices, text: own } = await ask({ question: `${name} asks how long a link works.`, options: [{ label: 'One week', description: 'Safer.' }, { label: 'Always', description: 'Easier.' }], multiple: false });

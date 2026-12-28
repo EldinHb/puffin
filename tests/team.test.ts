@@ -100,9 +100,9 @@ test('a team starts after a yes, and its work becomes one result', async () => {
   const { id, card } = await propose(client, 'Share a garden, with a team');
   expect(client.chat(id).team).toBeUndefined();
   expect(card.workers).toMatchObject([
-    { name: 'Backend', agentId: 'fake', modelId: 'fake-large', effortId: 'high', isReviewer: false },
-    { name: 'Frontend', agentId: 'codex', isReviewer: false },
-    { name: 'Reviewer', agentId: 'antigravity', isReviewer: true }, // Of a vendor that made none of it.
+    { name: 'Backend', specialistId: 'backend', agentId: 'fake', effortId: 'high', isReviewer: false },
+    { name: 'Frontend', specialistId: 'frontend', agentId: 'fake', isReviewer: false },
+    { name: 'Reviewer', specialistId: 'reviewer', agentId: 'codex', isReviewer: true }, // Of a vendor that made none of it.
   ]);
   expect(card).toMatchObject({ mode: 'edits', suggestedLimit: 10 });
 
@@ -141,10 +141,10 @@ test('a no starts nothing, and the agent hears why', async () => {
   expect(teamOf(client, id)).toBeUndefined();
 });
 
-test('tasks that cannot run side by side are refused, and nobody is asked', async () => {
+test('one specialist after another of the same kind is refused, and nobody is asked', async () => {
   const client = await online();
   const id = await startChat(client, 'Share a garden, with a team in a chain');
-  await eventually(() => expect(client.texts(id).at(-1)).toContain('No two of these tasks'));
+  await eventually(() => expect(client.texts(id).at(-1)).toContain('Frontend would do all of this, one task after the other'));
   expect(cardOf(client, id)).toBeUndefined();
 });
 
@@ -550,7 +550,7 @@ test('the lead adds a task, and asks for one more worker', async () => {
   await eventually(() => expect(more()).toMatchObject({ isMore: true, state: 'open' }));
   await client.ask('answerTeam', yes(more()));
   await isDone(client, id);
-  expect(client.chat(id).team!.tasks.map(({ title }) => title)).toEqual(['Make the links', 'Draw the button', 'Connect the two', 'Review the work', 'Explain it in the help', 'Write the texts']);
+  expect(client.chat(id).team!.tasks.map(({ title }) => title)).toEqual(['Make the links', 'Draw the button', 'Connect the two', 'Review the work', 'Explain it in the help', 'Try the texts']);
   expect(client.chat(id).team!.tasks.every(({ takenInAt }) => takenInAt !== null)).toBe(true);
 });
 

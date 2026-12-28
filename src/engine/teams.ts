@@ -4,7 +4,7 @@ import type { Ran } from './run-command.ts';
 import { newIn } from './test-output.ts';
 import type { Plan, TaskChange, TeamCalls } from './agents/agent.ts';
 import { newId, type Store } from './store.ts';
-import { ProblemError, toProblem, visible, workerMode, type Agent, type AgentMessage, type Attachment, type ChangedFile, type Chat, type Params, type Problem, type ProposedWorker, type Task, type TeamItem, type Turn } from '../protocol/index.ts';
+import { chosenFor, ProblemError, specialistsFor, toProblem, uniqueName, visible, workerMode, type Agent, type AgentMessage, type Attachment, type ChangedFile, type Chat, type Params, type Problem, type ProposedWorker, type Specialist, type Task, type TeamItem, type Turn } from '../protocol/index.ts';
 
 // A chat with a team. The agent of the chat is the lead, and each worker is a hidden chat with an agent,
 // a session and copies of its own. Everything here goes by what the engine saw: a turn that ended, a
@@ -16,6 +16,7 @@ const MOST = {
   /** With those that the lead adds later. */
   tasksInAll: 16,
   builders: 4,
+  reviewers: 2,
   /** That work at the same time, in one chat and on the whole computer. The lead and other chats do not count. */
   atOnce: 3,
   atOnceInAll: 6,
@@ -44,7 +45,9 @@ export const TIMES = {
   look: 30_000,
 };
 /** In characters. */
-const LONGEST_SUMMARY = 1500;
+const LONGEST_OUTPUT = 1500;
+/** As long as a design that is handed in. */
+const LONGEST_SUMMARY = 8000;
 const LONGEST_MESSAGE = 5000;
 const KEPT_OUTPUT = 20_000;
 /** In dollars. Offered beside "no limit". */
@@ -52,12 +55,12 @@ const SUGGESTED_LIMIT = 10;
 /** When to look again whether the computer is less busy, in milliseconds. */
 const LOOK_AGAIN = 30_000;
 const LEAD = 'Lead';
-const REVIEWER = 'Reviewer';
 const REVIEW = 'Review the work';
 
 /** What a team needs of the chats. */
 export interface Host {
   agents(): Agent[];
+  specialists(): Specialist[];
   /** Begins a turn that is not from the user. `text` is what the user sees of it; the agent gets `prompt`. */
   start(chat: Chat, text: string, prompt: string): boolean;
   /** Which files of the lead a task names. Its worker gets them with it. */
@@ -142,52 +145,87 @@ export class Teams {
   // ---- The proposal ----
 
   /** Makes the card, or throws with why this should not be a team. */
-  propose(lead: Chat, { reason, workers, tasks, userAsked }: Plan): Omit<TeamItem, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'> {
+  propose(lead: Chat, { reason, tasks: given, reviewers }: Plan, isAsked: boolean): Omit<TeamItem, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'> {
     const no = (message: string) => new ProblemError('invalid', message);
     if (lead.worksInFolder) throw no('This chat works in the folder of the user itself, so nobody can work beside you. Do it yourself.');
+    if (given.length > MOST.tasks) throw no(`That are ${given.length} tasks, and ${MOST.tasks} is the most. Make them larger.`);
     // The user agreed to those that are there already.
     const isMore = this.isLead(lead);
     const there = isMore ? this.builders(lead.id).map(({ title }) => title) : [];
-    if (isMore && !workers.length) throw no('Everyone in the team is there already. Use team_change_tasks for other tasks.');
-    if (tasks.length > MOST.tasks) throw no(`That are ${tasks.length} tasks, and ${MOST.tasks} is the most. Make them larger.`);
-    if (there.length + workers.length > MOST.builders) throw no(`That are ${there.length + workers.length} workers, and ${MOST.builders} is the most.`);
-    const names = [LEAD, REVIEWER, ...there, ...workers.map(({ name }) => name)].map((name) => name.trim().toLowerCase());
-    if (new Set(names).size !== names.length || names.includes('')) throw no(`Give every worker another name, and not “${LEAD}” or “${REVIEWER}”. Puffin adds the reviewer.`);
-    this.checkTasks(isMore ? lead.id : null, tasks, [...there, ...workers.map(({ name }) => name)]);
-    const idle = workers.find(({ name }) => !tasks.some(({ worker }) => worker === name));
-    if (idle) throw no(`${idle.name} has no task.`);
+    const known = specialistsFor(this.host.specialists(), lead.projectId);
+    const find = (name: string) => {
+      const found = known.find((one) => isSame(one.name, name)) ?? known.find((one) => isSame(one.name, name.replace(/ \d+$/, '')));
+      if (!found) throw new ProblemError('not-found', `There is no specialist “${name}”. There are: ${known.map((one) => one.name).join(', ') || 'none'}.`);
+      return found;
+    };
+
+    const builders: { given: string; name: string; specialist: Specialist }[] = [];
+    const nameOf = (name: string) => {
+      const before = there.find((one) => isSame(one, name)) ?? builders.find((one) => isSame(one.given, name))?.name;
+      if (before !== undefined) return before;
+      const specialist = find(name);
+      if (!specialist.mayChange) throw no(`${specialist.name} only reads, so it cannot do a task. ${isMore ? 'Give it to another one.' : 'Name it in “reviewers”.'}`);
+      builders.push({ given: name, name: uniqueName(specialist.name, [...there, ...builders.map((one) => one.name)]), specialist });
+      return builders.at(-1)!.name;
+    };
+    const tasks = given.map((one) => ({ ...one, title: visible(one.title), text: visible(one.text), after: one.after.map(visible), ...(one.why && { why: visible(one.why) }), worker: nameOf(visible(one.worker.trim())) }));
+    if (isMore && !builders.length) throw no('Everyone in the team is there already. Use team_change_tasks for other tasks.');
+    if (there.length + builders.length > MOST.builders) throw no(`That are ${there.length + builders.length} who build, and ${MOST.builders} is the most.`);
+    this.checkTasks(isMore ? lead.id : null, tasks, [...there, ...builders.map(({ name }) => name)]);
     const waits = waitsOf(tasks.map((one) => ({ ...one, after: one.after.filter((title) => tasks.some((other) => other.title === title)) })));
     if (!waits) throw no('Some tasks wait for each other, so none of them can begin.');
-    if (tasks.length && !isMore && !userAsked && !hasTwoAtOnce(tasks, waits)) throw no('No two of these tasks could be done at the same time, so a team only costs more. Do it yourself.');
+    const kinds = new Set(builders.map(({ specialist }) => specialist.id));
+    if (tasks.length && !isMore && !isAsked && kinds.size === 1 && !hasTwoAtOnce(tasks, waits)) throw no(`${builders[0]!.specialist.name} would do all of this, one task after the other, so a team only costs more. Do it yourself.`);
+
+    const usual = known.find(({ id }) => id === 'reviewer');
+    const looking = isMore ? [] : reviewers?.length ? reviewers.map((one) => ({ specialist: find(one.specialist), why: one.why })) : usual ? [{ specialist: usual, why: undefined }] : [];
+    if (looking.length > MOST.reviewers) throw no(`That are ${looking.length} reviewers, and ${MOST.reviewers} is the most.`);
+    if (new Set(looking.map(({ specialist }) => specialist.id)).size !== looking.length) throw no('Name each reviewer once.');
+    if (!tasks.length && !looking.length) throw no('There is nobody to review it. Say in “reviewers” who has to look.');
 
     const agents = this.host.agents();
     const without = agents.flatMap((agent) => this.cannotWork(agent) ?? []);
-    const able = agents.filter(({ id }) => !without.some(({ agentId }) => agentId === id));
-    const own = able.find(({ id }) => id === lead.agentId) ?? able[0];
-    if (!own) throw no('None of the agents on this computer can work in a team now.');
-    const member = (name: string, agentId: string | null, isReviewer: boolean): ProposedWorker => {
-      const agent = able.find(({ id }) => id === agentId) ?? own;
-      const isOwn = agent.id === lead.agentId;
-      const model = agent.models.find(({ id }) => id === (isOwn ? lead.modelId : agent.defaultModelId)) ?? agent.models[0]!;
-      return { name, agentId: agent.id, modelId: model.id, effortId: isOwn && model.efforts.some(({ id }) => id === lead.effortId) ? lead.effortId : model.defaultEffortId, isReviewer };
+    if (without.length === agents.length) throw no('None of the agents on this computer can work in a team now.');
+    // The first two reasons are in `chosenFor` itself.
+    const cannot = without.map(({ agentId }) => ({ agentId, why: 'has no mode that a worker can have' }));
+    const member = (name: string, specialist: Specialist, isReviewer: boolean, makers: string[], why?: string): ProposedWorker => {
+      const { note, ...choice } = chosenFor({ ...specialist, mayChange: !isReviewer }, lead, agents, makers, cannot);
+      return { name, specialistId: specialist.id, ...choice, isReviewer, ...(why && { why: visible(why) }), ...(note && { note }) };
     };
-    const members = workers.map(({ name, agent }) => member(visible(name.trim()), agent, false));
+    const members = builders.map(({ name, specialist }) => member(name, specialist, false, []));
     // Someone who did not make it, of another vendor when there is one.
-    const makers = new Set(tasks.length ? members.map(({ agentId }) => agentId) : [lead.agentId]);
-    const other = able.find(({ id }) => !makers.has(id));
+    const makers = tasks.length ? members.map(({ agentId }) => agentId) : [lead.agentId];
+    for (const { specialist, why } of looking) members.push(member(uniqueName(specialist.name, members.map(({ name }) => name)), specialist, true, makers, why));
     const kind = agents.find(({ id }) => id === lead.agentId)?.modes.find(({ id }) => id === lead.modeId)?.kind;
+    const past = this.past();
     return {
       kind: 'team',
       note: visible(reason),
-      workers: isMore ? members : [...members, member(REVIEWER, other?.id ?? lead.agentId, true)],
-      tasks: tasks.map((one) => ({ ...one, title: visible(one.title), text: visible(one.text), after: one.after.map(visible), worker: visible(one.worker.trim()), ...this.filesOf(lead.id, one.text) })),
+      workers: members,
+      tasks: tasks.map((one) => ({ ...one, ...this.filesOf(lead.id, one.text) })),
       ...(isMore && { isMore }),
+      ...(past && { past }),
       withoutAgents: without,
       mode: kind === 'ask' || kind === 'auto' ? kind : 'edits',
       suggestedLimit: SUGGESTED_LIMIT,
       state: 'open',
       answer: null,
     };
+  }
+
+  /** What the last teams used. One of which not all prices are known says nothing, and one at work is not over. */
+  private past(): TeamItem['past'] {
+    const used = new Map<string, number | null>();
+    for (const { lead, used: all } of this.store.allWorkers()) {
+      const { itemId, chatId } = lead!;
+      if (this.store.item(itemId)?.kind !== 'team') continue; // It only looked.
+      const { team } = this.store.chat(chatId)!;
+      if (team?.itemId === itemId && team.state !== 'done') continue;
+      const before = used.get(itemId);
+      used.set(itemId, before === null || all?.dollars === null ? null : (before ?? 0) + (all?.dollars ?? 0));
+    }
+    const last = [...used].flatMap(([id, dollars]) => (dollars ? [{ dollars, at: this.store.item(id)!.createdAt }] : [])).sort((a, b) => b.at - a.at).slice(0, 3).map(({ dollars }) => dollars);
+    return last.length ? { count: last.length, least: Math.min(...last), most: Math.max(...last) } : undefined;
   }
 
   /** Tasks that come into a plan, of which the workers are known. With a lead they come beside those of its team. */
@@ -213,14 +251,28 @@ export class Teams {
 
   /** Checks a yes before anything is stored. */
   check(item: TeamItem, { workers }: NonNullable<Params<'answerTeam'>['answer']>) {
-    for (const { name } of item.workers) if (workers.filter((one) => one.name === name).length !== 1) throw new ProblemError('invalid', `Choose one agent for ${name}.`);
-    for (const { name, agentId, modelId } of workers) {
-      const agent = this.host.agents().find(({ id }) => id === agentId);
-      if (!agent || !item.workers.some((one) => one.name === name)) throw new ProblemError('invalid', `${name} cannot have this agent.`, 'Choose another one.');
+    for (const { name, isReviewer } of item.workers) {
+      const count = workers.filter((one) => one.name === name).length;
+      if (count > 1 || (!count && !isReviewer)) throw new ProblemError('invalid', `Choose one agent for ${name}.`);
+    }
+    const agents = this.host.agents();
+    for (const { name, agentId, modelId, specialistId } of workers) {
+      const proposed = item.workers.find((one) => one.name === name);
+      const agent = agents.find(({ id }) => id === agentId);
+      if (!agent || !proposed) throw new ProblemError('invalid', `${name} cannot have this agent.`, 'Choose another one.');
       const cannot = item.withoutAgents.find((one) => one.agentId === agentId) ?? this.cannotWork(agent);
       if (cannot) throw new ProblemError('invalid', cannot.reason, `Choose another agent for ${name}.`);
       if (!agent.models.some(({ id }) => id === modelId)) throw new ProblemError('invalid', `${agent.name} does not have this model.`, 'Choose another model.');
+      const specialist = this.specialist(specialistId ?? proposed.specialistId);
+      if (specialist && !specialist.mayChange && !proposed.isReviewer) throw new ProblemError('invalid', `${specialist.name} only reads, so it cannot do this.`, 'Choose another specialist.');
     }
+  }
+
+  /** Undefined in a plan from before there were specialists. */
+  private specialist(id: string | undefined): Specialist | undefined {
+    const found = this.host.specialists().find((one) => one.id === id);
+    if (id !== undefined && !found) throw new ProblemError('not-found', 'One of these specialists does not exist any more.', 'Choose another one.');
+    return found;
   }
 
   /** The user said yes. Work begins when the turn of the lead is over. Returns what the lead has to know. */
@@ -229,10 +281,23 @@ export class Teams {
     const { team } = this.store.chat(lead.id)!;
     if (item.isMore && (team?.state ?? 'done') === 'done') throw new ProblemError('too-late', 'The team is not at work any more.', 'Answer no, and write to the lead what you want.');
     const itemId = item.isMore ? team!.itemId : item.id;
-    const members = item.workers.filter(({ isReviewer }) => withReview || !isReviewer).map(({ name, isReviewer, specialistId: proposed }): Chat => {
-      const { agentId, modelId, effortId, specialistId = proposed } = workers.find((one) => one.name === name)!;
+    const chosen = item.workers.flatMap((one) => {
+      const choice = workers.find(({ name }) => name === one.name);
+      if (!choice || (one.isReviewer && !withReview)) return [];
+      const specialist = this.specialist(choice.specialistId ?? one.specialistId);
+      return [{ ...choice, isReviewer: one.isReviewer, specialist, isOther: specialist !== undefined && specialist.id !== one.specialistId }];
+    });
+    // Who does it instead has its own name.
+    const taken = [...(item.isMore ? this.builders(lead.id).map(({ title }) => title) : []), ...chosen.flatMap(({ name, isOther }) => (isOther ? [] : [name]))];
+    const names = new Map(chosen.map(({ name, isOther, specialist }) => {
+      const now = isOther ? uniqueName(specialist!.name, taken) : name;
+      if (isOther) taken.push(now);
+      return [name, now];
+    }));
+    const members = chosen.map(({ name: proposed, agentId, modelId, effortId, isReviewer, specialist }): Chat => {
       const agent = this.host.agents().find(({ id }) => id === agentId)!;
       const model = agent.models.find(({ id }) => id === modelId)!;
+      const name = names.get(proposed)!;
       return {
         id: newId(),
         projectId: lead.projectId,
@@ -250,25 +315,31 @@ export class Teams {
         used: null,
         rewoundAt: null,
         removedAt: null,
-        lead: { chatId: lead.id, itemId, name, ...(specialistId && { specialistId }), isReviewer, taskId: null },
+        lead: { chatId: lead.id, itemId, name, ...(specialist && { specialistId: specialist.id }), isReviewer, taskId: null },
       };
     });
+    const putMembers = () => members.forEach((one, index) => {
+      this.store.putChat(one);
+      const { specialist } = chosen[index]!;
+      if (specialist) this.store.addInstructions(one.id, specialist.text);
+    });
+    const plan = item.tasks.map((one) => ({ ...one, worker: names.get(one.worker) ?? one.worker }));
     this.hasWork(lead.id);
     if (item.isMore) {
       this.store.write(() => {
-        for (const one of members) this.store.putChat(one);
-        this.addTasks(lead.id, item.tasks);
+        putMembers();
+        this.addTasks(lead.id, plan);
       });
       const goesOn = team!.state === 'stopped' ? 'The team was stopped, and goes on now.' : this.goesOn(lead.id);
       return `The user agreed. ${members.map(({ title, agentId }) => `${title} is ${agentId}`).join(', ')}, and begins when there is a place. ${goesOn} End your turn.`;
     }
-    const reviewer = members.find((one) => one.lead!.isReviewer);
     this.store.write(() => {
       this.endLast(lead.id);
       this.store.putChat({ ...this.store.chat(lead.id)!, team: { itemId, state: 'working', problem: null, messages: this.store.messages(lead.id).length } });
-      for (const one of members) this.store.putChat(one);
-      const tasks = this.addTasks(lead.id, item.tasks);
-      if (reviewer) this.store.putTask(this.newTask(lead.id, { workerId: reviewer.id, title: REVIEW, text: 'Look at all the work together: whether it does what was asked, and what is wrong or missing in it.', after: tasks.map(({ id }) => id), isReview: true }));
+      putMembers();
+      const tasks = this.addTasks(lead.id, plan);
+      const reviewers = members.filter((one) => one.lead!.isReviewer);
+      for (const { id, title } of reviewers) this.store.putTask(this.newTask(lead.id, { workerId: id, title: reviewers.length > 1 ? `${REVIEW}: ${title}` : REVIEW, text: 'Look at all the work together: whether it does what was asked, and what is wrong or missing in it.', after: tasks.map((one) => one.id), isReview: true }));
     });
     return [
       `The user agreed. The team starts when your turn ends, so end it now, with one sentence to the user at most. ${members.map(({ title, agentId }) => `${title} is ${agentId}`).join(', ')}.`,
@@ -298,8 +369,7 @@ export class Teams {
     const idOf = new Map([...before, ...tasks].map(({ title, id }) => [title, id]));
     const linked = tasks.map((one, index) => ({ ...one, after: given[index]!.after.map((title) => idOf.get(title)!) }));
     for (const one of linked) this.store.putTask(one);
-    const review = before.find(({ isReview }) => isReview);
-    if (review) this.store.putTask({ ...review, after: [...review.after, ...tasks.map(({ id }) => id)], ...(review.takenInAt !== null && { startedAt: null, takenInAt: null, handedInAt: null }) });
+    for (const review of before.filter(({ isReview }) => isReview)) this.store.putTask({ ...review, after: [...review.after, ...tasks.map(({ id }) => id)], ...(review.takenInAt !== null && { startedAt: null, takenInAt: null, handedInAt: null }) });
     return linked;
   }
 
@@ -312,12 +382,15 @@ export class Teams {
   // ---- What agents can do ----
 
   /** For the agent of this chat, in this turn. */
-  callsFor(chat: Chat, propose: (plan: Plan) => Promise<string>): TeamCalls {
+  callsFor(chat: Chat, onlyAsked: boolean, propose: (plan: Plan) => Promise<string>): TeamCalls {
     const leadId = chat.lead?.chatId ?? chat.id;
     return {
       role: chat.lead ? (chat.lead.isReviewer ? 'reviewer' : 'worker') : this.isLead(chat) ? 'lead' : 'none',
+      specialists: chat.lead ? [] : specialistsFor(this.host.specialists(), chat.projectId),
+      onlyAsked,
       propose,
       message: ({ to, text, needsAnswer }) => {
+        checkLength(text);
         const receivers = to.map((name) => this.member(leadId, name)).filter((id) => id !== chat.id);
         if (!receivers.length) throw new ProblemError('invalid', 'Nobody else gets this message.');
         const isAnswer = receivers.some((id) => this.hasAsked(leadId, id, chat.id) || (!chat.lead && this.isAtWork(id)));
@@ -350,10 +423,11 @@ export class Teams {
       handIn: (summary) => {
         const task = this.current(chat);
         if (!task) throw new ProblemError('invalid', 'You have no task to hand in.');
+        checkLength(summary, LONGEST_SUMMARY);
         this.useful.add(chat.id);
         this.hasChanged(leadId, chat.id);
         this.gotFurther(leadId, `hand-in ${task.id} ${task.findings.length}`); // Again without a new finding is what circles do.
-        this.store.putTask({ ...task, summary: visible(summary).slice(0, LONGEST_SUMMARY), question: null, handedInAt: Date.now(), check: { state: 'waiting', clashes: task.check?.clashes ?? [], tests: [] } });
+        this.store.putTask({ ...task, summary: visible(summary), question: null, handedInAt: Date.now(), check: { state: 'waiting', clashes: task.check?.clashes ?? [], tests: [] } });
         return 'Puffin checks it when your turn ends, so end it now. When something is wrong, you hear it.';
       },
       changeTasks: (change) => {
@@ -361,6 +435,7 @@ export class Teams {
         return this.changeTasks(leadId, change);
       },
       askLead: (question) => {
+        checkLength(question);
         const task = this.current(chat);
         this.useful.add(chat.id);
         this.store.write(() => {
@@ -423,8 +498,7 @@ export class Teams {
       this.checkTasks(leadId, add, builders.map(({ title }) => title)); // When it throws, nothing is stored.
       if (!waitsOf(add.map((one) => ({ ...one, after: one.after.filter((title) => add.some((other) => other.title === title)) })))) throw no('Some tasks wait for each other, so none of them can begin.');
       for (const { task, to } of given) this.store.putTask({ ...task, workerId: to.id });
-      const review = this.open(leadId).find(({ isReview }) => isReview);
-      if (review) this.store.putTask({ ...review, after: review.after.filter((id) => !dropped.some((one) => one.id === id)) });
+      for (const review of this.open(leadId).filter(({ isReview }) => isReview)) this.store.putTask({ ...review, after: review.after.filter((id) => !dropped.some((one) => one.id === id)) });
       this.addTasks(leadId, add);
       for (const { title, workerId, startedAt } of dropped) if (startedAt !== null) this.send({ chatId: leadId, from: null, to: [workerId], taskId: null, kind: 'message', needsAnswer: false, text: `The lead dropped “${title}”. Forget it: what you did for it is not in your copy any more at your next turn.` });
     });
@@ -613,7 +687,7 @@ export class Teams {
     const chat = this.store.chat(message.chatId)!;
     this.store.write(() => {
       const number = this.store.nextMessageNumber(chat.id);
-      this.store.putMessage({ ...message, text: visible(message.text).slice(0, LONGEST_MESSAGE), id: newId(), number, createdAt: Date.now(), waitingFor: message.to });
+      this.store.putMessage({ ...message, text: visible(message.text), id: newId(), number, createdAt: Date.now(), waitingFor: message.to });
       if (chat.team) this.store.putChat({ ...chat, team: { ...chat.team, messages: number } });
     });
   }
@@ -920,9 +994,9 @@ export class Teams {
       check.tests.push({ ...run, state: hasWorked ? 'passed' : 'failed', output: output.slice(-KEPT_OUTPUT) });
       if (added.length && !hasHeard) {
         put({ heardOfNewFailures: [...heard, repositoryId] });
-        return this.returned(id, check, `The tests failed before your work too, and that is not up to you. But with your work something is new in what they say, or cannot be compared:\n\n${added.join('\n').slice(0, LONGEST_SUMMARY)}\n\nWhen your work breaks something more, repair that. Then hand it in again, also when there was nothing to repair.`);
+        return this.returned(id, check, `The tests failed before your work too, and that is not up to you. But with your work something is new in what they say, or cannot be compared:\n\n${added.join('\n').slice(0, LONGEST_OUTPUT)}\n\nWhen your work breaks something more, repair that. Then hand it in again, also when there was nothing to repair.`);
       }
-      if (!hasWorked && !failsAnyway) return this.returned(id, check, `The tests failed with your work and that of the others together. Repair it, and hand it in again.\n\n${output.slice(-LONGEST_SUMMARY)}`);
+      if (!hasWorked && !failsAnyway) return this.returned(id, check, `The tests failed with your work and that of the others together. Repair it, and hand it in again.\n\n${output.slice(-LONGEST_OUTPUT)}`);
     }
     await this.untilFree(leadId, signal);
     signal.throwIfAborted();
@@ -1035,34 +1109,55 @@ export class Teams {
     });
   }
 
+  /** One reviewer is done. What it found goes back when all of them are, so that a worker gets it once. */
   private reviewed(leadId: string, review: Task, found: { task: Task | undefined; text: string }[]) {
     const round = this.roundOf(leadId);
-    // Work that was added during the review has to be reviewed too.
-    const isMissing = this.open(leadId).some(({ isReview, takenInAt }) => !isReview && takenInAt === null);
-    const isOver = !isMissing && (!found.length || round > MOST.reviews || found.some(({ task }) => !task));
-    const now = Date.now();
     this.hasWork(leadId);
     this.store.write(() => {
       for (const { id } of new Set(found.flatMap(({ task }) => task ?? []))) {
         const task = this.store.task(id)!;
         const texts = found.filter((one) => one.task?.id === id).map(({ text }) => text);
-        const findings = [...task.findings, ...texts.map((text) => ({ text, round, isSolved: false }))];
-        this.store.putTask({ ...task, findings, ...(!isOver && { takenInAt: null, handedInAt: null, check: null }) });
-        this.send({ chatId: leadId, from: review.workerId, to: [isOver ? leadId : task.workerId], taskId: id, kind: 'finding', text: texts.map((text) => `- ${text}`).join('\n'), needsAnswer: !isOver });
+        this.store.putTask({ ...task, findings: [...task.findings, ...texts.map((text) => ({ text, round, isSolved: false, by: review.workerId }))] });
       }
       // On the work that the chat had already there is nobody but the lead to give it to.
       const others = found.filter(({ task }) => !task).map(({ text }) => `- ${text}`);
       if (others.length) this.send({ chatId: leadId, from: review.workerId, to: [leadId], taskId: review.id, kind: 'finding', text: others.join('\n'), needsAnswer: false });
-      this.store.putTask({ ...this.store.task(review.id)!, takenInAt: isOver ? now : null, startedAt: isOver ? review.startedAt : null, handedInAt: null });
-      const reviewer = this.store.chat(review.workerId)!;
-      if (!isOver) this.store.putChat({ ...reviewer, lead: { ...reviewer.lead!, taskId: null } });
-      if (isOver) for (const one of this.open(leadId)) if (!one.isReview) this.store.putTask({ ...one, reviewedAt: now });
+      this.store.putTask({ ...this.store.task(review.id)!, takenInAt: Date.now(), handedInAt: null });
+      if (this.open(leadId).every(({ isReview, takenInAt }) => !isReview || takenInAt !== null)) this.endRound(leadId, round);
     });
   }
 
-  /** Of the review that is going on, or comes next. */
+  /** All reviewers looked. What they found goes back, and then they look once more. */
+  private endRound(leadId: string, round: number) {
+    const tasks = this.open(leadId).filter(({ isReview }) => !isReview);
+    const reviews = this.open(leadId).filter(({ isReview }) => isReview);
+    const found = tasks.filter(({ findings }) => findings.some((one) => !one.isSolved && one.round === round));
+    // Work that was added during the review has to be reviewed too.
+    const isMissing = tasks.some(({ takenInAt }) => takenInAt === null);
+    const isOver = !isMissing && (!found.length || round > MOST.reviews);
+    for (const task of found) {
+      if (!isOver) this.store.putTask({ ...task, takenInAt: null, handedInAt: null, check: null });
+      for (const { workerId } of reviews) {
+        const texts = task.findings.filter((one) => !one.isSolved && one.round === round && one.by === workerId).map(({ text }) => `- ${text}`);
+        if (texts.length) this.send({ chatId: leadId, from: workerId, to: [isOver ? leadId : task.workerId], taskId: task.id, kind: 'finding', text: texts.join('\n'), needsAnswer: !isOver });
+      }
+    }
+    if (isOver) {
+      for (const one of tasks) this.store.putTask({ ...this.store.task(one.id)!, reviewedAt: Date.now() });
+      return;
+    }
+    for (const one of reviews) {
+      this.store.putTask({ ...one, takenInAt: null, startedAt: null });
+      const reviewer = this.store.chat(one.workerId)!;
+      this.store.putChat({ ...reviewer, lead: { ...reviewer.lead!, taskId: null } });
+    }
+  }
+
+  /** Of the review that is going on, or comes next. What one reviewer found in it is still open when the other gives its own. */
   private roundOf(leadId: string): number {
-    return 1 + Math.max(0, ...this.open(leadId).flatMap(({ findings }) => findings.map(({ round }) => round)));
+    const all = this.open(leadId).flatMap(({ findings }) => findings);
+    const open = all.filter(({ isSolved }) => !isSolved);
+    return open.length ? Math.max(...open.map(({ round }) => round)) : 1 + Math.max(0, ...all.map(({ round }) => round));
   }
 
   /** All of it is in the copy of the lead. */
@@ -1240,6 +1335,13 @@ const withChanges = ({ changes, findings }: Task, now: Task['changes']): Task['c
     return { repositoryId, files: [...before.filter(({ path }) => !after.some((one) => one.path === path)), ...after].sort((a, b) => (a.path < b.path ? -1 : 1)) };
   });
 };
+
+/** What an agent writes is refused when it is too long, and never cut without a word. */
+function checkLength(text: string, most = LONGEST_MESSAGE) {
+  if (text.length > most) throw new ProblemError('invalid', `That are ${text.length} characters, and ${most} is the most.`, 'Leave out what the others do not need. What is in a file they can read there.');
+}
+
+const isSame = (one: string, other: string) => one.trim().toLowerCase() === other.trim().toLowerCase();
 
 const wakes = ({ needsAnswer, isAnswer }: AgentMessage) => needsAnswer || isAnswer === true;
 

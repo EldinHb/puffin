@@ -4,7 +4,7 @@ import { withoutMarks } from '../src/engine/agents/fake-team.ts';
 import { ScriptedCopies } from '../src/engine/scripted-copies.ts';
 import { TIMES } from '../src/engine/teams.ts';
 import type { AgentMessage, TeamItem } from '../src/protocol/index.ts';
-import { agentThat, eventually, naming, online, start, startChat, stop, TestClient } from './engine-client.ts';
+import { agentThat, eventually, hire, naming, online, start, startChat, stop, TestClient } from './engine-client.ts';
 
 // What keeps a team from talking without end, from hanging, and from doing a plan that turned out wrong.
 
@@ -50,7 +50,7 @@ beforeEach(async () => {
 afterEach(() => void Object.assign(TIMES, TIMES_BEFORE));
 
 const planOf = (work: Record<string, string[]>): string =>
-  JSON.stringify({ reason: 'A team.', userAsked: true, workers: Object.keys(work).map((name) => ({ name, agent: null })), tasks: Object.entries(work).flatMap(([worker, titles]) => titles.map((title) => ({ title, text: `Do ${title}.`, worker, after: [] }))) } satisfies Plan);
+  JSON.stringify({ reason: 'A team.', userWords: 'A team', tasks: Object.entries(work).flatMap(([worker, titles]) => titles.map((title) => ({ title, text: `Do ${title}.`, worker, after: [] }))) } satisfies Plan);
 
 const cards = (client: TestClient, id: string) => client.chat(id).items.filter((item): item is TeamItem => item.kind === 'team');
 async function yes(client: TestClient, card: TeamItem, withReview = false) {
@@ -58,6 +58,7 @@ async function yes(client: TestClient, card: TeamItem, withReview = false) {
 }
 async function begin(work: Record<string, string[]>, withReview = false) {
   const client = await online();
+  await hire(client, names);
   const id = await startChat(client, planOf(work));
   await eventually(() => expect(cards(client, id)).toHaveLength(1));
   await yes(client, cards(client, id)[0]!, withReview);
@@ -293,10 +294,12 @@ test('the lead can ask for one more worker, and the user decides', async () => {
     Two: handIn,
     Three: handIn,
     Lead: async ({ team }) => {
-      const propose = async (workers: Plan['workers']) => team.propose({ reason: 'x', workers, tasks: [], userAsked: false });
-      await expect(propose([{ name: 'Two', agent: null }])).rejects.toThrow('another name');
-      await expect(propose([])).rejects.toThrow('team_change_tasks');
-      answer = await team.propose({ reason: 'For the texts.', workers: [{ name: 'Three', agent: null }], tasks: [{ title: 'C', text: 'Do C.', worker: 'Three', after: ['B'] }], userAsked: false });
+      const propose = async (...workers: string[]) => team.propose({ reason: 'x', tasks: workers.map((worker, index) => ({ title: `New ${index}`, text: 'x', worker, after: [] })) });
+      await expect(propose('Two')).rejects.toThrow('team_change_tasks');
+      await expect(propose()).rejects.toThrow('team_change_tasks');
+      await expect(propose('Five')).rejects.toThrow('There is no specialist “Five”. There are: ');
+      await expect(propose('Three', 'Four', 'Two 2')).rejects.toThrow('That are 5 who build, and 4 is the most.');
+      answer = await team.propose({ reason: 'For the texts.', tasks: [{ title: 'C', text: 'Do C.', worker: 'Three', after: ['B'] }] });
       team.message({ to: ['One'], text: 'Three does.', needsAnswer: false });
     },
   };
@@ -378,7 +381,7 @@ test('a no to one more worker leaves the team as it is', async () => {
     One: (hands) => (answer ? handIn(hands) : hands.team.askLead('Who writes the texts?')),
     Two: handIn,
     Lead: async ({ team }) => {
-      answer = await team.propose({ reason: 'For the texts.', workers: [{ name: 'Three', agent: null }], tasks: [{ title: 'C', text: 'Do C.', worker: 'Three', after: [] }], userAsked: false });
+      answer = await team.propose({ reason: 'For the texts.', tasks: [{ title: 'C', text: 'Do C.', worker: 'Three', after: [] }] });
       team.message({ to: ['One'], text: 'You do.', needsAnswer: false });
     },
   };
@@ -405,7 +408,7 @@ function wantsMore() {
     Three: handIn,
     Lead: async ({ team, text }) => {
       if (!text.includes('One more')) return;
-      answers.push(await team.propose({ reason: 'For the texts.', workers: [{ name: 'Three', agent: null }], tasks: [{ title: 'C', text: 'Do C.', worker: 'Three', after: [] }], userAsked: false }));
+      answers.push(await team.propose({ reason: 'For the texts.', tasks: [{ title: 'C', text: 'Do C.', worker: 'Three', after: [] }] }));
     },
   };
   return { answers, letGo };

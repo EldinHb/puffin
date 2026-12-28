@@ -28,9 +28,9 @@ export function taskStatus(chat: ChatState, task: Task): TaskStatus {
   const turn = isAtIt ? worker?.turns.at(-1) : undefined;
 
   if (task.takenInAt !== null) {
-    const review = tasks.find(({ isReview }) => isReview);
-    if (!task.isReview && review && task.reviewedAt === null) {
-      const isLooking = workers.find((one) => one.chat.id === review.workerId)?.turns.at(-1)?.state === 'working' && !isStopped;
+    const reviewers = tasks.flatMap(({ isReview, workerId }) => (isReview ? [workerId] : []));
+    if (!task.isReview && reviewers.length && task.reviewedAt === null) {
+      const isLooking = workers.some((one) => reviewers.includes(one.chat.id) && one.turns.at(-1)?.state === 'working') && !isStopped;
       return { column: 'check', state: isLooking ? 'working' : 'new', text: isLooking ? 'Being reviewed' : 'Waits for the review', icon: isLooking ? 'working' : 'new' };
     }
     return finished(chat, task);

@@ -2,7 +2,7 @@ import type { GivenFiles } from './given-files.ts';
 import type { GitRequest } from '../git-tool.ts';
 import type { PushRequest } from '../push.ts';
 import type { AgentTool } from '../../plugin-api/index.ts';
-import type { Access, Agent, AgentMode, PlanItem, QuestionItem, ChangedFile, StepItem, Usage } from '../../protocol/index.ts';
+import type { Access, Agent, AgentMode, ChangedFile, PlanItem, QuestionItem, Specialist, StepItem, Usage } from '../../protocol/index.ts';
 
 /** What the engine asks of an agent. There is one of these per kind of agent. */
 export interface AgentAdapter {
@@ -139,12 +139,15 @@ export interface TurnInput {
 export interface Plan {
   /** For the user: why more than one agent. */
   reason: string;
-  /** Without an agent it is the same as the lead. */
-  workers: { name: string; agent: string | null }[];
-  /** None at all means: only a review of the work that this chat has. */
+  /**
+   * None at all means: only a review of the work that this chat has. `worker` is the name of a specialist, or of one who is in the team
+   * already. “Frontend 2” is a second Frontend.
+   */
   tasks: { title: string; text: string; /** For the user, in a few words: why this worker. */ why?: string | undefined; worker: string; after: string[] }[];
-  /** The user asked for a team in so many words, so that it is not refused because one agent is enough. */
-  userAsked: boolean;
+  /** Who looks at all of it at the end. Without them it is the Reviewer, when that one is on. */
+  reviewers?: { specialist: string; why?: string | undefined }[] | undefined;
+  /** With which the user asked for a team, exactly as they wrote it. Then it is not refused because one agent is enough. */
+  userWords?: string | null | undefined;
 }
 
 /** What a lead changes in the plan while the team works. Tasks and workers go by their titles and names. */
@@ -162,6 +165,10 @@ export interface TaskChange {
  */
 export interface TeamCalls {
   role: 'none' | 'lead' | 'worker' | 'reviewer';
+  /** That can be in a plan. */
+  specialists: Pick<Specialist, 'name' | 'line' | 'mayChange'>[];
+  /** The agent proposes a team only when the user asked for one. */
+  onlyAsked: boolean;
   /** Waits for the user. */
   propose(plan: Plan): Promise<string>;
   message(message: { to: string[]; text: string; needsAnswer: boolean }): string;

@@ -10,12 +10,10 @@ const puffin = (name: string, input: Record<string, unknown>): Call => ({ name: 
 
 const PLAN = puffin('propose_team', {
   reason: 'Two files that need nothing of each other.',
-  workers: [{ name: 'Backend' }, { name: 'Frontend' }],
   tasks: [
     { title: 'Make one', text: 'Write one.txt.', worker: 'Backend' },
     { title: 'Make two', text: 'Write two.txt.', worker: 'Frontend' },
   ],
-  user_asked: true,
 });
 
 /** What each agent does, by its role and by how many answers of tools it has. */

@@ -1042,7 +1042,7 @@ export const Task = z.object({
   /** When it came into the work of the lead. For a review: when it was over. */
   takenInAt: time.nullable(),
   /** What the reviewer found in it, the last round last. Not checked. */
-  findings: z.array(z.object({ text: z.string(), round: z.number().int(), isSolved: z.boolean() })),
+  findings: z.array(z.object({ text: z.string(), round: z.number().int(), isSolved: z.boolean(), /** The chat of the reviewer. Not known of an older one. */ by: id.optional() })),
   /** A review saw the work as it is now. Null again when something in it changes, and always when the team has no review. */
   reviewedAt: time.nullable(),
   /** The lead took it out of the plan, or the team ended without it. */

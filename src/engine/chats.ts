@@ -68,7 +68,7 @@ import { isTooOld, newId, type Store } from './store.ts';
 import { aboutBefore } from './take-over.ts';
 import type { play, StageTurn } from './stage.ts';
 import type { Specialists } from './specialists.ts';
-import { aboutLook, Looks, type LookTurn } from './looks.ts';
+import { aboutLook, howItWorks, isSaidIn, Looks, type LookTurn } from './looks.ts';
 import { fromAgents, Teams, TIMES } from './teams.ts';
 import { explained } from '../system/problems.ts';
 
@@ -227,6 +227,7 @@ export class Chats {
     this.results = copies && new Results(store, copies);
     this.teams = copies && new Teams(store, copies, {
       agents: () => this.agentList(),
+      specialists: () => this.specialists!.list(),
       filesIn: (leadId, text) => (this.files?.namedOf(leadId, text) ?? []).slice(0, MOST_FILES),
       start: (chat, text, prompt) => this.startTurn(chat, [newMessage(text)], { startedBy: 'team', prompt }),
       resume: (chat) => this.startTurn(chat, null, { startedBy: 'team' }),
@@ -1841,10 +1842,25 @@ export class Chats {
   private teamCalls(turn: Turn, running: RunningTurn): TeamCalls | null {
     const chat = this.store.chat(turn.chatId)!;
     if (!this.teams || chat.worksInFolder || chat.byItself) return null;
-    return this.teams.callsFor(chat, (plan: Plan) => {
-      const item: Omit<TeamItem, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'> = this.teams!.propose(this.store.chat(chat.id)!, plan);
+    const isAlone = () => withSpecialistsOf(this.store.chat(chat.id)!) === 'alone';
+    const calls = this.teams.callsFor(chat, isAlone(), async (plan: Plan) => {
+      const isAsked = !!plan.userWords && isSaidIn(plan.userWords, this.wordsOfUser(chat.id));
+      if (plan.userWords && !isAsked) throw new ProblemError('invalid', `The user did not write “${plan.userWords}”.`, 'Copy their words exactly, or leave them out when they did not ask for it.');
+      if (!isAsked && isAlone() && calls.role === 'none') throw new ProblemError('invalid', 'In this chat you propose a team only when the user asks for one, and gives their words with it.', 'Do it yourself.');
+      const item: Omit<TeamItem, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'> = this.teams!.propose(this.store.chat(chat.id)!, plan, isAsked);
       return this.waitForUser<string>(turn, running, item);
     });
+    // Nobody is there to stop it.
+    return calls.role === 'none' && this.isUnattended(turn) ? null : calls;
+  }
+
+  /** Puffin began it, by a schedule or for a pull request. */
+  private isUnattended = (turn: Turn) => this.isRun(turn) || turn.startedBy === 'watch' || turn.startedBy === 'puffin';
+
+  /** What the user wrote in this chat, and not what came from elsewhere in turns that Puffin began. */
+  private wordsOfUser(chatId: string): string[] {
+    const ofUser = new Set(this.store.turns(chatId).flatMap(({ id, startedBy = 'user' }) => (startedBy === 'user' ? [id] : [])));
+    return this.store.items(chatId).flatMap((item) => (item.kind === 'text' && item.from === 'user' && ofUser.has(item.turnId) ? [item.text] : []));
   }
 
   /** Of a schedule, until the user writes in it. What its team does afterwards belongs to it too. */
@@ -1868,11 +1884,7 @@ export class Chats {
       const access = listed.find(({ repositoryId }) => repositoryId === one.id)?.access ?? 'read'; // Taken out of the chat.
       return { ...one, access, sandbox: sandbox || byItself !== undefined, allowRules: one.isOfOthers || byItself ? [] : rulesFor(allowed, agentId) };
     });
-    const onlyAsked = () => {
-      if (withSpecialistsOf(this.store.chat(chat.id)!) !== 'alone' && !this.isRun(turn) && turn.startedBy !== 'watch' && turn.startedBy !== 'puffin') return null;
-      const ofUser = new Set(this.store.turns(chat.id).flatMap(({ id, startedBy = 'user' }) => (startedBy === 'user' ? [id] : [])));
-      return this.store.items(chat.id).flatMap((item) => (item.kind === 'text' && item.from === 'user' && ofUser.has(item.turnId) ? [item.text] : []));
-    };
+    const onlyAsked = () => (withSpecialistsOf(this.store.chat(chat.id)!) === 'alone' || this.isUnattended(turn) ? this.wordsOfUser(chat.id) : null);
     const looks = byItself || lead ? [] : (this.looks?.toolFor(turn, AbortSignal.any([signal, over]), (item) => {
       events.flush();
       return this.addItem(turn, item);
@@ -1887,7 +1899,7 @@ export class Chats {
   private around(turn: Turn, repositories: TurnRepository[], running: RunningTurn): Pick<TurnInput, 'about' | 'innerProjects'> {
     const chat = this.store.chat(turn.chatId)!;
     const innerProjects = this.innerIn(repositories, (id) => this.isOnPull(chat, id));
-    const about = [aboutCopies(chat, repositories, running.subjects), this.maySee(chat) ? aboutPrograms(this.programs.of(chat.id), this.agent(chat.agentId).adapter.leavesRunning ?? IN_BACKGROUND) : 'What you leave running in the background is ended when your turn ends.', chat.byItself || chat.lead ? null : aboutAsks(this.store, chat), chat.tookOver ? aboutBefore(chat.tookOver, this.store.turns(chat.id), this.store.items(chat.id)) : null];
+    const about = [aboutCopies(chat, repositories, running.subjects), this.maySee(chat) ? aboutPrograms(this.programs.of(chat.id), this.agent(chat.agentId).adapter.leavesRunning ?? IN_BACKGROUND) : 'What you leave running in the background is ended when your turn ends.', chat.byItself || chat.lead ? null : aboutAsks(this.store, chat), howItWorks(this.store.instructions(chat.id).at(-1)?.text), chat.tookOver ? aboutBefore(chat.tookOver, this.store.turns(chat.id), this.store.items(chat.id)) : null];
     return { about: about.filter((text) => text !== null).join('\n\n'), innerProjects };
   }
 
@@ -2478,7 +2490,7 @@ export class Chats {
   /** What a worker can do, or undefined when this is not one. */
   private asWorker(turn: Turn): TeamCalls | undefined {
     const chat = this.store.chat(turn.chatId)!;
-    return chat.lead && this.teams!.callsFor(chat, () => Promise.reject(new ProblemError('invalid', 'You are in a team already.')));
+    return chat.lead && this.teams!.callsFor(chat, false, () => Promise.reject(new ProblemError('invalid', 'You are in a team already.')));
   }
 
   /** Closes a turn with everything in it that was still open. */

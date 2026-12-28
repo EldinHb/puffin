@@ -178,6 +178,14 @@ export async function startChat(client: TestClient, text: string) {
   return chatId;
 }
 
+/** Specialists with these names, for a team in which a test says what each does. */
+export async function hire(client: TestClient, names: string[]) {
+  for (const name of names) {
+    if (client.state.specialists.some((one) => one.name === name)) continue;
+    await client.ask('saveSpecialist', { specialist: { name, line: 'does what the test says', text: `You are ${name}.`, mayChange: true, agent: 'like-chat', model: 'strong', effortId: null, projectId: null } });
+  }
+}
+
 export const until = (client: TestClient, chatId: string, status: string) =>
   eventually(() => expect(client.status(chatId)).toBe(status));
 
