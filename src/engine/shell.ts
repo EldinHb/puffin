@@ -20,6 +20,8 @@ export interface Word {
   splits: boolean;
   /** True when only wildcards make it unknown. They are in the text. */
   pattern: boolean;
+  /** The shell made it by splitting, so that it stays one word when it is used again. */
+  isSplit?: true;
   parts?: Part[];
   /** Of a list, as in `names=(a b)`: what is between the brackets. The word itself is then not known. */
   list?: Word[];

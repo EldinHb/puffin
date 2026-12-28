@@ -128,7 +128,7 @@ test.each([
   `git commit -F - <<'EOF'\nWe git push later\nEOF`,
   'echo "then git push"',
   'git -C "$DIR" status',
-  'git -C $X status',
+  'for d in $(ls); do git -C $d status; done',
   'cat <<EOF | sh\nls\nEOF',
   'grep -rn "git push" docs',
   'npm run release',
