@@ -169,6 +169,8 @@ export interface TeamCalls {
   specialists: Pick<Specialist, 'name' | 'line' | 'mayChange'>[];
   /** The agent proposes a team only when the user asked for one. */
   onlyAsked: boolean;
+  /** A plan starts without a question, because the user chose that for this chat. */
+  startsItself: boolean;
   /** Waits for the user. */
   propose(plan: Plan): Promise<string>;
   message(message: { to: string[]; text: string; needsAnswer: boolean }): string;

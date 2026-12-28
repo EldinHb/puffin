@@ -51,7 +51,7 @@ export class FakeTeam {
     await say('This has two parts that can be done side by side.');
     try {
       const answer = await team.propose(planFor(prompt));
-      if (answer.startsWith('The user agreed')) await say('The team begins now.');
+      if (/^The user (agreed|chose)/.test(answer)) await say('The team begins now.');
       else await say(`Then I do it alone.${/They say: (.*)/s.exec(answer)?.[1] ? ' I keep in mind what you said.' : ''}`);
     } catch (error) {
       if (!(error instanceof ProblemError)) throw error;

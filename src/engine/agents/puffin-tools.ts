@@ -141,10 +141,10 @@ export function teamTools(team: TeamCalls | null): PuffinTool[] {
       return [define(
         'propose_team',
         [
-          'Proposes to the user that several specialists do this work, each in a copy of its own, with you as their lead.',
+          `${team.startsItself ? 'Lets' : 'Proposes to the user that'} several specialists do this work, each in a copy of its own, with you as their lead.`,
           'Every one of them has to read the project again, so a team costs several times as much as you alone.',
-          team.onlyAsked ? 'Use it only when the user asked for a team, or for a specialist to do the work.' : 'Use it when large parts can be done side by side, or when the work needs different skills in turn, such as a design before its screen is built. Otherwise do it yourself, and ask for a look when another eye helps.',
-          'The user sees the plan and says yes or no. When they only want a review of the work that is there, give no tasks.',
+          team.onlyAsked ? 'Use it only when the user asked for a team, or for a specialist to do the work.' : 'Use it when large parts can be done side by side, or when the work needs different skills in turn, such as a design before its screen is built. Otherwise do it yourself, and ask for a look when another eye helps. When the user wants you to do it alone, do not use it.',
+          `${team.startsItself ? 'It starts at once: the user chose not to be asked, and can stop it.' : 'The user sees the plan and says yes or no.'} When they only want a review of the work that is there, give no tasks.`,
           ...(builders.length ? [`For tasks there are:${list(builders)}`] : []),
           ...(others.length ? [`These only read, so they can only be reviewers:${list(others)}`] : []),
         ].join('\n'),

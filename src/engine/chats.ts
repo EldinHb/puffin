@@ -1843,15 +1843,37 @@ export class Chats {
     const chat = this.store.chat(turn.chatId)!;
     if (!this.teams || chat.worksInFolder || chat.byItself) return null;
     const isAlone = () => withSpecialistsOf(this.store.chat(chat.id)!) === 'alone';
-    const calls = this.teams.callsFor(chat, isAlone(), async (plan: Plan) => {
+    const calls = this.teams.callsFor(chat, { onlyAsked: isAlone(), startsItself: this.startsItself(turn) }, async (plan: Plan) => {
       const isAsked = !!plan.userWords && isSaidIn(plan.userWords, this.wordsOfUser(chat.id));
       if (plan.userWords && !isAsked) throw new ProblemError('invalid', `The user did not write “${plan.userWords}”.`, 'Copy their words exactly, or leave them out when they did not ask for it.');
       if (!isAsked && isAlone() && calls.role === 'none') throw new ProblemError('invalid', 'In this chat you propose a team only when the user asks for one, and gives their words with it.', 'Do it yourself.');
       const item: Omit<TeamItem, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'> = this.teams!.propose(this.store.chat(chat.id)!, plan, isAsked);
+      if (!item.isMore && this.startsItself(turn)) return this.beginByItself(turn, running, item);
       return this.waitForUser<string>(turn, running, item);
     });
     // Nobody is there to stop it.
     return calls.role === 'none' && this.isUnattended(turn) ? null : calls;
+  }
+
+  /**
+   * “By itself” is a yes to the start of a team, and to nothing else. It counts for what the user wrote and not for what came of that:
+   * else a team that is done could be followed by the next, without end. In Plan mode the user wants to see a plan first.
+   */
+  private startsItself(turn: Turn): boolean {
+    const chat = this.store.chat(turn.chatId)!;
+    return withSpecialistsOf(chat) === 'itself' && (turn.startedBy ?? 'user') === 'user' && !this.isUnattended(turn) && this.kindOfMode(chat.id) !== 'plan';
+  }
+
+  /** The same as a yes on the card, with everything as it was proposed. */
+  private beginByItself(turn: Turn, running: RunningTurn, plan: Omit<TeamItem, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'>): string {
+    running.stop.signal.throwIfAborted();
+    const mode = plan.mode === 'ask' ? 'ask' : 'edits';
+    const answer = { workers: plan.workers.map(({ name, agentId, modelId, effortId }) => ({ name, agentId, modelId, effortId })), mode, withReview: true } as const;
+    return this.store.write(() => {
+      const item = this.addItem(turn, { ...plan, mode, isByItself: true, state: 'answered', answer: { isStarted: true, text: null } }) as TeamItem;
+      this.teams!.check(item, answer);
+      return this.teams!.begin(this.store.chat(turn.chatId)!, item, answer);
+    });
   }
 
   /** Puffin began it, by a schedule or for a pull request. */
@@ -2490,7 +2512,7 @@ export class Chats {
   /** What a worker can do, or undefined when this is not one. */
   private asWorker(turn: Turn): TeamCalls | undefined {
     const chat = this.store.chat(turn.chatId)!;
-    return chat.lead && this.teams!.callsFor(chat, false, () => Promise.reject(new ProblemError('invalid', 'You are in a team already.')));
+    return chat.lead && this.teams!.callsFor(chat, { onlyAsked: false, startsItself: false }, () => Promise.reject(new ProblemError('invalid', 'You are in a team already.')));
   }
 
   /** Closes a turn with everything in it that was still open. */

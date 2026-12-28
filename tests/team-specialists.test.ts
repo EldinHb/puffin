@@ -240,3 +240,18 @@ test('a plan says what the last teams used, but not when a price is not known', 
   }
   expect((await propose(client, { tasks: [task('Backend'), task('Frontend')] })).card.past).toEqual({ count: 3, least: 1, most: 5 });
 });
+
+test('“By itself” starts one team for what the user wrote. A next one, and one in Plan mode, is a card', async () => {
+  const client = await online();
+  const both = { tasks: [task('Backend'), task('Frontend')] };
+  const itself = { withSpecialists: 'itself' as const };
+  const planned = await propose(client, both, '', { ...itself, modeId: 'plan' });
+  expect(planned.card).toMatchObject({ state: 'open' });
+
+  plays = { Lead: async ({ team, text }) => void (team.role === 'none' && text.includes('The team is done') && (await team.propose({ reason: 'More.', ...both }))) };
+  const { id, card } = await propose(client, both, '', itself);
+  expect(card).toMatchObject({ state: 'answered', isByItself: true });
+  await isDone(client, id);
+  await eventually(() => expect(cards(client, id)).toMatchObject([{ isByItself: true }, { state: 'open' }]));
+  expect(cards(client, id)[1]!.isByItself).toBeUndefined();
+});

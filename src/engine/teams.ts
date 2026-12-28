@@ -342,7 +342,7 @@ export class Teams {
       for (const { id, title } of reviewers) this.store.putTask(this.newTask(lead.id, { workerId: id, title: reviewers.length > 1 ? `${REVIEW}: ${title}` : REVIEW, text: 'Look at all the work together: whether it does what was asked, and what is wrong or missing in it.', after: tasks.map((one) => one.id), isReview: true }));
     });
     return [
-      `The user agreed. The team starts when your turn ends, so end it now, with one sentence to the user at most. ${members.map(({ title, agentId }) => `${title} is ${agentId}`).join(', ')}.`,
+      `${item.isByItself ? 'The user chose that a team starts without a question.' : 'The user agreed.'} It starts when your turn ends, so end it now, with one sentence to the user at most. ${members.map(({ title, agentId }) => `${title} is ${agentId}`).join(', ')}.`,
       'Puffin wakes you when someone asks you something, when a task gets stuck, and when all of it is done. The work of the others comes into your copy by itself, after Puffin tested it. Do not do their tasks, and do not ask them how far they are.',
     ].join('\n');
   }
@@ -382,12 +382,13 @@ export class Teams {
   // ---- What agents can do ----
 
   /** For the agent of this chat, in this turn. */
-  callsFor(chat: Chat, onlyAsked: boolean, propose: (plan: Plan) => Promise<string>): TeamCalls {
+  callsFor(chat: Chat, { onlyAsked, startsItself }: Pick<TeamCalls, 'onlyAsked' | 'startsItself'>, propose: (plan: Plan) => Promise<string>): TeamCalls {
     const leadId = chat.lead?.chatId ?? chat.id;
     return {
       role: chat.lead ? (chat.lead.isReviewer ? 'reviewer' : 'worker') : this.isLead(chat) ? 'lead' : 'none',
       specialists: chat.lead ? [] : specialistsFor(this.host.specialists(), chat.projectId),
       onlyAsked,
+      startsItself,
       propose,
       message: ({ to, text, needsAnswer }) => {
         checkLength(text);
