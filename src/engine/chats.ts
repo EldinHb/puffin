@@ -69,7 +69,7 @@ import { aboutBefore } from './take-over.ts';
 import type { play, StageTurn } from './stage.ts';
 import type { Specialists } from './specialists.ts';
 import { memoryInWords, memoryOf } from './memory.ts';
-import { aboutLook, howItWorks, isSaidIn, Looks, ONLY_READS, type LookTurn } from './looks.ts';
+import { aboutLook, howItWorks, Looks, onlyReads, whyNotAsked, type LookTurn } from './looks.ts';
 import { fromAgents, Teams, TIMES } from './teams.ts';
 import { explained } from '../system/problems.ts';
 
@@ -1827,7 +1827,7 @@ export class Chats {
     signal.throwIfAborted();
     const instructions = this.store.instructions(chat.id).at(-1)!.text;
     const input = {
-      repositories: repositories as [TurnRepository], about: aboutLook(chat.title, instructions, repositories), innerProjects: this.innerIn(repositories, () => true), notes: this.notesFor(chat), modelId: chat.modelId, effortId: chat.effortId, modeId: chat.modeId,
+      repositories: repositories as [TurnRepository], about: aboutLook(chat.title, instructions, repositories, adapter.staysOnline), innerProjects: this.innerIn(repositories, () => true), notes: this.notesFor(chat), modelId: chat.modelId, effortId: chat.effortId, modeId: chat.modeId,
       signal, isAlone: true, isLook: true, nobodyAnswers: true, team: null, ...(this.files && { files: this.files.forTurn(chat.id, adapter.seesVideo ?? false) }), tools: [this.looks!.answerTool(look)],
     };
     try {
@@ -1908,8 +1908,9 @@ export class Chats {
     if (!this.teams || chat.worksInFolder || chat.byItself) return null;
     const isAlone = () => withSpecialistsOf(this.store.chat(chat.id)!) === 'alone';
     const calls = this.teams.callsFor(chat, { onlyAsked: isAlone(), startsItself: this.startsItself(turn) }, async (plan: Plan) => {
-      const isAsked = !!plan.userWords && isSaidIn(plan.userWords, this.wordsOfUser(chat.id));
-      if (plan.userWords && !isAsked) throw new ProblemError('invalid', `The user did not write “${plan.userWords}”.`, 'Copy their words exactly, or leave them out when they did not ask for it.');
+      const notAsked = plan.userWords ? whyNotAsked(plan.userWords, this.wordsOfUser(chat.id), calls.specialists.map(({ name }) => name)) : null;
+      if (notAsked) throw new ProblemError('invalid', notAsked, 'Copy the words with which they asked for it, or leave them out when they did not.');
+      const isAsked = !!plan.userWords;
       if (!isAsked && isAlone() && calls.role === 'none') throw new ProblemError('invalid', 'In this chat you propose a team only when the user asks for one, and gives their words with it.', 'Do it yourself.');
       const item: Omit<TeamItem, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'> = this.teams!.propose(this.store.chat(chat.id)!, plan, isAsked);
       if (!item.isMore && this.startsItself(turn)) return this.beginByItself(turn, running, item);
@@ -1946,7 +1947,7 @@ export class Chats {
   /** What the user wrote in this chat, and not what came from elsewhere in turns that Puffin began. */
   private wordsOfUser(chatId: string): string[] {
     const ofUser = new Set(this.store.turns(chatId).flatMap(({ id, startedBy = 'user' }) => (startedBy === 'user' ? [id] : [])));
-    return this.store.items(chatId).flatMap((item) => (item.kind === 'text' && item.from === 'user' && ofUser.has(item.turnId) ? [item.text] : []));
+    return this.store.items(chatId).flatMap((item) => (item.kind === 'text' && item.from === 'user' && ofUser.has(item.turnId) ? [item.text] : [])).slice(-1);
   }
 
   /** Of a schedule, until the user writes in it. What its team does afterwards belongs to it too. */
@@ -1973,8 +1974,8 @@ export class Chats {
       if (isReview) return { ...one, access: 'read' as const, sandbox: true, settings: one.settings.map(onlyForbids), servers: [], allowRules: [] };
       return { ...one, access, sandbox: sandbox || byItself !== undefined, allowRules: one.isOfOthers || byItself ? [] : rulesFor(allowed, agentId) };
     });
-    const onlyAsked = () => (withSpecialistsOf(this.store.chat(chat.id)!) === 'alone' || this.isUnattended(turn) ? this.wordsOfUser(chat.id) : null);
-    const looks = byItself || lead ? [] : (this.looks?.toolFor(turn, AbortSignal.any([signal, over]), (item) => {
+    const onlyAsked = () => (withSpecialistsOf(this.store.chat(chat.id)!) === 'alone' ? this.wordsOfUser(chat.id) : null);
+    const looks = byItself || lead || this.isUnattended(turn) ? [] : (this.looks?.toolFor(turn, AbortSignal.any([signal, over]), (item) => {
       events.flush();
       return this.addItem(turn, item);
     }, onlyAsked) ?? []);
@@ -1988,7 +1989,7 @@ export class Chats {
   private around(turn: Turn, repositories: TurnRepository[], running: RunningTurn): Pick<TurnInput, 'about' | 'innerProjects'> {
     const chat = this.store.chat(turn.chatId)!;
     const innerProjects = this.innerIn(repositories, (id) => chat.lead?.isReviewer || this.isOnPull(chat, id));
-    const about = [aboutCopies(chat, repositories, running.subjects), this.maySee(chat) ? aboutPrograms(this.programs.of(chat.id), this.agent(chat.agentId).adapter.leavesRunning ?? IN_BACKGROUND) : chat.lead?.isReviewer ? ONLY_READS : 'What you leave running in the background is ended when your turn ends.', chat.byItself || chat.lead ? null : aboutAsks(this.store, chat), howItWorks(this.store.instructions(chat.id).at(-1)?.text), chat.tookOver ? aboutBefore(chat.tookOver, this.store.turns(chat.id), this.store.items(chat.id)) : null];
+    const about = [aboutCopies(chat, repositories, running.subjects), this.maySee(chat) ? aboutPrograms(this.programs.of(chat.id), this.agent(chat.agentId).adapter.leavesRunning ?? IN_BACKGROUND) : chat.lead?.isReviewer ? onlyReads(this.agent(chat.agentId).adapter.staysOnline) : 'What you leave running in the background is ended when your turn ends.', chat.byItself || chat.lead ? null : aboutAsks(this.store, chat), howItWorks(this.store.instructions(chat.id).at(-1)?.text), chat.tookOver ? aboutBefore(chat.tookOver, this.store.turns(chat.id), this.store.items(chat.id)) : null];
     return { about: about.filter((text) => text !== null).join('\n\n'), innerProjects };
   }
 

@@ -10,6 +10,8 @@ export interface AgentAdapter {
   worksAlone?: boolean;
   /** It can hold to `TurnInput.isLook`. Without it no specialist looks with this agent. */
   onlyLooks?: boolean;
+  /** Also then its connection stays open, because its model is there. Its commands are looked at instead. It says so to the user with `agent.staysOnline`. */
+  staysOnline?: boolean;
   /** It can watch a video itself. The others get pictures from it. */
   readonly seesVideo?: boolean;
   /** It has no tool that opens a PDF. It gets the text of one in a file. */

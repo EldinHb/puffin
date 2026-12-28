@@ -1,5 +1,5 @@
 import { Fragment, useState, type ReactNode } from 'react';
-import { chosenFor, nearlyFull, pastWords, specialistsFor, stagesOf, type Attachment, type ProposedWorker, type TeamItem } from '../../protocol/index.ts';
+import { chosenFor, nearlyFull, onlineWords, pastWords, specialistsFor, stagesOf, type Attachment, type ProposedWorker, type TeamItem } from '../../protocol/index.ts';
 import { answer } from '../chat/actions.ts';
 import { effortItems, modelItems, withWhat } from '../chat/Composer.tsx';
 import { FileButtons } from '../chat/Files.tsx';
@@ -119,7 +119,7 @@ function OpenProposal({ item }: { item: TeamItem }) {
         },
       })),
       { head: 'Agent' },
-      ...agents.map((one): MenuItem => ({ text: one.name, checked: one.id === now.agentId, cannot: item.withoutAgents.find(({ agentId }) => agentId === one.id)?.reason ?? one.problem?.message ?? null, run: () => set(withAgent(now, one)) })),
+      ...agents.map((one): MenuItem => ({ text: one.name, sub: worker.isReviewer && one.staysOnline ? onlineWords(one) : null, checked: one.id === now.agentId, cannot: item.withoutAgents.find(({ agentId }) => agentId === one.id)?.reason ?? one.problem?.message ?? null, run: () => set(withAgent(now, one)) })),
       ...(agent ? [{ head: 'Model' }, ...modelItems(anchor, agent, now.modelId, (modelId) => set(withModel(now, agent, agent.models.find(({ id }) => id === modelId)!)))] : []),
       ...(efforts.length ? [{ head: 'Effort' }, ...efforts] : []),
     ]);

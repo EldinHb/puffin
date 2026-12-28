@@ -68,6 +68,8 @@ test('one of your own is made as a copy, for one project, and removed with a way
   await made.getByRole('textbox', { name: 'Name' }).fill('security');
   await made.getByRole('button', { name: 'Save' }).click();
   await expect(made).toContainText('There is a security for all projects already.');
+  await pick(garden, 'Agent: Different from who wrote the code', 'Fake Antigravity');
+  await expect(made).toContainText('Fake Antigravity only reads here too, but it stays connected to the internet.');
   await pick(garden, 'Available in: All projects', 'garden-planner');
   await made.getByRole('button', { name: 'Save' }).click();
   await expect(garden.view.getByRole('button', { name: 'New specialist' })).toBeFocused();
@@ -215,6 +217,7 @@ test('each way that a look can go says so in words', async ({ garden }) => {
   await expect(lookLine(garden, 'Frontend')).toContainText('Waits for its turn');
   await lookLine(garden, 'Designer').click();
   await expect(garden.view.getByRole('heading', { name: 'One button' })).toBeVisible();
+  await expect(garden.view).toContainText('Fake Antigravity only reads here too, but it stays connected to the internet.');
   await lookLine(garden, 'Reviewer').click();
   const reviewer = garden.view.locator('.lookbody').last();
   await expect(reviewer).toContainText('src/share.ts and src/ui/Share.tsx changed while it looked, so what it says about those files may be old.');
@@ -275,6 +278,7 @@ test('in a plan without one of the agents, another maker does its part and the m
   await garden.asked(plan(garden));
   await plan(garden).getByRole('button', { name: /^Reviewer: / }).click();
   await expect(garden.page.getByRole('menuitemradio', { name: /^Fake Codex/ })).toContainText('Nobody is signed in to Fake Codex.');
+  await expect(garden.page.getByRole('menuitemradio', { name: /^Fake Antigravity/ })).toContainText('it stays connected to the internet');
   await garden.page.keyboard.press('Escape');
   await readable(garden, 'plan-agent-missing');
 });

@@ -46,7 +46,7 @@ const SCENES: Record<string, (on: StageTurn) => Promise<void>> = {
   },
   looks: async (on) => {
     on.say('Several look at the same time, and each ends in another way.');
-    look(on, 'designer', { state: 'done', question: 'How should somebody take a link back?', why: 'The flow is new.', answer: '## One button\n\nPut **Take back** beside the link. After it the dialog says “The link does not work any more”.' });
+    look(on, 'designer', { agentId: 'antigravity', modelId: 'fake-gemini', effortId: null, state: 'done', question: 'How should somebody take a link back?', why: 'The flow is new.', answer: '## One button\n\nPut **Take back** beside the link. After it the dialog says “The link does not work any more”.' });
     look(on, 'reviewer', { state: 'done', question: 'Does this do what was asked?', why: 'It is done.', answer: 'It does.', remarks: ['An old link still works for a minute, because of the cache in `src/share.ts:41`.'], changed: ['src/share.ts', 'src/ui/Share.tsx'], note: 'Fake Codex is not signed in, so an agent that built it also checks it.' });
     look(on, 'tester', { state: 'failed', question: 'Does it work without a connection?', why: 'People use it in the garden.', problem: { code: 'agent-at-limit', message: 'Fake agent is at its limit.', fix: null, until: Date.now() + 90 * MINUTE } });
     look(on, 'backend', { state: 'stopped', question: 'Can this be done without a new table?', why: 'It would save a migration.' });

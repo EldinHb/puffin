@@ -80,4 +80,5 @@ const clock = (time: number) => {
   return at.toLocaleString('en-GB', { ...(!isToday && { weekday: 'long' }), hour: '2-digit', minute: '2-digit' });
 };
 
-export const waitWords = ({ agentName, until }: NonNullable<Task['waitsForAgent']>) => `Waits${until === null ? '' : ` until ${clock(until)}`}, ${agentName} is at its limit`;
+/** In words, for a task and for a chat in which nobody else works. */
+export const waitWords = ({ agentName, until, cannotReview }: NonNullable<Task['waitsForAgent']>) => cannotReview ? `Waits, ${agentName} cannot review here` : `Waits${until === null ? '' : ` until ${clock(until)}`}, ${agentName} is at its limit`;

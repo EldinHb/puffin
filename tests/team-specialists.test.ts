@@ -3,7 +3,7 @@ import type { Plan, TeamCalls, TurnInput } from '../src/engine/agents/agent.ts';
 import { FakeAgent } from '../src/engine/agents/fake.ts';
 import { withoutMarks } from '../src/engine/agents/fake-team.ts';
 import { ScriptedCopies } from '../src/engine/scripted-copies.ts';
-import type { Params, TeamItem } from '../src/protocol/index.ts';
+import { taskStatus, type Params, type TeamItem } from '../src/protocol/index.ts';
 import { agentThat, eventually, folder, naming, online, openTrusted, start, stop, type TestClient } from './engine-client.ts';
 
 // Who is in a plan, in which order, and what each of them begins with.
@@ -161,7 +161,7 @@ test('the user puts another specialist in the place of one, and leaves a reviewe
   const client = await online();
   const { id, card } = await propose(client, { tasks: [task('Designer'), task('Frontend', 'Screen', ['Designer'])], reviewers: [{ specialist: 'Reviewer' }, { specialist: 'Security' }] });
   await expect(client.ask('answerTeam', yes(card, { Designer: { specialistId: 'reviewer' } }))).rejects.toThrow('Reviewer only reads, so it cannot do this.');
-  await expect(client.ask('answerTeam', yes(card, { Designer: { specialistId: 'gone' } }))).rejects.toThrow('does not exist any more');
+  await expect(client.ask('answerTeam', yes(card, { Designer: { specialistId: 'gone' } }))).rejects.toThrow('The specialist for Designer does not exist any more.');
   await expect(client.ask('answerTeam', yes(card, { Designer: null }))).rejects.toThrow('Choose one agent for Designer.');
   await client.ask('answerTeam', yes(card, { Designer: { specialistId: 'frontend' }, Reviewer: null, Security: { specialistId: 'tester' } }));
   await isDone(client, id);
@@ -278,4 +278,37 @@ test('an agent that cannot be held to only reading does not review', async () =>
   const other = client.state.agents.find(({ id }) => id === 'codex')!.models[0]!.id;
   await expect(client.ask('answerTeam', yes(card, { Reviewer: { agentId: 'codex', modelId: other } }))).rejects.toThrow('Fake Codex cannot be kept from changing files here, so it cannot review.');
   await client.ask('answerTeam', yes(card, { Backend: { agentId: 'codex', modelId: other } })); // To build it can.
+});
+
+test('one that is turned off or removed, or of another project, is refused with its row', async () => {
+  const client = await online();
+  const { card } = await propose(client, { tasks: [task('Designer'), task('Frontend')] });
+  await client.ask('switchSpecialist', { id: 'frontend', isOn: false });
+  await expect(client.ask('answerTeam', yes(card))).rejects.toThrow('Frontend, for Frontend, is off or not for this project.');
+  await expect(client.ask('answerTeam', yes(card, { Frontend: { specialistId: 'backend' }, Designer: { specialistId: 'frontend' } }))).rejects.toThrow('Frontend, for Designer, is off');
+  await client.ask('switchSpecialist', { id: 'frontend', isOn: true });
+  await client.ask('answerTeam', yes(card));
+});
+
+test('a reviewer of before, whose agent cannot be held to reading, waits for another agent', async () => {
+  const [fake, codex] = agents;
+  let isHeld = true;
+  const old = Object.defineProperty({ ...codex! }, 'onlyLooks', { get: () => isHeld });
+  stop();
+  await start(0, [fake!, old], undefined, () => new ScriptedCopies(0));
+  const client = await online();
+  await eventually(() => expect(client.state.agents).toHaveLength(2));
+  const { id, card } = await propose(client, { tasks: [task('Backend'), task('Frontend')] });
+  const modelId = client.state.agents.find((one) => one.id === 'codex')!.models[0]!.id;
+  plays = { Backend: ({ team }) => ((isHeld = false), team.handIn('Done.')) };
+  await client.ask('answerTeam', yes(card, { Reviewer: { agentId: 'codex', modelId } }));
+  await eventually(() => expect(client.chat(id).chat.team).toMatchObject({ state: 'stopped', problem: { code: 'agent-unavailable', message: 'Fake Codex cannot be kept from changing files here, so it cannot review.' } }));
+  const review = client.chat(id).team!.tasks.find(({ isReview, waitsForAgent }) => isReview && waitsForAgent)!;
+  expect(review.waitsForAgent).toMatchObject({ until: null, cannotReview: true, instead: { agentId: 'fake' } });
+  expect(taskStatus(client.chat(id), review)).toMatchObject({ icon: 'limit', text: 'Waits, Fake Codex cannot review here' });
+  expect(heardBy('Reviewer')).toEqual([]);
+  const { agentId, modelId: other, effortId } = review.waitsForAgent!.instead!;
+  await client.ask('letOtherDo', { chatId: id, taskId: review.id, agentId, modelId: other, effortId });
+  await isDone(client, id);
+  expect(heardBy('Reviewer')[0]!.input.isLook).toBe(true);
 });

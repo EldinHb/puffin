@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { LOOK_TOOL } from '../src/engine/looks.ts';
+import { LOOK_TOOL, onlyReads, whyNotAsked } from '../src/engine/looks.ts';
 import type { AgentTool } from '../src/plugin-api/index.ts';
 import type { AgentAdapter, TurnInput } from '../src/engine/agents/agent.ts';
 import { FakeAgent } from '../src/engine/agents/fake.ts';
@@ -127,7 +127,7 @@ test('one that hangs is ended', async () => {
   }
 });
 
-const said = async (tool: AgentTool) => (await tool.call({ specialist: 'Designer', question: 'Clear?', why: 'x', user_words: null } as never).catch((error: Error) => error.message)) as string;
+const said = async (tool: AgentTool, words: string | null = null) => (await tool.call({ specialist: 'Designer', question: 'Clear?', why: 'x', user_words: words } as never).catch((error: Error) => error.message)) as string;
 
 /** The lead asks for one look, and the test sees what each agent gets. */
 async function seen(more: Partial<Params<'startChat'>>, onlyLooks: boolean | undefined = true) {
@@ -171,12 +171,44 @@ test('an agent that nobody can hold to reading does not look', async () => {
 
 test('Alone: only with words that the user really wrote', async () => {
   const client = await online();
-  const { chatId } = await begin('ask Designer: Is it clear?\nin your words: laat de ontwerper kijken', { withSpecialists: 'alone' }, client);
+  const { chatId } = await begin('ask Designer: Is it clear?\nin your words: laat de designers kijken', { withSpecialists: 'alone' }, client);
   await until(client, chatId, 'Done');
   // The line with the words is in the message of the user itself here, so this one may.
   expect(looksIn(client, chatId)).toHaveLength(1);
   await client.ask('sendMessage', { chatId, text: 'ask Designer: Is it clear?' });
   await until(client, chatId, 'Done');
   expect(looksIn(client, chatId)).toHaveLength(1);
-  expect(lastText(client, chatId)).toContain('these are not words of the user');
+  expect(lastText(client, chatId)).toContain('The user did not write “”.');
+});
+
+test('Alone: what they asked in an earlier message was for that one', async () => {
+  stop();
+  await start(0, { ...agentThat(async (input, events) => {
+    if (input.isLook) return void (await input.tools![0]!.call({ answer: 'Clear.' } as never));
+    const tool = input.tools!.find(({ name }) => name === LOOK_TOOL)!;
+    events.text('x', await said(tool, 'let the designer look'));
+  }), onlyLooks: true });
+  const { client, chatId } = await begin('Build it, and let the designer look.', { withSpecialists: 'alone' });
+  await until(client, chatId, 'Done');
+  expect(looksIn(client, chatId)).toHaveLength(1);
+  await client.ask('sendMessage', { chatId, text: 'Now fix the title.' });
+  await until(client, chatId, 'Done');
+  expect(lastText(client, chatId)).toContain('The user did not write “let the designer look”.');
+  expect(looksIn(client, chatId)).toHaveLength(1);
+});
+
+test('who looks hears the truth about the network', () => {
+  expect(onlyReads(undefined)).toContain('there is no network');
+  expect(onlyReads(true)).not.toContain('no network');
+  expect(onlyReads(true)).toContain('commands that could send something are refused');
+});
+
+test('words of the user count when they ask for this specialist, or for one at all', () => {
+  const wrote = ['Fix the login of the page, and let the Designer look. Or two specialists!', 'Work with a team.'];
+  const why = (words: string, names = ['Designer']) => whyNotAsked(words, wrote, names);
+  for (const words of ['let the designer look', 'the Designer', 'two specialists', 'with a team']) expect(why(words), words).toBeNull();
+  for (const words of ['', 'the', 'Designer', 'the page', 'Fix the login of the page', 'look or two']) expect(why(words), words).not.toBeNull();
+  expect(why('let the designer look', ['Security'])).toContain('by name');
+  expect(why('ask the designer')).toContain('did not write');
+  expect(why('the design')).toContain('did not write'); // Only whole words of them.
 });

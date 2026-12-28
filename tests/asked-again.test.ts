@@ -69,7 +69,7 @@ async function begin(text: string) {
 const of = (who: string) => heard.filter((one) => one.who === who);
 const looks = (client: TestClient, id: string) => client.chat(id).items.filter((item): item is LookItem => item.kind === 'look');
 const cards = (client: TestClient, id: string) => client.chat(id).items.filter((item): item is TeamItem => item.kind === 'team');
-const plan = (...workers: string[]) => `PLAN ${JSON.stringify({ reason: 'x', userWords: 'PLAN', tasks: workers.map((worker) => ({ title: `Task of ${worker}`, text: 'Do it.', worker, after: [] })) })}`;
+const plan = (...workers: string[]) => `PLAN ${JSON.stringify({ reason: 'x', userWords: null, tasks: workers.map((worker) => ({ title: `Task of ${worker}`, text: 'Do it.', worker, after: [] })) })}`;
 const taskOf = (client: TestClient, id: string, who: string): Task => client.chat(id).team!.tasks.findLast(({ title }) => title === `Task of ${who}`)!;
 
 async function agree(client: TestClient, id: string, nth: number) {
@@ -222,6 +222,41 @@ test('an agent that does not say when: the team stops with why, and Continue tri
   full = {};
   await client.ask('continueChat', { chatId });
   await isDone(client, chatId);
+});
+
+test('a limit that is not over when the agent said: it tries again a few times, and then the team stops', async () => {
+  const { look, limits } = TIMES;
+  Object.assign(TIMES, { look: 50, limits: [100, 200] });
+  stop();
+  let stored!: Store;
+  await start(0, agents, undefined, (store) => Object.assign(copiesOf((stored = store)), { isBusy: () => false }));
+  try {
+    const { client, chatId } = await teamAtLimit(Date.now() + 3_600_000);
+    await eventually(() => expect(taskOf(client, chatId, 'Backend').takenInAt).not.toBeNull());
+    full = { codex: 0 }; // From here it says no time that is still to come.
+    const task = taskOf(client, chatId, 'Frontend');
+    stored.putTask({ ...task, waitsForAgent: { ...task.waitsForAgent!, until: Date.now() } });
+    const tries = () => heard.filter(({ agentId }) => agentId === 'codex').length;
+    await eventually(() => expect(client.chat(chatId).chat.team).toMatchObject({ state: 'stopped', problem: { code: 'agent-at-limit' } }));
+    expect(tries()).toBe(4); // The first, at the end that it gave, and twice after a wait.
+    expect(taskOf(client, chatId, 'Frontend').waitsForAgent!.until).toBeNull();
+    full = {};
+    await client.ask('continueChat', { chatId });
+    await isDone(client, chatId);
+  } finally {
+    Object.assign(TIMES, { look, limits });
+  }
+});
+
+test('in a team that the user stopped another agent starts nobody', async () => {
+  const { client, chatId } = await teamAtLimit(Date.now() + 3_600_000);
+  await eventually(() => expect(taskOf(client, chatId, 'Backend').takenInAt).not.toBeNull());
+  await client.ask('stopTurn', { chatId });
+  await eventually(() => expect(client.chat(chatId).chat.team!.state).toBe('stopped'));
+  const before = heard.length;
+  await expect(client.ask('letOtherDo', { chatId, taskId: taskOf(client, chatId, 'Frontend').id, ...other })).rejects.toThrow('The team is stopped.');
+  expect(client.chat(chatId).chat.team!.state).toBe('stopped');
+  expect(heard).toHaveLength(before);
 });
 
 test('and there another agent can do it too, which lets the team go on', async () => {

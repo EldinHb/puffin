@@ -88,6 +88,7 @@ export class AntigravityAgent implements AgentAdapter {
   get onlyLooks() {
     return sandbox.can('commands') === true;
   }
+  readonly staysOnline = true;
 
   readonly leavesRunning = `${IN_BACKGROUND} Do not let the tool itself put it in the background: then your turn ends only when it does, or when it is a server.`;
   private modelNames = new Map<string, string>();
@@ -101,7 +102,7 @@ export class AntigravityAgent implements AgentAdapter {
   }
 
   async describe(): Promise<Agent> {
-    const agent: Agent = { id: 'antigravity', name: NAME, models: [], defaultModelId: null, modes: AGY_MODES, defaultModeId: 'edits', problem: null, warnings: [], takesMessages: true };
+    const agent: Agent = { id: 'antigravity', name: NAME, models: [], defaultModelId: null, modes: AGY_MODES, defaultModeId: 'edits', problem: null, warnings: [], takesMessages: true, staysOnline: this.staysOnline };
     try {
       const program = await findAntigravity();
       agent.warnings = await checkAntigravity(program);

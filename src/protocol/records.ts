@@ -1049,7 +1049,7 @@ export const Task = z.object({
    * Its agent is at the limit of the subscription, and the others go on. `until` is null when the agent does not say. `instead` is who
    * could do it now: “Let Claude Code do it” is `letOtherDo` with it. Puffin never changes the agent by itself. Null when it does not wait.
    */
-  waitsForAgent: z.object({ agentId: id, agentName: z.string(), until: time.nullable(), instead: z.object({ agentId: id, agentName: z.string(), modelId: id, effortId: id.nullable() }).nullable() }).nullable().optional(),
+  waitsForAgent: z.object({ agentId: id, agentName: z.string(), until: time.nullable(), /** It is not at a limit: it cannot be held to only reading here. Only another agent helps. */ cannotReview: z.boolean().optional(), instead: z.object({ agentId: id, agentName: z.string(), modelId: id, effortId: id.nullable() }).nullable() }).nullable().optional(),
   /** Repositories of which its worker heard that the tests, which failed already, say something else with its work. It hears that once. */
   heardOfNewFailures: z.array(id).optional(),
   /** What it changed, as it was handed in. */
@@ -1149,6 +1149,8 @@ export const Agent = Choice.extend({
   warnings: z.array(z.string()).default([]),
   /** Whether a message reaches it while it works. If not, the message waits for the end of the turn. */
   takesMessages: z.boolean().default(true),
+  /** Who only reads is closed off from the internet, but not with this agent. Say `onlineWords` where the user chooses or sees it. */
+  staysOnline: z.boolean().optional(),
   /** What the user has used of their subscription, as the agent itself says it. Absent when it does not say. */
   subscription: z
     .object({

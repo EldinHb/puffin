@@ -74,9 +74,10 @@ const KINDS = {
     defaultModeId: 'edits',
     warnings: ['Puffin was not tested with this version.', 'Your own settings allow “npm *” without a question.'],
     takesMessages: false,
+    staysOnline: true,
     subscription: undefined, // As the real one, which does not say.
   },
-} satisfies Record<string, Pick<Agent, 'name' | 'models' | 'modes' | 'defaultModeId' | 'warnings' | 'takesMessages'> & { subscription: unknown }>;
+} satisfies Record<string, Pick<Agent, 'name' | 'models' | 'modes' | 'defaultModeId' | 'warnings' | 'takesMessages' | 'staysOnline'> & { subscription: unknown }>;
 
 /**
  * An agent that follows a script, for development and tests. It costs nothing and touches no files.

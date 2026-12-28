@@ -1,3 +1,4 @@
+import type { Problem } from './problem.ts';
 import type { Agent, AgentMode, ResultItem, Task, WorkerMode } from './records.ts';
 import { teamAsks, type ChatState } from './state.ts';
 import { resultStatus, waitWords, type Status } from './status.ts';
@@ -12,6 +13,9 @@ export const COLUMNS: { id: Column; name: string }[] = [
 ];
 
 export type TaskStatus = Status & { column: Column };
+
+/** The team stopped because a task waits for its agent, and nobody else works. Then `letOtherDo` lets it go on. */
+export const stoppedForAgent = (problem: Problem | null) => problem?.code === 'agent-at-limit' || problem?.code === 'agent-unavailable';
 
 const NOT_BEGUN = { column: 'plan', state: 'new', icon: 'new' } as const;
 const DONE = { column: 'finish', state: 'done', icon: 'done' } as const;
@@ -46,7 +50,7 @@ export function taskStatus(chat: ChatState, task: Task): TaskStatus {
   const column = task.isReview ? 'check' : 'build';
   if (isAtIt && teamAsks(chat).some(({ chatId }) => chatId === task.workerId)) return { column, state: 'needs-you', text: 'Asks for approval', icon: 'approval' };
   // Also when the team stopped for it, because nobody knows until when: another agent can still do it.
-  if (task.waitsForAgent && (!isStopped || chat.chat.team!.problem?.code === 'agent-at-limit')) {
+  if (task.waitsForAgent && (!isStopped || stoppedForAgent(chat.chat.team!.problem))) {
     return { column, state: 'new', text: waitWords(task.waitsForAgent), icon: 'limit' };
   }
   if (task.waitsFor && !isStopped) {

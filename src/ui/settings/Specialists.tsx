@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { ANOTHER, insteadOf, LIKE_CHAT, SPECIALIST_SIZES, specialistProblem, toProblem, uniqueName, WHEN_SPECIALISTS, WITH_SPECIALISTS, type Method, type Params, type Specialist, type SpecialistDraft } from '../../protocol/index.ts';
+import { ANOTHER, insteadOf, LIKE_CHAT, onlineWords, SPECIALIST_SIZES, specialistProblem, toProblem, uniqueName, WHEN_SPECIALISTS, WITH_SPECIALISTS, type Method, type Params, type Specialist, type SpecialistDraft } from '../../protocol/index.ts';
 import { Chip } from '../chat/Composer.tsx';
 import { Notice } from '../chat/Notice.tsx';
 import { request, useEngine } from '../client.ts';
@@ -278,6 +278,7 @@ function Form({ form, all, onClose, onCopy, onReset, onRemove }: { form: Open; a
         {(efforts.length > 0 || draft.effortId !== null) && <Labelled label="Effort" now={effortName(agents, draft)} onOpen={pickEffort} />}
         {(projects.length > 0 || draft.projectId !== null) && <Labelled label="Available in" now={place} onOpen={pickProject} />}
       </div>
+      {!draft.mayChange && own?.staysOnline && <p className="dim">{onlineWords(own)}</p>}
       {problem && <Notice problem={problem} />}
       <div className="row">
         {onCopy && (

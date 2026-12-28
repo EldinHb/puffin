@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { lookWords, type LookItem } from '../../protocol/index.ts';
+import { lookWords, onlineWords, type LookItem } from '../../protocol/index.ts';
 import { attempt, openChat } from '../chat/actions.ts';
 import { withWhat } from '../chat/Composer.tsx';
 import { Entering } from '../chat/Entering.tsx';
@@ -74,6 +74,7 @@ function Answer({ item: { answer, remarks, changed } }: { item: LookItem }) {
 function Facts({ item }: { item: LookItem }) {
   const { why, note, startedAt, endedAt, usage } = item;
   const agents = useEngine((state) => state.agents);
+  const agent = agents.find(({ id }) => id === item.agentId);
   const facts = [
     startedAt !== null && endedAt !== null && `Worked for ${duration(endedAt - startedAt)}`,
     withWhat(agents, item),
@@ -83,6 +84,7 @@ function Facts({ item }: { item: LookItem }) {
     <div className="dim">
       {why && <p>Why your agent asked: {why}</p>}
       <p>{facts.join(' · ')}</p>
+      {agent?.staysOnline && <p>{onlineWords(agent)}</p>}
       {note && <p>{note}</p>}
     </div>
   );

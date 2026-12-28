@@ -12,20 +12,20 @@ You write in an ordinary chat. Its agent has one more tool, `propose_team`: task
 
 **You approve** the tasks, the agent and model of each worker, how much the workers ask (section 5), and the limit. You can change all but the tasks on the card, also which specialist does a task, and leave out each reviewer. What you chose is then in the card itself: another specialist has its own name there and on the board, such as “Frontend 2”, and who you left out is gone. For those you write to the lead, which proposes again. **Cost** is not predicted, because a guess would look like a promise: the card says how many agents work, where they stop, and what your last three teams used (`past`), as far as all prices of a team are known.
 
-**When a team is not worth it.** Every worker reads the project anew, and the lead reads every outcome. So one agent stays the default, and the tool's description says so. The engine refuses a proposal, with the reason, when:
+**When a team is not worth it.** Every worker reads the project anew, and the lead reads every outcome. So one agent stays the default. The tool's description (`WHEN` in `puffin-tools.ts`) names what a plan is for: something new with a screen that also changes what is kept or who can reach it, or large parts side by side. With “Ask me first” a small project is no reason to leave the plan out, because you weigh the costs on the card; with “By itself” it is. The engine refuses a proposal, with the reason, when:
 
 - one specialist would do all of it, one task after the other. A line of different ones, such as design, build and test, is a plan;
 - it has more than 8 tasks, 4 who build or 2 who review;
 - someone who only reads has a task;
 - the chat works in the folder itself, or is one that Puffin runs (`byItself`).
 
-There are two exceptions. **You asked for a team** in the chat: then the agent says why it advises against one, and you decide on the card. It has to give your own words, and the engine looks whether you wrote them (`isSaidIn`). **You asked for a review only:** that is a team of one task, on the work that the chat has. Several quick searches side by side need no team, because Claude Code's own helper agents do that within a turn.
+There are two exceptions. **You asked for a team** in the chat: then the agent says why it advises against one, and you decide on the card. It has to give your own words, and the engine looks whether you wrote them, and whether they name a specialist or a team (`whyNotAsked`). **You asked for a review only:** that is a team of one task, on the work that the chat has. Several quick searches side by side need no team, because Claude Code's own helper agents do that within a turn.
 
 **When the lead may do this** is a choice for each chat (`withSpecialists`): “Ask me first”, “Alone” and “By itself”.
 
-- **Alone:** only when you asked for it, in your own words.
+- **Alone:** only when you asked for it, in your own words, in your last message.
 - **By itself:** the plan begins without a card, exactly as it was proposed, and is stored as such (`isByItself`). It is a yes to that start and to nothing else: workers work in Ask or Accept edits as they would after a card, approvals, Accept, push and post stay as they are, and the limit of the chat counts. It is good for one team for each message of yours. More workers, a next team after that, and a plan in Plan mode are a card as always.
-- **Work that Puffin runs by itself,** such as a schedule or a pull request, never starts a team, and asks for a look only when you wrote that. In the chat of a run it can propose one after you write there yourself.
+- **Work that Puffin runs by itself,** such as a schedule or a pull request, never starts a team and never asks for a look, whatever was written. In the chat of a run it can do both again after you write there yourself.
 
 ## 2. Lead and workers
 
@@ -64,9 +64,11 @@ There is no `update_task` and no `finish`: the engine knows both.
 
 ### An agent at its limit
 
-Its worker waits (`task.waitsForAgent`), and the others go on. The lead is not woken for it. When the agent said until when, the worker goes on by itself then; the team stays at work meanwhile, also when nobody else has something to do. When it did not say, the team stops once nobody else has work, with the limit as the reason.
+Its worker waits (`task.waitsForAgent`), and the others go on. The lead is not woken for it. When the agent said until when, the worker goes on by itself then; the team stays at work meanwhile, also when nobody else has something to do. When it did not say, the team stops once nobody else has work, with the limit as the reason. An agent can be wrong about the time: when it is still at its limit then, the worker tries again after 1, 5, 15 and 30 minutes, and only then the team stops.
 
-Puffin never takes another agent by itself, because that uses another subscription of yours. You can: `letOtherDo`. The other agent gets the same copy, what was said in the chat of that worker, the instructions of the specialist, and a mode that means the same or the next more careful one. It does not get the memory or the “always allow” rules of the one before.
+Puffin never takes another agent by itself, because that uses another subscription of yours. You can: `letOtherDo`, while the team works or when it stopped for this. After your own stop, choose Continue first. The other agent gets the same copy, what was said in the chat of that worker, the instructions of the specialist, and a mode that means the same or the next more careful one. It does not get the memory or the “always allow” rules of the one before.
+
+A reviewer of a team from an older version can have an agent that cannot be held to only reading. It waits in the same way (`cannotReview`), without an end, and the team says that another agent has to review.
 
 ### Asked again
 
@@ -82,7 +84,7 @@ Before all that there is something smaller. The agent of a chat has the tool `as
 - **It only reads,** whatever the mode of the chat is, and the engine holds it to that (`development.md`, “An adapter for another agent”). Where that is not certain, that agent does not look.
 - **The lead can hardly change something meanwhile,** because it waits. A program that it started can. So Puffin compares the files before and after, and names to the lead and in the chat what changed. It cannot do that for a folder without git.
 - **It gives its answer with `propose_answer`,** at most 8,000 characters. A longer one goes back to it. The lead decides what it takes over, and says so.
-- **With “Alone”, and in work that Puffin runs by itself,** the tool is there only for when you asked for it: the lead has to give your own words, and the engine looks whether you wrote them.
+- **With “Alone”, and in work that Puffin runs by itself,** the tool is there only for when you asked for it: the lead has to give your own words, and the engine looks whether you wrote them and whether they name that specialist, or a specialist at all.
 - **After a crash** a look is over. The lead can ask again.
 
 ## 3. The work comes together

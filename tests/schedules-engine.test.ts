@@ -252,7 +252,9 @@ test('a run never begins a team, also when new chats do that by themselves, and 
   const { chatId } = await client.call(part, 'runNow', { scheduleId });
   await eventually(() => expect(client.chat(chatId).turns.at(-1)?.state).toBe('done'));
   expect(tools[0]).not.toContain('propose_team');
+  expect(tools[0]).not.toContain('ask_specialist'); // Nobody sees that it asks, or stops it.
   await client.ask('sendMessage', { chatId, text: 'Now with a team' }); // The user is there.
   await eventually(() => expect(tools).toHaveLength(2));
   expect(tools[1]).toContain('propose_team');
+  expect(tools[1]).toContain('ask_specialist');
 });

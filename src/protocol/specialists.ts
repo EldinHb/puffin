@@ -74,6 +74,9 @@ const isSame = (one: string, other: string) => one.trim().toLowerCase() === othe
 /** The lead and Puffin speak under these names. */
 const TAKEN = ['Lead', 'Your agent', 'Puffin', 'Everyone'];
 
+/** Of an agent with `staysOnline`, for one that only reads. */
+export const onlineWords = ({ name }: Pick<Agent, 'name'>) => `${name} only reads here too, but it stays connected to the internet. So Puffin checks its commands instead of closing it off.`;
+
 /** What is wrong with it, as a sentence for the form. Null when it can be saved. `id` is of the one that is changed. */
 export function specialistProblem(draft: SpecialistDraft, all: Specialist[], projects: Pick<Project, 'id' | 'name'>[], id: string | null): string | null {
   const { name, line, mayChange, agent, model, projectId } = draft;
