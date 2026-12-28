@@ -49,7 +49,7 @@ test('several are ticked in one go, stay with the draft, and go with the first m
   await page.reload();
   await expect(about(garden).getByRole('listitem')).toHaveCount(2);
 
-  await garden.send('Compare them');
+  await garden.send('A job: compare them');
   const said = garden.view.locator('.msg.user');
   await expect(said.first().locator('.sourcelink')).toHaveText([/^Issue 12: The frost/, /^Pull request 41: Use the time zone/]);
   await expect(about(garden)).toHaveCount(0);
@@ -63,6 +63,7 @@ test('several are ticked in one go, stay with the draft, and go with the first m
   await expect(pick(garden, 'Show the lowest')).toBeDisabled();
   await page.keyboard.press('Escape');
   await garden.send('And this one');
+  await expect(said).toHaveCount(2);
   await expect(said.last().locator('.sourcelink')).toHaveText(/^Issue 9: /);
   await expect(about(garden)).toHaveCount(0);
 
@@ -202,5 +203,16 @@ test('all of it can be read, and nothing is cut off: light, dark, wide and narro
   await expect(garden.view).toContainText('Reading the links first');
   await expect(garden.view.locator('.sentlinks .sourcelink')).toHaveCount(4);
   await garden.finished();
-  await picture('links-sent');
+  const sent = garden.view.locator('.sentlinks');
+  for (const mode of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme: mode as 'light' });
+    for (const width of [1200, 560]) {
+      await page.setViewportSize({ width, height: 800 });
+      await sent.scrollIntoViewIfNeeded();
+      await garden.settled();
+      expect.soft(await sent.evaluate((one) => one.scrollWidth <= one.clientWidth + 1), `${mode}, ${width}`).toBe(true);
+      expect.soft((await weakText(page)).weak, `sent, ${mode}, ${width}`).toEqual([]);
+      if (shots) await page.screenshot({ path: `${shots}/links-sent-${mode}-${width}.png` });
+    }
+  }
 });

@@ -68,7 +68,7 @@
 .linkpicker .pal-box { border-bottom: 1px solid var(--outline-variant); }
 .linkpicker .pal-list { min-height: 180px; padding-top: 8px; }
 .linkpicker .pal-list.older { opacity: .6; }
-.linkpicker .pal-list :is(.dim, .notice) { margin-inline: 12px; }
+.linkpicker .pal-list > :is(.dim, .notice) { margin-inline: 12px; }
 .linkrow { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 4px 12px; border-radius: var(--r-l); cursor: pointer; }
 .linkrow:hover { background: var(--surface-container-highest); }
 .linkrow.on { background: var(--secondary-container); color: var(--on-secondary-container); }
