@@ -19,7 +19,7 @@ import { Merges } from './merges.ts';
 import { Others } from './others.ts';
 import { Outward } from './outward.ts';
 import { Pulls } from './pulls.ts';
-import { askAccount, askIssues, askOne, askPulls, asText, readLink } from './questions.ts';
+import { askAccount, askIssues, askOne, askPulls, allAsText, readLink } from './questions.ts';
 import { Reviews } from './review.ts';
 import { askAboutKeys } from './sensitive.ts';
 import { AtOnce, projectOf } from './shared.ts';
@@ -195,10 +195,10 @@ export const gitWith = (paces: Paces) => ({
     }
 
     return {
-      read: async ({ url }) => {
+      read: async (sources, room) => allAsText(await Promise.all(sources.map(({ url }) => {
         const { at, number } = readLink(url, null);
-        return asText(await askOne(github, at, number));
-      },
+        return askOne(github, at, number);
+      })), room),
       tools: (chatId) => [...pullRequests.toolsFor(chatId), ...reviews.toolsFor(chatId), ...watching.toolsFor(chatId)],
       calls: {
         diff: async ({ repositoryId, path, part }) => {

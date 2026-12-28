@@ -240,12 +240,12 @@ export class Reviews {
       if (!isAsked && this.hasOwn(source.url, at, number, { head: commit!, base: pull.base })) throw new HasOwn();
       const chatId = isAlone
         ? host.chats.open(params, { alone: { withLeftOut: false }, ofOthers, forPull: { url: source.url, does: 'review', chatId: null } })
-        : await host.chats.start(params, { said: asText(read), ofOthers });
+        : await host.chats.start(params, { said: asText(read).text, ofOthers });
       this.put(chatId, { repositoryId, at, source, commit: commit!, base, into: pull.base, isWhole: only === base, proposed: null, itemId: null });
       this.know(chatId, this.of(chatId)!);
       this.writing.add(chatId);
       this.changed();
-      if (isAlone) host.chats.goOn(chatId, { text: asText(read), source, instructions: ALONE });
+      if (isAlone) host.chats.goOn(chatId, { text: asText(read).text, source, instructions: ALONE });
       // The chat keeps the commit itself once it has its copy.
       this.tools.goOn(host.chats.afterTurn(chatId).finally(() => {
         this.writing.delete(chatId);

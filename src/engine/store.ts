@@ -198,6 +198,7 @@ const LAST_ITEMS = `${NOT_REWOUND} and (body ->> 'state' in ('open', 'partly-acc
 
 type StoredKind = 'project' | 'repository' | 'chat' | 'turn' | 'item' | 'task' | 'agentMessage';
 const BROKEN_TEAM = 'broken-team ';
+const SAID = 'said ';
 /** By chat, what its agent still has to hear: see round-facts.ts. */
 export const OF_ROUNDS = 'round-facts ';
 /** For a mark without words. */
@@ -706,6 +707,24 @@ export class Store {
 
   setSetting(name: string, value: string) {
     this.db.prepare('insert or replace into setting (name, value) values (?, ?)').run(name, value);
+  }
+
+  /** What others wrote, for the agent, with a message that it does not have yet. */
+  keepSaid(messageId: string, text: string) {
+    this.setSetting(SAID + messageId, text);
+  }
+
+  said(messageId: string): string | null {
+    return this.setting(SAID + messageId);
+  }
+
+  forgetSaid(messageId: string) {
+    this.db.prepare('delete from setting where name = ?').run(SAID + messageId);
+  }
+
+  /** What a crash left of messages that never came. */
+  forgetLostSaid() {
+    this.db.prepare(`delete from setting where substr(name, 1, ${SAID.length}) = '${SAID}' and substr(name, ${SAID.length + 1}) not in (select one.value ->> 'id' from chat, json_each(chat.body, '$.waiting') one)`).run();
   }
 
   /** The chat of a message that arrived before, or null when this is the first time. */

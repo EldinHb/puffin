@@ -189,15 +189,23 @@ export async function askOne(github: GitHub, at: Address, number: number): Promi
 }
 
 /** For an agent. When it is too much, the newest comments stay, because those say how things are now, each with the one that began its thread. */
-export function asText({ source, author, text, threads, notShown }: Pick<Read, 'source' | 'author' | 'text' | 'threads' | 'notShown'>): string {
-  const cut = (long: string) => (long.length > LONGEST_TEXT ? `${long.slice(0, LONGEST_TEXT)}\n(The rest is left out.)` : long);
+export function asText({ source, author, text, threads, notShown }: Pick<Read, 'source' | 'author' | 'text' | 'threads' | 'notShown'>, room = LONGEST_ALL): { text: string; isCut: boolean } {
+  let isCut = false;
+  // With little room one long text may not take the place of all the others.
+  const others = threads.reduce((sum, { said }) => sum + said.reduce((all, one) => all + one.text.length + 100, 0), 0);
+  const longest = Math.min(LONGEST_TEXT, Math.max(Math.floor(room / 4), room - others));
+  const cut = (long: string) => {
+    if (long.length <= longest) return long;
+    isCut = true;
+    return `${long.slice(0, longest)}\n(The rest is left out.)`;
+  };
   const first = `${source.title}\n\n${author.login} wrote:\n${cut(text) || '(no text)'}`;
   const parts = new Map(threads.flatMap(({ path, line, isSolved, said }) => said.map((one, index) => {
     const where = path ? ` about ${path}${line ? `:${line}` : ''}${isSolved ? ', solved' : ''}` : '';
     return [one, `${one.author.login}${one.author.isBot ? ' (a bot)' : ''} ${index ? 'replied' : `wrote${where}`}:\n${cut(one.text)}`] as const;
   })));
   const kept = new Set<Said>();
-  let left = LONGEST_ALL - first.length;
+  let left = room - first.length;
   for (const { one, start } of threads.flatMap(({ said }) => said.map((one) => ({ one, start: said[0]! }))).sort((a, b) => b.one.at - a.one.at)) {
     const wanted = [...new Set([start, one])].filter((it) => !kept.has(it));
     if ((left -= wanted.reduce((sum, it) => sum + parts.get(it)!.length, 0)) < 0) break;
@@ -209,7 +217,21 @@ export function asText({ source, author, text, threads, notShown }: Pick<Read, '
     const without = more + replies.length - here.length;
     return [parts.get(start!), ...(without ? [`(${without === 1 ? 'One reply is' : `${without} replies are`} left out.)`] : []), ...here.map((it) => parts.get(it))].join('\n\n');
   });
-  return [first, ...(older ? [`(${older === 1 ? 'One older comment is' : `${older} older comments are`} left out.)`] : []), ...talks].join('\n\n---\n\n');
+  return { isCut: isCut || older > 0 || threads.some(({ said, more }) => more > 0 || said.some((one) => !kept.has(one))), text: [first, ...(older ? [`(${older === 1 ? 'One older comment is' : `${older} older comments are`} left out.)`] : []), ...talks].join('\n\n---\n\n') };
+}
+
+/** Those of one message. What the short ones do not need is for the long ones, which get as much as each other. */
+export function allAsText(all: Pick<Read, 'source' | 'author' | 'text' | 'threads' | 'notShown'>[], room = LONGEST_ALL): { text: string; isCut: boolean }[] {
+  const whole = all.map((one) => asText(one, room));
+  const given = new Map<number, { text: string; isCut: boolean }>();
+  let left = room;
+  for (const [index, said] of [...whole.entries()].sort(([, a], [, b]) => a.text.length - b.text.length)) {
+    const share = Math.floor(left / (all.length - given.size));
+    const one = said.text.length > share ? asText(all[index]!, share) : said;
+    given.set(index, one);
+    left -= one.text.length;
+  }
+  return all.map((_, index) => given.get(index)!);
 }
 
 /** Such as `#12`, `12`, `garden/greenhouse#12`, or the address in a browser. */

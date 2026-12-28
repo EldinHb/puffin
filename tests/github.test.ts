@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { Thread } from '../src/plugins/git/contract.ts';
-import { asText, readLink } from '../src/plugins/git/questions.ts';
+import { allAsText, asText, readLink } from '../src/plugins/git/questions.ts';
 import { eventually } from './engine-client.ts';
 import type { Pull } from './github.ts';
 import { git, home } from './worktree-client.ts';
@@ -129,7 +129,7 @@ const aThread = (id: string, texts: string[], at: number, more: Partial<Thread> 
   said: texts.map((text, index) => ({ id: `${id}-${index}`, author: { login: index % 2 ? 'sam' : 'noor', isBot: false }, isMine: index % 2 === 1, at: at + index, text })),
 });
 const talk = (threads: Thread[], text = 'Text.', threadsNotShown = 0) =>
-  asText({ source: { kind: 'issue', url: '', repository: AT, number: 1, title: 'Long' }, author: { login: 'noor', isBot: false }, text, threads, notShown: { comments: 0, reviews: 0, threads: threadsNotShown } });
+  asText({ source: { kind: 'issue', url: '', repository: AT, number: 1, title: 'Long' }, author: { login: 'noor', isBot: false }, text, threads, notShown: { comments: 0, reviews: 0, threads: threadsNotShown } }).text;
 
 test('an agent gets the same threads, with what is left out', () => {
   expect(talk([aThread('a', ['Why?', 'Because.'], 1, { path: 'src/x.ts', line: 12, isSolved: true, more: 2 }), aThread('b', ['Nice.'], 5)], 'Text.', 1)).toBe(
@@ -148,4 +148,19 @@ test('a long talk is cut for the agent, and the newest stays', () => {
   expect(long.length).toBeLessThan(81_000);
   for (const one of ['0', '9', '8', '7', '6']) expect(long).toContain(one.repeat(15_000));
   expect(long).toContain('(5 replies are left out.)');
+});
+
+test('several together share the room: a short one stays whole, and the long ones get as much as each other', () => {
+  const one = (number: number, text: string, threads: Thread[] = []) => ({ source: { kind: 'issue' as const, url: '', repository: AT, number, title: `Number ${number}` }, author: { login: 'noor', isBot: false }, text, threads, notShown: { comments: 0, reviews: 0, threads: 0 } });
+  const long = (number: number) => one(number, 'x'.repeat(30_000), Array.from({ length: 20 }, (_, index) => aThread(`${number}-${index}`, [`${index % 10}`.repeat(9_000)], index)));
+  const all = allAsText([long(1), one(2, 'Short.', [aThread('a', ['Yes.'], 1)]), long(3), ...Array.from({ length: 7 }, (_, index) => long(4 + index))]);
+  expect(all.map(({ text }) => text.slice(0, 8))).toEqual(Array.from({ length: 10 }, (_, index) => `Number ${index + 1}`.slice(0, 8)));
+  expect(all[1]).toEqual({ text: 'Number 2\n\nnoor wrote:\nShort.\n\n---\n\nnoor wrote:\nYes.', isCut: false });
+  const lengths = all.filter(({ isCut }) => isCut).map(({ text }) => text.length);
+  expect(lengths).toHaveLength(9);
+  expect(all.reduce((sum, { text }) => sum + text.length, 0)).toBeLessThan(83_000);
+  expect(Math.min(...lengths)).toBeGreaterThan(5_000);
+  // Alone it gets all of it.
+  expect(allAsText([one(1, 'x'.repeat(15_000))])[0]).toMatchObject({ isCut: false });
+  expect(allAsText([one(1, 'x'.repeat(15_000))], 5_000)[0]!.text.length).toBeLessThan(5_100);
 });

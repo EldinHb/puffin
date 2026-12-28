@@ -24,8 +24,11 @@ export interface EngineHalf<C extends Contract> {
   onProject?(projectId: string, change: 'removed' | 'restored'): void;
   /** The user lets another agent do the work of this chat, which `open` made with `alone`, because its agent is at its limit. True when that happens now. Throws a ProblemError when that agent cannot. */
   withOther?(chatId: string, to: { agentId: string; modelId: string; effortId: string | null }): boolean;
-  /** The text of something on GitHub, for a chat that is about it. The agent gets it as what others wrote. */
-  read?(source: Source): Promise<string>;
+  /**
+   * The text of things on GitHub, in the same order, for a message that is about them. The agent gets each as what others
+   * wrote. Together they are not much longer than `room` characters; `isCut` tells that something of one was left out.
+   */
+  read?(sources: Source[], room?: number): Promise<{ text: string; isCut: boolean }[]>;
   /**
    * What the agent of this chat gets beside its own tools, asked when a turn begins. They only propose
    * something to the user and change nothing, so no mode asks about them. Each name begins with "propose_".

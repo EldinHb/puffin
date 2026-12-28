@@ -21,7 +21,7 @@ const plugin: EnginePlugin = {
     host = given;
     return {
       calls: {}, topics: {}, stop() {},
-      read: () => answer(),
+      read: async () => [{ text: await answer(), isCut: false }],
       tools: (chatId) => ['propose_it', 'send_it'].map((name) => ({ name, description: '', input: {}, call: () => Promise.resolve(`Heard in ${chatId}.`) })),
     };
   },

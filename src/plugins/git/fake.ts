@@ -15,6 +15,8 @@ const SIGNED_OUT = 'github-signed-out';
 /** The same for `gh` that is not there, and for a repository that is not on GitHub. */
 /** While this one is there, a great many of others are open too, more than Puffin reads each time. */
 const MANY = 'github-many';
+/** Reading what a message is about takes a while. */
+const SLOW = 'github-slow';
 const NO_GH = 'github-no-gh';
 const ELSEWHERE = 'not-on-github';
 const HOUR = 60 * 60 * 1000;
@@ -392,9 +394,10 @@ export const fakeGit = (pace = 15) => ({
     };
 
     return {
-      read: ({ number }) => {
+      read: async (sources) => {
         signedIn();
-        return Promise.resolve(ISSUES.find((one) => one.source.number === number)?.text ?? 'The warning used the date of the server.');
+        if (existsSync(SLOW)) await wait(1500);
+        return sources.map(({ number }) => ({ text: ISSUES.find((one) => one.source.number === number)?.text ?? 'The warning used the date of the server.', isCut: false }));
       },
       calls: {
         diff: ({ path }) => ({ before: path === 'notes.txt' ? null : 'const today = now.toISOString();\n', after: 'const today = dayIn(garden.timeZone, now);\n', omitted: null }),

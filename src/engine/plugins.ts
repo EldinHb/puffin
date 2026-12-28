@@ -215,10 +215,10 @@ export class Plugins {
   }
 
   /** What stands behind something that a chat is about. */
-  read(source: Source): Promise<string> {
+  read(sources: Source[], room?: number): Promise<{ text: string; isCut: boolean }[]> {
     const half = [...this.halves.values()].find((one) => 'read' in one);
     if (!half) throw new ProblemError('plugin-off', 'Git is turned off, so Puffin cannot read this.', 'Turn it on in Settings, or paste the text yourself.');
-    return half.read!(source);
+    return half.read!(sources, room);
   }
 
   inProject = (projectId: string) => [...this.halves.values()].flatMap((half) => half.inProject?.(projectId) ?? []);
@@ -661,7 +661,7 @@ export class Plugins {
         of: (messageId) => store.received(messageId) ?? undefined,
         now: (chatId) => this.chats.now(chatId),
         atWork: () => this.chats.atWork(),
-        start: (params, { said, ofOthers, title, schedule, mayStart } = {}) => this.chats.startChat(params, { ofOthers, title, schedule, mayStart, ...(said !== undefined && { read: () => Promise.resolve(said) }) }),
+        start: (params, { said, ofOthers, title, schedule, mayStart } = {}) => this.chats.startChat(params, { ofOthers, title, schedule, mayStart, ...(said !== undefined && { read: () => Promise.resolve([{ text: said, isCut: false }]) }) }),
         cannotCopy: (projectId) => this.chats.cannotCopy(projectId),
         open: (params, { alone, forPull, ofOthers, onPull } = {}) => this.chats.openChat(params, alone, forPull, ofOthers, onPull),
         remove: (chatId) => this.chats.removeChat(chatId),
