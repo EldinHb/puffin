@@ -37,13 +37,13 @@ export const GIT_OPTIONS_WITH_VALUE = new Set(['-C', '-c', '--git-dir', '--work-
 const READING_GH =
   /^((pr|issue|repo|run|release|workflow|gist|label|cache|ruleset|project|org|variable|ssh-key|gpg-key|codespace|cs) (view|list|ls|diff|status|checks|check|watch|download|clone|checkout|get|item-list|field-list|logs)|release (verify|verify-asset)|repo (set-default|gitignore|license|credits)|secret list|extension (list|search|browse)|alias list|config (get|list)|attestation (verify|download|trusted-root))$/;
 /** The same for GitLab's. */
-const READING_GLAB = /^(mr|issue|ci|pipeline|pipe|job|repo|project|release|label|milestone|schedule|variable|snippet|incident|iteration) (view|list|ls|show|get|diff|status|trace|lint|checkout|clone|download|artifact|issues|search|contributors|approvers|for)$/;
+const READING_GLAB = /^(mr|issue|ci|pipeline|pipe|job|repo|project|release|label|milestone|schedule|variable|snippet|incident|iteration) (view|list|ls|show|get|diff|status|trace|lint|checkout|clone|download|artifact|issues|search|contributors|approvers)$/;
 const READING_GH_GROUPS = new Set(['search', 'status', 'help', 'version', 'browse', 'completion', '--version', '--help']);
 /** Without more words these only tell how they work. */
 const GROUPS = /^(pr|mr|issue|repo|project|run|ci|pipeline|job|release|workflow|gist|snippet|label|milestone|schedule|cache|ruleset|org|variable|secret|ssh-key|gpg-key|codespace|cs|auth|alias|config|extension|attestation|incident|iteration)$/;
 /** What certainly changes something there. Of another word nobody here knows, such as of an alias or an extension. */
 const CHANGING_GH =
-  /^(create|new|edit|update|close|reopen|merge|comment|note|review|approve|unapprove|revoke|rebase|ready|lock|unlock|pin|unpin|transfer|develop|delete|remove|rm|rename|archive|unarchive|fork|sync|revert|update-branch|upload|delete-asset|run|trigger|enable|disable|rerun|retry|cancel|play|set|add|link|unlink|copy|mark-template|publish|subscribe|unsubscribe|item-(create|add|edit|delete|archive)|field-(create|delete)|deploy-key|autolink|mirror|import|board|stop|rebuild|ports)$/;
+  /^(create|new|edit|update|close|reopen|merge|comment|note|review|approve|unapprove|revoke|rebase|ready|lock|unlock|pin|unpin|transfer|develop|delete|remove|rm|rename|archive|unarchive|fork|sync|revert|update-branch|upload|delete-asset|run|trigger|enable|disable|rerun|retry|cancel|play|set|add|link|unlink|copy|mark-template|publish|subscribe|unsubscribe|item-(create|add|edit|delete|archive)|field-(create|delete)|deploy-key|autolink|mirror|for|import|board|stop|rebuild|ports)$/;
 /** Of `gh api`: options with the next word as their value. */
 const API_VALUES = new Set(['--cache', '--header', '--hostname', '--jq', '--preview', '--template', '--output', '-H', '-q', '-p', '-t', '--method', '-X', '--field', '-F', '--raw-field', '-f', '--input', '--form']);
 
@@ -71,6 +71,29 @@ export const SHELLS = /^(ba|z|da|k|fi|a|mk)?sh$/;
 const INTERPRETERS = /^(python[\d.]*|node|deno|bun|perl|ruby|php|osascript|awk|gawk|tclsh|lua|swift|expect)$/;
 const NAMES_SENDER = /\b(git|gh|glab|hub|curl|wget|ssh|scp|rsync|sftp|npm|pnpm|yarn|docker|twine|cargo|sendmail)\b/i;
 
+// Git and `gh` start programs that a setting names: for the pager, the editor, the connection, a password, a
+// filter, a hook. There are many of those and each version can bring more. So these are the harmless ones, and of
+// any other setting Puffin cannot tell what it does.
+const HARMLESS_SETTINGS =
+  /^((user|author|committer)\.(name|email|signingkey|useconfigonly)|(color|column|advice|rerere|versionsort|i18n|status)\..*|core\.(abbrev|autocrlf|bare|commentchar|commentstring|compression|eol|filemode|ignorecase|logallrefupdates|longpaths|precomposeunicode|preloadindex|quotepath|safecrlf|sharedrepository|symlinks|trustctime|untrackedcache|whitespace)|(commit|tag)\.(gpgsign|sort|verbose|cleanup|status|forcesignannotated)|init\.defaultbranch|pull\.(rebase|ff|octopus)|rebase\.(autosquash|autostash|updaterefs|stat|missingcommitscheck|abbreviatecommands|rebasemerges|forkpoint)|merge\.(conflictstyle|ff|log|autostash|renames|renamelimit|directoryrenames|stat|verbosity|branchdesc|defaulttoupstream)|diff\.(algorithm|colormoved|colormovedws|context|dirstat|ignoresubmodules|indentheuristic|interhunkcontext|mnemonicprefix|noprefix|orderfile|relative|renames|renamelimit|statgraphwidth|statnamewidth|submodule|suppressblankempty|wordregex|wserrorhighlight)|log\.(abbrevcommit|date|decorate|diffmerges|follow|mailmap|showroot|showsignature)|format\.pretty|fetch\.(all|parallel|prune|prunetags|recursesubmodules|showforcedupdates|writecommitgraph)|branch\.(sort|autosetupmerge|autosetuprebase)|push\.(autosetupremote|default|followtags)|http\.(lowspeedlimit|lowspeedtime|maxrequests|postbuffer|version)|gc\.(auto|autodetach|autopacklimit)|maintenance\.auto|pack\.(threads|windowmemory|depth|window)|index\.(threads|version)|checkout\.(defaultremote|guess|workers)|grep\.(column|linenumber|patterntype|extendedregexp|fullname|threads)|blame\.(coloring|date|showemail|showroot)|stash\.(showpatch|showstat|showincludeuntracked)|submodule\.(fetchjobs|recurse)|help\.autocorrect)$/;
+/** Their value is a program, so that one can be harmless too. */
+const PROGRAM_SETTINGS = /^(core\.(pager|editor|sshcommand|askpass|fsmonitor)|pager\..+|sequence\.editor|diff\.external|interactive\.difffilter|credential\.(.+\.)?helper)$/;
+const HARMLESS_PROGRAM = /^(|true|false|:|cat|less( -[a-zA-Z]+)*|more|ssh( -[4Tq]| -o ?(BatchMode|ConnectTimeout|StrictHostKeyChecking|ServerAliveInterval)[= ][\w-]+)*)$/;
+/** Variables that git, or `gh` with git, looks at. An own one with such a name is harmless, but nobody can know that. */
+const PROGRAM_VARIABLES = /^(GIT_\w+|(GH|GLAB|GLAMOUR)_(PAGER|EDITOR|BROWSER|PATH|CONFIG_DIR)|(SSH_|SUDO_)?ASKPASS|SSH_ASKPASS_REQUIRE|PAGER|EDITOR|VISUAL|BROWSER|LESSOPEN|LESSCLOSE|HOME|XDG_CONFIG_HOME)$/;
+const HARMLESS_VARIABLES =
+  /^GIT_((AUTHOR|COMMITTER)_(NAME|EMAIL|DATE)|TERMINAL_PROMPT|MERGE_AUTOEDIT|OPTIONAL_LOCKS|DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|COMMON_DIR|NAMESPACE|CEILING_DIRECTORIES|DISCOVERY_ACROSS_FILESYSTEM|LFS_SKIP_SMUDGE|(LITERAL|GLOB|NOGLOB|ICASE)_PATHSPECS|NO_REPLACE_OBJECTS|ADVICE|PROGRESS_DELAY|REFLOG_ACTION|DIFF_OPTS|TRACE\w*|CURL_VERBOSE|SHA|HASH|COMMIT|COMMIT_\w+|BRANCH|REF|TAG|ROOT|REPO|STATUS|LOG|VERSION)$/;
+/** With these words git itself starts what follows, here or on the other side. An option can be cut short. */
+const STARTING_OPTIONS: Record<string, { long: string[]; short?: RegExp }> = {
+  ...Object.fromEntries(['fetch', 'pull', 'ls-remote'].map((name) => [name, { long: ['--upload-pack', '--exec'] }])),
+  clone: { long: ['--upload-pack', '--template'], short: /^-[a-z]*u/ },
+  init: { long: ['--template'] },
+  archive: { long: ['--exec'] },
+  grep: { long: ['--open-files-in-pager'], short: /^-[a-zA-Z]*O/ },
+  difftool: { long: ['--extcmd', '--tool'], short: /^-[a-z]*[xt]/ },
+  mergetool: { long: ['--tool'], short: /^-[a-z]*t/ },
+};
+
 const maybe = (reason: string): Sending => ({ kind: 'maybe', reason });
 const unclear = (reason: string): Sending => ({ kind: 'unclear', reason });
 const UNKNOWN_SCRIPT = unclear('It runs a script that is only known when it runs.');
@@ -80,6 +103,10 @@ const REACHES = unclear('It can send something to another computer.');
 const CAN_SEND = maybe('It can send data to another computer.');
 const SENDS: Sending = { kind: 'post', reason: 'It sends data to another computer.' };
 const UNKNOWN_GIT = maybe('Puffin cannot tell which command this gives to git. It could push.');
+const STARTS_PROGRAM = maybe('It names a program or a setting for git, and Puffin cannot tell what that starts. It could send something.');
+
+/** Without quotes a value with spaces in it becomes several words, and each of those can be an option. A pattern becomes names of files, of which only the start is certain. */
+const canAdd = ({ text, splits, pattern }: Word) => splits && (!pattern || /^[-*?[]/.test(text));
 
 /** The one to tell the user. */
 const worst = (found: (Sending | null)[]): Sending | null => {
@@ -106,6 +133,7 @@ export function sendsSomething(source: string, depth = 0, scope?: Scope, args: W
   }
   const { commands, complete } = script;
   const found = commands.map((command) => ofCommand(command, depth, script.scope));
+  if (commands.some(setsProgram) && /\b(git|gh|glab)\b/.test(source.replace(/\\\n|[\\'"]/g, ''))) found.push(STARTS_PROGRAM);
   if (!complete && NAMES_SENDER.test(source.replace(/[\\'"\n]/g, ''))) found.push(maybe('Puffin cannot read this command with certainty.'));
   const first = worst(found);
   // Many builds start a program by a variable. That only counts when a sending one is named somewhere.
@@ -131,6 +159,20 @@ function ofCommand(command: Command, depth: number, scope: Scope): Sending | nul
   return ofWords(words, command, depth, scope);
 }
 
+/** Whether it sets a variable that says which program git or `gh` starts, for itself or for what comes after it. */
+function setsProgram({ words }: Command): boolean {
+  const isSetting = ({ text }: Word) => /^\w+\+?=/.test(text);
+  const start = words.findIndex((word) => !RESERVED.has(word.text) && !isSetting(word));
+  const program = words[start]?.text ?? '';
+  const isDeclaring = /^(export|declare|typeset)$/.test(program);
+  return words.some((word, index) => {
+    if (start >= 0 && index >= start && !isDeclaring && !RUNNERS.has(program)) return false;
+    const [, name, value] = /^(\w+)(?:\+?=([^]*))?$/.exec(word.text) ?? [];
+    if (!name || (value === undefined && !isDeclaring) || !PROGRAM_VARIABLES.test(name) || HARMLESS_VARIABLES.test(name)) return false;
+    return value === undefined || !word.known || !HARMLESS_PROGRAM.test(value) || /^(HOME|XDG_CONFIG_HOME)$/.test(name);
+  });
+}
+
 function ofWords(words: Word[], command: Command, depth: number, scope: Scope): Sending | null {
   const [first, ...rest] = words;
   if (!first) return null;
@@ -149,7 +191,7 @@ function ofWords(words: Word[], command: Command, depth: number, scope: Scope): 
   }
   if (program === 'git') return ofGit(rest, inside);
   if (program.startsWith('git-')) return ofGit([{ ...first, text: program.slice(4) }, ...rest], inside);
-  if (program === 'gh' || program === 'glab') return ofGh(program, rest, command);
+  if (program === 'gh' || program === 'glab') return ofGh(program, rest, command, inside);
   if (WEB.has(program)) return ofWeb(program, rest);
   if (program === 'hub' || program === 'tea') {
     if (rest.some(({ text }) => PUSHING_GIT.has(text))) return { kind: 'push', reason: 'It pushes to a remote.' };
@@ -162,6 +204,7 @@ function ofWords(words: Word[], command: Command, depth: number, scope: Scope): 
     const own = publishes === CLOUD ? -1 : names.findIndex(({ text }) => OWN_SCRIPTS.has(text));
     const isList = (index: number) => /^(ls|list)$/.test(names[index + 1]?.text ?? '');
     if (rest.some(({ text }) => text === '--push') || names.some(({ text }, index) => publishes.test(text) && (own < 0 || index < own) && !isList(index))) return { kind: 'post', reason: 'It publishes or changes something on another computer.' };
+    if (/^(docker|podman)$/.test(program) && names.some(({ text }) => /^(build|bake)$/.test(text)) && rest.some(canAdd)) return maybe('It can publish something.'); // With --push.
     if (names.some(({ text }) => publishes.test(text)) || (names[0] && !names[0].known)) return maybe('It can publish something.');
   }
   return null;
@@ -172,7 +215,7 @@ type Inside = (script: string, args?: Word[]) => Sending | null;
 function ofWeb(program: string, rest: Word[]): Sending | null {
   const isCurl = program === 'curl';
   const plain = rest.filter((_, index) => !(isCurl && index > 0 && CURL_VALUES.test(rest[index - 1]!.text)));
-  const isUnclear = plain.some(({ text, known, splits, pattern }) => !pattern && ((splits && !/^[\w-]*[:/.]/.test(text)) || (!known && text.startsWith('-'))));
+  const isUnclear = rest.some(canAdd) || plain.some(({ text, known, pattern }) => !pattern && !known && text.startsWith('-'));
   const texts = plain.map(({ text }) => text);
   const isSending = ({ text }: Word) => (isCurl ? SENDING_CURL_SHORT.test(text) || (text.startsWith('--') && SENDING_WEB.test(text)) : SENDING_WEB.test(text) || (program !== 'wget' && /^\w[\w.-]*(:=|=(?!=))/.test(text)));
   let sending = plain.filter(isSending);
@@ -283,19 +326,34 @@ const instead = (words: Word[], mark: string, value: string | null): Word[] =>
 
 function ofGit(rest: Word[], inside: Inside): Sending | null {
   let index = 0;
+  let starts: Sending | null = null;
+  const setting = (name: string, value: Word) => {
+    if (!isHarmlessSetting(name, value)) starts = worst([starts, value.known && PROGRAM_SETTINGS.test(name.toLowerCase()) ? inside(value.text.replace(/^!/, '')) : null, STARTS_PROGRAM]);
+  };
   for (; index < rest.length; index++) {
     const { text, known } = rest[index]!;
+    if (canAdd(rest[index]!)) return UNKNOWN_GIT;
     // Of `--git-dir=$x` only the place is unknown. A setting could be an alias.
     if (!known && !/^--(git-dir|work-tree|namespace)=/.test(text)) return UNKNOWN_GIT;
     if (!text.startsWith('-')) break;
     if (text === '--version' || text === '--help') return null;
-    if (!GIT_OPTIONS_WITH_VALUE.has(text)) continue;
-    const value = rest[++index];
-    if (value && !value.known && (text === '-c' || text === '--config-env') && !/^[\w-]+\.[\w.-]+=/.test(value.text)) return UNKNOWN_GIT;
-    if (value && /^alias\./i.test(value.text)) return maybe('It uses a git alias, which can push.');
+    if (text.startsWith('--exec-path=')) starts = worst([starts, STARTS_PROGRAM]);
+    const isSetting = text === '-c' || /^--config-env(=|$)/.test(text);
+    if (!isSetting && !GIT_OPTIONS_WITH_VALUE.has(text)) continue;
+    const value = text.startsWith('--config-env=') ? { ...rest[index]!, text: text.slice('--config-env='.length) } : rest[++index];
+    if (!value) continue;
+    if (canAdd(value)) return UNKNOWN_GIT;
+    if (!isSetting) continue;
+    if (!value.known && !/^[\w-]+\.[\w.-]+=/.test(value.text)) return UNKNOWN_GIT;
+    if (/^alias\./i.test(value.text)) return maybe('It uses a git alias, which can push.');
+    const [, name = '', given] = /^([^=]*)(?:=([^]*))?$/.exec(value.text)!;
+    // Of `--config-env` the value is in a variable.
+    setting(name, { ...value, text: given ?? 'true', known: value.known && text === '-c' });
   }
-  const command = rest[index]?.text.toLowerCase();
-  const after = rest.slice(index + 1);
+  return worst([ofGitCommand(rest[index]?.text.toLowerCase(), rest.slice(index + 1), inside), starts]);
+}
+
+function ofGitCommand(command: string | undefined, after: Word[], inside: Inside): Sending | null {
   if (command === undefined) return null;
   if (PUSHING_GIT.has(command)) return { kind: 'push', reason: 'It pushes to a remote.' };
   if ((command === 'subtree' || command === 'lfs') && after[0]?.text === 'push') return { kind: 'push', reason: 'It pushes to a remote.' };
@@ -303,6 +361,8 @@ function ofGit(rest: Word[], inside: Inside): Sending | null {
   if (command === 'lfs' && (!after.length || /^(ls-files|status|track|untrack|env|version|logs|pointer|fetch|pull|install|checkout|prune|migrate|help)$/.test(after[0]!.text))) return null;
   if (!LOCAL_GIT.has(command)) return maybe(`“git ${command}” can send something to a remote.`);
 
+  if (startsByOption(command, after)) return STARTS_PROGRAM;
+  if (command === 'config') return ofConfig(after);
   // These start a command that is in their words.
   const run = (words: Word[]) => (words.every(({ known }) => known) ? inside(words.map(({ text }) => text).join(' ')) : UNKNOWN_SCRIPT);
   if (command === 'submodule' && after.some(({ text }) => text === 'foreach')) {
@@ -320,18 +380,53 @@ function ofGit(rest: Word[], inside: Inside): Sending | null {
   return null;
 }
 
-function ofGh(program: 'gh' | 'glab', rest: Word[], command: Command): Sending | null {
+function isHarmlessSetting(given: string, { text, known }: Word): boolean {
+  const name = given.toLowerCase();
+  if (HARMLESS_SETTINGS.test(name)) return true;
+  if (name === 'core.hookspath') return known && /^(|\/dev\/null)$/.test(text);
+  return known && PROGRAM_SETTINGS.test(name) && HARMLESS_PROGRAM.test(text);
+}
+
+function startsByOption(command: string, after: Word[]): boolean {
+  if (command === 'clone') {
+    const values = after.flatMap(({ text }, index) => (/^(-c|--config)$/.test(text) ? [after[index + 1]] : /^(-c|--config=)./.test(text) ? [{ ...after[index]!, text: text.replace(/^(-c|--config=)/, '') }] : []));
+    if (values.some((value) => value && !isHarmlessSetting(value.text.split('=')[0]!, { ...value, text: value.text.slice(value.text.indexOf('=') + 1) }))) return true;
+  }
+  const isStrategy = /^(merge|pull|rebase|cherry-pick|revert)$/.test(command);
+  // Another strategy than those of git is a program with that name.
+  if (isStrategy && after.some(({ text }, index) => /^(-s|--strategy)$/.test(text) && !/^(ort|recursive|resolve|octopus|ours|subtree)$/.test(after[index + 1]?.text ?? ''))) return true;
+  const options = Object.hasOwn(STARTING_OPTIONS, command) ? STARTING_OPTIONS[command] : undefined;
+  return options !== undefined && after.some((word) => {
+    const [name = ''] = word.text.split('=');
+    if (canAdd(word) || (!word.known && !word.pattern && /^-*$/.test(word.text))) return true;
+    return name.startsWith('--') ? name.length > 4 && options.long.some((long) => long.startsWith(name)) : (options.short?.test(name) ?? false);
+  });
+}
+
+/** What it writes counts from then on for each git command. */
+function ofConfig(after: Word[]): Sending | null {
+  if (after.some(canAdd)) return STARTS_PROGRAM;
+  if (after.some(({ text }) => /^(--(get|list|unset|remove-section|name-only|show-)|-l$|get$|list$|unset$|remove-section$)/.test(text))) return null;
+  if (after.some(({ text }) => /^(-e|--edit|edit)$/.test(text))) return null; // An editor, for a person.
+  const words = after.filter(({ text }, index) => !text.startsWith('-') && !/^(-f|--file|--blob|--type|--comment|--value|--default)$/.test(after[index - 1]?.text ?? ''));
+  const [name, value] = words[0]?.text === 'set' ? words.slice(1) : words;
+  if (!name || !value) return name?.known === false ? STARTS_PROGRAM : null;
+  return name.known && isHarmlessSetting(name.text, value) ? null : STARTS_PROGRAM;
+}
+
+function ofGh(program: 'gh' | 'glab', rest: Word[], command: Command, inside: Inside): Sending | null {
   const place = program === 'gh' ? 'GitHub' : 'GitLab';
   const post: Sending = { kind: 'post', reason: `It changes something on ${place}.` };
   const cannotTell = maybe(`Puffin cannot tell what this does on ${place}. It could change something there.`);
   let index = 0;
   while (rest[index]?.text.startsWith('-') && !READING_GH_GROUPS.has(rest[index]!.text)) index += rest[index]!.text.includes('=') ? 1 : 2; // Such as -R owner/name.
+  if (rest.slice(0, index).some(canAdd)) return cannotTell; // Of `-R $repo` it can be another command.
   const [group, ...others] = rest.slice(index);
   let from = 0;
   while (others[from]?.text.startsWith('-') && others[from]!.text !== '--help') from += others[from]!.text.includes('=') ? 1 : 2;
   const [action, ...after] = others.slice(from);
   if (!group) return null;
-  if (!group.known) return cannotTell;
+  if (!group.known || others.slice(0, from).some(canAdd)) return cannotTell;
   if (READING_GH_GROUPS.has(group.text)) return null;
   if (group.text === 'api') return ofApi(rest.slice(index + 1), command, post, cannotTell);
   if (!action && !GROUPS.test(group.text)) return maybe(`Puffin does not know “${program} ${group.text}”. It could change something on ${place}.`); // Such as an alias or an extension.
@@ -340,6 +435,13 @@ function ofGh(program: 'gh' | 'glab', rest: Word[], command: Command): Sending |
   if (group.text === 'auth') return action.text === 'status' ? null : maybe(`It does something with your sign-in to ${place}.`);
   if (group.text === 'label' && action.text === 'clone') return post; // To a repository there.
   if (/^(deploy-key|autolink)$/.test(action.text) && /^(list|ls|view)$/.test(after[0]?.text ?? '')) return null;
+  if (action.text === 'clone') {
+    // What stands behind the two lines is for git.
+    const more = after.findIndex(({ text }) => text === '--');
+    return after.some(canAdd) ? cannotTell : more < 0 ? null : ofGitCommand('clone', after.slice(more + 1), inside);
+  }
+  // Of the ones below, no option that a value could bring along changes anything on the other side: they look, choose
+  // what is shown, open a browser or write a file here. `gh` only takes options that are written in full.
   if ((program === 'gh' ? READING_GH : READING_GLAB).test(`${group.text} ${action.text}`)) return null;
   if (['alias', 'config', 'extension'].includes(group.text)) return maybe(`It changes the settings of ${program}, which can start a program.`);
   return CHANGING_GH.test(action.text) ? post : maybe(`Puffin does not know “${program} ${group.text} ${action.text}”. It could change something on ${place}.`);
@@ -354,10 +456,11 @@ function ofApi(rest: Word[], command: Command, post: Sending, cannotTell: Sendin
   let isUnclear = false;
   for (let index = 0; index < rest.length; index++) {
     const word = rest[index]!;
-    const { text, known, splits, pattern } = word;
+    const { text, known } = word;
+    if (canAdd(word)) isUnclear = true;
     if (!text.startsWith('-')) {
-      // One word of its own is the address. What can become several words can also be options.
-      if (address || (splits && !pattern && text === '')) isUnclear = true;
+      // One word of its own is the address.
+      if (address) isUnclear = true;
       else address = word;
       continue;
     }
@@ -370,6 +473,7 @@ function ofApi(rest: Word[], command: Command, post: Sending, cannotTell: Sendin
     }
     const value: Word | undefined = long === undefined && known ? rest[++index] : { ...word, text: long ?? '' };
     if (!value) continue;
+    if (canAdd(value)) isUnclear = true;
     if (name === '-X' || name === '--method') method = method && !isReading(method) ? method : value;
     else if (name === '--input') inputs.push(value);
     else if (/^(-F|-f|--field|--raw-field|--form)$/.test(name)) fields.push(value);
@@ -377,7 +481,7 @@ function ofApi(rest: Word[], command: Command, post: Sending, cannotTell: Sendin
   }
   if (method && !method.known) return cannotTell;
   if (method && !isReading(method)) return post;
-  if (address && /(^|\/)graphql$/.test(address.text)) return ofGraphql(fields, inputs, command, post, cannotTell);
+  if (address && /(^|\/)graphql$/.test(address.text)) return worst([ofGraphql(fields, inputs, command, post, cannotTell), isUnclear ? cannotTell : null]);
   if (!method && (fields.length || inputs.length)) return post;
   return isUnclear ? cannotTell : null;
 }

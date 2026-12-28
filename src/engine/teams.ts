@@ -385,7 +385,7 @@ export class Teams {
       for (const { id, title } of reviewers) this.store.putTask(this.newTask(lead.id, { workerId: id, title: reviewers.length > 1 ? `${REVIEW}: ${title}` : REVIEW, text: 'Look at all the work together: whether it does what was asked, and what is wrong or missing in it.', after: tasks.map((one) => one.id), isReview: true }));
     });
     return [
-      `${item.isByItself ? 'The user chose that a team starts without a question.' : 'The user agreed.'} It starts when your turn ends, so end it now, with one sentence to the user at most. ${members.map(({ title, agentId }) => `${title} is ${agentId}`).join(', ')}.`,
+      `${item.isByItself ? 'The user chose that a team starts without a question.' : 'The user agreed.'} It starts when your turn ends, so end it now, without a message to the user: they see the team at work. ${members.map(({ title, agentId }) => `${title} is ${agentId}`).join(', ')}.`,
       'Puffin wakes you when someone asks you something, when a task gets stuck, and when all of it is done. The work of the others comes into your copy by itself, after Puffin tested it. Do not do their tasks, and do not ask them how far they are.',
     ].join('\n');
   }
@@ -1300,7 +1300,7 @@ export class Teams {
     const namesOf = (ids: string[]) => ids.map((id) => this.store.repository(id)!.name).join(' and ');
     const failing = testsFailAlready.filter((id) => !testsMayFailAnew.includes(id));
     this.store.write(() => {
-      const text = ['The team is done, and all of its work is in your copy. Tell the user in a few sentences what it does now, and what is good to know.', ...(open.length ? ['The reviewer found this, and it is still open. Say so:', ...open] : []), ...(failing.length ? [`The tests of ${namesOf(failing)} fail, and they did so without the work of the team too. Say so.`] : []), ...(testsMayFailAnew.length ? [`The tests of ${namesOf(testsMayFailAnew)} failed before, and maybe in a new way now. Say so.`] : [])].join('\n');
+      const text = ['The team is done, and all of its work is in your copy. Tell the user in a few sentences what it does now, and what is good to know.', ...(open.length ? ['The reviewer found this, and it is still open. Say so:', ...open] : this.open(lead.id).some(({ isReview }) => isReview) ? ['The work was reviewed, and nothing that the review found is still open. Say so in a few words, and what the review could not check when it told you that.'] : []), ...(failing.length ? [`The tests of ${namesOf(failing)} fail, and they did so without the work of the team too. Say so.`] : []), ...(testsMayFailAnew.length ? [`The tests of ${namesOf(testsMayFailAnew)} failed before, and maybe in a new way now. Say so.`] : [])].join('\n');
       if (!this.inbox(lead).some((one) => one.from === null && one.text === text)) this.send({ chatId: lead.id, from: null, to: [lead.id], taskId: null, kind: 'message', text, needsAnswer: true });
       this.turn(this.store.chat(lead.id)!, null);
       const { team, ...now } = this.store.chat(lead.id)!;

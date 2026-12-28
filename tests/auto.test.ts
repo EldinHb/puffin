@@ -128,7 +128,9 @@ test('in Auto a rule of the user does not let through what nobody can tell, beca
   const claude = checkOf('claude', { allow: ['Bash(gh api *)', 'Bash(git log *)'] });
   expect(await claude.run('gh api $args')).toBe('asks');
   expect(claude.asked[0]).toMatchObject({ reason: expect.stringContaining('A rule in your settings') as string });
-  expect(await claude.run('gh api repos/a/b/issues/$n')).toBe('agent');
+  expect(await claude.run('gh api "repos/a/b/issues/$n"')).toBe('agent');
+  // This can be `n="1 -X POST"`, and with the rule nobody else looks.
+  expect(await claude.run('gh api repos/a/b/issues/$n')).toBe('asks');
   expect(await claude.run('git $x')).toBe('agent');
   expect(await checkOf('antigravity', { allow: ['command(git)'] }).run('git p')).toBe('asks');
 });

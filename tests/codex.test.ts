@@ -99,7 +99,7 @@ test('commands that only read, simple changes in the project, and the rest', () 
   for (const command of ['', ' \n', "/bin/zsh -lc ''"]) expect(does(command), command).toBe('reads');
   for (const command of ['touch a.txt', 'mkdir -p src/x', 'rm -rf src', 'mv a.txt b.txt', 'echo x > a.txt', "cat > a.txt <<'E'\nx\nE", "sed -i '' 's/a/b/g' a.txt", 'cd src && touch a']) expect(does(command), command).toBe('edits');
   for (const command of [
-    'npm test', 'node -p 1', 'cat "$X"', 'ls $(node x.js)', 'find . -delete', 'find . -exec rm {} +', 'rg --pre ./x a', 'sort -o a.txt b.txt', 'git push', 'git diff --output=x', 'git -c a=b status', 'git branch x', 'git stash',
+    'npm test', 'node -p 1', 'cat "$X"', 'ls $(node x.js)', 'find . -delete', 'find . -exec rm {} +', 'rg --pre ./x a', 'sort -o a.txt b.txt', 'sort --outp=a.txt b.txt', 'sort --compress-prog=./x b.txt', 'git log --outp=x', 'git diff --ext-d', 'git push', 'git diff --output=x', 'git -c a=b status', 'git branch x', 'git stash',
     'touch ../x', 'echo x > ../x', 'cd .. && touch x', 'touch ~/x', 'rm .git/index', 'echo x > .codex/config.toml', 'mkdir -p .agents/skills', `sed -i '' 's/a/b/;w /etc/x' a.txt`, "sed 's/a/b/e' a.txt", 'PATH=. ls', 'cat "a', "/bin/zsh -lc 'x'", "/bin/zsh -lc '' x",
     `cat ${homedir()}/.ssh/id_rsa`, 'cat < ~/.aws/credentials', 'grep -r x ~', 'cat $HOME/.netrc',
   ]) expect(does(command), command).toBe('other');

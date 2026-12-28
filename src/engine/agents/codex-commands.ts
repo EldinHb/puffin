@@ -12,17 +12,17 @@ import { leavesFolder, readsKeys, ruleInWords } from './claude-tools.ts';
 const READERS = new Set(
   '[ basename cat cd cksum cmp column comm cut diff dirname du echo egrep false fgrep grep head id jq ls md5 nl paste printf pwd readlink realpath shasum sleep stat tail test tr true type uname wc which whoami'.split(' '),
 );
-/** These only read without such an option. */
+/** These only read without such an option. A long one can be cut short. */
 const READS_WITHOUT: Record<string, RegExp> = {
-  date: /^(-s|--set)/,
-  file: /^(-[a-zA-Z]*C|--compile)/,
+  date: /^(-s|--s)/,
+  file: /^(-[a-zA-Z]*C|--c)/,
   find: /^-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)$/,
   rg: /^(--pre|--hostname-bin|-[a-zA-Z]*z|--search-zip)/,
-  sort: /^(-[a-zA-Z]*[oT]|--output|--compress-program|--temporary-directory)/,
+  sort: /^(-[a-zA-Z]*[oT]|--o|--co|--t)/,
 };
 /** Of git, with options that write a file or start a program left out. */
 const GIT_READERS = new Set('blame cat-file describe diff for-each-ref log ls-files ls-tree merge-base name-rev rev-list rev-parse shortlog show status'.split(' '));
-const GIT_WRITES = /^(--output|--ext-diff|--textconv|-O|--open-files)/;
+const GIT_WRITES = /^(--ou|--ext|--textc|-O|--op)/;
 /** With these words after them they only show something. */
 const GIT_LISTS: Record<string, RegExp> = {
   branch: /^(-[arv]+|--show-current|--list|--all|--remotes|--verbose)$/,

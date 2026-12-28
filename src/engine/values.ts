@@ -229,7 +229,8 @@ class Filler {
       const name = rest[0]?.text;
       if (!name || !/^[a-zA-Z_]\w*$/.test(name)) return;
       const items = rest[1]?.text === 'in' ? values.slice(2).flatMap((one) => one.flat()) : (args ?? [UNKNOWN]);
-      this.add(name, items.map((item) => [item.splits && !item.pattern ? { ...item, splits: false } : item]));
+      const isSplit = !this.scope.variables.has('IFS'); // Else it can be split in another way than before.
+      this.add(name, items.map((item) => [item.splits && !item.pattern ? { ...item, splits: false, ...(isSplit && { isSplit }) } : item]));
     } else if (program !== undefined && READS.has(program)) {
       if (program === 'printf' && rest[0]?.text !== '-v') return;
       for (const { text } of rest) if (/^[a-zA-Z_]\w*$/.test(text)) this.add(text, [[UNKNOWN]]);
@@ -262,7 +263,7 @@ function joined(words: Word[], value: Word[], part: Part): Word[] {
   const splits = !isText && 'splits' in part && part.splits;
   const pieces = splits
     ? value.flatMap((word): Word[] => {
-        if (!word.known) return [{ ...word, splits: true }];
+        if (!word.known) return [{ ...word, splits: !word.isSplit }];
         return word.text.split(/\s+/).map((text) => (/[*?[]/.test(text) ? { text, known: false, splits: true, pattern: true } : sure(text)));
       })
     : value;
