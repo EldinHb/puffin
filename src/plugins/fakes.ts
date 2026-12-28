@@ -8,8 +8,8 @@ import { fakeSchedules } from './schedules/fake.ts';
 import { fakeSearch } from './search/fake.ts';
 import { fakeTerminal } from './terminal/fake.ts';
 
-/** What plays the built-in plugins with the fake agent. `pace` is the time of one step, in milliseconds. */
-export function fakePlugins(pace = 15) {
+/** What plays the built-in plugins with the fake agent. `pace` is the time of one step, in milliseconds. `onRefused` hears that the played GitHub refused a push of a chat, because somebody else pushed. */
+export function fakePlugins(pace = 15, onRefused?: (chatId: string) => void) {
   const files = new FakeFiles();
-  return [fakeFiles(files, pace), fakeSearch(files, pace), fakeGit(pace), fakeTerminal(), boardPlugin, fakeSchedules(), fakeBrowser(), ledger];
+  return [fakeFiles(files, pace), fakeSearch(files, pace), fakeGit(pace, onRefused), fakeTerminal(), boardPlugin, fakeSchedules(), fakeBrowser(), ledger];
 }

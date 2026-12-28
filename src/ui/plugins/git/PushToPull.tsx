@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from 'react';
-import type { BranchesOf, ResultItem } from '../../../protocol/index.ts';
+import type { BranchesOf, Problem, ResultItem } from '../../../protocol/index.ts';
 import { lookAtBranches, useBranches } from '../../chat/branches.ts';
+import { Notice } from '../../chat/Notice.tsx';
 import { nameOf } from '../../chat/repositories.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { plural } from '../../lib/text.ts';
@@ -28,6 +29,12 @@ export function usePush(at: { chatId: string; repositoryId: string; branch: stri
   return { isBusy, problem, push };
 }
 
+/** Somebody else pushed since. */
+export const isApart = (state: Branch['state'] | undefined) => state === 'diverged' || state === 'behind';
+
+/** With nothing of its own on it, the branch only has to get what is new, for which there is a button. */
+export const refusalOf = (problem: Problem, state: Branch['state'] | undefined): Problem => (problem.code === 'diverged' && state === 'behind' ? { ...problem, fix: null } : problem);
+
 /** The first lines of what goes along. */
 export const Subjects = ({ toPush: { count, subjects } }: Pick<ToPush, 'toPush'>) => (
   <>
@@ -46,18 +53,30 @@ export function PushToPull({ item }: { item: ResultItem }) {
   const places = useBranches(item.chatId, true, true);
   if (!canRead()) return null;
   return item.repositories.map(({ repositoryId, accepted }) => {
-    const { pull, toPush } = places?.find((one) => one.repositoryId === repositoryId)?.branches.find(({ name }) => name === accepted?.branch) ?? {};
-    if (!pull || pull.state !== 'open' || !toPush || toPush.commit !== accepted?.commit || !toPush.result) return null;
-    return <One key={repositoryId} item={item} repositoryId={repositoryId} of={item.repositories.length > 1 ? nameOf(repositoryId) : null} name={accepted.branch} branch={{ pull, toPush }} />;
+    const branch = places?.find((one) => one.repositoryId === repositoryId)?.branches.find(({ name }) => name === accepted?.branch);
+    if (!accepted || branch?.pull?.state !== 'open') return null;
+    return <One key={repositoryId} item={item} repositoryId={repositoryId} of={item.repositories.length > 1 ? nameOf(repositoryId) : null} commit={accepted.commit} branch={{ ...branch, pull: branch.pull }} />;
   });
 }
 
-function One({ item, repositoryId, of, name: branch, branch: { pull, toPush } }: { item: ResultItem; repositoryId: string; of: string | null; name: string; branch: ToPush }) {
+interface OneProps {
+  item: ResultItem;
+  repositoryId: string;
+  of: string | null;
+  /** What the Accept of this result made. */
+  commit: string;
+  branch: Branch & Pick<ToPush, 'pull'>;
+}
+
+function One({ item, repositoryId, of, commit, branch: { name: branch, state, pull, toPush } }: OneProps) {
   const name = `pull request ${pull.number}${of ? ` of ${of}` : ''}`;
-  const { isBusy, problem, push: send } = usePush({ chatId: item.chatId, repositoryId, branch }, toPush.commit, name);
+  const { isBusy, problem, push: send } = usePush({ chatId: item.chatId, repositoryId, branch }, commit, name);
   /** What the user is asked about, as it was when they clicked. */
   const [asked, setAsked] = useState<ToPush | null>(null);
   const [isPushed, setPushed] = useState(false);
+  const isRefused = problem?.code === 'diverged';
+  if (isRefused && isApart(state)) return <Notice problem={refusalOf(problem, state)} />;
+  if (toPush?.commit !== commit || !toPush.result) return null;
   if (isPushed) return <p className="dim">Pushed to {name}.</p>;
   const push = async (branch: ToPush, isMeant?: boolean) => {
     setAsked(null);
@@ -66,12 +85,14 @@ function One({ item, repositoryId, of, name: branch, branch: { pull, toPush } }:
   return (
     <>
       <p>Nothing is on GitHub yet: {name} does not have this.</p>
-      <div className="row">
-        <button type="button" className="tonal" aria-disabled={isBusy || undefined} onClick={() => !isBusy && setAsked({ pull, toPush })}>
-          <Icon name="arrow_upward" />
-          {isBusy ? 'Pushing…' : `Push it to ${name}`}
-        </button>
-      </div>
+      {!isRefused && (
+        <div className="row">
+          <button type="button" className="tonal" aria-disabled={isBusy || undefined} onClick={() => !isBusy && setAsked({ pull, toPush })}>
+            <Icon name="arrow_upward" />
+            {isBusy ? 'Pushing…' : `Push it to ${name}`}
+          </button>
+        </div>
+      )}
       {problem && <KeyNotice problem={problem} onMeant={() => void push({ pull, toPush }, true)} />}
       {asked && <AskPush name={name} branch={asked} onClose={() => setAsked(null)} onPush={() => void push(asked)} />}
     </>

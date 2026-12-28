@@ -428,8 +428,10 @@ for (const isRefused of [false, true]) {
     await push.click();
     await asked.getByRole('button', { name: 'Push', exact: true }).click();
     if (isRefused) {
-      await expect(view.getByText('Somebody pushed to this pull request since. Nothing was sent.')).toBeVisible();
-      await expect(push).toBeVisible();
+      await expect(view.getByText('Somebody pushed to pull request 50 since. Nothing was sent.')).toBeVisible();
+      await expect(push).toHaveCount(0);
+      await expect(view.getByText('Nothing is on GitHub yet')).toHaveCount(0); // The branch went apart, and why it was refused is still there.
+      await expect(view.getByText('Somebody pushed to pull request 50 since.')).toBeVisible();
     } else await expect(view.getByText('Pushed to pull request 50.', { exact: true })).toBeVisible();
   });
 }

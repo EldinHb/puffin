@@ -4,7 +4,7 @@ import { reopenWith, settleAll } from './asks.ts';
 import { freeName, nameFrom } from './branch-names.ts';
 import { nameInCopy, namesOf, stillClashing } from './clashes.ts';
 import { afterNewBranch, onTargets, standsOn, targetsOf, withBranches, withLast, type BranchPlace } from './chat-branches.ts';
-import { HalfDoneError, type Accepted, type Copies, type Finished, type TellSaved } from './copies.ts';
+import { HalfDoneError, type Accepted, type Copies, type Finished, type Stands, type TellSaved } from './copies.ts';
 import type { PluginCommand } from './jobs.ts';
 import { logFault } from './log.ts';
 import { repository } from './repositories.ts';
@@ -16,6 +16,10 @@ const LASTING = new Set<Problem['code']>(['conflict', 'outdated', 'cannot-accept
 /** How much of what the tests print is kept, in characters. */
 const KEPT_OUTPUT = 20_000;
 const MOST_NAMED = 10;
+/** How the line begins that says where the chat goes on. The window knows it by this. */
+const NEXT_MESSAGE = 'Your next message';
+const STAYS_OFF = 'the hooks, allow rules and MCP servers of the project are off in this chat from now on.';
+const AND = new Intl.ListFormat('en');
 const LEFT_BEFORE = 'Leave out what was there before the agent began';
 /** As long as the first line of a commit message should be. */
 const SUBJECT = 72;
@@ -399,16 +403,31 @@ export class Results {
       // What was thrown away belongs where it was.
       if (last?.canBringBack && !last.targets) this.store.putItem({ ...last, targets: targetsOf(chat) });
       this.store.putChat(standsOn(withBranches(this.store, chat), to));
-      for (const { repositoryId, branch, onRemote } of to) {
-        const name = chat.repositories.length > 1 ? ` in ${repository(this.store, repositoryId).name}` : '';
-        this.addStep(chatId, `Go on from ${branch}${name}`, onRemote ? `The copy is on the newest commits of ${branch} on the remote, which your own ${branch} does not have yet. Others can have pushed there, so the hooks, allow rules and MCP servers of the project are off in this chat from now on.` : `The copy is on ${branch} now, with the work that was not accepted yet.`);
-      }
+      this.tellWhere(chatId, to, last?.state === 'open');
       this.toShow(chatId);
     }));
     // Nothing that it would look at changed.
     if (isMoved) await this.carryOut(chatId);
     else this.test(chatId);
     return buildsOn;
+  }
+
+  /** One line for all repositories, until the next message. It takes the place of the one from before. */
+  private tellWhere(chatId: string, to: Stands[], hasOpen: boolean) {
+    const { repositories } = this.store.chat(chatId)!;
+    const now = repositories.flatMap(({ worktree, branches }) => (worktree?.target ? [{ name: worktree.target, isOfChat: branches?.some(({ name }) => name === worktree.target) ?? false }] : []));
+    const own = now.filter(({ isOfChat }) => isOfChat);
+    const names = AND.format(new Set((own.length ? own : now).map(({ name }) => name)));
+    const turn = this.store.lastTurn(chatId);
+    const before = turn && this.store.itemsOfTurn(turn.id).findLast((item) => item.kind === 'step' && item.about !== undefined && item.title.startsWith(NEXT_MESSAGE));
+    const ahead = [...new Set(to.filter(({ onRemote }) => onRemote).map(({ branch }) => branch))];
+    const wasOff = before?.kind === 'step' && before.about!.includes(STAYS_OFF);
+    const about = [
+      hasOpen && 'The result that you have not accepted yet came along.',
+      ahead.length > 0 && `The copy is on the newest commits of ${AND.format(ahead)} on the remote, which your own branch does not have yet.`,
+      (ahead.length > 0 || wasOff) && `Others can have pushed to the remote, so ${STAYS_OFF}`,
+    ].filter(Boolean).join(' ');
+    this.addStep(chatId, `${NEXT_MESSAGE} ${own.length ? 'goes on with' : 'starts from'} ${names}`, about, null, before);
   }
 
   /** Puts the work on the branch as it is now. Returns what the agent has to solve; without that the result itself shows what it became. */
@@ -658,9 +677,9 @@ export class Results {
   }
 
   /** Says in the last turn what Puffin did by itself. */
-  private addStep(chatId: string, title: string, about: string, command: string | null = null) {
+  private addStep(chatId: string, title: string, about: string, command: string | null = null, instead?: Item) {
     const turn = this.store.lastTurn(chatId);
-    if (turn) this.store.putItem({ id: newId(), chatId, turnId: turn.id, number: this.store.nextItemNumber(chatId), createdAt: Date.now(), kind: 'step', action: command === null ? 'other' : 'command', title: visible(title), detail: command && visible(command), about: visible(about), note: null, helper: null, output: null, state: 'done' });
+    if (turn) this.store.putItem({ id: instead?.id ?? newId(), chatId, turnId: turn.id, number: instead?.number ?? this.store.nextItemNumber(chatId), createdAt: Date.now(), kind: 'step', action: command === null ? 'other' : 'command', title: visible(title), detail: command && visible(command), about: visible(about), note: null, helper: null, output: null, state: 'done' });
   }
 
   private last(chatId: string): ResultItem | undefined {

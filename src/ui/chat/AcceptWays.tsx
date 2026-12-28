@@ -7,6 +7,7 @@ import { drawNow } from '../lib/focus.ts';
 import { useStore } from '../lib/store.ts';
 import { listed } from '../lib/text.ts';
 import { openMenu } from '../shell/state.ts';
+import { BranchName } from './BranchName.tsx';
 import { namingIn, typeBranch, typedBranches, useBranches } from './branches.ts';
 import { accept, moveTo, throwAway } from './results.ts';
 import { waysFor, type Ways } from './ways.ts';
@@ -126,24 +127,25 @@ export function AcceptWays({ item, chat, isReady, isWaiting }: { item: ResultIte
           {isAsked ? 'Cancel' : 'Throw away'}
         </button>
         {first === 'new' && !isAsked && target && (
-          <button type="button" className="tonal" aria-disabled={isOff} onClick={() => void accept(item)}>
-            {into}
+          <button type="button" className="tonal" aria-disabled={isOff} aria-label={into} onClick={() => void accept(item)}>
+            <Into target={target} />
           </button>
         )}
-        <Main {...{ ways, into, isNaming, isReady, isOff }} hasName={name.trim() !== ''} needs={needs} onInto={() => void accept(item)} onMain={() => void move(null)} onChoose={askWhich} onBuild={askName} />
-        {first === 'into' && !isNaming && (
-          <button ref={more} type="button" className="icon" data-steps aria-label="Another way to accept" data-tip="Another way to accept" aria-haspopup="menu" aria-disabled={isOff} onClick={(event) => !isWaiting && askOther(event.currentTarget)}>
-            <Icon name="keyboard_arrow_down" />
-          </button>
-        )}
+        <span className="mainway">
+          <Main {...{ ways, isNaming, isReady, isOff }} hasName={name.trim() !== ''} needs={needs} onInto={() => void accept(item)} onMain={() => void move(null)} onChoose={askWhich} onBuild={askName} />
+          {first === 'into' && !isNaming && (
+            <button ref={more} type="button" className="icon" data-steps aria-label="Another way to accept" data-tip="Another way to accept" aria-haspopup="menu" aria-disabled={isOff} onClick={(event) => !isWaiting && askOther(event.currentTarget)}>
+              <Icon name="keyboard_arrow_down" />
+            </button>
+          )}
+        </span>
       </div>
     </form>
   );
 }
 
-function Main({ ways: { first, main }, into, isNaming, isReady, isOff, hasName, needs, onInto, onMain, onChoose, onBuild }: {
+function Main({ ways: { first, main, target }, isNaming, isReady, isOff, hasName, needs, onInto, onMain, onChoose, onBuild }: {
   ways: Ways;
-  into: string;
   isNaming: boolean;
   isReady: boolean;
   isOff: true | undefined;
@@ -178,11 +180,21 @@ function Main({ ways: { first, main }, into, isNaming, isReady, isOff, hasName, 
     );
   }
   return (
-    <button key={first} type="button" className={className} aria-disabled={isOff} onClick={first === 'main' ? onMain : onInto}>
-      {first === 'main' ? `Go on from ${main ?? 'the default branch'}` : into}
+    <button key={first} type="button" className={className} aria-disabled={isOff} aria-label={first === 'into' && target ? `Accept into ${target}` : undefined} onClick={first === 'main' ? onMain : onInto}>
+      {first === 'main' ? `Go on from ${main ?? 'the default branch'}` : <Into target={target} />}
     </button>
   );
 }
+
+/** The name gives way before the words do. */
+const Into = ({ target }: { target: string | null }) =>
+  target ? (
+    <>
+      Accept into <BranchName name={target} />
+    </>
+  ) : (
+    'Accept'
+  );
 
 function Name({ name, isAsked, isWaiting, onName }: { name: string; isAsked: boolean; isWaiting: boolean; onName: (name: string) => void }) {
   const input = useRef<HTMLInputElement>(null);

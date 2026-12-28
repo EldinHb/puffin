@@ -207,7 +207,7 @@ const Pulls = ({ pulls }: { pulls: (Pull | undefined)[] }) => {
 /** All that a chat has, in one line. */
 const BranchLine = ({ rows }: { rows: BranchRow[] }) => (
   <span className="line">
-    <Icon name="call_split" />
+    {rows.some((row) => isTrouble(mainOf(row))) ? <Icon name="error" className="trouble" /> : <Icon name="call_split" />}
     {rows.length > 1 ? <span className="many">{rows.length} branches</span> : <BranchName name={rows[0]!.name} />}
     <Pulls pulls={rows.flatMap(({ all }) => all.map(({ pull }) => pull))} />
   </span>

@@ -29,7 +29,8 @@ export function branchOf(about: string | null) {
   return { chatId, repositoryId, branch: branch.join('/') };
 }
 
-export const openBranchChanges = (chatId: string, repositoryId: string, branch: string) => openTab(BRANCH_CHANGES, `${chatId}/${repositoryId}/${branch}`, { isBeside: true });
+/** In the pane of the tab with the branches. */
+export const openBranchChanges = (chatId: string, repositoryId: string, branch: string, beside: string) => openTab(BRANCH_CHANGES, `${chatId}/${repositoryId}/${branch}`, { beside });
 
 /** Puts a line in the reply box of the chat, for the user to say something about. */
 export function talkAbout(chatId: string, place: string) {

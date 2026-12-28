@@ -252,9 +252,12 @@ const NOT_SENT = 'Your last message is not sent yet';
 /** What Puffin itself did or left out, such as putting files of the user away: that must not stay folded. */
 const isTold = ({ about, title }: StepItem) => about !== undefined && !HAS_OWN_PLACE.test(title);
 
+/** Where the chat goes on after the user chose another branch. */
+const GOES_ON = /^Your next message /;
+
 const Told = ({ step }: { step: StepItem }) => (
   <Entering as="div" kind="rise" className="msg told" id={step.id}>
-    <Icon name={step.action === 'command' ? 'play_arrow' : 'settings'} />
+    <Icon name={step.action === 'command' ? 'play_arrow' : GOES_ON.test(step.title) ? 'call_split' : 'settings'} />
     <p>
       <b>{step.title}.</b> {step.about}
       {step.detail && (

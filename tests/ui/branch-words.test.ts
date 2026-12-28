@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { BranchesOf, Chat } from '../../src/protocol/index.ts';
-import { branchesNow, isTrouble, mostAbout, pullsShort, saidInFull, shownInList, usable, type BranchNow, type Pull } from '../../src/ui/chat/branch-words.ts';
+import { branchesNow, isOver, isTrouble, mostAbout, pullsShort, saidInFull, shownInList, usable, type BranchNow, type Pull } from '../../src/ui/chat/branch-words.ts';
 
 type Repository = Chat['repositories'][number];
 const repository = (id: string, target: string | null, branches: Repository['branches']) => ({ repositoryId: id, access: 'write', worktree: { target }, branches }) as unknown as Repository;
@@ -12,7 +12,9 @@ test('a branch says one thing, the first that is true', () => {
   const all: [Partial<BranchNow>, string | null][] = [
     [{ pull: pull('merged'), state: 'gone' }, 'Merged, so nothing more goes into it'],
     [{ state: 'gone', pull: pull('closed') }, 'Not on this computer any more'],
+    [{ pull: pull('merged'), isCurrent: true }, 'Merged. Start something separate for new work'],
     [{ pull: pull('closed'), state: 'behind' }, 'Closed, so nothing more goes into it'],
+    [{ pull: pull('closed'), isCurrent: true }, 'Closed. Start something separate, or open it again on GitHub'],
     [{ state: 'behind', pull: pull('open') }, 'GitHub has newer commits'],
     [{ state: 'behind', remote: 'the remote' }, 'The remote has newer commits'],
     [{ state: 'diverged', pull: pull('open') }, 'Has other commits here than on GitHub'],
@@ -33,6 +35,9 @@ test('a mark only for what stands in the way', () => {
   expect(isTrouble(branch({ state: 'behind', pull: pull('merged') }))).toBe(false);
   expect(isTrouble(branch({ state: 'gone' }))).toBe(false);
   expect(isTrouble(branch({ state: 'gone', isCurrent: true }))).toBe(true);
+  // Every chat whose work is done has one of these, so the list of chats does not warn about it.
+  expect([isTrouble, isOver].map((is) => is(branch({ pull: pull('merged'), isCurrent: true })))).toEqual([false, true]);
+  expect(isOver(branch({ pull: pull('merged') }))).toBe(false);
 });
 
 test('pull requests in a few letters', () => {

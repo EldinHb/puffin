@@ -57,10 +57,11 @@ export function useOnGitHub(repositoryIds: string[]): ReadonlyMap<string, boolea
 }
 
 /** In Puffin's own tab, beside the chat that it belongs to. */
-export function openPull({ url, number }: { url: string; number: number }) {
+/** Beside the focused pane, or in the pane of this tab. */
+export function openPull({ url, number }: { url: string; number: number }, beside?: string) {
   const repository = /^https:\/\/[^/]+\/([^/]+\/[^/]+)\//.exec(url)?.[1] ?? '';
   if (!known.get()[url]) learn({ kind: 'pull-request', url, repository, number, title: `Pull request ${number}` });
-  return openTab(TABS['pull-request'], url, { isBeside: true });
+  return openTab(TABS['pull-request'], url, beside ? { beside } : { isBeside: true });
 }
 
 export const canRead = () => pluginsOn().some(({ id }) => id === 'git');

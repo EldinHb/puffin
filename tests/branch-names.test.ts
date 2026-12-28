@@ -45,6 +45,8 @@ test('words become a name', () => {
   expect(nameFrom('霜')).toBe('');
   expect(nameFrom('-- ')).toBe('');
   expect(nameFrom('one two three four five six seven eight nine ten')).toBe('one-two-three-four-five-six-seven-eight');
+  expect(nameFrom('Warn about frost on the day of the garden, not of the server')).toBe('warn-about-frost-on-the-day');
+  expect(nameFrom('Log in')).toBe('log-in'); // Nothing was cut.
   expect(isPlainName(nameFrom('x'.repeat(300)))).toBe(true);
 });
 

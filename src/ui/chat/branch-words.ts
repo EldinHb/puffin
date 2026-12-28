@@ -87,13 +87,16 @@ export const isFinished = ({ state, pull }: BranchNow) => pull?.state === 'merge
 export const isTrouble = (branch: BranchNow) =>
   (!isFinished(branch) && (branch.state === 'behind' || branch.state === 'diverged')) || (branch.isCurrent && branch.state === 'gone' && branch.pull?.state !== 'merged');
 
+/** The next message would go on with it, and nothing more can go into it. That is so in every chat whose work is done, so only the places where the next message is chosen warn about it. */
+export const isOver = (branch: BranchNow) => branch.isCurrent && isFinished(branch);
+
 const upper = (text: string) => text[0]!.toUpperCase() + text.slice(1);
 
 /** The one thing that is most worth knowing about it. Null when that is only its open pull request, or nothing. */
-export function mostAbout({ pull, state, toPush, remote }: BranchNow): string | null {
-  if (pull?.state === 'merged') return 'Merged, so nothing more goes into it';
+export function mostAbout({ isCurrent, pull, state, toPush, remote }: BranchNow): string | null {
+  if (pull?.state === 'merged') return isCurrent ? 'Merged. Start something separate for new work' : 'Merged, so nothing more goes into it';
   if (state === 'gone') return 'Not on this computer any more';
-  if (pull?.state === 'closed') return 'Closed, so nothing more goes into it';
+  if (pull?.state === 'closed') return isCurrent ? 'Closed. Start something separate, or open it again on GitHub' : 'Closed, so nothing more goes into it';
   if (state === 'behind') return `${upper(remote ?? 'the remote')} has newer commits`;
   if (state === 'diverged') return `Has other commits here than on ${remote ?? 'the remote'}`;
   if (toPush) return `${plural(toPush.count, 'commit')} not pushed yet`;
@@ -120,7 +123,7 @@ export function pullsShort(pulls: (Pull | undefined)[]): string {
 }
 
 /** Of the branches in one row, the one that needs a look first. */
-export const mainOf = ({ all }: BranchRow) => all.find(isTrouble) ?? all.find(({ toPush }) => toPush) ?? all.find((one) => !isFinished(one)) ?? all[0]!;
+export const mainOf = ({ all }: BranchRow) => all.find(isTrouble) ?? all.find(isOver) ?? all.find(({ toPush }) => toPush) ?? all.find((one) => !isFinished(one)) ?? all[0]!;
 
 /** Those that the user can go on with, and the one that they are on. */
 export const usable = (rows: BranchRow[]) => rows.filter(({ isFinished, isCurrent }) => !isFinished || isCurrent);

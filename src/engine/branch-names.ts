@@ -52,9 +52,12 @@ export function styleOf(refs: string[]): string[] {
 
 export const isPlainName = (name: string) => name.length <= LONGEST_NAME && PLAIN.test(name) && !NOT_IN_GIT.test(name) && !GIT_WORDS.test(name);
 
+/** With one of these at its end, a name that was cut stops in the middle of a sentence. */
+const SMALL_WORDS = /(?:-(?:a|an|and|as|at|because|but|by|for|from|if|in|into|is|of|on|or|so|than|that|the|their|this|to|when|where|while|with|without))+$/;
+
 /** "Fix the date!" as the name of a branch. Empty when nothing plain is in it. */
-export const nameFrom = (text: string) =>
-  text
+export function nameFrom(text: string): string {
+  const all = text
     .trim()
     .split('\n')[0]!
     .toLowerCase()
@@ -62,9 +65,12 @@ export const nameFrom = (text: string) =>
     .normalize('NFKD')
     .replace(/[\u0300-\u036f'’]/g, '')
     .replace(/[^a-z0-9]+/g, '-')
-    .replace(new RegExp(`^(.{0,${MOST_OF_WORDS}})(?:-.*)?$`), '$1')
-    .slice(0, LONGEST_NAME)
     .replace(/^-+|-+$/g, '');
+  if (all.length <= MOST_OF_WORDS) return all;
+  // Between two words, or in one that is too long itself.
+  const cut = new RegExp(`^(.{0,${MOST_OF_WORDS}})-`).exec(all)?.[1];
+  return cut ? cut.replace(SMALL_WORDS, '') : all.slice(0, LONGEST_NAME).replace(/-+$/, '');
+}
 
 /** The first of these that can be a name, with a number behind it when one of the repositories has it already. */
 export function freeName(wishes: string[], known: KnownNames[]): string {

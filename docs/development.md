@@ -621,7 +621,7 @@ A word in the message chooses what it does:
 | `rewritten` in the first message | The first Accept is refused, because the branch was rewritten (`outdated`). Bringing it up to date starts no turn |
 | `program`, `picture`, later too | A file that can now be run as a program (`canRun`); one that is not text (`isBinary`) |
 | `both`, `submodule`, `hook`, `why`, later too | Changes in every repository; a gap; a commit hook that Accept does not run (`skippedHooks`); a turn that changes nothing |
-| After an Accept into a new branch, in the title: `merged pull`, `closed pull`, `remote moved`, `branch gone`, `diverged`, `to push`, `builds on` | How `loadBranches` shows that branch, and what Accept, `getNewerCommits`, `chooseBranch` and `loadBranchChanges` then refuse. The first two and `to push` count once its pull request is open |
+| After an Accept into a new branch, in the title: `merged pull`, `closed pull`, `remote moved`, `branch gone`, `diverged`, `to push`, `builds on`, `slow branch` | How `loadBranches` shows that branch, and what Accept, `getNewerCommits`, `chooseBranch` and `loadBranchChanges` then refuse. The first two and `to push` count once its pull request is open. With `slow branch` it takes a while before the chat is on another one |
 | `other branch` | Commits on `feature` in the copy, which are not in the result (`worktree.kept`), for removing the chat |
 | `take the rest back`, `leave out`, later too | The agent takes back what is not accepted yet; Puffin leaves changes out and says so in the chat (`about` of a step) |
 | `large` | A changed file of 20,000 lines |
@@ -632,7 +632,7 @@ A word in the message chooses what it does:
 | `by hand` in the first message | Bring back and undoing a rewind replace a file that you changed in the copy (`saved`) |
 | `low room` in the first message | The disk is nearly full (`state.lowRoom`), until you delete something of `listKept` |
 | `unnamed`, `own message` | The agent proposes no commit message, so it is made from yours; the other repositories get a message of their own |
-| `to push of others`, `no connection` in the title | What can be pushed is not of this chat (`toPush` without `result`); no remote answers. All of these count for the title as it is now, so rename the chat to play another one |
+| `to push of others`, `push refused`, `no connection` in the title | What can be pushed is not of this chat (`toPush` without `result`); somebody else pushed since, so a push is refused and the branch is `diverged` after it (with `remote moved` too: `behind`); no remote answers. All of these count for the title as it is now, so rename the chat to play another one |
 | `call the branch fix/frost` | The agent proposes that name for a new branch. In the played repositories `main`, `feature` and `fix/frost` are taken |
 | `repository` | Asks for the folder `greenhouse-api` beside yours. With `only read` too: to read it |
 | `team`, best in the first message | Proposes a team; see below |

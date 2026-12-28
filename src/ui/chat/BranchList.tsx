@@ -9,8 +9,9 @@ import { createStore, useStore } from '../lib/store.ts';
 import { cx, dayAndTime, listed } from '../lib/text.ts';
 import { openPull } from '../plugins/git/github.ts';
 import { BranchName } from './BranchName.tsx';
-import { isTrouble, mainOf, mostAbout, pullsShort, usable, type BranchRow, type Pull } from './branch-words.ts';
-import { goOnWith, moving, type Refusal } from './branches.ts';
+import { isOver, isTrouble, mainOf, mostAbout, pullsShort, usable, type BranchRow, type Pull } from './branch-words.ts';
+import { goOnWith, moving, whyNot, type Refusal } from './branches.ts';
+import { showSnack } from '../shell/state.ts';
 import { goToName, openBranches } from './open-branches.ts';
 import { nameOf } from './repositories.ts';
 import { useBranchesOf, whyFixed, type BranchesOfChat } from './useBranchesOf.ts';
@@ -23,6 +24,8 @@ const useIsOpen = (tabId: string) => useStore(list, (one) => one?.tabId === tabI
 
 /** Letters of a name that always have room, and with them its end. */
 const LEAST = 11;
+/** Letters of a name that fit beside all the rest in a wide window. */
+const FITS = 24;
 const NEW = (from: string) => `New branch, from ${from}`;
 
 export function openBranchList(tabId: string) {
@@ -53,14 +56,14 @@ export function BranchChip({ tabId, chat }: { tabId: string; chat: Chat }) {
   const now = rows.filter(({ isCurrent }) => isCurrent);
   const first = now[0];
   const main = first && mainOf(first);
-  const isWrong = main !== undefined && isTrouble(main);
+  const isWrong = main !== undefined && (isTrouble(main) || isOver(main));
   const about = !first || isWrong ? '' : main!.toPush ? 'not pushed yet' : pullsShort(first.all.map(({ pull }) => pull));
   const goesOn = first ? listed(now.map(({ name }) => name)) : `a new branch from ${separateFrom}`;
   const why = main && (mostAbout(main) ?? about);
   return (
     <button
       type="button"
-      className="chip branchchip"
+      className={cx('chip branchchip', (first?.name.length ?? 0) > FITS && 'long')}
       aria-haspopup="dialog"
       aria-expanded={isOpen}
       aria-label={`Your next message goes on with ${goesOn}${why ? `. ${why}` : ''}`}
@@ -111,7 +114,7 @@ function OpenList({ tabId, chat: state }: { tabId: string; chat: ChatState }) {
     if (isCurrent) return closeList(tabId, true);
     if (fixed || isMoving) return;
     const refused = await goOnWith(chat.id, name);
-    if (list.get()?.tabId !== tabId) return;
+    if (list.get()?.tabId !== tabId) return refused ? showSnack(whyNot(refused).message) : undefined;
     // The row can be gone already, and then the user can be typing.
     const { activeElement } = document;
     if (!refused) return closeList(tabId, activeElement === document.body || !!box.current?.contains(activeElement));
@@ -163,7 +166,7 @@ function OpenList({ tabId, chat: state }: { tabId: string; chat: ChatState }) {
           )}
           {can.map((row) => (
             <Row key={row.name} icon={row.isCurrent ? 'check_circle' : 'call_split'} isCurrent={row.isCurrent} isOff={isOff} name={row.name} says={saysOf(row, hasMore)} onPick={() => void pick(row.name, row.isCurrent)}>
-              {row.all.map(({ repositoryId, pull }) => pull && <PullButton key={repositoryId} pull={pull} of={hasMore ? nameOf(repositoryId) : null} onOpen={() => closeList(tabId, false)} />)}
+              {row.all.some(({ pull }) => pull) && row.all.map(({ repositoryId, pull }) => pull && <PullButton key={repositoryId} pull={pull} of={hasMore ? nameOf(repositoryId) : null} onOpen={() => closeList(tabId, false)} />)}
             </Row>
           ))}
           {!separateFrom && <Row icon="add" isOff={isOff} name="Start something separate" says={`A new branch from ${from}, without the work above`} onPick={() => void pick(null, false)} />}

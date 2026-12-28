@@ -324,7 +324,7 @@ export class Pulls {
         if (there === commit) return this.tools.out.isThere(pushOf(part));
         if (!there) throw new ProblemError('not-found', `The remote has no branch ${branch} any more. Nothing was sent.`, 'Look at the pull request on GitHub.');
         const isOlder = (await ask(git, 'cat-file', '-e', `${there}^{commit}`)) !== null && (await ask(git, 'merge-base', '--is-ancestor', there, commit)) !== null;
-        if (!isOlder) throw new ProblemError('diverged', `The remote has commits on ${branch} that this work does not have, for example because somebody pushed there. Nothing was sent.`, `Pull ${branch} first, then let the agent go on from there.`);
+        if (!isOlder) throw new ProblemError('diverged', `Somebody pushed to pull request ${pull.number} since. Nothing was sent.`, `Bring them together with \`git pull\` on ${branch}, then push again.`);
         const now = Number(await git('rev-list', '--count', commit, `^${there}`));
         if (now !== count) throw new ProblemError('too-late', `This would send ${now} ${now === 1 ? 'commit' : 'commits'}, and not the ${count} that you saw. Nothing was sent.`, 'Look at the branches of this chat again.');
         await askAboutKeys(host, [await messagesOf(host, top, { commit, known: there, remote })], isMeant);

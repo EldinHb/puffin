@@ -493,6 +493,10 @@ ul.about { flex-wrap: wrap; gap: 4px; min-width: 0; padding: 0; list-style: none
 .msg > p > .good { color: var(--good); }
 .branchform { display: flex; flex-direction: column; gap: 8px; }
 .row.waits { min-height: 60px; } /* What comes there takes about this much, so nothing below it moves. */
+.branchform .row.end { min-width: 0; }
+/* The other ways stand beside the main one, also where a long name of a branch is cut. */
+.mainway { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.branchform :is(.filled, .tonal):has(.mid) { min-width: 0; max-width: 100%; }
 .branchform label { display: flex; flex-direction: column; gap: 4px; }
 
 /* The branches of a chat, the same marks in all places. */
@@ -517,6 +521,8 @@ ul.about { flex-wrap: wrap; gap: 4px; min-width: 0; padding: 0; list-style: none
 .composer .branchchip > .ic { flex: none; }
 /* The others give way first: this one prevents a mistake. */
 .composer .chips:has(.branchchip) .model { flex-shrink: 1000; min-width: 96px; }
+/* Two repositories take room too: first the cost goes, then the word behind their number, and only then the name is cut. */
+.composer .chips:has(.branchchip):has(.repositories) .use, .composer .chips:has(.branchchip.long) :is(.use, .unit, .unit-short) { display: none; }
 .branchchip .trouble { color: var(--error); }
 .chat:not(.new) > .foot > .branchpop {
   position: absolute;
@@ -575,7 +581,7 @@ ul.about { flex-wrap: wrap; gap: 4px; min-width: 0; padding: 0; list-style: none
 
 /* The panel: a small map, from the default branch to each of them. */
 .mapin { display: grid; gap: 14px; }
-.mapin h2:focus:not(:focus-visible) { outline: none; }
+.mapin h2:focus { outline: none; } /* It has the focus so that a screen reader begins there. */
 .trunk { display: flex; align-items: center; gap: 8px; }
 .mapin ol { position: relative; display: grid; gap: 10px; margin-left: 7px; padding: 8px 0 0 22px; list-style: none; }
 .node { position: relative; min-width: 0; }

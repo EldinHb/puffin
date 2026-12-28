@@ -170,16 +170,43 @@ test('who types while the branch changes keeps the focus', async ({ garden }) =>
   await expect(garden.box).toBeFocused();
 });
 
+test('a message that is sent while the chat goes to another branch goes after that, and not when it cannot go there', async ({ garden }) => {
+  const box = garden.view.getByRole('textbox', { name: 'Message' });
+  await garden.say('A job: warn for frost');
+  await accept(garden, 'fix/one');
+  await retitle(garden, 'A job on a slow branch');
+  await chip(garden).click();
+  await pick(garden, 'Start something separate').click();
+  await expect(chip(garden)).toContainText('New branch, from main');
+  await garden.send('Now a map');
+  await expect(garden.view.locator('.bubble')).toHaveText(['A job: warn for frost', 'Now a map']);
+  await expect(garden.view.locator('.notice')).toHaveCount(0);
+  await accept(garden, 'try/map');
+
+  // The user went on typing, so the list is gone when the answer comes.
+  await retitle(garden, 'A job on a slow branch that builds on it');
+  await chip(garden).click();
+  await pick(garden, 'fix/one').click();
+  await garden.send('Only for fix/one');
+  await expect(garden.view).toContainText('needs try/map, so this chat goes on there. Your message was not sent.');
+  await expect(box).toHaveValue('Only for fix/one');
+  await expect(garden.view.locator('.bubble')).toHaveCount(2);
+  await expect(chip(garden)).toContainText('try/map');
+});
+
 test('what changed on a branch shows all of it, and a refusal in words', async ({ garden }) => {
   await garden.say('A job: warn for frost');
   await accept(garden, 'fix/one');
   await garden.palette('Branches of this chat');
   await expect(panel(garden).getByRole('heading', { name: 'Branches of this chat' })).toBeFocused();
+  expect(await card(garden, 'fix/one').page().evaluate(() => getComputedStyle(document.activeElement!).outlineStyle)).toBe('none');
+  const panes = await garden.page.locator('.pane').count();
   await card(garden, 'fix/one').getByRole('button', { name: 'What changed' }).click();
   const changes = garden.page.getByRole('region', { name: 'What changed in fix/one' });
   await expect(changes).toContainText('3 files changed');
   await expect(changes).toContainText('in fix/one, compared with main');
   await expect(changes.locator('section').first()).toContainText('warning.ts');
+  expect(await garden.page.locator('.pane').count()).toBe(panes); // A tab beside the branches.
   await shoot(garden, 'changes');
   await retitle(garden, 'With the branch gone');
   await garden.page.reload();
@@ -214,6 +241,7 @@ test('what is not pushed yet is there to read before one button sends it', async
   await expect(card(garden, 'fix/one').getByRole('list', { name: 'Not pushed yet' }).getByRole('listitem')).toHaveCount(1);
   await expect(chip(garden)).toHaveAccessibleName(/not pushed yet/);
   await shoot(garden, 'to push');
+  await garden.page.waitForTimeout(450); // What it sends can be read first.
   await card(garden, 'fix/one').getByRole('button', { name: 'Push it to pull request 50' }).click();
   await expect(garden.page.getByText('Pushed to pull request 50', { exact: true })).toHaveCount(1);
 });
@@ -393,4 +421,169 @@ test('four links and a long branch name fit in the message box together, wide an
   expect(menu.x).toBeGreaterThanOrEqual(0);
   expect(menu.x + menu.width).toBeLessThanOrEqual(720);
   if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/branches with links menu light.png` });
+});
+
+test('a branch that nothing more can go into warns where the next message goes, at every width', async ({ garden }) => {
+  const { page } = garden;
+  await garden.say('A job');
+  await accept(garden, 'fix/one');
+  await openPull(garden);
+  for (const [title, says] of [['A closed pull', 'Closed. Start something separate, or open it again on GitHub'], ['A merged pull', 'Merged. Start something separate for new work']] as const) {
+    await retitle(garden, title);
+    await garden.palette('Branches of this chat');
+    await chip(garden).click(); // It looks again.
+    await expect(pick(garden, 'fix/one')).toContainText(`Goes on here · ${says}`);
+    await expect(card(garden, 'fix/one')).toContainText(says);
+    await expect(chip(garden)).toHaveAccessibleName(`Your next message goes on with fix/one. ${says}`);
+    await garden.settled();
+    expect((await weakText(page)).weak).toEqual([]);
+    await page.keyboard.press('Escape');
+    for (const width of [1440, 900, 720]) {
+      await garden.size(width, 800);
+      await expect(chip(garden).locator('.trouble')).toBeVisible();
+    }
+    await garden.size(1440, 900);
+    await expect(side(garden).locator('.trouble')).toHaveCount(0); // There every finished chat would have it.
+    await shoot(garden, title.toLowerCase().slice(2));
+  }
+});
+
+test('a push that comes too late says so, is not offered again, and a fast-forward has its button', async ({ garden }) => {
+  await garden.say('A job');
+  await accept(garden, 'fix/one');
+  await openPull(garden);
+  await garden.palette('Branches of this chat');
+  await expect(card(garden, 'fix/one')).toContainText('Pull request 50 is open');
+  await retitle(garden, 'A job to push of others, push refused');
+  await chip(garden).click(); // It looks again.
+  await garden.page.keyboard.press('Escape');
+  const push = card(garden, 'fix/one').getByRole('button', { name: 'Push them to pull request 50' });
+  await expect(push).toBeVisible();
+  await garden.page.waitForTimeout(450);
+  await push.click();
+  await expect(card(garden, 'fix/one')).toContainText('Somebody pushed to pull request 50 since. Nothing was sent. Bring them together with git pull on this branch, then push again.');
+  await expect(push).toHaveCount(0);
+  await expect(card(garden, 'fix/one')).toContainText('Has other commits here than on GitHub');
+  await expect(card(garden, 'fix/one')).toContainText('Somebody pushed to pull request 50 since.');
+  await expect(card(garden, 'fix/one').getByText('git pull')).toHaveCount(1);
+  await expect(card(garden, 'fix/one')).toBeFocused();
+  await expect(side(garden).locator('.trouble')).toHaveCount(1);
+  await shoot(garden, 'push refused');
+
+  await retitle(garden, 'A job to push of others, push refused, remote moved');
+  await chip(garden).click();
+  await garden.page.keyboard.press('Escape');
+  await expect(card(garden, 'fix/one')).toContainText('GitHub has newer commits');
+  await expect(card(garden, 'fix/one')).not.toContainText('git pull');
+  await garden.page.waitForTimeout(450);
+  await card(garden, 'fix/one').getByRole('button', { name: 'Get the newer commits' }).click();
+  await expect(card(garden, 'fix/one')).toContainText('Pull request 50 is open');
+  await expect(card(garden, 'fix/one')).not.toContainText('Somebody pushed');
+});
+
+test('one line in the chat says where it goes on, until the next message', async ({ garden }) => {
+  const told = garden.view.locator('.told');
+  const chooses = async (name: string) => {
+    await chip(garden).click();
+    await pick(garden, name).click();
+    await expect(list(garden)).toHaveCount(0);
+  };
+  await garden.say('A job: warn for frost');
+  await accept(garden, 'fix/one');
+  await chooses('Start something separate');
+  await expect(told).toHaveText('Your next message starts from main.');
+  await chooses('fix/one');
+  await expect(told).toHaveText('Your next message goes on with fix/one.');
+  await chooses('Start something separate');
+  await expect(told).toHaveText('Your next message starts from main.');
+  await shoot(garden, 'told');
+  await garden.say('Now a map');
+  await expect(garden.view.getByRole('textbox', { name: 'New branch' })).toHaveValue(/./);
+  await chooses('fix/one');
+  await expect(told).toHaveText(['Your next message starts from main.', 'Your next message goes on with fix/one. The result that you have not accepted yet came along.']);
+});
+
+test('who goes to the chat while the panel changes the branch stays there', async ({ garden }) => {
+  await withTwo(garden, 'A job on a slow branch');
+  await garden.palette('Branches of this chat');
+  await card(garden, 'fix/frost-warning-time').getByRole('button', { name: 'Go on with this' }).click();
+  const box = garden.page.getByRole('textbox', { name: 'Message' });
+  await box.click();
+  await expect(card(garden, 'fix/frost-warning-time')).toContainText('Goes on here');
+  await expect(snack(garden)).toContainText('Your next message goes on with fix/frost-warning-time');
+  await garden.page.keyboard.type('Still here');
+  await expect(box).toHaveValue('Still here');
+});
+
+test('a long name is cut in the middle, on the button and in the list of chats, where only then a tip has all of it', async ({ garden }) => {
+  const { page } = garden;
+  const long = 'fix/frost-warning-shows-the-wrong-day-after-midnight-in-tokyo';
+  const tip = page.locator('.tip');
+  await garden.say('A job whose remote moved');
+  await accept(garden, 'fix/one');
+  const row = side(garden).locator('[data-chat]').first();
+  await expect(side(garden).locator('.trouble')).toHaveCount(1); // GitHub has newer commits.
+  await side(garden).locator('.mid').first().hover();
+  await page.waitForTimeout(600);
+  await expect(tip).toHaveCount(0);
+
+  await retitle(garden, 'A job: warn for frost');
+  await chip(garden).click();
+  await pick(garden, 'Start something separate').click();
+  await garden.say('Now a map');
+  await accept(garden, long);
+  await garden.say('And more');
+  const into = garden.view.getByRole('button', { name: `Accept into ${long}`, exact: true });
+  const arrow = garden.view.getByRole('button', { name: 'Another way to accept' });
+  for (const width of [1440, 900, 720]) {
+    await garden.size(width, 800);
+    await garden.settled();
+    await expect(into).toBeVisible();
+    const [a, b, card] = [(await into.boundingBox())!, (await arrow.boundingBox())!, (await garden.view.locator('.result').last().boundingBox())!];
+    expect(b.y + b.height / 2, String(width)).toBeCloseTo(a.y + a.height / 2, 0);
+    expect(b.x - a.x - a.width, String(width)).toBeLessThan(10);
+    expect(b.x + b.width, String(width)).toBeLessThanOrEqual(card.x + card.width);
+    expect(await into.locator('.mid > :last-child').evaluate((end) => end.getBoundingClientRect().right <= end.closest('button')!.getBoundingClientRect().right)).toBe(true);
+    await shoot(garden, `long name ${width}`);
+  }
+  await garden.size(1440, 900);
+  await row.scrollIntoViewIfNeeded();
+  const name = side(garden).locator('.mid', { hasText: 'fix/frost' }).first();
+  await name.hover();
+  await expect(tip).toHaveText(long);
+  const [at, box] = [(await tip.boundingBox())!, (await side(garden).boundingBox())!];
+  expect(at.x).toBeGreaterThanOrEqual(box.x + box.width);
+  if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/branches tip.png` });
+});
+
+test('with two repositories the cost and the word make room before the branch is cut', async ({ puffin: garden }) => {
+  await garden.chooseTwo();
+  await garden.say('A job for both');
+  await accept(garden, 'fix/frost-warning-time');
+  const seen: string[] = [];
+  for (const size of [1440, 1200, 1100, 1000, 900, 800]) {
+    await garden.size(size, 900);
+    await garden.settled();
+    seen.push(
+      await garden.view.locator('.composer').evaluate((box, size) => {
+        const shows = (what: string) => [...box.querySelectorAll<HTMLElement>(what)].some((one) => one.offsetWidth > 0);
+        const name = box.querySelector('.branchchip .mid > :first-child')!;
+        return JSON.stringify({ size, room: box.querySelector('.chips')!.clientWidth, cost: shows('.use'), word: shows('.unit, .unit-short'), cut: name.scrollWidth > name.clientWidth });
+      }, size),
+    );
+  }
+  for (const one of seen) {
+    const { cost, word, cut } = JSON.parse(one) as { cost: boolean; word: boolean; cut: boolean };
+    expect(cut && (cost || word), seen.join('\n')).toBe(false);
+  }
+  await garden.size(1440, 900);
+  await shoot(garden, 'two repositories 1440');
+  // A longer name needs the room of both, also in a wide window.
+  await chip(garden).click();
+  await pick(garden, 'Start something separate').click();
+  await garden.say('Now a map');
+  await accept(garden, 'fix/frost-warning-shows-the-wrong-day');
+  await expect(garden.view.locator('.chips .use')).toBeHidden();
+  await expect(garden.view.locator('.chips .repositories')).toBeVisible();
+  await expect(garden.view.locator('.chips .unit')).toBeHidden();
 });

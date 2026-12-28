@@ -273,6 +273,7 @@ export class ScriptedCopies implements Copies {
 
   private stateIn(chat: Chat, one: ChatBranch, looks = true): StateOf {
     const now = stateIn(chat, one, looks, this.copy(chat.id).accepted);
+    if (now.toPush && this.apart.has(chat.id)) return { state: chat.title.toLowerCase().includes('remote moved') ? this.caughtUp.has(chat.id) ? 'here' : 'behind' : 'diverged', ...(now.pull && { pull: now.pull }) };
     return this.caughtUp.has(chat.id) && now.state === 'behind' ? { ...now, state: 'here' } : now;
   }
 
@@ -293,6 +294,12 @@ export class ScriptedCopies implements Copies {
     return linesOf(path);
   }
 
+  /** Somebody else pushed to the pull request of this chat, which it heard when its own push was refused. */
+  pushedByOthers(chatId: string) {
+    this.apart.add(chatId);
+  }
+
+  private readonly apart = new Set<string>();
   private readonly caughtUp = new Set<string>();
 
   getNewer(chat: Chat, _: string, branch: string): Promise<number> {
@@ -302,12 +309,14 @@ export class ScriptedCopies implements Copies {
   }
 
   /** "builds on" in the title plays that the work cannot be without the branch that it is on. */
-  stand(chat: Chat, places: BranchPlace[], decide: (to: Stands[]) => void): Promise<string[]> {
+  async stand(chat: Chat, places: BranchPlace[], decide: (to: Stands[]) => void): Promise<string[]> {
     const from = (id: string) => chat.repositories.find(({ repositoryId }) => repositoryId === id)?.worktree?.target ?? 'main';
     const to = places.map(({ repositoryId, branch }) => ({ repositoryId, branch: branch ?? 'main' })).filter(({ repositoryId, branch }) => branch !== from(repositoryId));
-    if (to.length && chat.title.toLowerCase().includes('builds on')) return Promise.resolve([...new Set(to.map(({ repositoryId }) => from(repositoryId)))]);
-    if (to.length) decide(to);
-    return Promise.resolve([]);
+    const title = chat.title.toLowerCase();
+    const needs = title.includes('builds on') ? [...new Set(to.map(({ repositoryId }) => from(repositoryId)))] : [];
+    if (to.length && !needs.length) decide(to);
+    if (title.includes('slow branch')) await sleep(1500);
+    return needs;
   }
 
   accept(chat: Chat, result: ResultItem, newBranch?: string, buildsOn?: string[]) {

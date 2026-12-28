@@ -13,11 +13,11 @@ import type { Tab } from '../panes/workspace.ts';
 import { canRead, openPull } from '../plugins/git/github.ts';
 import { KeyNotice } from '../plugins/git/KeyNotice.tsx';
 import { act, useCall } from '../plugins/git/proposals.ts';
-import { Subjects, usePush } from '../plugins/git/PushToPull.tsx';
+import { isApart, refusalOf, Subjects, usePush } from '../plugins/git/PushToPull.tsx';
 import { link } from '../plugins/git/repository.ts';
 import { say, showSnack } from '../shell/state.ts';
 import { openChat } from './actions.ts';
-import { isFinished, isTrouble, saidInFull, type BranchNow } from './branch-words.ts';
+import { isFinished, isOver, isTrouble, saidInFull, type BranchNow } from './branch-words.ts';
 import { getNewer, goOnWith, lookAtBranches, moving, type Refusal } from './branches.ts';
 import { About, defaultOf, Refused } from './BranchList.tsx';
 import { Notice } from './Notice.tsx';
@@ -42,13 +42,13 @@ export function BranchesTab({ tab }: { tab: Tab }) {
     <div className="scroll" tabIndex={0} role="region" aria-label="Branches of this chat">
       <div className="col map">
         {problem && <Notice problem={problem} />}
-        {chat && <Branches chat={chat} />}
+        {chat && <Branches tabId={tab.id} chat={chat} />}
       </div>
     </div>
   );
 }
 
-function Branches({ chat: state }: { chat: ChatState }) {
+function Branches({ tabId, chat: state }: { tabId: string; chat: ChatState }) {
   const { chat } = state;
   const branches = useBranchesOf(chat, true);
   const { rows, separateFrom, isLooking } = branches;
@@ -76,6 +76,9 @@ function Branches({ chat: state }: { chat: ChatState }) {
     const refused = await goOnWith(chat.id, name);
     setRefusal(refused);
     drawNow();
+    // The user can be typing somewhere else by now.
+    const { activeElement } = document;
+    if (activeElement !== document.body && !page.current?.contains(activeElement)) return;
     const to = refused ? '[data-refusal]' : name === null ? '.bcard' : `[data-branch="${CSS.escape(name)}"]`;
     page.current?.querySelector<HTMLElement>(to)?.focus({ preventScroll: refused === null });
   };
@@ -128,7 +131,7 @@ function Branches({ chat: state }: { chat: ChatState }) {
                 </li>
               )}
               {own.map((branch) => (
-                <Card key={branch.name} chat={state} branch={branch} isOff={isOff} hasProblem={branches.problem !== null} goesWith={rows.find((row) => row.name === branch.name)!.all.length} onGoOn={() => void goOn(branch.name)} />
+                <Card key={branch.name} tabId={tabId} chat={state} branch={branch} isOff={isOff} hasProblem={branches.problem !== null} goesWith={rows.find((row) => row.name === branch.name)!.all.length} onGoOn={() => void goOn(branch.name)} />
               ))}
             </ol>
           </section>
@@ -163,6 +166,7 @@ const Top = ({ name, isCurrent }: { name: string; isCurrent: boolean }) => (
 const meansFor = ({ state }: BranchNow) => (state === 'gone' ? 'Accept goes into a new branch' : state === 'behind' ? 'Accept waits until you have them' : 'Accept waits until they are together');
 
 interface CardProps {
+  tabId: string;
   chat: ChatState;
   branch: BranchNow;
   isOff: true | undefined;
@@ -173,14 +177,17 @@ interface CardProps {
   onGoOn: () => void;
 }
 
-function Card({ chat: { chat }, branch, isOff, hasProblem, goesWith, onGoOn }: CardProps) {
+function Card({ tabId, chat: { chat }, branch, isOff, hasProblem, goesWith, onGoOn }: CardProps) {
   const { repositoryId, name, isCurrent, last, pull, toPush, state, remote } = branch;
   const card = useRef<HTMLElement>(null);
   const buttons = useRef<HTMLDivElement>(null);
-  const isWrong = isTrouble(branch);
+  const isWrong = isTrouble(branch) || isOver(branch);
   const canGo = !isCurrent && !isFinished(branch);
-  const said = [saidInFull(branch), branch.isOpen && 'Open in your folder', isWrong && isCurrent && meansFor(branch)].filter(Boolean).join('. ');
-  const pushing = usePush({ chatId: chat.id, repositoryId, branch: name }, toPush?.commit, `pull request ${pull?.number}`);
+  const said = [saidInFull(branch), branch.isOpen && 'Open in your folder', isTrouble(branch) && isCurrent && meansFor(branch)].filter(Boolean).join('. ');
+  /** What the user sent last. Where somebody else pushed too there is nothing to push any more, and why it was refused stays. */
+  const [tried, setTried] = useState<string>();
+  const pushing = usePush({ chatId: chat.id, repositoryId, branch: name }, toPush?.commit ?? tried, `pull request ${pull?.number}`);
+  const refused = toPush || isApart(state) ? pushing.problem : null;
   const key = `branch:${chat.id}:${repositoryId}:${name}`;
   const { isBusy, problem } = useCall(key);
 
@@ -198,7 +205,10 @@ function Card({ chat: { chat }, branch, isOff, hasProblem, goesWith, onGoOn }: C
     if (document.activeElement === document.body) card.current?.focus({ preventScroll: true });
   };
   const push = async (isMeant = false) => {
-    if (pull && toPush && !pushing.isBusy && !hasProblem) await pushing.push({ pull, toPush }, isMeant);
+    if (pull && toPush && !pushing.isBusy && !hasProblem) {
+      setTried(toPush.commit);
+      await pushing.push({ pull, toPush }, isMeant);
+    }
     keepFocus();
   };
   const newer = async () => {
@@ -232,7 +242,7 @@ function Card({ chat: { chat }, branch, isOff, hasProblem, goesWith, onGoOn }: C
             <span>{said}</span>
           </p>
         )}
-        {state === 'diverged' && !isFinished(branch) && (
+        {state === 'diverged' && !isFinished(branch) && !refused && (
           <p className="dim">
             Bring them together with <code>git pull</code> on this branch, or go on with another one.
           </p>
@@ -243,10 +253,10 @@ function Card({ chat: { chat }, branch, isOff, hasProblem, goesWith, onGoOn }: C
           </ul>
         )}
         {toPush && !toPush.result && <p>{toPush.count === 1 ? 'This commit was not made in this chat.' : 'Not all of these commits were made in this chat.'}</p>}
-        {pushing.problem && <KeyNotice problem={pushing.problem} onMeant={() => void push(true)} />}
+        {refused && <KeyNotice problem={refusalOf(refused, state)} onMeant={() => void push(true)} />}
         {problem && <Notice problem={problem} />}
         <div ref={buttons} className="row">
-          {toPush && pull && !isFinished(branch) && (
+          {toPush && pull && !isFinished(branch) && refused?.code !== 'diverged' && (
             <button type="button" className="filled" aria-disabled={hasProblem || pushing.isBusy || undefined} onClick={() => void push()}>
               {pushing.isBusy ? 'Pushing…' : `Push ${toPush.count > 1 ? 'them' : 'it'} to pull request ${pull.number}`}
             </button>
@@ -262,7 +272,7 @@ function Card({ chat: { chat }, branch, isOff, hasProblem, goesWith, onGoOn }: C
             </button>
           )}
           {pull ? (
-            <button type="button" className="text" onClick={() => focusInside(openPull(pull).id)}>
+            <button type="button" className="text" onClick={() => focusInside(openPull(pull, tabId).id)}>
               Pull request {pull.number}
             </button>
           ) : (
@@ -275,7 +285,7 @@ function Card({ chat: { chat }, branch, isOff, hasProblem, goesWith, onGoOn }: C
             )
           )}
           {state !== 'gone' && (
-            <button type="button" className="text" onClick={() => focusInside(openBranchChanges(chat.id, repositoryId, name).id)}>
+            <button type="button" className="text" onClick={() => focusInside(openBranchChanges(chat.id, repositoryId, name, tabId).id)}>
               What changed
             </button>
           )}
