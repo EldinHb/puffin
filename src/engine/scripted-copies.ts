@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { ProblemError, type BranchesOf, type ChangedFile, type Chat, type ChatBranch, type FileDiff, type Kept, type Repository, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
 import { pullIn } from './branch-looks.ts';
 import type { BranchPlace } from './chat-branches.ts';
-import { HalfDoneError, type Accepted, type Copies, type Finished, type Stands } from './copies.ts';
+import { HalfDoneError, type Accepted, type BranchChanges, type BranchFile, type Copies, type Finished, type Stands } from './copies.ts';
 import { alsoHas, hasOther, refusalOf, type StateOf } from './branch-refusals.ts';
 import { GitError } from './git.ts';
 
@@ -38,6 +38,15 @@ const withClashing = (files: ChangedFile[], clashes: string[] = []): ChangedFile
 /** Twenty thousand lines, of which one in five hundred changed. */
 const LARGE: ChangedFile = { path: 'src/plants.ts', added: 40, removed: 40, change: 'changed' };
 const plants = (change: string) => Array.from({ length: 20_000 }, (_, line) => `export const plant${line} = { row: ${line}, name: "${line % 500 === 250 ? change : 'Bean'}" };\n`).join('');
+
+function linesOf(path: string): FileDiff {
+  if (path === PICTURE.path) return { before: null, after: null, omitted: 'binary' };
+  if (path === RUNNABLE.path) return { before: 'npm run water\n', after: 'npm run water\n', omitted: null };
+  if (path === LARGE.path) return { before: plants('Leek'), after: plants('Beet'), omitted: null };
+  return DIFFS[path] ?? { before: null, after: 'A note.\n', omitted: null };
+}
+
+const COMMIT = 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe';
 
 /** The commit message that it proposes. */
 const PROPOSED = 'Warn about frost on the day of the garden\n\nThe warning used the day in Greenwich, so gardens east of it got it too late.';
@@ -240,10 +249,7 @@ export class ScriptedCopies implements Copies {
   }
 
   diff(_: Chat, __: ResultItem, ___: string, path: string): Promise<FileDiff> {
-    if (path === PICTURE.path) return Promise.resolve({ before: null, after: null, omitted: 'binary' });
-    if (path === RUNNABLE.path) return Promise.resolve({ before: 'npm run water\n', after: 'npm run water\n', omitted: null });
-    if (path === LARGE.path) return Promise.resolve({ before: plants('Leek'), after: plants('Beet'), omitted: null });
-    return Promise.resolve(DIFFS[path] ?? { before: null, after: 'A note.\n', omitted: null });
+    return Promise.resolve(linesOf(path));
   }
 
   knownNames({ repositories }: ResultItem) {
@@ -266,6 +272,23 @@ export class ScriptedCopies implements Copies {
   private stateIn(chat: Chat, one: ChatBranch, looks = true): StateOf {
     const now = stateIn(chat, one, looks);
     return this.caughtUp.has(chat.id) && now.state === 'behind' ? { ...now, state: 'here' } : now;
+  }
+
+  /** Also for a merged one. "branch gone" in the title plays that Puffin cannot show it, "picture" and "large" files without lines and with many. */
+  branchChanges(chat: Chat, repositoryId: string, branch: string): Promise<BranchChanges> {
+    const at = chat.repositories.findIndex((one) => one.repositoryId === repositoryId);
+    const made = chat.repositories[at]?.branches?.find(({ name }) => name === branch);
+    if (!made) return Promise.reject(new ProblemError('not-found', `${branch} is not a branch of this chat.`));
+    const title = chat.title.toLowerCase();
+    if (title.includes('branch gone')) return Promise.reject(new ProblemError('not-found', `Puffin cannot show what ${branch} changes. The branch is not there any more.`));
+    const files = at ? OTHER_WORK : [...WORK, ...(title.includes('picture') ? [PICTURE] : []), ...(title.includes('large') ? [LARGE] : [])];
+    return Promise.resolve({ base: made.base ?? 'main', commit: COMMIT, files });
+  }
+
+  async branchDiff(chat: Chat, { repositoryId, branch, path }: BranchFile): Promise<FileDiff> {
+    const { files } = await this.branchChanges(chat, repositoryId, branch);
+    if (!files.some((file) => file.path === path)) throw new ProblemError('not-found', `${path} is not in the changes of ${branch}.`);
+    return linesOf(path);
   }
 
   private readonly caughtUp = new Set<string>();
@@ -323,7 +346,7 @@ export class ScriptedCopies implements Copies {
       const refusal = refusalOf(target, this.stateIn(chat, made), newBranch) ?? (newBranch && !buildsOn?.includes(target) ? alsoHas(newBranch, target) : null);
       if (refusal) return Promise.reject(refusal);
     }
-    const accepted: Accepted[] = result.repositories.map(({ repositoryId }) => ({ repositoryId, commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', base: targetOf(repositoryId), branch: newBranch ?? targetOf(repositoryId), isNewBranch: !!newBranch, newer: title.includes('newer') ? 3 : 0, isElsewhere: title.includes('elsewhere'), saved: title.includes('saving') ? [{ path: 'src/frost/warning.ts', place: '/tmp/puffin-fake/kept/now/was/old/src/frost/warning.ts' }] : [] }));
+    const accepted: Accepted[] = result.repositories.map(({ repositoryId }) => ({ repositoryId, commit: COMMIT, base: targetOf(repositoryId), branch: newBranch ?? targetOf(repositoryId), isNewBranch: !!newBranch, newer: title.includes('newer') ? 3 : 0, isElsewhere: title.includes('elsewhere'), saved: title.includes('saving') ? [{ path: 'src/frost/warning.ts', place: '/tmp/puffin-fake/kept/now/was/old/src/frost/warning.ts' }] : [] }));
     const messages = Object.fromEntries(result.repositories.map(({ repositoryId, message }) => [repositoryId, message]));
     const other = Object.entries(copy.halfDone?.messages ?? {}).find(([id, message]) => messages[id] !== message);
     if (other) {
@@ -485,6 +508,6 @@ function stateIn({ title }: Chat, { pull }: ChatBranch, looks: boolean): StateOf
   const has = (words: string) => title.toLowerCase().includes(words);
   const state = has('merged pull') ? 'merged' : has('closed pull') ? 'closed' : 'open';
   const now = pull && (looks ? { number: pull.number, url: pull.url, state, seenAt: Date.now() } as const : pullIn(pull));
-  if (now?.state === 'open' && has('to push')) return { state: 'ahead', pull: now, toPush: { commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', count: 1, subjects: [title] } };
+  if (now?.state === 'open' && has('to push')) return { state: 'ahead', pull: now, toPush: { commit: COMMIT, count: 1, subjects: [title] } };
   return { state: has('branch gone') ? 'gone' : has('diverged') ? 'diverged' : has('remote moved') ? 'behind' : 'here', ...(now && { pull: now }) };
 }

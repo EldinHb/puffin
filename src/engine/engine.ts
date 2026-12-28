@@ -286,6 +286,8 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
         return {};
       },
       loadBranches: async ({ chatId, looks }) => ({ repositories: await branches.load(chatId, looks === true) }),
+      loadBranchChanges: (params) => chats.loadBranchChanges(params),
+      loadBranchDiff: (params) => chats.loadBranchDiff(params),
       getNewerCommits: async (params) => ({ count: await chats.getNewerCommits(params) }),
       chooseBranch: async ({ chatId, places }) => ({ buildsOn: await chats.chooseBranch(chatId, places) }),
       lookAgain: async (result) => {

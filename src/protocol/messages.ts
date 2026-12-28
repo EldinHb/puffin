@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { ToolChoice } from './accounts.ts';
 import { FieldValue, From, Plugin, PluginKey, PluginProposal } from './plugins.ts';
 import { Problem } from './problem.ts';
-import { Access, Agent, AgentMessage, Attachment, Brought, Chat, ClockTime, Done, FileDiff, Item, Kept, KeptInView, Later, LowRoom, MOST_FILES, Pointed, Program, Project, ProjectRepository, Prompt, Repository, Source, Summary, Task, Turn, WorkerMode } from './records.ts';
+import { Access, Agent, AgentMessage, Attachment, Brought, ChangedFile, Chat, ClockTime, Done, FileDiff, Item, Kept, KeptInView, Later, LowRoom, MOST_FILES, Pointed, Program, Project, ProjectRepository, Prompt, Repository, Source, Summary, Task, Turn, WorkerMode } from './records.ts';
 import { LARGEST_PASTED, fileSize } from './sizes.ts';
 import { Specialist, SpecialistDraft, WithSpecialists } from './specialists.ts';
 
@@ -316,6 +316,13 @@ export const requests = {
    * opens the card, the menu or the list. When something becomes different, a message "branches" says that it is time to ask again.
    */
   loadBranches: { params: z.strictObject({ chatId: id, looks: z.boolean().optional() }), result: z.object({ repositories: z.array(BranchesOf) }) },
+  /**
+   * All that a branch of the chat changes since it began on its `base`, the default branch when `loadBranches` has none. Also after it was merged. Without a connection and also
+   * while the agent works: it only reads. Refused with "not-found" and words for the user when Puffin cannot say what it changes: the branch is gone, or nothing tells where it began.
+   */
+  loadBranchChanges: { params: z.strictObject({ chatId: id, repositoryId: id, branch: z.string().min(1) }), result: z.object({ /** The name of the branch that it is compared with. */ base: z.string(), /** For `loadBranchDiff`: what was looked at. */ commit: z.string(), files: z.array(ChangedFile) }) },
+  /** One of those files. Refused with "outdated" when the branch does not have that commit any more: load the changes again. */
+  loadBranchDiff: { params: z.strictObject({ chatId: id, repositoryId: id, branch: z.string().min(1), commit: z.string().regex(/^[0-9a-f]{40,64}$/), path: z.string().min(1) }), result: FileDiff },
   /**
    * Gets the newer commits of the remote into a branch of the chat that is "behind" and is not open in any folder of the user. It only goes forward: refused with "diverged" when both
    * have commits, and for the branch that is open: that is for `git.pull`. No file, stash or open branch of the user changes, and the copy of the chat does not either.
