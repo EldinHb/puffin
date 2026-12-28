@@ -115,6 +115,8 @@ export const ForAgents = z.strictObject({
   skills: z.array(z.strictObject({ id, name: z.string(), /** When an agent has to read it. */ when: z.string(), file: z.string().max(200).regex(/^[\w-]+(\/[\w-]+)*\.md$/, 'an .md file in its folder'), /** What is in that file. Puffin puts it here. */ text: z.string().default('') })).max(10).default([]),
   /** Beside the prompts of the user, who can change the text before sending it. */
   prompts: z.array(z.strictObject({ id, name: z.string(), text: z.string() })).max(20).default([]),
+  /** Specialists that the lead can ask for a look. They only read, and get no rights of the plugin. Each is off until the user saw all its words and turned it on. */
+  specialists: z.array(z.strictObject({ id, name: z.string(), /** What it is good at, in one line. */ line: z.string(), model: z.enum(['strong', 'everyday']).default('strong'), file: z.string().max(200).regex(/^[\w-]+(\/[\w-]+)*\.md$/, 'an .md file in its folder'), /** What is in that file. Puffin puts it here. */ text: z.string().default('') })).max(10).default([]),
 });
 export type ForAgents = z.infer<typeof ForAgents>;
 

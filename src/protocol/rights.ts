@@ -119,7 +119,7 @@ const inWords = (path: string) => (path === '**' ? 'every file, but none that of
 export const SCREEN_NAMES: Record<Screen, string> = { start: 'the start page', board: 'the board', files: 'Files', search: 'Search', git: 'Git' };
 
 export interface AddedLine {
-  kind: 'name' | 'theme' | 'layout' | 'category' | 'tab' | 'replaces' | 'block' | 'command' | 'settings' | 'code' | 'slot' | 'tool' | 'skill' | 'prompt';
+  kind: 'name' | 'theme' | 'layout' | 'category' | 'tab' | 'replaces' | 'block' | 'command' | 'settings' | 'code' | 'slot' | 'tool' | 'skill' | 'specialist' | 'prompt';
   text: string;
   /** What agents will read, in full. Show it as plain text, not drawn as Markdown, which can hide some of it. The user has to have opened it before agreeing. */
   words?: string;
@@ -141,6 +141,7 @@ export function addsOf(manifest: Manifest, before: Manifest | null): AddedLine[]
     ...(code ? [{ kind: 'code' as const, text: 'Code that also runs when none of its screens is open, in a sandbox' }] : []),
     ...(agent?.tools ?? []).map((one) => ({ kind: 'tool' as const, text: `A tool “${one.title}” for your agents, which ${one.onlyReads ? 'only reads' : one.fetches !== undefined ? 'only looks something up with your sign-in' : 'asks you as the mode wants'}`, words: [one.name, one.description, ...one.input.map((field) => `${field.name}: ${field.about}${field.type === 'choice' ? ` (${field.choices.join(', ')})` : ''}`)].join('\n') })),
     ...(agent?.skills ?? []).map((one) => ({ kind: 'skill' as const, text: `Instructions “${one.name}” for your agents`, words: `${one.id}: ${one.when}\n\n${one.text}` })),
+    ...(agent?.specialists ?? []).map((one) => ({ kind: 'specialist' as const, text: `A specialist “${one.name}”, who only reads. It is off until you turn it on in Settings`, words: `${one.id}: ${one.line}\n\n${one.text}` })),
     ...(agent?.prompts ?? []).map((one) => ({ kind: 'prompt' as const, text: `A prompt “${one.name}”`, words: one.text })),
     ...(hasSettings || settings.length ? [{ kind: 'settings' as const, text: 'A page in Settings' }] : []),
   ];

@@ -12,6 +12,7 @@ export * from './product.ts';
 export * from './records.ts';
 export * from './rights.ts';
 export * from './sizes.ts';
+export * from './specialists.ts';
 export * from './state.ts';
 export * from './status.ts';
 export * from './team.ts';

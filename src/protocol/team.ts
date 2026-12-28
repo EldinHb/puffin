@@ -45,6 +45,10 @@ export function taskStatus(chat: ChatState, task: Task): TaskStatus {
   // A reviewer builds nothing.
   const column = task.isReview ? 'check' : 'build';
   if (isAtIt && teamAsks(chat).some(({ chatId }) => chatId === task.workerId)) return { column, state: 'needs-you', text: 'Asks for approval', icon: 'approval' };
+  if (task.waitsForAgent && !isStopped) {
+    const { agentName, until } = task.waitsForAgent;
+    return { column, state: 'new', text: `Waits${until === null ? '' : ` until ${clock(until)}`}, ${agentName} is at its limit`, icon: 'limit' };
+  }
   if (task.waitsFor && !isStopped) {
     const { chatId, title, what } = task.waitsFor;
     const whose = `${what === 'tests' ? 'the tests' : 'the setup'} of ${chatId === chat.chat.id ? 'another task' : `“${title}”`}`;
@@ -61,6 +65,12 @@ export function taskStatus(chat: ChatState, task: Task): TaskStatus {
   if (task.question !== null) return { column, state: 'new', text: 'Waits for the lead', icon: 'new' };
   return { column, state: 'new', text: 'Waits for its turn', icon: 'new' };
 }
+
+const clock = (time: number) => {
+  const at = new Date(time);
+  const isToday = at.toDateString() === new Date().toDateString();
+  return at.toLocaleString('en-GB', { ...(!isToday && { weekday: 'long' }), hour: '2-digit', minute: '2-digit' });
+};
 
 /** What its worker is at, from why it has the task. */
 function doing({ isReview, check, findings }: Task): string {

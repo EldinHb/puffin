@@ -4,6 +4,7 @@ import { FieldValue, From, Plugin, PluginKey, PluginProposal } from './plugins.t
 import { Problem } from './problem.ts';
 import { Access, Agent, AgentMessage, Attachment, Brought, Chat, ClockTime, Done, FileDiff, Item, Kept, KeptInView, Later, LowRoom, MOST_FILES, Pointed, Program, Project, ProjectRepository, Prompt, Repository, Source, Summary, Task, Turn, WorkerMode } from './records.ts';
 import { LARGEST_PASTED, fileSize } from './sizes.ts';
+import { Specialist, SpecialistDraft, WithSpecialists } from './specialists.ts';
 
 /** Raise this when messages change in a way an older client or engine cannot follow. */
 export const PROTOCOL_VERSION = 8;
@@ -71,7 +72,7 @@ export const requests = {
    * another mix than the project has. Refused with "not-trusted" when the user has to trust one first.
    */
   startChat: {
-    params: z.strictObject({ projectId: id, agentId: id, modelId: id, effortId: id.nullable(), /** Without it: the default of the agent. */ modeId: id.optional(), limit: limit.default(null), repositories: repositories.optional(), text: anyText, files, /** The engine reads the text of it, and gives it to the agent as what others wrote. */ source: Source.optional(), /** What the user pointed at in the browser. */ pointed: Pointed.optional(), messageId }).refine(hasWords, WRITE),
+    params: z.strictObject({ projectId: id, agentId: id, modelId: id, effortId: id.nullable(), /** Without it: the default of the agent. */ modeId: id.optional(), limit: limit.default(null), repositories: repositories.optional(), text: anyText, files, /** The engine reads the text of it, and gives it to the agent as what others wrote. */ source: Source.optional(), /** What the user pointed at in the browser. */ pointed: Pointed.optional(), /** Without it: what `setWithSpecialists` says. */ withSpecialists: WithSpecialists.optional(), messageId }).refine(hasWords, WRITE),
     result: z.object({ chatId: id }),
   },
   /** The mode that new chats with this agent start in. It comes back as `agent.defaultModeId`. */
@@ -91,6 +92,8 @@ export const requests = {
       effortId: id.nullable().optional(),
       modeId: id.optional(),
       limit: limit.optional(),
+      /** Counts at once. A team that is at work goes on. */
+      withSpecialists: WithSpecialists.optional(),
       repositories: repositories.optional(),
     }),
     result: nothing,
@@ -182,7 +185,8 @@ export const requests = {
   stopPrograms: { params: z.strictObject({ chatId: id }), result: nothing },
   /**
    * Null means no, and `text` can say what should differ; the agent hears it. `workers` names each one of the
-   * item. `limit` is for all that the chat and its team use, also before the team, in dollars, or null for no limit;
+   * item, by the name that it has there. One that only reads can be left out: then it does not look. With another `specialistId`
+   * someone else does it, who may change files when the first one may. `limit` is for all that the chat and its team use, also before the team, in dollars, or null for no limit;
    * without it the limit of the chat stays as it is.
    */
   answerTeam: {
@@ -190,8 +194,9 @@ export const requests = {
       ...ask,
       answer: z
         .strictObject({
-          workers: z.array(z.strictObject({ name: z.string(), agentId: id, modelId: id, effortId: id.nullable() })),
+          workers: z.array(z.strictObject({ name: z.string(), specialistId: id.optional(), agentId: id, modelId: id, effortId: id.nullable() })),
           mode: WorkerMode,
+          /** False: nobody looks at it, also not those in `workers`. */
           withReview: z.boolean(),
           limit: limit.optional(),
         })
@@ -200,6 +205,13 @@ export const requests = {
     }),
     result: nothing,
   },
+  /**
+   * For a task with `waitsForAgent`: another agent does it from here on, as `instead` or as the user chose. Who had it hands over what it has so far.
+   * Refused with "too-late" when it does not wait any more.
+   */
+  letOtherDo: { params: z.strictObject({ chatId: id, taskId: id, agentId: id, modelId: id, effortId: id.nullable() }), result: nothing },
+  /** The words with which a specialist in the chat of a worker (`chat.lead`) began, for “See its instructions”. Several when it was asked again and they had changed; the last ones count. */
+  loadInstructions: { params: z.strictObject({ chatId: id }), result: z.object({ all: z.array(z.object({ at: z.number(), text: z.string() })) }) },
   /** Makes the engine send a "messages" message with all that the agents in the team of this chat wrote. */
   loadMessages: { params: z.strictObject({ chatId: id }), result: nothing },
   /** One changed file of a task that was handed in (`task.changes`). */
@@ -312,6 +324,19 @@ export const requests = {
   /** A new one without an id. */
   savePrompt: { params: z.strictObject({ id: id.optional(), name: z.string().trim().min(1, 'A prompt needs a name.').max(100), text, projectId: id.nullable() }), result: z.object({ id }) },
   removePrompt: { params: z.strictObject({ id }), result: nothing },
+  /**
+   * A new one without an id, and then it is on. With the id of one of Puffin’s it is changed. With an id that is gone it comes back: that is Undo for Remove, and
+   * Undo for Reset is saving what was there. Refused with the sentence of `specialistProblem`. One of a plugin cannot be changed, only copied.
+   */
+  saveSpecialist: { params: z.strictObject({ id: id.optional(), specialist: SpecialistDraft }), result: z.object({ id }) },
+  /** On or off. `version` is `plugin.version`, only for one of a plugin that is turned on: the user saw exactly these words. */
+  switchSpecialist: { params: z.strictObject({ id, isOn: z.boolean(), version: z.string().optional() }), result: nothing },
+  /** One of Puffin’s, as Puffin made it. It stays on or off. */
+  resetSpecialist: { params: z.strictObject({ id }), result: nothing },
+  /** One of the user. A specialist at work keeps the words with which it began, whatever happens here. */
+  removeSpecialist: { params: z.strictObject({ id }), result: nothing },
+  /** “With specialists” for new chats. */
+  setWithSpecialists: { params: z.strictObject({ withSpecialists: WithSpecialists }), result: nothing },
   /** What the agent itself can do by name in this project, such as its skills. `text` is what to put in the reply box. */
   agentCommands: { params: z.strictObject({ agentId: id, projectId: id }), result: z.object({ commands: z.array(z.object({ name: z.string(), description: z.string(), text: z.string() })) }) },
   /** Off: everything of it stops, and nothing of it is on the screen. What it kept is there when it is on again. */
@@ -434,6 +459,9 @@ export const Snapshot = z.object({
   tasks: z.array(Task).default([]),
   plugins: z.array(Plugin).default([]),
   prompts: z.array(Prompt).default([]),
+  /** Puffin’s own first, then those of the user, then those of plugins. */
+  specialists: z.array(Specialist).default([]),
+  withSpecialists: WithSpecialists.default('ask'),
   /** Set while the disk is nearly full and things are kept. */
   lowRoom: LowRoom.nullable().default(null),
   /** Of all chats, what their agents left running. */
@@ -455,6 +483,8 @@ export const Change = z.discriminatedUnion('type', [
   z.object({ type: z.literal('plugin-notice'), pluginId: id, text: z.string() }),
   z.object({ type: z.literal('prompt'), prompt: Prompt }),
   z.object({ type: z.literal('prompt-removed'), promptId: id }),
+  /** All of them, now that something in it changed. */
+  z.object({ type: z.literal('specialists'), specialists: z.array(Specialist), withSpecialists: WithSpecialists }),
   z.object({ type: z.literal('low-room'), lowRoom: LowRoom.nullable() }),
   /** All that the user put away in the Inbox. */
   z.object({ type: z.literal('later'), later: z.array(Later) }),

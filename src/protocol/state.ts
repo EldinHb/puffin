@@ -3,6 +3,7 @@ import type { Change, Snapshot } from './messages.ts';
 import type { Problem } from './problem.ts';
 import type { Plugin } from './plugins.ts';
 import type { Agent, AgentMessage, ApprovalItem, AskItem, Chat, Item, Later, LimitItem, LowRoom, Program, Project, Prompt, PullRequestItem, QuestionItem, Repository, ResultItem, ReviewItem, Summary, Task, Turn, Usage, WatchItem } from './records.ts';
+import type { Specialist, WithSpecialists } from './specialists.ts';
 import { isSeenLater, statusOf, testsOf, type Status } from './status.ts';
 
 /** A chat as the window knows it. */
@@ -13,7 +14,7 @@ export interface ChatState {
   /** In order, as are the items. */
   turns: Turn[];
   items: Item[];
-  /** Only when it has, or had, a team (`chat.team`). */
+  /** Only when it has, or had, a team (`chat.team`), or when a specialist looked. Who is in the team of now has its `chat.team.itemId` in `lead.itemId`. */
   team?: TeamState;
   /** What its agent left running, oldest first. Not there when nothing runs. */
   programs?: Program[];
@@ -39,6 +40,10 @@ export interface ClientState {
   agents: Agent[];
   plugins: Plugin[];
   prompts: Prompt[];
+  /** In the order of the page. For a lead: `specialistsFor`. */
+  specialists: Specialist[];
+  /** What new chats begin with. */
+  withSpecialists: WithSpecialists;
   /** Without the workers of teams: those are in the chat of their lead. Find any with `chatOf`. */
   chats: ReadonlyMap<string, ChatState>;
   /** The disk is nearly full, and what Puffin keeps takes a part of it. Say it, and offer the list of `listKept`. */
@@ -57,6 +62,8 @@ export const emptyState: ClientState = {
   agents: [],
   plugins: [],
   prompts: [],
+  specialists: [],
+  withSpecialists: 'ask',
   chats: new Map(),
   lowRoom: null,
   later: [],
@@ -182,7 +189,7 @@ export function answeredBy(items: Item[]): QuestionItem | null {
 
 function fromSnapshot(snapshot: Snapshot): ClientState {
   const chats = new Map(snapshot.chats.map((chat) => [chat.id, withRecords(chat, snapshot)]));
-  return { ...emptyState, projects: snapshot.projects, repositories: snapshot.repositories, agents: snapshot.agents, plugins: snapshot.plugins, prompts: snapshot.prompts, chats, lowRoom: snapshot.lowRoom, later: snapshot.later, summary: snapshot.summary };
+  return { ...emptyState, projects: snapshot.projects, repositories: snapshot.repositories, agents: snapshot.agents, plugins: snapshot.plugins, prompts: snapshot.prompts, specialists: snapshot.specialists, withSpecialists: snapshot.withSpecialists, chats, lowRoom: snapshot.lowRoom, later: snapshot.later, summary: snapshot.summary };
 }
 
 /** A chat of which only the last things are known, with its team. */
@@ -215,6 +222,8 @@ function applyChange(state: ClientState, change: Change): ClientState {
       return { ...state, prompts: replace(state.prompts, change.prompt) };
     case 'prompt-removed':
       return { ...state, prompts: state.prompts.filter(({ id }) => id !== change.promptId) };
+    case 'specialists':
+      return { ...state, specialists: change.specialists, withSpecialists: change.withSpecialists };
     case 'low-room':
       return { ...state, lowRoom: change.lowRoom };
     case 'later':
