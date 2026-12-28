@@ -503,6 +503,17 @@ export const fakeGit = (pace = 15) => ({
           return change(repositoryId, { unpushed: [], upstream: { name: `origin/${one.state.branch}`, ahead: 0, behind: 0, fetchedAt: Date.now() } });
         },
 
+        find: ({ text }) => {
+          const wrong = problem();
+          if (wrong) return { found: [], problem: wrong };
+          const words = text.trim().toLowerCase();
+          const number = Number(/^(?:.*\/|#)?(\d+)$/.exec(words)?.[1]);
+          const all = [
+            ...ISSUES.map(({ source, author }) => ({ source, author, isMine: false, isOpen: true, updatedAt: Date.now() - source.number * HOUR })),
+            ...ALL.map(({ number: one, title, by }) => ({ source: sourceOf('pull-request', one, title), author: { login: by, isBot: false }, isMine: by === ME.login, isOpen: true, updatedAt: Date.now() - one * HOUR })),
+          ];
+          return { found: all.filter(({ source }) => (number ? source.number === number : source.title.toLowerCase().includes(words))), problem: null };
+        },
         read: ({ repositoryId: given, link }) => {
           signedIn();
           const repositoryId = given ?? host.repositories()[0]?.id ?? null;

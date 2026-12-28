@@ -164,3 +164,22 @@ test('several together share the room: a short one stays whole, and the long one
   expect(allAsText([one(1, 'x'.repeat(15_000))])[0]).toMatchObject({ isCut: false });
   expect(allAsText([one(1, 'x'.repeat(15_000))], 5_000)[0]!.text.length).toBeLessThan(5_100);
 });
+
+test('what a message can be about is found by its words, its number or its address, in all repositories of the project', async () => {
+  repo.issues.push({ number: 1, title: 'Too cold', body: '', author: 'noor', comments: [] });
+  pullWith([]);
+  repo.pulls[0]!.state = 'MERGED';
+  const { client, repositoryId } = await opened();
+  const find = async (text: string) => (await client.call(plugin, 'find', { repositoryIds: [repositoryId, repositoryId], text })).found.map(({ source: { kind, number }, isOpen }) => `${kind} ${number}${isOpen ? '' : ', closed'}`);
+  expect(await find('')).toEqual(['issue 1']);
+  expect(await find('cold" repo:other/x')).toEqual([]);
+  expect(await find('Too')).toEqual(['issue 1']);
+  expect(await find('#38')).toEqual(['pull-request 38, closed']);
+  expect(await find(`https://github.com/${AT}/pull/38`)).toEqual(['pull-request 38, closed']);
+  expect(await find('https://github.com/elsewhere/x/issues/1')).toEqual([]);
+  expect(await find('77')).toEqual([]);
+  expect(github.calls.filter((name) => /^P(OST|ATCH)/.test(name))).toEqual([]);
+  expect((await client.call(plugin, 'read', { repositoryId, link: '1' })).repositoryIds).toEqual([repositoryId]);
+  github.faults.push({ at: /^Find$/, how: 'away', times: 1 });
+  expect(await client.call(plugin, 'find', { repositoryIds: [repositoryId], text: '' })).toMatchObject({ found: [], problem: { code: 'github-unavailable' } });
+});

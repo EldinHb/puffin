@@ -1,5 +1,5 @@
 import { ProblemError, visible, type Source } from '../../protocol/index.ts';
-import type { Issue, PullRequest, Said, Thread } from './contract.ts';
+import type { Findable, Issue, PullRequest, Said, Thread } from './contract.ts';
 import { named, type Address, type GitHub } from './github.ts';
 
 // What Puffin asks of GitHub, and what it makes of the answers. Nothing in here changes something there.
@@ -33,11 +33,16 @@ const PULL = `number url title isDraft state updatedAt headRefName baseRefName v
   reviewRequests { totalCount } reviewThreads(first: 100) { nodes { isResolved } }
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }`;
 
+const MOST_FOUND = 30;
+const FOUND = `number url title state updatedAt viewerDidAuthor ${PERSON} repository { nameWithOwner }`;
+
 export const QUESTIONS = {
   account: 'query Account($owner: String!, $name: String!) { viewer { login } repository(owner: $owner, name: $name) { nameWithOwner } }',
   issues: `query Issues($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { nameWithOwner
     issues(first: ${MOST}, states: OPEN, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ...One } } } } ${issue()}`,
   search: `query Search($text: String!) { search(first: ${MOST}, type: ISSUE, query: $text) { nodes { ...One } } } ${issue()}`,
+  find: `query Find($text: String!) { search(first: ${MOST_FOUND}, type: ISSUE, query: $text) { nodes { __typename ... on Issue { ${FOUND} } ... on PullRequest { ${FOUND} } } } }`,
+  one: `query One($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { issueOrPullRequest(number: $number) { __typename ... on Issue { ${FOUND} } ... on PullRequest { ${FOUND} } } } }`,
   pulls: `query Pulls($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { nameWithOwner
     pullRequests(first: ${MOST}, states: OPEN, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ${PULL} } } } }`,
   read: `query Read($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { nameWithOwner defaultBranchRef { name } issueOrPullRequest(number: $number) { __typename
@@ -95,6 +100,27 @@ export async function askIssues(github: GitHub, at: Address, text: string): Prom
     source: { kind: 'issue' as const, url: one.url, repository: one.repository.nameWithOwner, number: one.number, title: title(one.title) },
     author: person(one.author), isMine: one.viewerDidAuthor, updatedAt: Date.parse(one.updatedAt), labels: (one.labels?.nodes ?? []).map((label) => title(label.name)), comments: one.comments.totalCount,
   }] : []));
+}
+
+type FoundNode = Pick<IssueNode, 'number' | 'url' | 'title' | 'updatedAt' | 'viewerDidAuthor' | 'author' | 'repository'> & { __typename: 'Issue' | 'PullRequest'; state: string };
+
+const findable = ({ __typename, number, url, title: name, state, updatedAt, viewerDidAuthor, author, repository }: FoundNode): Findable => ({
+  source: { kind: __typename === 'Issue' ? 'issue' : 'pull-request', url, repository: repository.nameWithOwner, number, title: title(name) },
+  author: person(author), isMine: viewerDidAuthor, isOpen: state === 'OPEN', updatedAt: Date.parse(updatedAt),
+});
+
+/** Issues and pull requests of these together, which are on one computer. */
+export async function findIn(github: GitHub, all: Address[], text: string): Promise<Findable[]> {
+  // As with issues: quotes would end the words early, and what else they say stays within these repositories.
+  const words = text.replace(/["\\]/g, ' ').trim();
+  const { search } = await github.ask<{ search: { nodes: (Partial<FoundNode> | null)[] } }>(all[0]!, QUESTIONS.find, { text: [...all.map((at) => `repo:${named(at)}`), 'is:open', ...(words ? ['in:title,body', JSON.stringify(words)] : ['sort:updated-desc'])].join(' ') });
+  return search.nodes.flatMap((one) => (one?.number ? [findable(one as FoundNode)] : []));
+}
+
+/** The one with this number, or null. */
+export async function findOne(github: GitHub, at: Address, number: number): Promise<Findable | null> {
+  const { repository } = await github.ask<{ repository: { issueOrPullRequest: FoundNode | null } | null }>(at, QUESTIONS.one, { owner: at.owner, name: at.name, number });
+  return repository?.issueOrPullRequest ? findable(repository.issueOrPullRequest) : null;
 }
 
 interface PullNode {

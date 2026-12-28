@@ -66,6 +66,10 @@ const Person = z.object({ login: z.string(), isBot: z.boolean() });
 export const Issue = z.object({ source: Source, author: Person, isMine: z.boolean(), updatedAt: z.number(), labels: z.array(z.string()), comments: z.number().int() });
 export type Issue = z.infer<typeof Issue>;
 
+/** An issue or a pull request, to choose from. */
+export const Findable = z.object({ source: Source, author: Person, isMine: z.boolean(), isOpen: z.boolean(), updatedAt: z.number() });
+export type Findable = z.infer<typeof Findable>;
+
 /** Of a pull request that Puffin watches. */
 export const Watch = z.object({
   source: Source,
@@ -453,11 +457,18 @@ export const git = contract({
     planPush: { permission: null, params: z.strictObject(one), result: PushPlan.nullable() },
     push: { permission: null, params: z.strictObject({ ...one, planId: id, /** As with `openPulls`, for the messages of the commits. */ isMeant: z.boolean().optional() }), result: nothing },
 
+    /**
+     * What a message can be about, in these repositories: the open ones that changed last, or those with these words. A number or an address
+     * finds that one too, also when it is closed. `problem` is of a repository that could not be asked; the others are there.
+     */
+    find: { permission: 'github:read', params: z.strictObject({ repositoryIds: z.array(id).min(1).max(20), text: z.string().max(300) }), result: z.object({ found: z.array(Findable), problem: Problem.nullable() }) },
     /** From a link, or a number in this repository. */
     read: { permission: 'github:read', params: z.strictObject({ repositoryId: id.nullable(), link: z.string().min(1) }), result: z.object({
       source: Source,
       /** Null when Puffin does not know a folder with this repository. */
       repositoryId: id.nullable(),
+      /** All that Puffin knows with this repository: it can be in more than one folder. */
+      repositoryIds: z.array(id).optional(),
       /** Who opened it, and when. */
       author: Person, isMine: z.boolean(), at: z.number(),
       text: z.string(),

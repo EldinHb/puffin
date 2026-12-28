@@ -207,6 +207,11 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
       const [, at, words] = /^repo:(\S+) is:issue is:open in:title,body "(.*)"$/.exec(given.text)!;
       return done({ data: { search: { nodes: this.repos.get(at!)!.issues.filter(({ title }) => title.includes(words!)).map((one) => this.issue(at!, one)) } } });
     }
+    if (name === 'Find') {
+      const [, places, , words] = /^((?:repo:\S+ )+)is:open (in:title,body "(.*)"|sort:updated-desc)$/.exec(given.text)!;
+      const all = [...places!.matchAll(/repo:(\S+)/g)].flatMap(([, at]) => this.findables(at!));
+      return done({ data: { search: { nodes: all.filter(({ title, state }) => state === 'OPEN' && title.includes(words ?? '')) } } });
+    }
     if (name === 'Open') return this.open(given as never);
     if (name === 'Approved') {
       const { text, me } = given as unknown as { text: string; me: string };
@@ -253,6 +258,7 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
           pullRequest: pull ? { ...this.about(at, pull), mergeStateStatus: pull.mergeState ?? 'CLEAN', isMergeQueueEnabled: repo.hasQueue ?? false, mergedBy: pull.mergedBy ? { login: pull.mergedBy } : null, mergeCommit: pull.merged ?? null, timelineItems: { nodes: pull.baseChangedAt ? [{ createdAt: pull.baseChangedAt }] : [] } } : null,
         } } });
       }
+      case 'One': return answer({ issueOrPullRequest: this.findables(at).find(({ number }) => number === given.number) ?? null });
       case 'Issues': return answer({ issues: { nodes: repo.issues.map((one) => this.issue(at, one)) } });
       case 'Pulls': return answer({ pullRequests: { nodes: repo.pulls.filter(({ state }) => state === 'OPEN').map((one) => ({
         number: one.number, url: urlOf(at, one), title: one.title, isDraft: one.draft, state: one.state, updatedAt: AT, headRefName: one.head, baseRefName: one.base, viewerDidAuthor: one.author === this.me, reviewDecision: null,
@@ -284,6 +290,16 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
       }
     }
     return { code: 1, output: '', said: `The stand-in does not know the question ${name}.` };
+  }
+
+  private findables(at: string) {
+    const { issues, pulls } = this.repos.get(at)!;
+    const same = { updatedAt: AT, repository: { nameWithOwner: at } };
+    const of = ({ number, title, author }: { number: number; title: string; author: string }) => ({ ...same, number, title, viewerDidAuthor: author === this.me, author: person(author) });
+    return [
+      ...issues.map((one) => ({ __typename: 'Issue', ...of(one), url: `${URL_OF}/${at}/issues/${one.number}`, state: 'OPEN' })),
+      ...pulls.map((one) => ({ __typename: 'PullRequest', ...of(one), url: urlOf(at, one), state: one.state })),
+    ];
   }
 
   /** All open pull requests of some repositories. A name with an @ is a team, and "@garden" is one of the user. */
