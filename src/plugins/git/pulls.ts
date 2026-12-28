@@ -323,7 +323,7 @@ export class Pulls {
     if (!places) return null;
     const { own, base: { address: at } } = places;
     const all = await this.allOf({ own: own.address, at, branch });
-    const shown = (one: Found): PullNow => ({ number: one.number, url: one.url, state: stateIn(one) });
+    const shown = (one: Found): PullNow => ({ number: one.number, url: one.url, state: stateIn(one), remote: own.remote }); // `allOf` has only those that come from there.
     const known = all.find((one) => one.state === 'OPEN') ?? all.find((one) => one.url === url);
     if (known) return shown(known);
     // An old one with the same name can be about something else. After its merge every newer branch has its commits.

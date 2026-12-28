@@ -25,6 +25,8 @@ interface Seen {
 /** How the branches of chats are, here and on their remotes. */
 export class BranchLooks {
   private readonly seen = new Map<string, Seen>();
+  /** The remote with the pull request of a branch, for one that git does not know there: somebody pushed it from another clone. */
+  private readonly found = new Map<string, string>();
   pullOf: PullOf | undefined;
 
   constructor(private readonly store: Store) {}
@@ -45,21 +47,36 @@ export class BranchLooks {
       const isDefault = name === all.trunk;
       const head = all.heads.get(name);
       const last = head ? { title: head.title, at: head.at } : made?.last;
-      return { name, base: made?.base ?? null, ...(last && { last }), isOnRemote: placeOf(all, name) !== null || (!head && state === 'here'), isOfChat: made !== undefined, isOpen: name === open, isDefault, isShared: isDefault || isSharedName(name), state, ...(isMerged && { isMerged }), ...(pull && { pull }), ...(toPush && { toPush }) };
+      return { name, base: made?.base ?? null, ...(last && { last }), isOnRemote: this.placeOf(one.repositoryId, all, name) !== null || (!head && state === 'here'), isOfChat: made !== undefined, isOpen: name === open, isDefault, isShared: isDefault || isSharedName(name), state, ...(isMerged && { isMerged }), ...(pull && { pull }), ...(toPush && { toPush }) };
     }));
     return { repositoryId: one.repositoryId, hasRemote: all.remotes.length > 0, target, branches, problem };
   }
 
+  /** Where this branch is on a remote of the user, as far as git knows here, or else as its pull request said. */
+  placeOf(repositoryId: string, all: Branches, name: string): RemoteBranch | null {
+    const remote = this.found.get(keyOf(repositoryId, name));
+    return placeOf(all, name) ?? (remote !== undefined && all.remotes.includes(remote) ? { remote, branch: name } : null);
+  }
+
   /** `there` is the newest commit on the remote that anybody knows of. The `problem` says why Puffin could not look. */
   async stateOf(chat: Chat, repositoryId: string, repository: string, all: Branches, name: string, made: ChatBranch | undefined, looks: boolean): Promise<StateOf & { there: string | null; problem: Problem | null }> {
-    const place = placeOf(all, name) ?? (made?.onPull ? { remote: made.onPull.remote, branch: name } : null);
+    const place = this.placeOf(repositoryId, all, name) ?? (made?.onPull ? { remote: made.onPull.remote, branch: name } : null);
     const tracking = trackingOf(all, place);
-    const key = `${repositoryId}\0${name}`;
+    const key = keyOf(repositoryId, name);
     let problem: Problem | null = null;
     let known = made?.pull;
     if (looks) {
       const before = this.seen.get(key);
-      const [tip, pull] = await Promise.allSettled([this.tip(repository, place), this.pull(repositoryId, name, known?.url, made?.first)]);
+      const asked = this.pull(repositoryId, name, known?.url, made?.first);
+      const looked = async () => {
+        if (place) return this.tip(repository, place);
+        const pull = await asked.catch(() => null); // What went wrong is told below.
+        return pull?.state === 'open' && all.remotes.includes(pull.remote) ? this.tip(repository, { remote: pull.remote, branch: name }) : null;
+      };
+      const [tip, pull] = await Promise.allSettled([looked(), asked]);
+      // Only what the remote itself said counts: without that nobody knows what is in the pull request.
+      if (tip.status === 'fulfilled' && !tip.value) this.found.delete(key);
+      else if (tip.status === 'fulfilled' && !place && pull.status === 'fulfilled' && pull.value) this.found.set(key, pull.value.remote);
       for (const one of [tip, pull]) if (one.status === 'rejected') problem ??= toProblem(one.reason);
       const seen = { tip: tip.status === 'fulfilled' ? tip.value : (before?.tracking === tracking ? before.tip : tracking), isGone: tip.status === 'fulfilled' && tip.value === null, tracking }; // A fetch or a push since says more than an older look.
       this.seen.set(key, seen);
@@ -119,6 +136,8 @@ export class BranchLooks {
     return pull;
   }
 }
+
+const keyOf = (repositoryId: string, name: string) => `${repositoryId}\0${name}`;
 
 /** As somebody saw it last. */
 export const pullIn = ({ number, url, seenAt, endedAt, wasMerged }: NonNullable<ChatBranch['pull']>): NonNullable<StateOf['pull']> => ({

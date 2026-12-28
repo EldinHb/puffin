@@ -31,6 +31,18 @@ async function wentOn() {
   return { ...made, result, list, params, push: (more: object = {}) => client.call(plugin, 'pushToPull', { ...params, ...more }), before: onGitHub() };
 }
 
+/** The remote is not in the temporary folder, where Puffin asks none. */
+function asksRemote() {
+  const base = join(import.meta.dirname, '../.test-work');
+  mkdirSync(base, { recursive: true });
+  const place = realpathSync.native(mkdtempSync(join(base, 'g-')));
+  onTestFinished(() => rmSync(place, { recursive: true, force: true }));
+  gitIn(home, 'config', '--global', '--remove-section', `url.${repo.git}`);
+  Object.assign(repo, github.add(home, AT, place));
+  github.repos.set(AT, repo);
+  git('push', '-q', 'origin', 'main');
+}
+
 /** Somebody else has a clone. */
 function other(work: (folder: string) => void) {
   const folder = join(home, 'other');
@@ -194,13 +206,7 @@ test('the engine stops right after it sent to the pull request: it is there once
 });
 
 test('after a merge the copy begins on what the remote has, and settings that others can have written do not count there', async () => {
-  // Not in the temporary folder, where Puffin asks no remote.
-  const base = join(import.meta.dirname, '../.test-work');
-  mkdirSync(base, { recursive: true });
-  const place = realpathSync.native(mkdtempSync(join(base, 'g-')));
-  onTestFinished(() => rmSync(place, { recursive: true, force: true }));
-  gitIn(home, 'config', '--global', '--remove-section', `url.${repo.git}`);
-  const there = github.add(home, AT, place);
+  asksRemote();
   write('.claude/settings.json', JSON.stringify({ permissions: { allow: ['Bash(ls)'], deny: ['Bash(rm)'] } }));
   git('add', '.');
   git('commit', '-qm', 'settings');
@@ -210,11 +216,11 @@ test('after a merge the copy begins on what the remote has, and settings that ot
   const permissions = () => inputs.at(-1)!.repositories[0].settings.map((text) => (JSON.parse(text) as { permissions: object }).permissions);
   expect(permissions()).toEqual([{ allow: ['Bash(ls)'], deny: ['Bash(rm)'] }]);
   const theirs = join(home, 'theirs');
-  gitIn(home, 'clone', '-q', there.git, theirs);
+  gitIn(home, 'clone', '-q', repo.git, theirs);
   gitIn(theirs, 'merge', '-q', '--squash', 'origin/warm');
   gitIn(theirs, 'commit', '-qm', 'Warm (#1)');
   gitIn(theirs, 'push', '-q', 'origin', 'main');
-  there.pulls[0]!.state = 'MERGED';
+  repo.pulls[0]!.state = 'MERGED';
   const before = [git('rev-parse', 'main'), git('status', '--porcelain')];
   const { repositoryId } = client.chat(chatId).chat.repositories[0]!;
   expect(await client.ask('chooseBranch', { chatId, places: [{ repositoryId, branch: null }] })).toEqual({ buildsOn: [] });
@@ -273,6 +279,69 @@ test('a pull request that somebody made by hand is found before the agent writes
   const { pull, toPush } = (await client.ask('loadBranches', { chatId, looks: true })).repositories[0]!.branches.find(({ name }) => name === 'warm')!;
   await client.call(plugin, 'pushToPull', { ...toPush!.result, chatId, repositoryId, url: pull!.url, commit: toPush!.commit, count: toPush!.count });
   expect([onGitHub(), posts(), repo.pulls.length]).toEqual([here(), 0, 1]);
+});
+
+/** The branch goes there from another clone, so this computer never saw it on the remote. */
+function pushedElsewhere(work: (folder: string) => void = () => {}) {
+  const folder = join(home, 'elsewhere');
+  gitIn(home, 'clone', '-q', repo.git, folder);
+  gitIn(folder, 'switch', '-qc', 'warm');
+  work(folder);
+  gitIn(folder, 'push', '-q', 'origin', 'warm');
+}
+const listedIn = async ({ client, chatId }: Pick<Awaited<ReturnType<typeof accepted>>, 'client' | 'chatId'>, looks = true) =>
+  (await client.ask('loadBranches', { chatId, looks })).repositories[0]!.branches.find(({ name }) => name === 'warm')!;
+
+test('the work can go to a pull request of a branch that this computer never saw on the remote', async () => {
+  asksRemote();
+  const made = await accepted();
+  const { client, chatId } = made;
+  const { repositoryId } = client.chat(chatId).chat.repositories[0]!;
+  pushedElsewhere();
+  byHand();
+  expect(git('for-each-ref', 'refs/remotes/origin/warm')).toBe('');
+  const { pull, toPush, state, isOnRemote } = await listedIn(made);
+  expect({ state, isOnRemote, toPush }).toMatchObject({ state: 'ahead', isOnRemote: true, toPush: { commit: here(), count: 1 } });
+  expect((await listedIn(made, false)).toPush).toEqual(toPush); // And it stays, without asking again.
+  await client.call(plugin, 'pushToPull', { ...toPush!.result, chatId, repositoryId, url: pull!.url, commit: toPush!.commit, count: toPush!.count });
+  expect([onGitHub(), posts(), git('rev-parse', 'refs/remotes/origin/warm')]).toEqual([here(), 0, here()]);
+  expect(await listedIn(made)).not.toHaveProperty('toPush');
+});
+
+test('what somebody else has on such a branch is never offered to be written over', async () => {
+  asksRemote();
+  const made = await accepted();
+  const { client, chatId } = made;
+  const { repositoryId } = client.chat(chatId).chat.repositories[0]!;
+  pushedElsewhere((folder) => commitIn(folder, 'theirs.txt'));
+  byHand();
+  const mine = here();
+  expect(await listedIn(made)).toMatchObject({ pull: { number: 7 }, isOnRemote: true, state: 'behind' });
+  expect(await listedIn(made)).not.toHaveProperty('toPush');
+  expect(await refusal(client.ask('getNewerCommits', { chatId, repositoryId, branch: 'warm' }))).toContain('warm has other commits on the remote than here. Nothing was changed.');
+  expect(here()).toBe(mine);
+});
+
+test('when the remote does not answer, nobody says that such a pull request has the work', async () => {
+  const made = await accepted(); // Its remote is in the temporary folder, and Puffin asks none there.
+  pushedElsewhere();
+  byHand();
+  const { problem, branches } = (await made.client.ask('loadBranches', { chatId: made.chatId, looks: true })).repositories[0]!;
+  expect(problem).not.toBeNull();
+  const branch = branches.find(({ name }) => name === 'warm')!;
+  expect(branch).toMatchObject({ pull: { number: 7 }, isOnRemote: false });
+  expect(branch).not.toHaveProperty('toPush');
+});
+
+test('a pull request from a fork that is no remote here gives nothing to push', async () => {
+  asksRemote();
+  const made = await accepted();
+  pushedElsewhere();
+  byHand({ from: 'sam/greenhouse' });
+  const branch = await listedIn(made);
+  expect(branch).toMatchObject({ state: 'here', isOnRemote: false });
+  expect(branch).not.toHaveProperty('toPush');
+  expect(branch).not.toHaveProperty('pull');
 });
 
 test('one that came while the user read the draft: nothing is sent, the draft stays, and the chat knows the other one', async () => {

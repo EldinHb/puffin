@@ -201,7 +201,7 @@ test('offline after a merge: the chat goes on from the default branch as known h
     git(other, 'commit', '-qm', 'One (#7)');
     git(other, 'push', '-q', 'origin', 'main');
   }
-  one.copies.pullOf = (_, branch) => Promise.resolve(branch === FIRST ? { number: 7, url: 'https://github.com/a/b/pull/7', state: 'merged' } : null);
+  one.copies.pullOf = (_, branch) => Promise.resolve(branch === FIRST ? { number: 7, url: 'https://github.com/a/b/pull/7', state: 'merged', remote: 'origin' } : null);
   await branches(one, true);
   await nextTurn(one, writes('second.txt'));
   const addresses = NAMES.map((name) => git(join(home, name), 'remote', 'get-url', 'origin'));
@@ -228,7 +228,7 @@ test('nothing in the first line of a commit can hide what a push would send', LI
   const one = await acceptedOnce(home);
   const api = join(home, 'api');
   withRemote(api, 'main', FIRST);
-  one.copies.pullOf = (_, branch) => Promise.resolve(branch === FIRST ? { number: 7, url: 'https://github.com/a/b/pull/7', state: 'open' } : null);
+  one.copies.pullOf = (_, branch) => Promise.resolve(branch === FIRST ? { number: 7, url: 'https://github.com/a/b/pull/7', state: 'open', remote: 'origin' } : null);
   const tree = git(api, 'rev-parse', `${FIRST}^{tree}`);
   git(api, 'branch', '-f', FIRST, git(api, 'commit-tree', tree, '-p', FIRST, '-m', 'Only \u202Esdrow \u001b[31mred'));
   expect((await branches(one, true))[0]!.branches[0]!.toPush!.subjects).toEqual(['Only ⟨U+202E⟩sdrow ⟨U+001B⟩[31mred']);

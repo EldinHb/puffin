@@ -1059,7 +1059,7 @@ export class Worktrees implements Copies {
       const all = await branchesIn(repository);
       const here = all.heads.get(branch)?.commit;
       if (!here) throw refusalOf(branch, { state: 'gone' })!;
-      const place = placeOf(all, branch);
+      const place = this.looks.placeOf(repositoryId, all, branch);
       if (!place) throw new ProblemError('not-found', `${branch} is on no remote, so there is nothing to get.`);
       await checkOpenNowhere(repository, branch, GET_NEWER);
       const ref = `refs/puffin/newer/${chat.id}`;

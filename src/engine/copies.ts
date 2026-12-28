@@ -201,6 +201,8 @@ export interface PullNow {
   number: number;
   url: string;
   state: 'open' | 'merged' | 'closed';
+  /** The remote of the user that has its branch. */
+  remote: string;
 }
 export type PullOf = (repositoryId: string, branch: string, url: string | undefined, first: string | undefined) => Promise<PullNow | null>;
 

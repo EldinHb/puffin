@@ -15,7 +15,7 @@ const alone = (work: (home: string) => Promise<void>) => forAll(1, (home) => wor
 const second = (copy: string) => writeFileSync(join(copy, 'second.txt'), 'second\n');
 const refused = (code: string, message: RegExp) => expect.objectContaining({ problem: expect.objectContaining({ code, message: expect.stringMatching(message) as string }) as object }) as Error;
 const branches = (one: Opened, looks = false) => one.copies.branches(withBranches(one.store, one.store.chat('c')!), looks);
-const pull = (state: PullNow['state']): PullNow => ({ number: 7, url: 'https://github.com/a/b/pull/7', state });
+const pull = (state: PullNow['state']): PullNow => ({ number: 7, url: 'https://github.com/a/b/pull/7', state, remote: 'origin' });
 const choose = (one: Opened, branch: string | null) => one.results.chooseBranch('c', placesTo(one, branch));
 
 test('the next work goes on top of the new branch, and the one of the user stays', LIMIT, () => alone(async (home) => {
