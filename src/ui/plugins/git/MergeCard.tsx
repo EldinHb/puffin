@@ -197,7 +197,7 @@ export function MergePart({ pull, place: { settings, login }, isPaused }: { pull
     if (isReady && !blocked) return problem ? !settings.isOn && <Notice problem={problem} /> : <Slow text="Asking GitHub whether it can be merged…" />;
     return (
       <div className="setting">
-        <span>
+        <span role="status">
           It cannot be merged yet
           <small className="dim">{blocked ?? (ballOf(status) === 'agent' ? 'An agent is not done with it.' : `${inWords(status)}.`)}</small>
         </span>

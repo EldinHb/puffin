@@ -142,7 +142,7 @@ test('what was there before agents were on is asked on its card in the Inbox, wi
   await card.getByRole('button', { name: 'Leave it' }).click();
   await expect(one).toHaveCount(0);
   await garden.openPull('Faster plant names');
-  await expect(view.getByRole('region', { name: 'What the agent does here' })).toContainText('Waits for a review of noor.');
+  await expect(view.getByText('Waits for a review of noor.')).toHaveCount(1);
   await expect(card).toHaveCount(0);
 });
 

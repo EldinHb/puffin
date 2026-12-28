@@ -29,6 +29,13 @@ export const isAtWork = ({ is }: PullStatus) => is === 'works' || is === 'sends'
 export const saysOf = ({ status, blocked }: Pick<AnyPull, 'status' | 'blocked'>, isPaused: boolean) =>
   status.is === 'to-merge' && blocked ? 'Cannot be merged yet' : `${inWords(status)}${isPaused && (status.is === 'works' || status.is === 'reviews') ? ', then waits' : ''}`;
 
+/** Why one of the user cannot be merged stands in the merge part above, so what the agent does need not say the same again. */
+export const isSaidByMerge = ({ isMine, status, blocked, merge }: Pick<AnyPull, 'isMine' | 'status' | 'blocked' | 'merge'>) => {
+  if (!isMine) return false;
+  if (status.is === 'to-merge') return blocked !== undefined;
+  return !merge && blocked === undefined && status.is !== 'left-ready' && ballOf(status) !== 'agent';
+};
+
 /** What agents and Puffin do in the name of the user without asking, by the settings of one place. */
 const WITHOUT_ASKING: { icon: IconName; does: string; what: string; isSo: (settings: PullSettings) => boolean }[] = [
   { icon: 'arrow_upward', does: 'Push and answer', what: 'on your own pull requests', isSo: ({ own }) => own === 'by-itself' },
