@@ -172,7 +172,7 @@ test('what a message can be about is found by its words, its number or its addre
   const { client, repositoryId } = await opened();
   const find = async (text: string) => (await client.call(plugin, 'find', { repositoryIds: [repositoryId, repositoryId], text })).found.map(({ source: { kind, number }, isOpen }) => `${kind} ${number}${isOpen ? '' : ', closed'}`);
   expect(await find('')).toEqual(['issue 1']);
-  expect(await find('cold" repo:other/x')).toEqual([]);
+  for (const text of ['cold" repo:other/x', 'cold\\" repo:other/x']) expect(await client.call(plugin, 'find', { repositoryIds: [repositoryId], text }), text).toEqual({ found: [], problem: null });
   expect(await find('Too')).toEqual(['issue 1']);
   expect(await find('#38')).toEqual(['pull-request 38, closed']);
   expect(await find(`https://github.com/${AT}/pull/38`)).toEqual(['pull-request 38, closed']);
