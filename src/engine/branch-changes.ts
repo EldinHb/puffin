@@ -1,4 +1,4 @@
-import { ProblemError, visible } from '../protocol/index.ts';
+import { ProblemError, visible, type ChatBranch } from '../protocol/index.ts';
 import { trackingOf, type Branches } from './branch-state.ts';
 import { commitAt, isAncestor, nullIfNone, parentsOf } from './commits.ts';
 import { git } from './git.ts';
@@ -8,9 +8,9 @@ import { git } from './git.ts';
 const cannotShow = (name: string, why: string) => new ProblemError('not-found', `Puffin cannot show what ${visible(name)} changes. ${why}`);
 
 /** The commit of a branch, also when it is only known from a remote. */
-export function tipIn(all: Branches, name: string): string {
+export function tipIn(all: Branches, name: string, made?: ChatBranch): string {
   const commit = all.heads.get(name)?.commit ?? onRemotes(all, name)[0];
-  if (!commit) throw cannotShow(name, 'The branch is not there any more.');
+  if (!commit) throw cannotShow(name, made?.onPull ? 'The branch is not on this computer yet. Get it first, for example with `git fetch`.' : 'The branch is not there any more.');
   return commit;
 }
 

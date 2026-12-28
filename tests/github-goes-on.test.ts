@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { expect, onTestFinished, test } from 'vitest';
 import type { ResultItem } from '../src/protocol/index.ts';
 import { eventually, naming, stop } from './engine-client.ts';
-import { accepted, AT, connected, drafted, github, inputs, open, plugin, pullItems, refusal, repo, run, works } from './github-client.ts';
+import { accepted, AT, connected, drafted, github, inputs, open, plugin, pullItems, refusal, repo, run, second, works } from './github-client.ts';
+import type { Repo } from './github.ts';
 import { doneOf, wentOut } from './went-out.ts';
 import { git, gitIn, home, project, settled, write } from './worktree-client.ts';
 
@@ -251,4 +252,78 @@ test('commits of the user, or of another chat, go to the pull request too when t
   const next = (await seen()).toPush!;
   await push({ branch: 'warm', commit: next.commit, count: next.count });
   expect([next.count, onGitHub(), (await seen()).toPush]).toEqual([2, here(), undefined]);
+});
+
+/** Somebody opened it on GitHub, or with `gh`. */
+const byHand = (more: Partial<Repo['pulls'][number]> = {}) => {
+  const pull = { number: 7, title: 'By hand', body: 'Theirs', state: 'OPEN' as const, head: 'warm', headOid: onGitHub(), base: 'main', from: AT, draft: false, author: 'sam', reviews: [], ...more };
+  repo.pulls.push(pull);
+  return pull;
+};
+
+test('a pull request that somebody made by hand is found before the agent writes one, and the work can go to it', async () => {
+  const { client, chatId, result } = await accepted();
+  const { repositoryId } = client.chat(chatId).chat.repositories[0]!;
+  git('push', '-q', 'origin', 'main:refs/heads/warm');
+  byHand();
+  const turns = inputs.length;
+  expect(await refusal(client.call(plugin, 'draftPulls', naming(result)))).toBe('Pull request 7 of warm is open already.');
+  expect(await refusal(client.call(plugin, 'draftBranchPulls', { chatId, places: [{ repositoryId, branch: 'warm' }] }))).toBe('Pull request 7 of warm is open already.');
+  expect([inputs.length, posts(), pullItems(client, chatId)]).toEqual([turns, 0, []]);
+  const { pull, toPush } = (await client.ask('loadBranches', { chatId, looks: true })).repositories[0]!.branches.find(({ name }) => name === 'warm')!;
+  await client.call(plugin, 'pushToPull', { ...toPush!.result, chatId, repositoryId, url: pull!.url, commit: toPush!.commit, count: toPush!.count });
+  expect([onGitHub(), posts(), repo.pulls.length]).toEqual([here(), 0, 1]);
+});
+
+test('one that came while the user read the draft: nothing is sent, the draft stays, and the chat knows the other one', async () => {
+  const { client, chatId, item } = await drafted();
+  git('push', '-q', 'origin', 'main:refs/heads/warm');
+  const before = onGitHub();
+  const pull = byHand();
+  const now = () => pullItems(client, chatId)[0]!;
+  await open(client, item);
+  expect(now()).toMatchObject({ state: 'open', drafts: [{ opened: null }], problem: { code: 'already-answered', message: expect.stringMatching(/^Pull request 7 of warm is open already. Nothing was sent/) as string, fix: 'Push this work to pull request 7.' } });
+  expect([onGitHub(), posts(), await wentOut(client), pull.title]).toEqual([before, 0, [], 'By hand']);
+  await eventually(() => expect(client.chat(chatId).chat.repositories[0]!.branches![0]!.pull).toMatchObject({ number: 7 }));
+  // Also when it has all of this already, or is closed with it.
+  git('push', '-q', 'origin', 'warm');
+  pull.headOid = onGitHub();
+  await open(client, item);
+  expect(now().problem!.fix).toContain('It has this work already');
+  Object.assign(pull, { state: 'CLOSED' });
+  await open(client, item);
+  expect(now().problem!.message).toContain('has this work already, and is closed');
+  expect([posts(), now().drafts[0]!.opened]).toEqual([0, null]);
+});
+
+test('of two repositories none goes when one has a pull request already', async () => {
+  const { folder, shed } = second();
+  const { client, chatId, item } = await drafted([project, folder]);
+  gitIn(folder, 'push', '-q', 'origin', 'main:refs/heads/warm');
+  shed.pulls.push({ ...byHand(), from: 'garden/shed', headOid: gitIn(folder, 'rev-parse', 'main') });
+  repo.pulls.length = 0;
+  await open(client, item);
+  expect(pullItems(client, chatId)[0]).toMatchObject({ drafts: [{ opened: null }, { opened: null }], problem: { code: 'already-answered' } });
+  expect([posts(), onGitHub(), gitIn(shed.git, 'rev-parse', 'warm')]).toEqual([0, '', gitIn(folder, 'rev-parse', 'main')]);
+});
+
+test('one that comes right before ours: it says what went and what did not', async () => {
+  const { client, chatId, item } = await drafted();
+  github.after = (name) => {
+    if (name === 'OfBranch' && !repo.pulls.length) byHand({ headOid: here() });
+  };
+  await open(client, item);
+  expect(pullItems(client, chatId)[0]).toMatchObject({ state: 'open', drafts: [{ opened: null }], problem: { code: 'already-answered', message: 'Somebody just opened pull request 7 from warm. Your commits are in it, and your title and text are not.' } });
+  expect([onGitHub(), repo.pulls.length, await wentOut(client)]).toEqual([here(), 1, ['yes: push']]);
+});
+
+test('an old pull request with the name of a new branch says nothing about that one', async () => {
+  const { client, chatId, result } = await accepted();
+  byHand({ state: 'MERGED', headOid: here('main') });
+  const listed = async () => (await client.ask('loadBranches', { chatId, looks: true })).repositories[0]!.branches.find(({ name }) => name === 'warm')!;
+  expect(await listed()).not.toHaveProperty('pull');
+  await client.call(plugin, 'draftPulls', naming(result));
+  await eventually(() => expect(pullItems(client, chatId)).toHaveLength(1));
+  repo.pulls[0]!.headOid = here();
+  expect((await listed()).pull).toMatchObject({ number: 7, state: 'merged' });
 });

@@ -227,7 +227,7 @@ export class Plugins {
   }
 
   /** The pull request that belongs to this branch now, from the plugin that knows it. */
-  pullOf: PullOf = (repositoryId, branch, url) => [...this.halves.values()].find((one) => 'pullOf' in one)?.pullOf?.(repositoryId, branch, url) ?? Promise.resolve(null);
+  pullOf: PullOf = (...about) => [...this.halves.values()].find((one) => 'pullOf' in one)?.pullOf?.(...about) ?? Promise.resolve(null);
 
   /** What a plugin saw of the pull requests of a repository, while it asked for its own list. */
   onPulls: (repositoryId: string, pulls: PullSeen[]) => void = () => {};

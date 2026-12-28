@@ -379,9 +379,10 @@ export class Results {
       // What was thrown away belongs where it was.
       if (last?.canBringBack && !last.targets) this.store.putItem({ ...last, targets: targetsOf(chat) });
       this.store.putChat(standsOn(withBranches(this.store, chat), to));
-      for (const { repositoryId, branch, onRemote } of to) {
+      for (const { repositoryId, branch, onRemote, asKnown } of to) {
         const name = chat.repositories.length > 1 ? ` in ${repository(this.store, repositoryId).name}` : '';
-        this.addStep(chatId, `Go on from ${branch}${name}`, onRemote ? `The copy is on the newest commits of ${branch} on the remote, which your own ${branch} does not have yet. Others can have pushed there, so the hooks, allow rules and MCP servers of the project are off in this chat from now on.` : `The copy is on ${branch} now, with the work that was not accepted yet.`);
+        const about = asKnown ? ' Puffin could not reach the remote, so it can have newer commits than those that this computer knew.' : '';
+        this.addStep(chatId, `Go on from ${branch}${name}`, `${onRemote ? `The copy is on the newest commits of ${branch} on the remote, which your own ${branch} does not have yet. Others can have pushed there, so the hooks, allow rules and MCP servers of the project are off in this chat from now on.` : `The copy is on ${branch} now, with the work that was not accepted yet.`}${about}`);
       }
       this.toShow(chatId);
     }));

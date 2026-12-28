@@ -252,7 +252,7 @@ export class ScriptedCopies implements Copies {
     return Promise.resolve(linesOf(path));
   }
 
-  /** "merged pull", "closed pull", "remote moved", "branch gone", "diverged" and "to push" in the title play that of a branch that the chat made. */
+  /** "merged pull", "closed pull", "merged locally" (without a pull request), "by hand" (somebody opened one on GitHub), "remote moved", "branch gone", "diverged" and "to push" in the title play that of a branch that the chat made. */
   branches(chat: Chat, looks: boolean): Promise<BranchesOf[]> {
     const at = chat.updatedAt;
     const plain = { isOfChat: false, isOpen: false, isOnRemote: false, base: null, last: { title: 'Start the garden planner', at: chat.createdAt }, isDefault: false, isShared: false, state: 'here' as const };
@@ -295,10 +295,10 @@ export class ScriptedCopies implements Copies {
     return Promise.resolve(2);
   }
 
-  /** "builds on" in the title plays that the work cannot be without the branch that it is on. */
+  /** "builds on" in the title plays that the work cannot be without the branch that it is on, and "offline" that the remote could not be reached. */
   stand(chat: Chat, places: BranchPlace[], decide: (to: Stands[]) => void): Promise<string[]> {
     const from = (id: string) => chat.repositories.find(({ repositoryId }) => repositoryId === id)?.worktree?.target ?? 'main';
-    const to = places.map(({ repositoryId, branch }) => ({ repositoryId, branch: branch ?? 'main' })).filter(({ repositoryId, branch }) => branch !== from(repositoryId));
+    const to = places.map(({ repositoryId, branch }) => ({ repositoryId, branch: branch ?? 'main', asKnown: chat.title.toLowerCase().includes('offline') })).filter(({ repositoryId, branch }) => branch !== from(repositoryId));
     if (to.length && chat.title.toLowerCase().includes('builds on')) return Promise.resolve([...new Set(to.map(({ repositoryId }) => from(repositoryId)))]);
     if (to.length) decide(to);
     return Promise.resolve([]);
@@ -505,6 +505,8 @@ function stateIn({ title }: Chat, { pull }: ChatBranch, looks: boolean): StateOf
   const has = (words: string) => title.toLowerCase().includes(words);
   const state = has('merged pull') ? 'merged' : has('closed pull') ? 'closed' : 'open';
   const now = pull && (looks ? { number: pull.number, url: pull.url, state, seenAt: Date.now() } as const : pullIn(pull));
+  if (!now && has('merged locally')) return { state: 'here', isMerged: true };
+  if (!now && has('by hand')) return { state: 'ahead', pull: { number: 50, url: 'https://example.com/garden/greenhouse/pull/50', state: 'open', seenAt: Date.now() }, toPush: { commit: COMMIT, count: 1, subjects: [title] } };
   if (now?.state === 'open' && has('to push')) return { state: 'ahead', pull: now, toPush: { commit: COMMIT, count: 1, subjects: [title] } };
   return { state: has('branch gone') ? 'gone' : has('diverged') ? 'diverged' : has('remote moved') ? 'behind' : 'here', ...(now && { pull: now }) };
 }

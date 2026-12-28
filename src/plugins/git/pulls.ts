@@ -132,6 +132,7 @@ export class Pulls {
       if (before && (!before.isShown || (shown?.kind === 'pull-request' && shown.state === 'open'))) return {};
       if (shown?.kind === 'pull-request' && shown.state === 'done') throw new ProblemError('already-answered', 'The pull request of this work is open already.');
       const parts: Part[] = [];
+      for (const { repositoryId, accepted: { branch } } of accepted) await this.checkHasNone(id.chatId, repositoryId, branch);
       for (const { repositoryId, accepted: { commit, branch }, message } of accepted) parts.push(await this.partFor(id.chatId, repositoryId, commit, branch, message));
       return this.write(id.chatId, result.id, parts, before, parts.length > 1 ? WRITE_PULLS.many : WRITE_PULLS.one);
     });
@@ -151,9 +152,7 @@ export class Pulls {
       const parts: Part[] = [];
       for (const { repositoryId, branch } of places) {
         if (!this.branchesOf(chatId, repositoryId).some(({ name }) => name === branch)) throw new ProblemError('not-found', `${visible(branch)} is not a branch of this chat.`);
-        const now = await this.of(repositoryId, branch, undefined);
-        if (now?.state === 'open') throw new ProblemError('already-answered', `Pull request ${now.number} of ${branch} is open already.`, 'Push new work to that one.');
-        if (now?.state === 'merged') throw new ProblemError('too-late', `Pull request ${now.number} of ${branch} is merged already.`, 'Put new work on the default branch, then accept it into a new branch.');
+        await this.checkHasNone(chatId, repositoryId, branch);
         const top = await topOf(repositoryId);
         const git: Git = (...args) => host.git(top, args);
         const commit = await ask(git, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`);
@@ -169,6 +168,13 @@ export class Pulls {
       }
       return this.write(chatId, key, parts, before, writePullOf(parts.map((part) => ({ ...part, from: part.from! }))));
     });
+  }
+
+  /** Before the agent writes one: somebody can have opened one on GitHub, or with `gh`. */
+  private async checkHasNone(chatId: string, repositoryId: string, branch: string) {
+    const now = await this.of(repositoryId, branch, undefined, this.branchesOf(chatId, repositoryId).find(({ name }) => name === branch)?.first);
+    if (now?.state === 'open') throw new ProblemError('already-answered', `Pull request ${now.number} of ${branch} is open already.`, `Push this work to pull request ${now.number}.`);
+    if (now?.state === 'merged') throw new ProblemError('too-late', `Pull request ${now.number} of ${branch} is merged already.`, 'Put new work on the default branch, then accept it into a new branch.');
   }
 
   /** Where the commits of a pull request begin. */
@@ -240,13 +246,19 @@ export class Pulls {
         // Of all of them, before the first one goes.
         const messages = await Promise.all(job.parts.filter((part) => drafts.some(({ repositoryId }) => repositoryId === part.repositoryId)).map((part) => this.messagesOf(part)));
         await askAboutKeys(host, [...drafts.flatMap(({ title, text }) => [title, text]), ...messages], isMeant);
+        const waiting = drafts.filter(({ repositoryId }) => !openItem(host, id, 'pull-request').drafts.find((one) => one.repositoryId === repositoryId)?.opened);
+        // One can be there by now. Of all of them, before the first one goes.
+        if (waiting.length > 1) for (const { repositoryId } of waiting) {
+          const part = job.parts.find((one) => one.repositoryId === repositoryId);
+          if (part && !this.tools.out.hasTried(errandOf(id, repositoryId))) this.checkFree(part, await this.find(part));
+        }
         let isOtherwise = false;
         for (const { repositoryId, title, text, isDraft } of drafts) {
           const part = job.parts.find((one) => one.repositoryId === repositoryId);
           const now = openItem(host, id, 'pull-request').drafts.find((one) => one.repositoryId === repositoryId);
           if (!part || !now || now.opened) continue;
           const words = { title, body: text, draft: isDraft };
-          const errand = `open:${id.itemId}:${repositoryId}`;
+          const errand = errandOf(id, repositoryId);
           // Open since an earlier try, of which nobody knew whether it came.
           const isChanged = this.tools.out.hadOthers(errand, JSON.stringify(words));
           const { number, url, title: name, isNew } = await this.openOne(part, words, errand, id.chatId);
@@ -272,6 +284,21 @@ export class Pulls {
     return (await ask((...args) => host.git(top, args), 'cat-file', '-e', `${part.commit}^{commit}`)) === null ? '' : messagesOf(host, top, { ...part, known: null });
   }
 
+  /** The user would open one with their own title and text, and there is one that somebody made elsewhere: then nothing goes, and they can send the work to that one. */
+  private checkFree(part: Part, there: Found | null) {
+    if (!there) return;
+    this.seen(part, there);
+    const { number, headRefOid: head } = there;
+    const state = stateIn(there);
+    const what = `Pull request ${number} of ${part.branch}`;
+    if (state !== 'open') throw new ProblemError('already-answered', `${what} has this work already, and is ${state}. Nothing was sent.`, state === 'closed' ? 'Open it again on GitHub.' : 'Put new work on the default branch, then accept it into a new branch.');
+    throw new ProblemError('already-answered', `${what} is open already. Nothing was sent, and it does not have the title and text from here.`, head === part.commit ? 'It has this work already. Change its title and text on GitHub.' : `Push this work to pull request ${number}.`);
+  }
+
+  /** The chats with this branch show it from here on. */
+  private seen = ({ repositoryId, branch }: Part, there: Found) =>
+    this.tools.host.pullsSeen(repositoryId, [{ branch, number: there.number, url: there.url, state: stateIn(there), head: there.headRefOid }]);
+
   private branchesOf = (chatId: string, repositoryId: string) => this.tools.host.chats.get(chatId)?.repositories.find((one) => one.repositoryId === repositoryId)?.branches ?? [];
 
   /** Whether the chat made this branch, also in an earlier result. */
@@ -285,7 +312,7 @@ export class Pulls {
   }
 
   /** The pull request of a branch: the open one, the one that the chat knows, or the last one that ended with work of this branch. */
-  async of(repositoryId: string, branch: string, url: string | undefined): Promise<PullNow | null> {
+  async of(repositoryId: string, branch: string, url: string | undefined, first: string | undefined): Promise<PullNow | null> {
     const { host, topOf } = this.tools;
     const top = await topOf(repositoryId);
     const git: Git = (...args) => host.git(top, args);
@@ -296,11 +323,12 @@ export class Pulls {
     if (!places) return null;
     const { own, base: { address: at } } = places;
     const all = await this.allOf({ own: own.address, at, branch });
-    const shown = ({ number, url: of, state }: Found): PullNow => ({ number, url: of, state: state === 'OPEN' ? 'open' : state === 'MERGED' ? 'merged' : 'closed' });
+    const shown = (one: Found): PullNow => ({ number: one.number, url: one.url, state: stateIn(one) });
     const known = all.find((one) => one.state === 'OPEN') ?? all.find((one) => one.url === url);
     if (known) return shown(known);
-    // An old one with the same name can be about something else.
-    for (const one of all.toReversed()) if ((await ask(git, 'merge-base', '--is-ancestor', one.headRefOid, `refs/heads/${branch}`)) !== null) return shown(one);
+    // An old one with the same name can be about something else. After its merge every newer branch has its commits.
+    const isAbout = ({ headRefOid: head }: Found) => (first ? ask(git, 'merge-base', '--is-ancestor', first, head) : ask(git, 'merge-base', '--is-ancestor', head, `refs/heads/${branch}`));
+    for (const one of all.toReversed()) if ((await isAbout(one)) !== null) return shown(one);
     return null;
   }
 
@@ -363,6 +391,8 @@ export class Pulls {
     const { own, base } = await placesOf(host, top);
     if (!isSame(own.address, part.own) || !isSame(base.address, part.at)) throw new ProblemError('too-late', `This repository belongs to another address now than when the pull request was written. Nothing was sent for ${part.repository}.`, 'Put the remote back, or open it with `gh pr create` in a terminal.');
     const before = await this.find(part);
+    const isOurs = out.hasTried(id);
+    if (!isOurs) this.checkFree(part, before);
     const shown = ({ url, number }: Pick<Found, 'url' | 'number'>) => ({ url, source: sourceOf({ url, repository: part.repository, number }) });
     if (before) out.isThere(id, shown(before));
     // Of exactly this work. It can be merged by now, and its branch gone, so it is not pushed again.
@@ -382,6 +412,11 @@ export class Pulls {
     }).catch(async (error: unknown) => {
       // GitHub refuses a second one for the same branch, so it can be there after all.
       const made = error instanceof NotDone && error.status === 422 && (await this.find(part).catch(() => null));
+      if (made && !isOurs) {
+        this.seen(part, made);
+        // It comes from this branch, so it got the commits of the push right before this.
+        throw new ProblemError('already-answered', `Somebody just opened pull request ${made.number} from ${part.branch}. Your commits are in it, and your title and text are not.`, 'Change its title and text on GitHub.');
+      }
       if (made) {
         out.isThere(id, shown(made));
         return made;
@@ -463,6 +498,8 @@ export class Pulls {
   }
 }
 
+const errandOf = ({ itemId }: ItemId, repositoryId: string) => `open:${itemId}:${repositoryId}`;
+const stateIn = ({ state }: Found): PullNow['state'] => (state === 'OPEN' ? 'open' : state === 'MERGED' ? 'merged' : 'closed');
 const YES = 'You opened the pull request in the chat.';
 const pushOf = ({ own, branch, commit }: Pick<Part, 'own' | 'branch' | 'commit'>) => `push:${own.host}/${named(own)}:${branch}:${commit}`;
 const oneLine = (text: string) => visible(text.replace(/\s+/g, ' ').trim());

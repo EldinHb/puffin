@@ -1,7 +1,7 @@
 import type { BranchPlace } from './chat-branches.ts';
 import type { Left } from './from-before.ts';
 import type { Closed, Ran } from './run-command.ts';
-import { ProblemError, type BranchesOf, type ChangedFile, type ChangedRepository, type Chat, type FileDiff, type Kept, type Problem, type Repository, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
+import { ProblemError, type BranchesOf, type ChangedFile, type ChangedRepository, type Chat, type ChatRepository, type FileDiff, type Kept, type Problem, type Repository, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
 
 /** An Accept that is half done is only finished as it was asked for. */
 export class HalfDoneError extends ProblemError {}
@@ -176,6 +176,8 @@ export interface Accepted extends NonNullable<ChangedRepository['accepted']> {
   clashing?: string[];
   /** For a new branch: the one that it began on. */
   base?: string | null;
+  /** For a new branch: its commit, unless the branch had all of the work already. */
+  first?: string;
   /** What the card has to say about it, such as that Puffin could not look at the remote. */
   note?: string;
 }
@@ -186,6 +188,10 @@ export interface Stands {
   branch: string;
   /** The commit of the remote that it is on, when the branch of the user does not have it. */
   onRemote?: string;
+  /** Back on the pull request that the chat began on, whose branch the user does not have here. */
+  onPull?: ChatRepository['onPull'];
+  /** The remote could not be reached, so there can be newer commits. */
+  asKnown?: boolean;
 }
 
 export interface PullNow {
@@ -193,7 +199,7 @@ export interface PullNow {
   url: string;
   state: 'open' | 'merged' | 'closed';
 }
-export type PullOf = (repositoryId: string, branch: string, url: string | undefined) => Promise<PullNow | null>;
+export type PullOf = (repositoryId: string, branch: string, url: string | undefined, first: string | undefined) => Promise<PullNow | null>;
 
 export interface Unsaid {
   repositoryId: string;

@@ -192,6 +192,11 @@ export const fakeGit = (pace = 15) => ({
       const wrong = problem();
       if (wrong) throw new ProblemError(wrong.code, wrong.message, wrong.fix);
     };
+    const titleOf = (chatId: string) => host.chats.get(chatId)?.title.toLowerCase() ?? '';
+    /** In the words of pulls.ts. */
+    const checkHasNone = (chatId: string) => {
+      if (titleOf(chatId).includes('by hand')) throw new ProblemError('already-answered', 'Pull request 50 of fix/one is open already.', 'Push this work to pull request 50.');
+    };
     const pullOf = (number: number) => {
       const other = ALL.find((one) => one.number === number);
       const pull = PULLS.find((one) => one.number === number) ?? (other && { number, title: other.title, isMine: other.by === ME.login, says: [], stops: null });
@@ -527,6 +532,7 @@ export const fakeGit = (pace = 15) => ({
         },
         draftPulls: ({ chatId, itemId }) => {
           signedIn();
+          checkHasNone(chatId);
           const result = host.chats.item(itemId);
           if (result?.kind !== 'result' || !result.repositories.some(({ accepted }) => accepted?.isNewBranch)) throw new ProblemError('invalid', 'There is no new branch to open a pull request from.', 'Accept into a new branch first.');
           goOn(async () => {
@@ -541,6 +547,7 @@ export const fakeGit = (pace = 15) => ({
         },
         draftBranchPulls: ({ chatId, places }) => {
           signedIn();
+          checkHasNone(chatId);
           goOn(async () => {
             await wait(60);
             host.chats.addItem(chatId, { kind: 'pull-request', problem: null, state: 'open', drafts: places.map(({ repositoryId, branch }, index) => ({
@@ -558,6 +565,10 @@ export const fakeGit = (pace = 15) => ({
         },
         openPulls: async ({ chatId, itemId, drafts }) => {
           signedIn();
+          if (titleOf(chatId).includes('opened meanwhile')) {
+            host.chats.changeItem(itemId, { problem: { code: 'already-answered', message: 'Pull request 50 of fix/one is open already. Nothing was sent, and it does not have the title and text from here.', fix: 'Push this work to pull request 50.' } });
+            return {};
+          }
           for (const { repositoryId, title, text } of drafts) {
             const item = openItem(itemId, 'pull-request');
             const index = item.drafts.findIndex((one) => one.repositoryId === repositoryId);

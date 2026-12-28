@@ -20,6 +20,14 @@ const UNKNOWN = 'a pull request';
 
 const withBranch = (known: ChatBranch[], one: ChatBranch) => (known.some(({ name }) => name === one.name) ? known : [...known, one]);
 
+/** The pull request that the chat began on. What the chat has to know to go back there stays, also when it goes on elsewhere. */
+export function withPull(known: ChatBranch[], onPull: ChatRepository['onPull']): ChatBranch[] {
+  if (!onPull) return known;
+  const { number, remote, branch } = onPull;
+  const all = known.some(({ name }) => name === branch) ? known : [{ name: branch, base: null }, ...known];
+  return all.map((one) => (one.name === branch && !one.onPull ? { ...one, onPull: { number, remote } } : one));
+}
+
 /** With all branches that this chat made, also before Puffin wrote those down, and the pull requests that it opened from them. */
 export function withBranches(store: Store, chat: Chat): Chat {
   const items = store.items(chat.id);
@@ -27,7 +35,7 @@ export function withBranches(store: Store, chat: Chat): Chat {
     const id = one.repositoryId;
     let branches = one.branches ?? [];
     // It began there, so that one belongs to it too.
-    if (one.onPull) branches = withBranch(branches, { name: one.onPull.branch, base: null });
+    branches = withPull(branches, one.onPull);
     for (const item of items) {
       if (item.kind !== 'result') continue;
       const accepted = item.repositories.find(({ repositoryId }) => repositoryId === id)?.accepted;
@@ -45,11 +53,11 @@ export function withBranches(store: Store, chat: Chat): Chat {
 }
 
 /** What the chat does next belongs on the branch that it made. */
-export function afterNewBranch(chat: Chat, accepted: Pick<Accepted, 'repositoryId' | 'branch' | 'isNewBranch' | 'base'>[]): Chat {
+export function afterNewBranch(chat: Chat, accepted: Pick<Accepted, 'repositoryId' | 'branch' | 'isNewBranch' | 'base' | 'first'>[]): Chat {
   const repositories = chat.repositories.map((one) => {
     const made = accepted.find(({ repositoryId, isNewBranch }) => isNewBranch && repositoryId === one.repositoryId);
     if (!made || !one.worktree) return one;
-    return { ...one, branches: withBranch(one.branches ?? [], { name: made.branch, base: made.base ?? null }), worktree: { ...one.worktree, target: made.branch } };
+    return { ...one, branches: withBranch(one.branches ?? [], { name: made.branch, base: made.base ?? null, ...(made.first && { first: made.first }) }), worktree: { ...one.worktree, target: made.branch } };
   });
   return { ...chat, repositories };
 }
@@ -61,7 +69,7 @@ export function standsOn(chat: Chat, to: Stands[]): Chat {
     if (!next || !one.worktree) return one;
     const { onPull, ...rest } = one;
     const onRemote = next.onRemote ?? one.onRemote ?? (onPull && UNKNOWN);
-    return { ...rest, ...(onRemote && { onRemote }), worktree: { ...one.worktree, target: next.branch } };
+    return { ...rest, ...(onRemote && { onRemote }), ...(next.onPull && { onPull: next.onPull }), worktree: { ...one.worktree, target: next.branch } };
   });
   return { ...chat, repositories };
 }

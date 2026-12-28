@@ -131,7 +131,7 @@ test('newer commits come to a branch that is open nowhere, and nothing else of t
     git(api, 'worktree', 'add', '-q', join(home, 'meanwhile'), FIRST);
   };
   const then = git(api, 'rev-parse', FIRST);
-  await withFaults({ isEveryGit: true, onStep }, () => expect(get()).rejects.toEqual(refused('invalid', /is open in a folder of yours/)));
+  await withFaults({ isEveryGit: true, onStep }, () => expect(get()).rejects.toEqual(refused('invalid', /is open in .*(meanwhile|second)/)));
   expect([isOpened, git(api, 'rev-parse', FIRST), git(join(home, 'meanwhile'), 'status', '--porcelain')]).toEqual([true, then, '']);
   git(api, 'worktree', 'remove', join(home, 'meanwhile'));
 
@@ -139,7 +139,7 @@ test('newer commits come to a branch that is open nowhere, and nothing else of t
   git(api, 'worktree', 'add', '-q', join(home, 'second'), FIRST);
   theyPush(other, FIRST, 'third.txt');
   const at = git(api, 'rev-parse', FIRST);
-  await expect(get()).rejects.toEqual(refused('invalid', /is open in a folder of yours/));
+  await expect(get()).rejects.toEqual(refused('invalid', /is open in .*(meanwhile|second)/));
   expect([git(api, 'rev-parse', FIRST), git(join(home, 'second'), 'status', '--porcelain')]).toEqual([at, '']);
   // Both have a commit: it never makes a merge.
   writeFileSync(join(home, 'second/own.txt'), 'own\n');

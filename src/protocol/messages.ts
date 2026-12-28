@@ -68,10 +68,12 @@ export const BranchesOf = z.object({
     /** The default branch, or one with a name that people share: main, master, develop, dev, trunk, release/... */
     isShared: z.boolean(),
     /**
-     * "gone": not on this computer any more. "behind": the remote has commits that it does not have, so Accept into it is refused until the user pulls.
+     * "gone": not on this computer any more. The branch of the pull request that the chat began on is "here" when only the remote has it: the chat can go back there, and Accept makes it. "behind": the remote has commits that it does not have, so Accept into it is refused until the user pulls.
      * "ahead": it has commits that its remote does not have; `git.pushToPull` sends those to its pull request. "diverged": both.
      */
     state: z.enum(['here', 'gone', 'behind', 'ahead', 'diverged']),
+    /** There is no pull request that Puffin knows, and git says that the default branch has all of it. Accept into it is refused, as with a merged pull request: put the work on the default branch. */
+    isMerged: z.boolean().optional(),
     /** As Puffin saw it last, at `seenAt`. "unknown" only when it never did. Accept into one that is merged or closed is refused. */
     pull: z.object({ number: z.number().int(), url: z.string(), state: z.enum(['open', 'merged', 'closed', 'unknown']), seenAt: z.number().optional() }).optional(),
     /** With an open pull request: what `git.pushToPull` would send. `subjects` has the first lines of the newest 20 of its `count` commits: the user can have made some themselves. `commit` is that of the newest `accepted` on this branch, and `result` names it. When that is on the remote already, or this chat accepted nothing there, it is the last commit of the branch, without `result`. */
@@ -322,13 +324,13 @@ export const requests = {
   loadBranchDiff: { params: z.strictObject({ chatId: id, repositoryId: id, branch: z.string().min(1), commit: z.string().regex(/^[0-9a-f]{40,64}$/), path: z.string().min(1) }), result: FileDiff },
   /**
    * Gets the newer commits of the remote into a branch of the chat that is "behind" and is not open in any folder of the user. It only goes forward: refused with "diverged" when both
-   * have commits, and for the branch that is open: that is for `git.pull`. No file, stash or open branch of the user changes, and the copy of the chat does not either.
+   * have commits, and for a branch that is open, or that a rebase or bisect in a folder comes back to: that is for `git.pull`. No file, stash or open branch of the user changes, and the copy of the chat does not either.
    */
   getNewerCommits: { params: z.strictObject({ chatId: id, repositoryId: id, branch: z.string().min(1) }), result: z.object({ count: z.number().int() }) },
   /**
    * Puts the copies, with the work that is not accepted yet, on another branch. An open result then shows what Accept adds
    * there, and its tests run again. `branch` is one of `loadBranches`; null is the default branch, as it is on the remote when a pull request of this
-   * chat was merged. All repositories move or none, and one that is not named stays. Refused while the agent or its team works.
+   * chat was merged. Without a connection it is that branch as this computer knows it, when that has the merged work, and a step says so; otherwise it is refused. All repositories move or none, and one that is not named stays. Refused while the agent or its team works.
    * `buildsOn` names the branches without which the work cannot be there: then nothing changed. Empty when it is done. Offer to accept into a new branch with `buildsOn`.
    */
   chooseBranch: {

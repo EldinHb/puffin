@@ -148,6 +148,9 @@ export class Outward {
     return known !== undefined && words !== undefined && known !== hashOf(words);
   }
 
+  /** Puffin began to send this one before, so what is there can be its own. */
+  hasTried = (id: string) => this.get(id) !== undefined;
+
   /** The user wants it to be tried again. */
   again(id: string) {
     const known = this.get(id);

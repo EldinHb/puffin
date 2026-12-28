@@ -127,8 +127,8 @@ export class AwayError extends ProblemError {
 
 /** The branch is open in a folder that Puffin cannot look into, so nobody knows what is there. */
 class ClosedError extends ProblemError {
-  constructor(folder: string, branch: string, how: string, fix: string) {
-    super('cannot-accept', `Puffin cannot look into ${folder}, where ${branch} is ${how}. Nothing was changed.`, `${fix}, then accept again.`);
+  constructor(folder: string, branch: string, how: string, fix: string, then: string) {
+    super('cannot-accept', `Puffin cannot look into ${folder}, where ${branch} is ${how}. Nothing was changed.`, `${fix}, then ${then}.`);
   }
 }
 
@@ -819,7 +819,64 @@ async function comesBackTo(own: string, branch: string): Promise<'rebase' | 'bis
     const at = await textIn(join(own, name));
     if (at === branch || at === `refs/heads/${branch}`) return what;
   }
-  return null;
+  return (await alsoMoves(own)).has(`refs/heads/${branch}`) ? 'rebase' : null;
+}
+
+/** With `--update-refs` a rebase moves the branches below it too, each only from the commit that it had when the rebase began. */
+async function alsoMoves(own: string): Promise<Map<string, string>> {
+  const lines = (await textIn(join(own, 'rebase-merge/update-refs')))?.split('\n') ?? [];
+  // Of each: its name, where it was and where it goes.
+  return new Map(lines.flatMap((name, at): [string, string][] => (at % 3 === 0 && lines[at + 1] ? [[name, lines[at + 1]!]] : [])));
+}
+
+/** Throws when a folder has this branch open, or when git comes back to it there. `then` is what the user can do after that. */
+export async function checkOpenNowhere(repository: string, branch: string, then: string) {
+  const folder = await folderWith(repository, branch, then);
+  if (folder) throw new ProblemError('invalid', `${branch} is open in ${folder}. Nothing was changed.`, `Switch to another branch there, then ${then}.`);
+}
+
+/**
+ * Moves a branch that is open nowhere forward, and no file. Somebody can open it, or begin a rebase of it, in the moment between the look and the
+ * move. Their files are of the commit before, so git would show what came in as taken back: then the branch goes back too.
+ */
+export async function moveForward(repository: string, branch: string, { from, to, note, then }: { from: string; to: string; note: string; then: string }) {
+  await checkOpenNowhere(repository, branch, then);
+  const move = (at: string, was: string) => git(repository, ['update-ref', '--no-deref', '-m', note, `refs/heads/${branch}`, at, was]);
+  await move(to, from); // Git itself refuses when the branch moved meanwhile.
+  try {
+    await checkOpenNowhere(repository, branch, then);
+  } catch (error) {
+    if (await isOnlyAt(repository, branch, to)) return; // They opened it after the move.
+    await move(from, to).catch(() => {
+      throw new ProblemError('cannot-accept', `${branch} got its newer commits while you opened it in a folder, and it moved again before Puffin could take that back. So git can show those commits there as if you took them back.`, `Look at \`git log ${branch}\` and at the changes in that folder before you commit there.`);
+    });
+    throw error;
+  }
+}
+
+/** Whether all that has this branch open began at this commit. False when nobody can tell. A bisect only goes back to the name, so the commit makes no difference. */
+async function isOnlyAt(repository: string, branch: string, commit: string): Promise<boolean> {
+  const ref = `refs/heads/${branch}`;
+  try {
+    const [common, mine] = await Promise.all([commonOf(repository), gitDirOf(repository)]);
+    for (const { own, folder } of [{ own: common, folder: realPath(mine) === common ? repository : dirname(common) }, ...(await ownFoldersOf(common))]) {
+      const below = (await alsoMoves(own)).get(ref);
+      if (below && below !== commit) return false;
+      for (const kind of ['rebase-merge', 'rebase-apply']) if ((await textIn(join(own, kind, 'head-name'))) === ref && (await textIn(join(own, kind, 'orig-head'))) !== commit) return false;
+      const isOpen = (await textIn(join(own, 'HEAD'))) === `ref: ${ref}`;
+      if (isOpen && (await git(folder, ['diff-index', '--cached', '--quiet', commit, '--']).catch(nullIfNone)) === null) return false;
+    }
+    return true;
+  } catch (error) {
+    logFault('looking who opened a branch', error);
+    return false;
+  }
+}
+
+/** The branches to which git comes back in these folders of git, which are not checked out meanwhile. Agents can write there. */
+export async function comeBackIn(own: string): Promise<string[]> {
+  const all = [own, ...((await readdir(join(own, 'worktrees')).catch(ifMissing)) ?? []).map((name) => join(own, 'worktrees', name))];
+  return (await Promise.all(all.map(async (one) => [...(await Promise.all(COMES_BACK.map(([name]) => textIn(join(one, name))))).filter((name) => name !== null).map((name) => (name.startsWith('refs/') ? name : `refs/heads/${name}`)), ...(await alsoMoves(one)).keys()]))).flat();
 }
 
 interface Listed {
@@ -899,7 +956,7 @@ async function wayBack({ folder, isLocked }: Listed): Promise<string | null> {
 }
 
 /** The folder where this branch is checked out, or null when it is nowhere. */
-async function folderWith(repository: string, branch: string): Promise<string | null> {
+async function folderWith(repository: string, branch: string, then = 'accept again'): Promise<string | null> {
   const common = await commonOf(repository);
   const all = await worktreesOf(repository, common);
   // Of a submodule, the list does not name the folder itself.
@@ -911,7 +968,7 @@ async function folderWith(repository: string, branch: string): Promise<string | 
       if (!(await isThere(folder))) {
         const fix = listed && (await wayBack(listed));
         const what = fix && (await how());
-        if (what) throw new ClosedError(folder, branch, what, `${fix}, or ${wayOut(listed)}`);
+        if (what) throw new ClosedError(folder, branch, what, `${fix}, or ${wayOut(listed)}`, then);
         continue;
       }
       const places = await gitFoldersOf(folder).catch(nullIfNone);
@@ -925,24 +982,28 @@ async function folderWith(repository: string, branch: string): Promise<string | 
       if (!listed || error instanceof ClosedError) throw error;
       const what = await how();
       if (!what) continue; // It has another branch, and nobody has to go in there.
-      throw (await isClosed(folder, error)) ? new ClosedError(folder, branch, what, 'Give Puffin access to it') : error;
+      throw (await isClosed(folder, error)) ? new ClosedError(folder, branch, what, 'Give Puffin access to it', then) : error;
     }
     // During a rebase or a bisect the branch is not checked out, and git still comes back to it.
     const what = await comesBackTo(own, branch);
-    if (what) throw refuse(`You are in the middle of a ${what} of ${branch} in ${folder}. Nothing was changed.`, 'Finish or abort it, then accept again.');
+    if (what) throw refuse(`You are in the middle of a ${what} of ${branch} in ${folder}. Nothing was changed.`, `Finish or abort it, then ${then}.`);
     if ((await git(folder, ['symbolic-ref', '--quiet', 'HEAD']).catch(nullIfNone)) !== `refs/heads/${branch}`) continue;
     for (const [name, what] of [['MERGE_HEAD', 'merge'], ['CHERRY_PICK_HEAD', 'cherry-pick'], ['REVERT_HEAD', 'revert']] as const) {
-      if (await isThere(join(own, name))) throw refuse(`You are in the middle of a ${what} in ${folder}. Nothing was changed.`, 'Finish or abort it, then accept again.');
+      if (await isThere(join(own, name))) throw refuse(`You are in the middle of a ${what} in ${folder}. Nothing was changed.`, `Finish or abort it, then ${then}.`);
     }
     return folder;
   }
   return null;
 }
 
+const LARGEST_TEXT = 1024 * 1024;
 async function textIn(path: string): Promise<string | null> {
-  const file = await open(path).catch(ifMissing);
+  const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK).catch(ifMissing);
   if (!file) return null;
   try {
+    // In a copy, an agent can put anything there, also what never ends.
+    const about = await file.stat();
+    if (!about.isFile() || about.size > LARGEST_TEXT) throw new Error(`${path} is not a small file.`);
     return (await file.readFile('utf8')).trim();
   } finally {
     await file.close();

@@ -335,9 +335,9 @@ export const gitWith = (paces: Paces) => ({
         removeBranch: ({ repositoryId, branch }) => change(repositoryId, 'a change in git', async (top) => {
           const git = gitIn(top);
           const ref = `refs/heads/${branch}`;
-          const [commit, place] = ((await ask(git, 'for-each-ref', '--format=%(objectname)%00%(worktreepath)', ref)) ?? '').split('\0');
+          const commit = await ask(git, 'rev-parse', '--verify', '--quiet', ref);
           if (!commit) throw new ProblemError('not-found', `There is no branch ${branch} here any more.`);
-          if (place) throw new ProblemError('invalid', `${branch} is open in ${place}.`, 'Switch to another branch there first.');
+          await host.moves.checkFree(top, branch, 'remove it again');
           const others = (await git('for-each-ref', `--contains=${commit}`, '--format=%(refname)', 'refs/heads', 'refs/remotes', 'refs/tags')).split('\n').filter((one) => one && one !== ref);
           if (!others.length) throw new ProblemError('invalid', `${branch} has commits that are nowhere else. It stays.`, `Merge or push it first. To lose them, run \`git branch -D ${branch}\` in a terminal.`);
           await dropBranch(git, branch, commit);
@@ -480,7 +480,7 @@ export const gitWith = (paces: Paces) => ({
         trial: ({ repositoryId }, send) => trial.follow(repositoryId, send),
       },
       running: () => [...new Set([...busy].map(({ what }) => what)), ...watching.running(), ...pulls.running()],
-      pullOf: (repositoryId, branch, url) => pullRequests.of(repositoryId, branch, url),
+      pullOf: (repositoryId, branch, url, first) => pullRequests.of(repositoryId, branch, url, first),
       withOther: (chatId, to) => watching.withOther(chatId, to) || others.withOther(chatId, to),
       inProject: (projectId) => [...watching.inProject(projectId), ...pulls.inProject(projectId)],
       onProject: (projectId, change) => {

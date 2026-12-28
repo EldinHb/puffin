@@ -327,6 +327,12 @@ export const ChatBranch = z.object({
   last: z.object({ title: z.string(), at: time }).optional(),
   /** It is not on this computer any more. */
   isGone: z.boolean().optional(),
+  /** Without a pull request that Puffin knows: git says that the default branch has all of it. It takes no more work, as after a merge on GitHub. */
+  isMerged: z.boolean().optional(),
+  /** Only for the engine: the first commit that Accept made on it. */
+  first: z.string().optional(),
+  /** Only for the engine: the chat began on this pull request, so its branch need not be on this computer. */
+  onPull: z.object({ number: z.number().int(), remote: z.string() }).optional(),
   /**
    * The pull request that was opened from it, as Puffin saw it last, at `seenAt`: open without `endedAt`, and else merged with `wasMerged`, or closed. `endedAt` is
    * when Puffin first saw that. Without `seenAt` nobody looked since it was opened. What was merged stays so. While nothing changes, `seenAt` can be five minutes behind.

@@ -1,6 +1,6 @@
-import { withBranches } from './chat-branches.ts';
-import { branchesIn } from './branch-state.ts';
-import { repositoryOf } from './git.ts';
+import { withBranches, withPull } from './chat-branches.ts';
+import { branchesIn, isMergedHere } from './branch-state.ts';
+import { orElse, repositoryOf } from './git.ts';
 import { logFault } from './log.ts';
 import type { Store } from './store.ts';
 import { ProblemError, type Change, type Chat, type ChatBranch } from '../protocol/index.ts';
@@ -69,7 +69,7 @@ export class BranchRecords {
   saw(change: Change) {
     if (this.hasStopped) return;
     if (change.type === 'item' && change.item.kind === 'pull-request' && change.item.drafts.some(({ opened }) => opened)) this.find(change.item.chatId);
-    if (change.type === 'chat' && change.chat.repositories.some(({ branches, onPull }) => (branches ?? []).some(({ last, isGone }) => !last && !isGone) || (onPull && !branches))) this.acted();
+    if (change.type === 'chat' && change.chat.repositories.some(({ branches, onPull }) => (branches ?? []).some(({ last, isGone, onPull: began }) => !last && !isGone && !began) || (onPull && !branches))) this.acted();
   }
 
   /** Somebody can have changed a branch. */
@@ -101,19 +101,22 @@ export class BranchRecords {
     for (const id of ids) {
       const folder = this.store.repository(id)?.folder;
       if (!folder) continue;
-      const now = await repositoryOf(folder).then((top) => branchesIn(top)).catch((error: unknown) => {
+      const now = await repositoryOf(folder).then(async (top) => ({ top, ...(await branchesIn(top)) })).catch((error: unknown) => {
         if (!(error instanceof ProblemError) && !this.hasStopped) logFault('looking at the branches of a repository', error);
         return null; // Such as on a disk that is away. What is known stays.
       });
       if (!now) continue;
+      const merged = new Set<string | undefined>();
+      for (const { repositories } of all) for (const one of repositories) if (one.repositoryId === id) for (const it of one.branches ?? []) {
+        if (it.first && !it.pull && (await isMergedHere(now.top, now, it).catch(orElse(false)))) merged.add(it.first);
+      }
       for (const { id: chatId } of all) {
         if (this.hasStopped || !this.store.isOpen) return;
         const chat = this.store.chat(chatId); // As it is now, because git took a moment.
         if (!chat || chat.removedAt !== null) continue;
         this.change(chat, { ...chat, repositories: chat.repositories.map((one) => {
           if (one.repositoryId !== id || (!one.branches?.length && !one.onPull)) return one;
-          const branches = one.branches?.some(({ name }) => name === one.onPull?.branch) || !one.onPull ? one.branches! : [{ name: one.onPull.branch, base: null }, ...(one.branches ?? [])];
-          return { ...one, branches: branches.map((it) => asIn(now.heads.get(it.name), it)) };
+          return { ...one, branches: withPull(one.branches ?? [], one.onPull).map((it) => asIn(now.heads.get(it.name), it, merged.has(it.first))) };
         }) });
       }
     }
@@ -151,5 +154,6 @@ export class BranchRecords {
   }
 }
 
-const asIn = (now: { title: string; at: number } | undefined, one: ChatBranch): ChatBranch =>
-  (now ? { ...one, isGone: undefined, last: { title: now.title, at: now.at } } : { ...one, isGone: true });
+/** The branch of a pull request that the chat began on can be only on the remote. That is not gone. One that is merged stays so when it is gone. */
+const asIn = (now: { title: string; at: number } | undefined, one: ChatBranch, isMerged: boolean): ChatBranch =>
+  (now ? { ...one, isGone: undefined, isMerged: isMerged || undefined, last: { title: now.title, at: now.at } } : { ...one, isGone: !one.onPull || undefined });

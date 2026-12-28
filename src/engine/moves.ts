@@ -12,7 +12,7 @@ import { logFault } from './log.ts';
 import type { Queue } from './queue.ts';
 import { repository } from './repositories.ts';
 import type { Store } from './store.ts';
-import { A_REPOSITORY, AwayError, BY_GIT, checkTake, doTake, dropHalf, entriesIn, findKept, findLate, isByGit, LATE, markTold, keptPlacesIn, same, stateOfTake, tidyAfter, TornError, type Change, type Entry, type Files, type Saved, type Take } from './take.ts';
+import { A_REPOSITORY, AwayError, BY_GIT, checkOpenNowhere, checkTake, doTake, dropHalf, entriesIn, findKept, findLate, isByGit, LATE, markTold, keptPlacesIn, same, stateOfTake, tidyAfter, TornError, type Change, type Entry, type Files, type Saved, type Take } from './take.ts';
 
 /** The setting that holds what is going on in a repository, so that the next engine can finish it. */
 const GOING_ON = 'moving:';
@@ -54,11 +54,13 @@ export class Moves {
       const [now, from, to] = await Promise.all([branchOf(top), headOf(top), commitAt(top, `refs/heads/${branch}`)]);
       if (!to) throw new ProblemError('not-found', `There is no branch ${branch} here.`);
       if (now === branch) return [];
-      const others = (await git(top, ['for-each-ref', '--format=%(worktreepath)', `refs/heads/${branch}`])).trim();
-      if (others) throw new ProblemError('invalid', `${branch} is open in ${others}. Nothing was changed.`, 'Work there, or open another branch there first.');
+      await this.checkFree(top, branch, 'switch again');
       return this.carryOut({ repositoryId, repository: top, branch: now ?? '', from, to, switchTo: branch, of: BY_GIT });
     });
   }
+
+  /** Throws when this branch is open in a folder, or a rebase or bisect there comes back to it. */
+  checkFree = (top: string, branch: string, then: string) => checkOpenNowhere(top, branch, then);
 
   /** Brings the branch that is open together with this commit. Without `how` it only goes forward. */
   goTo(repositoryId: string, commit: string, how: 'merge' | 'rebase' | null, name: string): Promise<{ saved: SavedElsewhere[]; leftOut: KeptCommit[] }> {

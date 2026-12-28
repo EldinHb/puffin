@@ -3,13 +3,14 @@ import { ProblemError, type BranchesOf } from '../protocol/index.ts';
 // Why work does not go into a branch that the chat made, or that its pull request comes from. Nothing changed then.
 
 type Branch = BranchesOf['branches'][number];
-export type StateOf = Pick<Branch, 'state' | 'pull' | 'toPush'>;
+export type StateOf = Pick<Branch, 'state' | 'pull' | 'toPush' | 'isMerged'>;
 
 const cannot = (message: string, fix: string) => new ProblemError('cannot-accept', `${message} Nothing was changed.`, fix);
 
 /** Null when it can. With `newBranch` it only has to begin there. */
-export function refusalOf(name: string, { state, pull }: StateOf, newBranch?: string): ProblemError | null {
+export function refusalOf(name: string, { state, pull, isMerged }: StateOf, newBranch?: string): ProblemError | null {
   if (pull?.state === 'merged') return cannot(`Pull request ${pull.number} of ${name} is merged already, so new work there would reach nobody.`, 'Put this work on the default branch, look at the result, then accept it into a new branch.');
+  if (isMerged) return cannot(`${name} is merged into the default branch already, so it is done.`, 'Put this work on the default branch, look at the result, then accept it into a new branch.');
   if (newBranch) return null;
   if (pull?.state === 'closed') return cannot(`Pull request ${pull.number} of ${name} is closed.`, 'Open it again on GitHub, or accept into a new branch.');
   if (state === 'gone') return cannot(`The branch ${name} is not there any more.`, `Accept into a new branch, or make it again, for example with \`git branch ${name}\`.`);

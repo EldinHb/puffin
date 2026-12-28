@@ -1,5 +1,5 @@
-import { visible, type BranchesOf } from '../protocol/index.ts';
-import { isAncestor, commitAt } from './commits.ts';
+import { visible, type BranchesOf, type ChatBranch } from '../protocol/index.ts';
+import { commitAt, isAncestor, mergeCommits, treeOf } from './commits.ts';
 import { git, orElse } from './git.ts';
 import type { RemoteBranch } from './push.ts';
 
@@ -59,6 +59,28 @@ export function placeOf({ heads, tracking, remotes }: Branches, name: string): R
 }
 
 export const trackingOf = (all: Branches, place: RemoteBranch | null) => (place && all.tracking.get(`${place.remote}/${place.branch}`)) ?? null;
+
+/**
+ * Whether the default branch has all of this branch, for one without a pull request. Only when git can tell: a branch without commits of its own is in there
+ * too. So the first one that Accept made has to be in it still. After a squash or a rebase git does not know, and then this is false.
+ */
+export async function isMergedHere(repository: string, all: Branches, { name, first }: Pick<ChatBranch, 'name' | 'first'>): Promise<boolean> {
+  const tip = all.heads.get(name)?.commit;
+  if (!tip || !first || !all.trunk || all.trunk === name) return false;
+  const trunks = new Set([all.heads.get(all.trunk)?.commit, ...all.remotes.map((remote) => all.tracking.get(`${remote}/${all.trunk}`))].filter((one) => one !== undefined));
+  if (!(await isAncestor(repository, first, tip).catch(orElse(false)))) return false;
+  for (const trunk of trunks) if (await isAncestor(repository, tip, trunk)) return true;
+  return false;
+}
+
+/** Whether a commit has the work of this branch: its commits, or after a squash all that they change. False when nobody can tell. */
+export async function hasWorkOf(repository: string, all: Branches, commit: string, name: string): Promise<boolean> {
+  const tip = all.heads.get(name)?.commit ?? trackingOf(all, placeOf(all, name));
+  if (!tip) return false;
+  if (await isAncestor(repository, tip, commit)) return true;
+  const merged = await mergeCommits(repository, commit, tip).catch(orElse(null));
+  return merged !== null && !merged.sides.size && merged.tree === (await treeOf(repository, commit));
+}
 
 /** `there` is what the remote has, or had when somebody looked last. */
 export async function stateOf(repository: string, here: string | null, there: string | null, known: string | null): Promise<BranchesOf['branches'][number]['state']> {

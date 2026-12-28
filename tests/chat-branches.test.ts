@@ -60,6 +60,17 @@ test('the chat stands on another branch after a choice, and a new branch says on
   expect(recorded(client, chatId)!.map(({ name, base }) => [name, base])).toEqual([['fix/one', 'main'], ['fix/two', 'main']]);
 });
 
+test('a branch that is merged without a pull request takes no more work, and a pull request that somebody made by hand is offered', async () => {
+  const { client, chatId } = await accepted('merged locally');
+  expect((await listed(client, chatId)).branches[0]).toMatchObject({ name: 'fix/one', isMerged: true });
+  await client.ask('sendMessage', { chatId, text: 'go on' });
+  await until(client, chatId, 'Ready to accept');
+  expect(await client.request('acceptResult', naming(resultIn(client, chatId)))).toMatchObject({ problem: { code: 'cannot-accept', message: expect.stringContaining('merged into the default branch') as string } });
+  const other = await accepted('with one by hand');
+  expect((await listed(other.client, other.chatId)).branches[0]).toMatchObject({ pull: { number: 50, state: 'open' }, toPush: { count: 1 } });
+  await expect(other.client.call(git, 'draftPulls', naming(resultIn(other.client, other.chatId)))).rejects.toThrow('is open already');
+});
+
 test('work that builds on the branch is said, and nothing changes', async () => {
   const { client, chatId, repositoryId } = await accepted('that builds on it');
   expect(await client.ask('chooseBranch', { chatId, places: [{ repositoryId, branch: 'main' }] })).toEqual({ buildsOn: ['fix/one'] });

@@ -11,6 +11,7 @@ import { cloneFolder } from './clone.ts';
 import { writeWhole } from './kept.ts';
 import { logFault } from './log.ts';
 import { isInside, realPath } from './paths.ts';
+import { comeBackIn } from './take.ts';
 
 // The repository of a copy. It begins with everything that the user's has, and from then on it is on
 // its own: no command in the copy can reach the branches, tags, stash, settings, hooks or staged files
@@ -175,7 +176,7 @@ export async function bringRefs(repository: string, top: string) {
   const moved = [...new Set([...known.keys(), ...theirs.keys()])].filter((name) => known.get(name) !== theirs.get(name));
   if (!moved.length) return;
   const here = await refsOf(top);
-  const open = new Set((await git(top, ['worktree', 'list', '--porcelain', '-z'])).split('\0').flatMap((line) => (line.startsWith('branch ') ? [line.slice('branch '.length)] : [])));
+  const open = new Set((await git(top, ['worktree', 'list', '--porcelain', '-z'])).split('\0').flatMap((line) => (line.startsWith('branch ') ? [line.slice('branch '.length)] : [])).concat(await comeBackIn(own)));
   const free = moved.filter((name) => here.get(name)?.commit === known.get(name) && !here.get(name)?.leadsTo && !open.has(name));
   await bring(repository, top, free.flatMap((name) => theirs.get(name) ?? []));
   const none = '0'.repeat([...theirs.values(), ...known.values()][0]!.length);

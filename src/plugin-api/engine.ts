@@ -24,8 +24,8 @@ export interface EngineHalf<C extends Contract> {
   onProject?(projectId: string, change: 'removed' | 'restored'): void;
   /** The user lets another agent do the work of this chat, which `open` made with `alone`, because its agent is at its limit. True when that happens now. Throws a ProblemError when that agent cannot. */
   withOther?(chatId: string, to: { agentId: string; modelId: string; effortId: string | null }): boolean;
-  /** The pull request that this branch of the user belongs to now: the open one, or else the one with this `url`, or that has its work. Null when there is none, and also when its remote is not on GitHub. */
-  pullOf?(repositoryId: string, branch: string, url: string | undefined): Promise<{ number: number; url: string; state: 'open' | 'merged' | 'closed' } | null>;
+  /** The pull request that this branch of the user belongs to now: the open one, or else the one with this `url`, or that has its work. `first` is the first commit that is of this branch alone, when Puffin knows it: an old pull request with the same name does not have it. Null when there is none, and also when its remote is not on GitHub. */
+  pullOf?(repositoryId: string, branch: string, url: string | undefined, first: string | undefined): Promise<{ number: number; url: string; state: 'open' | 'merged' | 'closed' } | null>;
   /**
    * The text of things on GitHub, in the same order, for a message that is about them. The agent gets each as what others
    * wrote. Together they are not much longer than `room` characters; `isCut` tells that something of one was left out.
@@ -101,6 +101,8 @@ export interface Host {
    */
   moves: {
     switchTo(repositoryId: string, branch: string): Promise<SavedElsewhere[]>;
+    /** Throws when this branch is open in a folder, or a rebase or bisect there comes back to it. "Finish it, then `then`." is what the user reads. */
+    checkFree(top: string, branch: string, then: string): Promise<void>;
     /** Brings the open branch together with this commit, which goes by this name. Without `how` it only goes forward, or is refused with "diverged". */
     goTo(repositoryId: string, commit: string, how: 'merge' | 'rebase' | null, name: string): Promise<{ saved: SavedElsewhere[]; /** Commits of the user whose change the others have already, after a rebase. */ leftOut: KeptCommit[] }>;
     /** Paths are from the top of the repository. They become as in the last commit. */
