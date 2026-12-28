@@ -353,7 +353,9 @@ export class Watching {
       // An agent that is at work ends its turn.
       if (this.isHeldByPause(round) && !(this.busy.has(facts.url) && (round.phase === 'agent' || round.phase === 'check'))) return { ...about, status: { is: 'paused' } };
       if (round.phase === 'sending') return { ...about, status: { is: 'sends' } };
-      if (own && round.phase === 'begin' && !this.atWork.has(facts.url)) return { ...about, status: { is: 'turn' } };
+      // Also while it looks whether there is a place by now: no agent works yet, and the row would say so for a moment each time.
+      const { agentId } = chats.get(one.chatId) ?? {};
+      if (own && round.phase === 'begin' && (!this.atWork.has(facts.url) || (agentId && !chats.hasRoom(agentId)))) return { ...about, status: { is: 'turn' } };
       const checks = round.units.filter(({ kind }) => kind === 'check').length;
       return { ...about, status: { is: 'works', comments: round.units.length - checks, who, checks, round: one.rounds + 1, of: mostRounds } };
     }

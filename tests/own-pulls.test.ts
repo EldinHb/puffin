@@ -853,7 +853,13 @@ describe('the agent is at its limit', () => {
     await eventually(() => expect(open).toHaveLength(3), 30_000);
     says('Make it better.');
     await eventually(() => expect(on.one()!.status).toEqual({ is: 'turn' }));
-    await sleep(500);
+    // It stays so, also while it looks again whether there is a place.
+    const said = new Set<string>();
+    for (let look = 0; look < 50; look++) {
+      said.add(on.one()!.status.is);
+      await sleep(10);
+    }
+    expect([...said]).toEqual(['turn']);
     expect(began).toHaveLength(3);
     open.shift()!();
     await eventually(() => expect(open).toHaveLength(3));
