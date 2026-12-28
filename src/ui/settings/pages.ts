@@ -5,6 +5,7 @@ import { iconOf } from '../manage/manage.ts';
 export const SETTINGS = [
   { id: 'look', name: 'Appearance', icon: 'palette', also: 'theme colour color mode dark light' },
   { id: 'start', name: 'New chats', icon: 'forum', also: 'permission mode default ask plan auto full access spending limit cost money' },
+  { id: 'specialists', name: 'Specialists', icon: 'groups', also: 'team agents designer frontend backend tester reviewer security roles subagents alone by itself' },
   { id: 'prompts', name: 'Prompts', icon: 'bookmark', also: 'reuse saved texts templates snippets' },
   { id: 'projects', name: 'Projects', icon: 'folder', also: 'repositories tests test command setup copy files sandbox allowed network addresses permissions' },
   { id: 'browser', name: 'Browser', icon: 'web', also: 'links open web own default safari chrome' },

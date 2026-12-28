@@ -1,8 +1,8 @@
-import { toProblem } from '../../protocol/index.ts';
+import { toProblem, WITH_SPECIALISTS } from '../../protocol/index.ts';
 import { engineState } from '../client.ts';
 import { openChanges } from '../changes/open.ts';
 import { chooseFiles } from '../chat/add-files.ts';
-import { modeOf, newChat, openFolder, openNewChat, openPluginStart, removeChat, setLimit, stopTurn } from '../chat/actions.ts';
+import { modeOf, newChat, openFolder, openNewChat, openPluginStart, removeChat, setLimit, specialistsIn, stopTurn } from '../chat/actions.ts';
 import { openAsks } from '../chat/Asks.tsx';
 import { askRows } from '../chat/asks.ts';
 import { limitChoices, limitName, whyNoLimit } from '../chat/limit.ts';
@@ -155,6 +155,13 @@ function modeCommands(tab: Tab): Command[] {
   }));
 }
 
+/** For the chat in view. */
+function specialistCommands(tab: Tab): Command[] {
+  const choice = specialistsIn(tab);
+  if (!choice) return [];
+  return WITH_SPECIALISTS.map(({ id, name }) => ({ id: `specialists-${id}`, isNow: id === choice.now, name: `Specialists: ${name}`, also: 'with team agents', icon: 'groups', run: () => choice.pick(id) }));
+}
+
 /** What the plugins that are on can do now. */
 const pluginCommands = () =>
   pluginsOn().flatMap(({ id, manifest, half }) => {
@@ -224,6 +231,7 @@ export function allCommands(): Command[] {
     ...modeCommands(tab),
     ...(tab.about === null ? repositoryCommand(tab) : []),
     ...limitCommands(tab),
+    ...specialistCommands(tab),
     ...pluginCommands(),
     ...engineState().projects.flatMap(({ id }) => projectCommands(id)),
     { id: 'zoom-in', cannot: !canZoom(1) && 'This is as large as it goes.', name: 'Zoom in', also: 'larger bigger text size', icon: 'search', run: () => zoomBy(1) },

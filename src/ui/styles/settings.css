@@ -176,7 +176,21 @@
 .promptform { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; border-radius: var(--r-l); background: var(--card); }
 .promptform label { display: flex; flex-direction: column; gap: 4px; }
 .promptform textarea { min-height: 110px; max-height: 50vh; }
-@container (max-width: 480px) { .prompt { flex-direction: column; align-items: stretch; } .prompt > .row { justify-content: flex-end; } }
+
+/* Specialists */
+.when { display: grid; gap: 10px; padding: 16px 18px; border-radius: var(--r-l); background: var(--card); }
+.when b { font-weight: 560; }
+.when .seg { justify-self: start; flex-wrap: wrap; }
+.person { flex-wrap: nowrap; }
+.prompt.person > div:nth-child(2) { flex: 1; min-width: 0; }
+.person small { white-space: normal; overflow-wrap: anywhere; }
+.person small.words { white-space: pre-wrap; }
+.person.off > .mark { opacity: .6; }
+.person.off > div { color: var(--on-surface-variant); }
+.person .row { align-items: center; gap: 8px; }
+.promptform .hinted { display: flex; flex-direction: column; gap: 4px; }
+.promptform.specialist textarea { min-height: 190px; }
+@container (max-width: 480px) { .prompt { flex-direction: column; align-items: stretch; } .prompt > .row { justify-content: flex-end; } .prompt.person { flex-flow: row wrap; } .prompt.person > div:nth-child(2) { flex-basis: calc(100% - 60px); } .prompt.person > .row { flex-basis: 100%; } }
 
 .pagehead { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .pagehead h2 { min-width: 0; overflow-wrap: anywhere; }
