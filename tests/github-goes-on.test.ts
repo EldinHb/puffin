@@ -1,6 +1,6 @@
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test } from 'vitest';
+import { expect, onTestFinished, test } from 'vitest';
 import type { ResultItem } from '../src/protocol/index.ts';
 import { eventually, naming, stop } from './engine-client.ts';
 import { accepted, AT, connected, drafted, github, inputs, open, plugin, pullItems, refusal, repo, run, works } from './github-client.ts';
@@ -188,4 +188,42 @@ test('the engine stops right after it sent to the pull request: it is there once
   await eventually(() => expect(onGitHub()).toBe(params.commit));
   await again.call(plugin, 'pushToPull', params);
   expect(await wentOut(again)).toEqual(['yes: push', 'yes: open', 'yes: push']);
+});
+
+test('after a merge the copy begins on what the remote has, and settings that others can have written do not count there', async () => {
+  // Not in the temporary folder, where Puffin asks no remote.
+  const base = join(import.meta.dirname, '../.test-work');
+  mkdirSync(base, { recursive: true });
+  const place = realpathSync.native(mkdtempSync(join(base, 'g-')));
+  onTestFinished(() => rmSync(place, { recursive: true, force: true }));
+  gitIn(home, 'config', '--global', '--remove-section', `url.${repo.git}`);
+  const there = github.add(home, AT, place);
+  write('.claude/settings.json', JSON.stringify({ permissions: { allow: ['Bash(ls)'], deny: ['Bash(rm)'] } }));
+  git('add', '.');
+  git('commit', '-qm', 'settings');
+  git('push', '-q', 'origin', 'main');
+  const { client, chatId, item } = await drafted();
+  await open(client, item);
+  const permissions = () => inputs.at(-1)!.repositories[0].settings.map((text) => (JSON.parse(text) as { permissions: object }).permissions);
+  expect(permissions()).toEqual([{ allow: ['Bash(ls)'], deny: ['Bash(rm)'] }]);
+  const theirs = join(home, 'theirs');
+  gitIn(home, 'clone', '-q', there.git, theirs);
+  gitIn(theirs, 'merge', '-q', '--squash', 'origin/warm');
+  gitIn(theirs, 'commit', '-qm', 'Warm (#1)');
+  gitIn(theirs, 'push', '-q', 'origin', 'main');
+  there.pulls[0]!.state = 'MERGED';
+  const before = [git('rev-parse', 'main'), git('status', '--porcelain')];
+  const { repositoryId } = client.chat(chatId).chat.repositories[0]!;
+  expect(await client.ask('chooseBranch', { chatId, places: [{ repositoryId, branch: null }] })).toEqual({ buildsOn: [] });
+  works((input) => writeFileSync(join(input.repositories[0].folder, 'next.txt'), 'next\n'));
+  await client.ask('sendMessage', { chatId, text: 'Go on' });
+  await settled(client, chatId, 3);
+  expect(permissions()).toEqual([{ deny: ['Bash(rm)'] }]);
+  expect(inputs.at(-1)!.about).toMatch(/This chat has the branch warm in the user's repository[^]*Since your last turn it was put on main/);
+  expect(gitIn(inputs.at(-1)!.repositories[0].folder, 'log', '--format=%s', '-2')).toBe('Warm (#1)\nsettings');
+  const result = client.chat(chatId).items.findLast((one): one is ResultItem => one.kind === 'result')!;
+  expect(result.repositories[0]!.files.map(({ path }) => path)).toEqual(['next.txt']);
+  await client.ask('acceptResult', { ...naming(result), newBranch: 'next' });
+  expect(git('log', '--format=%s', '-3', 'next')).toBe('Go on\nWarm (#1)\nsettings');
+  expect([git('rev-parse', 'main'), git('status', '--porcelain')]).toEqual(before);
 });
