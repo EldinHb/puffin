@@ -287,4 +287,13 @@ test('a team that began by itself is one line, and a task whose agent is at its 
   await card.getByRole('button', { name: 'Let Fake agent do it' }).press('Enter');
   await expect(card).toContainText('This task does not wait for its agent any more.');
   await expect(card.getByRole('button', { name: 'Let Fake agent do it' })).toBeFocused();
+
+  // What the agents say has a block about the one that is chosen.
+  await card.getByRole('button', { name: /^Read what the agents say/ }).click();
+  await garden.view.getByRole('button', { name: 'Designer', exact: true }).click();
+  const about = garden.view.getByRole('region', { name: 'About Designer' });
+  await expect(about).toContainText(/Designer · .+Fake agent, Fake Large, High/);
+  await about.getByRole('button', { name: 'See its instructions' }).click();
+  await expect(about.getByRole('button', { name: 'Hide its instructions' })).toHaveAttribute('aria-expanded', 'true');
+  await readable(garden, 'agents-say');
 });

@@ -83,6 +83,10 @@ const SCENES: Record<string, (on: StageTurn) => Promise<void>> = {
     const { id: agentId, name: agentName } = on.agents.find(({ id }) => id === 'codex')!;
     const { id, name, models } = on.agents[0]!;
     put(DIALOG, { waitsForAgent: { agentId, agentName, until: now + 90 * MINUTE, instead: { agentId: id, agentName: name, modelId: models[0]!.id, effortId: models[0]!.defaultEffortId } } });
+    const { workerId, id: taskId } = at(DRAW);
+    store.putMessage({ id: newId(), chatId: chat.id, number: 1, from: workerId, to: [chat.id], taskId, kind: 'handed-in', text: 'One dialog with three states: not shared, shared, and taken back.', needsAnswer: false, createdAt: now - 2 * MINUTE, waitingFor: [], removedAt: null });
+    const lead = store.chat(chat.id)!;
+    store.putChat({ ...lead, team: { ...lead.team!, messages: 1 } });
     await stay(on);
   },
 };

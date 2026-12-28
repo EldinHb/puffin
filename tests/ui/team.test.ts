@@ -120,7 +120,15 @@ test('who joins later is told apart from who was there, and keeps the picture of
   const [before, after] = [lead('Backend', 'Reviewer'), lead('Backend', 'Reviewer', 'Writer')];
   expect([peopleBefore(before, first), peopleBefore(before, more), peopleBefore(after, more)]).toEqual([0, 2, 2]);
   expect(membersOf(after).at(-1)!.look).toEqual(lookOf(who('Writer'), peopleBefore(before, more)));
-  expect([earlier, first, more].map((item) => broughtBy(after, item).map(({ chat }) => chat.title))).toEqual([[], ['Backend', 'Reviewer'], ['Writer']]);
+  expect([earlier, first, more].map((item) => [...broughtBy(after, item).values()].map(({ chat }) => chat.title))).toEqual([[], ['Backend', 'Reviewer'], ['Writer']]);
+
+  // Another specialist in the place of one has a name of its own.
+  const other = lead('Tester', 'Security');
+  const [tester, security] = other.team!.workers;
+  security!.chat.lead!.isReviewer = true;
+  other.team!.tasks = [task('links', { workerId: tester!.chat.id })];
+  const came = broughtBy(other, { ...first, tasks: [{ title: 'links', text: '', worker: 'Backend', after: [] }] });
+  expect([...came].map(([name, { chat }]) => [name, chat.title])).toEqual([['Backend', 'Tester'], ['Reviewer', 'Security']]);
 });
 
 test('a result of a team says what is not in it, not reviewed, and still open', () => {

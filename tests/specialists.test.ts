@@ -202,5 +202,5 @@ test('on the stage: started by itself, and one at a limit', async () => {
   expect(client.chat(chatId).items.find((item) => item.kind === 'team')).toMatchObject({ isByItself: true, state: 'answered', answer: { isStarted: true } });
   expect(client.status(chatId)).toBe('Working'); // Nobody has to do anything.
   const said = tasks().map((task) => taskStatus(client.chat(chatId), task).text);
-  expect(said).toEqual(['Waits for the review', 'Working', expect.stringMatching(/^Waits until (\w+ )?(at )?\d\d:\d\d, Fake Codex is at its limit$/), 'Waits for “Make the links”', 'Waits for the others']);
+  expect(said).toEqual(['Waits for the review', 'Working', expect.stringMatching(/^Waits until (\w+ )?(at )?\d\d:\d\d, Fake Codex is at its limit$/), 'Waits for “Make the links” and “Build the dialog”', 'Waits for the others']);
 });

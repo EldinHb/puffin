@@ -74,7 +74,7 @@ export function AgentsTab({ tab }: { tab: Tab }) {
 function About({ member: { chat, name } }: { member: Member }) {
   const agents = useEngine((state) => state.agents);
   const line = useEngine((state) => state.specialists.find(({ id }) => id === chat.lead?.specialistId)?.line);
-  const used = useMade((state) => state.chats.get(chat.lead!.chatId)?.team?.workers.flatMap((one) => (one.chat.id === chat.id ? (ownUse(one) ?? []) : []))[0]);
+  const used = useMade((state) => state.chats.get(chat.lead!.chatId)?.team?.workers.flatMap((one) => (one.chat.id === chat.id ? (ownUse(one) ?? []) : []))[0] ?? null);
   return (
     <section className="when" aria-label={`About ${name}`}>
       <p>

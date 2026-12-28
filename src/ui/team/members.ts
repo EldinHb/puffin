@@ -25,18 +25,32 @@ export const lookInPlan = (item: TeamItem, name: string, there: number): Look =>
 /** Those of the last team of this chat. An earlier one is over for good. */
 export const workersOf = ({ chat, team }: ChatState): ChatState[] => (team?.workers ?? []).filter((one) => one.chat.lead?.itemId === chat.team?.itemId);
 
-/** Who came with this card, as long as its team is the last one: the first plan, or more workers later. */
-export function broughtBy(lead: ChatState, item: TeamItem): ChatState[] {
+/**
+ * Who came with this card, by the name in the plan, as long as its team is the last one: the first plan, or more workers later.
+ * The user can have put another specialist in the place of one, with a name of its own. The task says who that is.
+ */
+export function broughtBy(lead: ChatState, item: TeamItem): Map<string, ChatState> {
   const first = lead.items.find(({ id }) => id === lead.chat.team?.itemId);
-  if (item.id !== first?.id && !(item.isMore && first && item.number > first.number)) return [];
-  return workersOf(lead).filter(({ chat }) => item.workers.some(({ name }) => name === chat.lead!.name));
+  if (item.id !== first?.id && !(item.isMore && first && item.number > first.number)) return new Map();
+  const all = workersOf(lead);
+  const came = new Map<string, ChatState>();
+  const put = (name: string, one: ChatState | undefined) => void (one && ![...came.values()].includes(one) && came.set(name, one));
+  for (const { title, worker } of item.tasks) {
+    const task = lead.team?.tasks.findLast((one) => one.title === title);
+    if (!came.has(worker)) put(worker, all.find(({ chat }) => chat.id === task?.workerId));
+  }
+  const rest = () => item.workers.filter(({ name }) => !came.has(name));
+  for (const { name } of rest()) put(name, all.find(({ chat }) => chat.lead!.name === name));
+  for (const { name, isReviewer } of rest()) if (isReviewer) put(name, all.find((one) => one.chat.lead!.isReviewer && ![...came.values()].includes(one)));
+  return came;
 }
 
 /** How many were in the team before this card, so that who joins gets the picture that it keeps. */
 export function peopleBefore(lead: ChatState | undefined, item: TeamItem): number {
   if (!lead || !item.isMore) return 0;
   const all = workersOf(lead);
-  const at = all.findIndex(({ chat }) => item.workers.some(({ name }) => name === chat.lead!.name));
+  const came = [...broughtBy(lead, item).values()];
+  const at = all.findIndex((one) => came.includes(one));
   return at < 0 ? all.length : at;
 }
 

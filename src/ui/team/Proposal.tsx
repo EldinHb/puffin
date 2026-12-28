@@ -280,7 +280,7 @@ function Approved({ item }: { item: TeamItem }) {
   // What was chosen is with the workers. Of an earlier team only the proposal is left.
   const { came, there } = useMade((state) => {
     const lead = state.chats.get(item.chatId);
-    return { came: lead ? broughtBy(lead, item).map(({ chat }) => ({ ...chat.lead!, key: chat.lead!.name, name: chat.title, agentId: chat.agentId, modelId: chat.modelId, effortId: chat.effortId })) : [], there: peopleBefore(lead, item) };
+    return { came: lead ? [...broughtBy(lead, item)].map(([key, { chat }]) => ({ ...chat.lead!, key, name: chat.title, agentId: chat.agentId, modelId: chat.modelId, effortId: chat.effortId })) : [], there: peopleBefore(lead, item) };
   });
   const team = came.length ? came : item.workers.map((one) => ({ ...one, key: one.name }));
   const reviewers = team.filter(({ isReviewer }) => isReviewer);
