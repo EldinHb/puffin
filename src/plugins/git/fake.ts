@@ -524,6 +524,12 @@ export const fakeGit = (pace = 15) => ({
           });
           return {};
         },
+        pushToPull: async ({ chatId }) => {
+          signedIn();
+          await wait(60);
+          if (host.chats.get(chatId)?.title.toLowerCase().includes('push refused')) throw new ProblemError('diverged', 'Somebody pushed to this pull request since. Nothing was sent.', 'Pull that branch first, then accept again.');
+          return {};
+        },
         openPulls: async ({ chatId, itemId, drafts }) => {
           signedIn();
           for (const { repositoryId, title, text } of drafts) {

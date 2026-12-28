@@ -44,6 +44,37 @@ export const Stills = z.strictObject({
 });
 export type Stills = z.infer<typeof Stills>;
 
+/** How the branches are now that the work of a chat can go to, in one repository. */
+export const BranchesOf = z.object({
+  repositoryId: id,
+  hasRemote: z.boolean(),
+  /** Where the copy stands, and so where Accept goes without `newBranch`. Null when the user's folder was on no branch. */
+  target: z.string().nullable(),
+  /** The suggestion first, then the others of this chat, the newest first, the branch that is open in the user's folder and the default one. */
+  branches: z.array(z.object({
+    name: z.string(),
+    /** It belongs to this chat: an Accept made it, or the chat began on its pull request. */
+    isOfChat: z.boolean(),
+    /** Open in the user's folder. */
+    isOpen: z.boolean(),
+    isDefault: z.boolean(),
+    /** The default branch, or one with a name that people share: main, master, develop, dev, trunk, release/... */
+    isShared: z.boolean(),
+    /**
+     * "gone": not on this computer any more. "behind": the remote has commits that it does not have, so Accept into it is refused until the user pulls.
+     * "ahead": it has commits that its remote does not have; `git.pushToPull` sends those to its pull request. "diverged": both.
+     */
+    state: z.enum(['here', 'gone', 'behind', 'ahead', 'diverged']),
+    /** "unknown" when Puffin did not look, or could not. Accept into one that is merged or closed is refused. */
+    pull: z.object({ number: z.number().int(), url: z.string(), state: z.enum(['open', 'merged', 'closed', 'unknown']) }).optional(),
+    /** With an open pull request: what `git.pushToPull` would send. `commit` is that of the newest `accepted` on this branch, and `subjects` the first lines of the newest 20 of its `count` commits: the user can have made some themselves. */
+    toPush: z.object({ commit: z.string(), count: z.number().int(), subjects: z.array(z.string()) }).optional(),
+  })),
+  /** Why Puffin could not look at the remote, or at the repository at all: then there are no `branches`. */
+  problem: Problem.nullable(),
+});
+export type BranchesOf = z.infer<typeof BranchesOf>;
+
 export const requests = {
   /** A project with this folder. When there is one that starts in it, that one is returned. */
   addProject: { params: z.strictObject({ folder: z.string().min(1) }), result: z.object({ projectId: id }) },
@@ -259,8 +290,30 @@ export const requests = {
        * The rest of a partly accepted result goes where the first part went: with `newBranch` the branch of an `accepted` with `isNewBranch`, and without it otherwise. Anything else is refused, with where it goes.
        */
       newBranch: z.string().trim().min(1).max(200).optional(),
+      /**
+       * Only with `newBranch`, when the chat stands on a branch that it made itself: the new one then has the commits of that
+       * one too. These are the names of those, as the user saw them: one, or more when its repositories stand on others. Refused without it. For a branch without those commits, call
+       * `chooseBranch` first: then the result and its tests are about the work alone.
+       */
+      buildsOn: z.array(z.string().min(1)).min(1).optional(),
     }),
     result: nothing,
+  },
+  /**
+   * The branches that the work of this chat can go to, and how they are now. Without `looks` it is what this computer knows, with what Puffin
+   * saw last on the remote: that comes at once and can be asked as often as you like. With it Puffin asks the remotes and GitHub first, which takes a moment: do that when the user
+   * opens the card, the menu or the list. When something becomes different, a message "branches" says that it is time to ask again.
+   */
+  loadBranches: { params: z.strictObject({ chatId: id, looks: z.boolean().optional() }), result: z.object({ repositories: z.array(BranchesOf) }) },
+  /**
+   * Puts the copies, with the work that is not accepted yet, on another branch. An open result then shows what Accept adds
+   * there, and its tests run again. `branch` is one of `loadBranches`; null is the default branch, as it is on the remote when a pull request of this
+   * chat was merged. All repositories move or none, and one that is not named stays. Refused while the agent or its team works.
+   * `buildsOn` names the branches without which the work cannot be there: then nothing changed. Empty when it is done. Offer to accept into a new branch with `buildsOn`.
+   */
+  chooseBranch: {
+    params: z.strictObject({ chatId: id, places: z.array(z.strictObject({ repositoryId: id, branch: z.string().min(1).nullable() })).min(1) }),
+    result: z.object({ buildsOn: z.array(z.string()) }),
   },
   /**
    * After "conflict" or "outdated": puts the work in the chat's copies on the branch as it is now. When
@@ -530,6 +583,8 @@ export const EngineMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('plugin-ended'), watchId: id, problem: Problem }),
   /** One whole chat, sent after loadChat. */
   z.object({ type: z.literal('chat'), chatId: id, turns: z.array(Turn), items: z.array(Item) }),
+  /** Other branches, or in another state, than the last `loadBranches` for this chat said. Not numbered and not kept: ask again without `looks`. Only for chats that some window asked about. */
+  z.object({ type: z.literal('branches'), chatId: id }),
   /** Sent after loadMessages. */
   z.object({ type: z.literal('messages'), chatId: id, messages: z.array(AgentMessage) }),
   z.object({

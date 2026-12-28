@@ -1,6 +1,7 @@
+import type { BranchPlace } from './chat-branches.ts';
 import type { Left } from './from-before.ts';
 import type { Closed, Ran } from './run-command.ts';
-import { ProblemError, type ChangedRepository, type Chat, type FileDiff, type Kept, type Problem, type Repository, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
+import { ProblemError, type BranchesOf, type ChangedRepository, type Chat, type FileDiff, type Kept, type Problem, type Repository, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
 
 /** An Accept that is half done is only finished as it was asked for. */
 export class HalfDoneError extends ProblemError {}
@@ -26,6 +27,8 @@ export interface Quiet {
 export interface Copies {
   /** The commands of what an agent left running in the copies of a chat, which can change files at any moment. Whoever knows it sets this. */
   stillRuns?: (chatId: string) => string[];
+  /** Asks the plugin that knows it which pull request belongs to this branch now. Null when there is none. `url` is the one that the chat knows. */
+  pullOf?: PullOf;
   /** False when this new chat has to work in the folder itself. */
   areFor(chat: Chat, repositories: Repository[]): boolean;
   /** Whether a repository can have a copy at all. Null when it can. */
@@ -69,7 +72,14 @@ export interface Copies {
   /** The file as it was in the repository and as it is in this result. */
   diff(chat: Chat, result: ResultItem, repositoryId: string, path: string): Promise<FileDiff>;
   /** With the `message` of each as its commit message. Throws when one of them cannot take it, and a HalfDoneError when an earlier try is half done and was asked for in another way. With a problem it was done in part, and could not be undone. `newBranch` makes that one, and the branch and files of the user stay as they are. */
-  accept(chat: Chat, result: ResultItem, newBranch?: string): Promise<{ accepted: Accepted[]; problem: Problem | null }>;
+  accept(chat: Chat, result: ResultItem, newBranch?: string, buildsOn?: string[]): Promise<{ accepted: Accepted[]; problem: Problem | null }>;
+  /** Where the work of this chat can go, in each of its copies. The chat comes from `withBranches`. Only with `looks` it asks the remotes. */
+  branches(chat: Chat, looks: boolean): Promise<BranchesOf[]>;
+  /**
+   * Puts the copies, with their work, on other branches, of which `decide` gets the names. Returns the branches without which the work
+   * cannot be there: then nothing changed. The chat comes from `withBranches`.
+   */
+  stand(chat: Chat, places: BranchPlace[], decide: (to: Stands[]) => void): Promise<string[]>;
   /** Throws when an Accept of this chat is half done. Only the same Accept finishes it, and before that nothing else may change its result or the copies. */
   checkFinished(chat: Chat): Promise<void>;
   /** For when the chat goes on: finishes an Accept that a crash broke off. */
@@ -147,7 +157,26 @@ export interface Accepted extends NonNullable<ChangedRepository['accepted']> {
   repositoryId: string;
   /** Files in the copy where what the agent did after its result clashes with what came in. */
   clashing?: string[];
+  /** For a new branch: the one that it began on. */
+  base?: string | null;
+  /** What the card has to say about it, such as that Puffin could not look at the remote. */
+  note?: string;
 }
+
+/** Where a copy stands from now on. */
+export interface Stands {
+  repositoryId: string;
+  branch: string;
+  /** The commit of the remote that it is on, when the branch of the user does not have it. */
+  onRemote?: string;
+}
+
+export interface PullNow {
+  number: number;
+  url: string;
+  state: 'open' | 'merged' | 'closed';
+}
+export type PullOf = (repositoryId: string, branch: string, url: string | undefined) => Promise<PullNow | null>;
 
 export interface Unsaid {
   repositoryId: string;

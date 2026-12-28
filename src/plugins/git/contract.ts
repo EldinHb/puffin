@@ -468,6 +468,11 @@ export const git = contract({
     }) },
     /** The agent of the chat writes a title and text for each repository. A "pull-request" item follows. Only after Accept into a new branch. */
     draftPulls: { permission: null, params: z.strictObject({ ...item }), result: nothing },
+    /**
+     * Sends the commit that this result was accepted as to the pull request that its branch belongs to, after a click of the user on that. `url` is
+     * the pull request as it was on screen, and `commit` that of `accepted`. Never with force. Refused when the pull request is another one or not open any more, or when somebody pushed there since, or when it would send another number of commits.
+     */
+    pushToPull: { permission: null, params: z.strictObject({ ...item, repositoryId: id, url: z.string().min(1), commit: z.string().min(1), /** How many commits the user saw that go along: `toPush` of `loadBranches`. */ count: z.number().int().positive(), /** As with `openPulls`, for the messages of the commits. */ isMeant: z.boolean().optional() }), result: nothing },
     /** With the texts as the user left them. Sending it again opens only what is not open yet. */
     openPulls: { permission: null, params: z.strictObject({ ...item, drafts: z.array(z.strictObject({ repositoryId: id, title: z.string().trim().min(1), text: z.string(), isDraft: z.boolean() })).min(1), /** The user saw that something in it looks like a key ("has-key"), and means it. */ isMeant: z.boolean().optional() }), result: nothing },
     /**

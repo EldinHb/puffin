@@ -5,7 +5,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { disk, ports } from '../platform/index.ts';
-import { ProblemError, visible, type ChangedFile, type Chat, type ChatRepository, type FileDiff, type Item, type Kept, type Problem, type Repository, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
+import { ProblemError, visible, type BranchesOf, type ChangedFile, type Chat, type ChatRepository, type FileDiff, type Item, type Kept, type Problem, type Repository, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
 import { branchOf, commitAsUser, commitAt, hiddenCommit, isAncestor, mergeFrom, nullIfNone, parentsOf, pathsBetween, treeOf, type Merged } from './commits.ts';
 import { cloneFiles, cloneFolder } from './clone.ts';
 import { clashesIn, clashesOf, inNewCopy, isOpen, namesOf, stillClashing, stillOpen, toAdd, unfinishedIn, withClashes, withSolved, type Clash } from './clashes.ts';
@@ -991,6 +991,14 @@ export class Worktrees implements Copies {
     }
     if (sides.some((text) => text !== null && isBinaryText(text))) return { before: null, after: null, omitted: 'binary' };
     return { before: sides[0]!, after: sides[1]!, omitted: null };
+  }
+
+  branches(): Promise<BranchesOf[]> {
+    return Promise.reject(new ProblemError('invalid', 'Puffin cannot do this yet.'));
+  }
+
+  stand(): Promise<string[]> {
+    return Promise.reject(new ProblemError('invalid', 'Puffin cannot do this yet.'));
   }
 
   async accept(chat: Chat, result: ResultItem, asked?: string) {

@@ -308,6 +308,15 @@ export type Program = z.infer<typeof Program>;
 export const LowRoom = z.object({ free: z.number(), /** At most this much comes free. */ kept: z.number() });
 export type LowRoom = z.infer<typeof LowRoom>;
 
+export const ChatBranch = z.object({
+  name: z.string(),
+  /** The branch that it began on, and that its pull request goes into. Null when that is not known. */
+  base: z.string().nullable(),
+  /** The pull request that was opened from it. `endedAt` is when Puffin first saw that it was merged or closed. */
+  pull: z.object({ number: z.number().int(), url: z.string(), endedAt: time.optional(), wasMerged: z.boolean().optional() }).optional(),
+});
+export type ChatBranch = z.infer<typeof ChatBranch>;
+
 export const ChatRepository = ProjectRepository.extend({
   /**
    * Its copy holds this commit of someone else, such as of a pull request, and not the work of the user.
@@ -327,6 +336,10 @@ export const ChatRepository = ProjectRepository.extend({
   onPull: z.object({ number: z.number().int(), remote: z.string(), branch: z.string(), isPlaced: z.boolean() }).optional(),
   /** Null until the first turn with this repository has made the copy, and always when `chat.worksInFolder`. */
   worktree: Worktree.nullable(),
+  /** Only for the engine. The copy was put on this commit of the remote, which the branch of the user did not have then. Others can have pushed it, so the same stays off as with `onPull`, for as long as the chat is there. */
+  onRemote: z.string().optional(),
+  /** The branches that belong to this chat, the oldest first: those that Accept made, and that of the pull request that it began on. One that is merged or gone stays here. The chat stands on one branch at a time: `worktree.target`. `loadBranches` says how they are now. */
+  branches: z.array(ChatBranch).optional(),
 });
 export type ChatRepository = z.infer<typeof ChatRepository>;
 
@@ -428,6 +441,8 @@ export const Chat = z.object({
   inView: z.array(KeptInView).optional(),
   /** When the user rewound it. Until the next message, undoRewind brings back what was taken away. */
   rewoundAt: time.nullable().default(null),
+  /** The branches of the copies before that rewind, for when it is undone. Only for the engine. */
+  rewoundTargets: z.array(z.object({ repositoryId: id, branch: z.string().nullable() })).optional(),
   /** When the user removed it. Windows never see removed chats. */
   removedAt: time.nullable().default(null),
   /** It was not removed by itself but with its project, so it stays longer and comes back with that. */
@@ -488,6 +503,8 @@ export const Turn = z.object({
    * was made, or which part was staged, because of a merge conflict.
    */
   checkpointGaps: z.array(z.object({ repositoryId: id, what: z.enum(['submodules', 'changing-files', 'staged']) })).default([]),
+  /** The branch of each copy when this turn began, so that a rewind goes back to that too. Not there on turns from before Puffin wrote it down. */
+  targets: z.array(z.object({ repositoryId: id, branch: z.string().nullable() })).optional(),
   /** What this turn itself used. Grows during the turn, if the agent reports it. Null until it does. */
   usage: Usage.nullable().default(null),
   /**
@@ -835,6 +852,8 @@ export const ResultItem = z.object({
   problem: Problem.nullable(),
   /** It was thrown away and no message was sent since, so bringBackResult still works. */
   canBringBack: z.boolean(),
+  /** Where the copies stood when it was thrown away, when they were put on another branch since. Only for the engine. */
+  targets: z.array(z.object({ repositoryId: id, branch: z.string().nullable() })).optional(),
   /** Not there on what was accepted before Puffin wrote it down. */
   acceptedAt: time.optional(),
   /**

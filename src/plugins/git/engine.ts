@@ -359,6 +359,9 @@ export const gitWith = (paces: Paces) => ({
         },
         draftPulls: (id) => pullRequests.draft(id),
         openPulls: (given) => pullRequests.open(given),
+        pushToPull: () => {
+          throw new ProblemError('invalid', 'Puffin cannot do this yet.');
+        },
         startReview: (given) => reviews.start(given),
         postReview: (given) => reviews.post(given),
         readChange: (id) => reviews.change(id),

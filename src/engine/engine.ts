@@ -274,6 +274,8 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
         await chats.solveConflict(result);
         return {};
       },
+      loadBranches: async ({ chatId, looks }) => ({ repositories: await chats.loadBranches(chatId, looks === true) }),
+      chooseBranch: async ({ chatId, places }) => ({ buildsOn: await chats.chooseBranch(chatId, places) }),
       lookAgain: async (result) => {
         await chats.lookAgain(result);
         return {};

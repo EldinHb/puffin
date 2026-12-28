@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { ProblemError, toProblem, type Attachment, type ChangedRepository, type Chat, type FileDiff, type Item, type Params, type Problem, type ResultItem, type TestRun, type Turn, testsOf, visible } from '../protocol/index.ts';
 import { reopenWith, settleAll } from './asks.ts';
 import { nameInCopy, namesOf, stillClashing } from './clashes.ts';
+import { afterNewBranch, onTargets, standsOn, targetsOf, withBranches, type BranchPlace } from './chat-branches.ts';
 import { HalfDoneError, type Accepted, type Copies, type Finished, type TellSaved } from './copies.ts';
 import type { PluginCommand } from './jobs.ts';
 import { logFault } from './log.ts';
@@ -24,6 +25,7 @@ type ResultId = Pick<Params<'acceptResult'>, 'chatId' | 'turnId' | 'itemId'>;
 
 /** On the card it looks like a branch that moved on, with the same button: Puffin looks at the copy again. */
 const UNSEEN = new ProblemError('outdated', 'There is newer work in the copy of this chat that this result does not show, because Puffin could not look at it.', 'Bring the result up to date. Then look at it again.');
+const UNFINISHED = new ProblemError('cannot-accept', 'A part of this result is accepted, and the rest belongs with it. Nothing was changed.', 'Accept the rest first, or send a message. Then choose the branch.');
 /** For one that was accepted in part, which only a new result can replace. */
 const UNSEEN_IN_PART = new ProblemError('outdated', UNSEEN.message, 'Send a message. The next result has the rest of the work.');
 /** The same for when what the copy has to become was decided, and did not get done yet. */
@@ -276,7 +278,7 @@ export class Results {
     return this.copies.diff(this.store.chat(id.chatId)!, result, repositoryId, path);
   }
 
-  async accept({ messages = [], newBranch: asked, ...id }: Params<'acceptResult'>) {
+  async accept({ messages = [], newBranch: asked, buildsOn, ...id }: Params<'acceptResult'>) {
     const newBranch = asked?.normalize('NFC'); // As git writes it down.
     const before = this.find(id);
     const known = before.state === 'partly-accepted' ? before : this.findOpen(id);
@@ -287,7 +289,7 @@ export class Results {
     const clash = this.clashIn(known.repositories.filter(({ accepted }) => !accepted));
     if (clash) throw new ProblemError(clash.code, clash.message, clash.fix);
     if (messages.length) this.store.putItem(result); // What the user wrote stays, also when it cannot be accepted now.
-    const { accepted, problem } = await this.copies.accept(this.store.chat(id.chatId)!, result, newBranch).catch((error: unknown) => {
+    const { accepted, problem } = await this.copies.accept(withBranches(this.store, this.store.chat(id.chatId)!), result, newBranch, buildsOn).catch((error: unknown) => {
       const problem = toProblem(error);
       try {
         if (error instanceof HalfDoneError) this.store.putItem(known); // With the messages that its commits have.
@@ -341,10 +343,13 @@ export class Results {
       const done = accepted.find(({ repositoryId }) => repositoryId === one.repositoryId);
       if (!done || one.accepted) return one; // It can say more by now than the Accept knew.
       const { commit, branch, newer, isElsewhere, saved, isNewBranch } = done;
-      return { ...one, accepted: { commit, branch, newer, isElsewhere, saved, isNewBranch } };
+      return { ...one, ...(done.note && { notes: [...(one.notes ?? []), done.note] }), accepted: { commit, branch, newer, isElsewhere, saved, isNewBranch } };
     });
     const clashing = accepted.flatMap((one) => (now.repositories.some(({ repositoryId, accepted: isKnown }) => repositoryId === one.repositoryId && !isKnown) ? (one.clashing ?? []) : []));
     this.store.write(() => {
+      const chat = this.store.chat(now.chatId)!;
+      const next = afterNewBranch(chat, accepted);
+      if (!isDeepStrictEqual(next, chat)) this.store.putChat(next);
       // Nothing else says so before the next result.
       if (clashing.length) this.addStep(now.chatId, 'Go on from what was accepted', `What changed in the copy after this result clashes with what is on your branch now, in ${namesOf(clashing)}. Your branch and your folder are in order. Ask the agent to solve it when you go on.`);
       // The chat went on without it, so the rest of it is over.
@@ -358,6 +363,31 @@ export class Results {
       }
       if (!problem || now.state === 'replaced') this.store.removeJob(itemId);
     });
+  }
+
+  /** Puts the copies on other branches, with the work that is not accepted yet. Returns the branches without which it cannot be there. */
+  async chooseBranch(chatId: string, places: BranchPlace[]): Promise<string[]> {
+    if (this.store.jobs().some((job) => job.kind === 'look' && job.chatId === chatId) && !(await this.carryOut(chatId)).isPut) throw UNPUT;
+    const last = this.last(chatId);
+    if (this.isBehind(chatId)) throw UNSEEN;
+    if (last?.state === 'partly-accepted') throw UNFINISHED;
+    let isMoved = false;
+    const buildsOn = await this.change(chatId, () => this.copies.stand(withBranches(this.store, this.store.chat(chatId)!), places, (to) => {
+      isMoved = true;
+      const chat = this.store.chat(chatId)!;
+      // What was thrown away belongs where it was.
+      if (last?.canBringBack && !last.targets) this.store.putItem({ ...last, targets: targetsOf(chat) });
+      this.store.putChat(standsOn(withBranches(this.store, chat), to));
+      for (const { repositoryId, branch, onRemote } of to) {
+        const name = chat.repositories.length > 1 ? ` in ${repository(this.store, repositoryId).name}` : '';
+        this.addStep(chatId, `Go on from ${branch}${name}`, onRemote ? `The copy is on the newest commits of ${branch} on the remote, which your own ${branch} does not have yet. Others can have pushed there, so the hooks, allow rules and MCP servers of the project are off in this chat from now on.` : `The copy is on ${branch} now, with the work that was not accepted yet.`);
+      }
+      this.toShow(chatId);
+    }));
+    // Nothing that it would look at changed.
+    if (isMoved) await this.carryOut(chatId);
+    else this.test(chatId);
+    return buildsOn;
   }
 
   /** Puts the work on the branch as it is now. Returns what the agent has to solve; without that the result itself shows what it became. */
@@ -436,7 +466,8 @@ export class Results {
     if (!result.canBringBack) throw new ProblemError('too-late', 'Work went on after this was thrown away, so it cannot be brought back.');
     const before = await this.change(id.chatId, (chat) => this.copies.bringBack(chat, result, () => {
       this.store.write(() => {
-        this.store.putItem({ ...this.find(id), state: 'open', problem: this.troubleOf(result), canBringBack: false });
+        this.store.putItem({ ...this.find(id), state: 'open', problem: this.troubleOf(result), canBringBack: false, targets: undefined });
+        this.store.putChat(onTargets(this.store.chat(id.chatId)!, result.targets));
         reopenWith(this.store, id.chatId, result.id);
       });
       this.toShow(id.chatId);
@@ -450,7 +481,7 @@ export class Results {
     // Its own moment, by which it can be undone.
     const now = Math.max(Date.now(), (this.store.chat(chatId)!.rewoundAt ?? 0) + 1);
     await this.change(chatId, (chat) => this.copies.rewind(chat, turn, now, () => {
-      this.store.putChat({ ...this.store.chat(chatId)!, rewoundAt: now });
+      this.store.putChat({ ...onTargets(chat, turn.targets), rewoundAt: now, rewoundTargets: targetsOf(chat) });
       this.store.removeTurns(chatId, turn.number, now);
       also(now);
       // The agent forgets what is taken away.
@@ -474,7 +505,7 @@ export class Results {
     if (rewoundAt === null) throw new ProblemError('too-late', 'There is nothing to bring back any more.');
     const first = await this.change(chatId, (chat) => this.copies.undoRewind(chat, () => {
       const before = this.open(chatId);
-      this.store.putChat({ ...this.store.chat(chatId)!, rewoundAt: null });
+      this.store.putChat({ ...onTargets(chat, chat.rewoundTargets), rewoundAt: null, rewoundTargets: undefined });
       this.store.restoreTurns(chatId, rewoundAt);
       also(rewoundAt);
       this.store.setSession(chatId, this.store.keptSession(chatId) ?? null, true);

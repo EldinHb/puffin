@@ -3,6 +3,7 @@ import { join, relative } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import {
+  type BranchesOf,
   addUsage,
   limitOf,
   Agent,
@@ -47,6 +48,7 @@ import type { AgentTool, RoundFacts, ToolTurn } from '../plugin-api/index.ts';
 import { teamTools } from './agents/puffin-tools.ts';
 import { aboutAsks, aboutReply, answeredSince, askTools, forgetUndone, inOneLine, openAsks, redo, reopen, replyTo, settle, undoSince } from './asks.ts';
 import { IN_BACKGROUND, type AgentAdapter, type Always, type Answer, type Plan, type PlanAnswer, type TeamCalls, type TurnEvents, type TurnInput, type TurnRepository } from './agents/agent.ts';
+import { withBranches, type BranchPlace } from './chat-branches.ts';
 import type { Copies } from './copies.ts';
 import { inWords, told, type Files } from './files.ts';
 import { checkFolder, type ProjectSettings } from './folder.ts';
@@ -1360,6 +1362,19 @@ export class Chats {
     if (text === null) return;
     const chat = { ...this.chat(id.chatId), updatedAt: Date.now() };
     this.startTurn(chat, [...chat.waiting, newMessage(text)]);
+  }
+
+  /** Where the work of a chat can go. Also while the agent works: it changes nothing. */
+  async loadBranches(chatId: string, looks: boolean): Promise<BranchesOf[]> {
+    const chat = this.chat(chatId);
+    return !this.copies || chat.worksInFolder ? [] : this.copies.branches(withBranches(this.store, chat), looks);
+  }
+
+  chooseBranch(chatId: string, places: BranchPlace[]): Promise<string[]> {
+    const chat = this.chat(chatId);
+    checkIsOfUser(chat);
+    if (chat.lead) throw new ProblemError('invalid', 'The copies of a team follow those of its chat.', 'Choose the branch in the chat of the team.');
+    return this.change(chatId, (results) => results.chooseBranch(chatId, places));
   }
 
   lookAgain(id: AskId) {
