@@ -237,3 +237,29 @@ test('the user decides for each tool whether agents ask, on the page and on the 
   await garden.page.getByText('Ask every time', { exact: true }).click();
   await expect(choice('Send a message')).toHaveText('Ask every time');
 });
+
+test('the focus stays with the account: what goes away gives it to what takes its place', async ({ garden }) => {
+  await playBrowser(garden);
+  await agree(garden);
+  await fillIn(garden);
+  await expect(button(garden, 'Change')).toBeFocused();
+  await button(garden, 'Change').press('Enter');
+  await expect(part(garden).getByLabel('ID of your app')).toBeFocused();
+  await button(garden, 'Cancel').press('Enter');
+  await expect(button(garden, 'Change')).toBeFocused();
+
+  await button(garden, 'Sign in').press('Enter');
+  const { asked, back } = await opened(garden, 1);
+  await expect(button(garden, 'Cancel')).toBeFocused();
+  await answer(`${back}?code=x&state=${asked.get('state')}`);
+  await expect(button(garden, 'Sign out')).toBeFocused();
+  await button(garden, 'Sign out').press('Enter');
+  await expect(button(garden, 'Sign in')).toBeFocused();
+  // Who is somewhere else by then stays there.
+  await button(garden, 'Sign in').press('Enter');
+  const second = await opened(garden, 2);
+  await row(garden).focus();
+  await answer(`${second.back}?code=x&state=${second.asked.get('state')}`);
+  await expect(button(garden, 'Sign out')).toBeVisible();
+  await expect(row(garden)).toBeFocused();
+});

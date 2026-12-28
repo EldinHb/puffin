@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type FocusEvent, type FormEvent, type ReactNode } from 'react';
 import { comesBackTo, MICROSOFT, mayBePlain, onlyReadsWith, ProblemError, signInHost, toProblem, type Account, type GivenAccount, type Plugin, type WentWell } from '../../protocol/index.ts';
 import { Notice } from '../chat/Notice.tsx';
 import { request } from '../client.ts';
@@ -23,6 +23,7 @@ export function AccountOf({ plugin: { id: pluginId, manifest, outside }, account
   const [isChanging, setChanging] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useProblem();
+  const { part, onFocus, onBlur } = useKeptFocus();
   const which = { pluginId, accountId: account.id };
   const site = signInHost(account);
   const isIn = state === 'in' || state === 'locked';
@@ -45,7 +46,7 @@ export function AccountOf({ plugin: { id: pluginId, manifest, outside }, account
   const choosePlain = (plain: boolean) => void act(() => fill(filled, plain));
 
   return (
-    <section className="servicekey account" aria-label={`Account ${account.name}`}>
+    <section ref={part} className="servicekey account" onFocus={onFocus} onBlur={onBlur} aria-label={`Account ${account.name}`}>
       <h3>{account.name}</h3>
       <State account={account} given={given} />
       {state === 'fill' || isChanging ? (
@@ -67,7 +68,7 @@ export function AccountOf({ plugin: { id: pluginId, manifest, outside }, account
                 {name}: <code>{value}</code>{' '}
               </span>
             ))}
-            <button type="button" className="text" onClick={() => setChanging(true)}>
+            <button type="button" className="text" data-change onClick={() => setChanging(true)}>
               Change
             </button>
           </p>
@@ -90,7 +91,7 @@ export function AccountOf({ plugin: { id: pluginId, manifest, outside }, account
         />
       )}
       {problem && <Notice problem={problem} />}
-      <div className="row">
+      <div className="row" data-ways>
         {state === 'signing-in' ? (
           <button type="button" className="tonal" onClick={() => void window.puffin.cancelSignIn()}>
             Cancel
@@ -113,6 +114,29 @@ export function AccountOf({ plugin: { id: pluginId, manifest, outside }, account
       </p>
     </section>
   );
+}
+
+/** When what had the focus goes away, also because the browser came back, the focus goes to what took its place. */
+function useKeptFocus() {
+  const part = useRef<HTMLElement>(null);
+  const last = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    const gone = last.current;
+    if (!gone || gone.isConnected) return;
+    last.current = null;
+    if (document.activeElement !== document.body) return;
+    const ways = [gone.closest('.accountfields') && '[data-change]', '.accountfields input', '[data-ways] button'];
+    const next = ways.flatMap((one) => (one && part.current?.querySelector<HTMLElement>(one)) || [])[0];
+    next?.focus({ preventScroll: true });
+  });
+  return {
+    part,
+    onFocus: ({ target }: FocusEvent) => void (last.current = target),
+    // While the user is in their browser it is still the place where they were.
+    onBlur: () => {
+      if (document.hasFocus()) last.current = null;
+    },
+  };
 }
 
 function State({ account, given: { state, problem, as, since, more } }: { account: Account; given: GivenAccount }) {
