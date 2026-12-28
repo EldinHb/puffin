@@ -122,6 +122,7 @@ test('two branches: the list, the chats and the panel say the same, and only the
   await expect(card(garden, 'try/frost-map')).toContainText('Pull request 50 is open');
   await expect(card(garden, 'try/frost-map').getByRole('button')).toHaveText(['Pull request 50', 'What changed']);
   await expect(card(garden, 'fix/frost-warning-time').getByRole('button')).toHaveText(['Go on with this', 'Make a pull request', 'What changed']);
+  await garden.settled();
   expect((await weakText(page)).weak).toEqual([]);
   await shoot(garden, 'panel');
   for (const look of ['dark mode', 'Ledger', 'light mode']) {
@@ -277,6 +278,7 @@ test('commits that this chat did not make can go along too, and the card says so
   await expect(garden.page.getByText('does not have this.')).toHaveCount(0); // The result in the chat was not about these.
   await garden.page.keyboard.press('Escape');
   await shoot(garden, 'to push of others');
+  await garden.settled();
   expect((await weakText(garden.page)).weak).toEqual([]);
   await garden.page.waitForTimeout(450);
   await push.click();
@@ -620,6 +622,7 @@ test('a branch that the user merged without a pull request takes nothing more, a
   await expect(garden.view.getByRole('button', { name: 'Go on from main' })).toBeVisible();
   await expect(garden.view.getByRole('button', { name: 'Accept into fix/one' })).toHaveCount(0);
   await shoot(garden, 'merged locally');
+  await garden.settled();
   expect((await weakText(garden.page)).weak).toEqual([]);
 });
 
@@ -635,6 +638,7 @@ test('with a pull request that somebody opened by hand, the work goes to that on
   await expect(view.getByRole('button', { name: 'Push it to pull request 50' })).toHaveCount(1);
   await expect(view.locator('.proposal')).toHaveCount(0); // The agent wrote nothing.
   await shoot(garden, 'by hand');
+  await garden.settled();
   expect((await weakText(page)).weak).toEqual([]);
   await pushes(garden);
   await expect(view.getByText('Pull request 50 of fix/one is open already. It has this work now.')).toBeVisible();
@@ -684,6 +688,7 @@ for (const hasIt of [false, true]) {
     const push = view.getByRole('button', { name: 'Push it to pull request 50' });
     await expect(push).toHaveCount(hasIt ? 0 : 1);
     await shoot(garden, `opened meanwhile${hasIt ? ', has it' : ''}`);
+    await garden.settled();
     expect((await weakText(page)).weak).toEqual([]);
     await goHome(garden);
     const proposal = view.locator('.proposal');

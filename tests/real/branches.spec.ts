@@ -408,12 +408,9 @@ test('a pull request that somebody opened by hand gets the work, and what the us
     expect(repo.pulls).toHaveLength(1);
     await expect(garden.view.getByRole('button', { name: 'Open pull request' })).toHaveCount(0);
     await expect(title).toHaveValue('My own title');
-    // It was pushed from elsewhere, so nothing here knows what is there, and the window does not say that it does.
-    await expect(garden.view).toContainText('Puffin cannot see here what is in it. To be sure, run git push on fix/heat.');
-    git(project, 'update-ref', 'refs/remotes/origin/fix/heat', 'fix/heat~1'); // As after a fetch.
-    await garden.chip.click(); // It looks again.
-    await garden.page.keyboard.press('Escape');
-    await garden.page.getByRole('tab', { name: 'Pull request to open' }).click();
+    // It was pushed from elsewhere, so this computer never saw it there. Puffin asked the remote.
+    expect(git(project, 'for-each-ref', 'refs/remotes/origin/fix/heat')).toBe('');
+    await expect(garden.view.getByRole('button', { name: 'Push it to pull request 50' })).toBeVisible({ timeout: 20_000 });
     await garden.look('opened by hand');
     await garden.press('Push it to pull request 50');
     const asks = garden.page.getByRole('dialog', { name: 'Push 1 commit to pull request 50?' });
