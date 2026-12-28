@@ -39,8 +39,8 @@ const KINDS = {
   fake: {
     name: 'Fake agent',
     models: [
-      { id: 'fake-large', name: 'Fake Large', efforts, defaultEffortId: 'medium', hasPrice: true, withoutModes: [] },
-      { id: 'fake-small', name: 'Fake Small', efforts: [], defaultEffortId: null, hasPrice: false, withoutModes: [{ modeId: 'auto', reason: 'Fake Small cannot judge by itself what is safe.' }] },
+      { id: 'fake-large', name: 'Fake Large', efforts, defaultEffortId: 'medium', hasPrice: true, withoutModes: [], strength: 'strong' as const },
+      { id: 'fake-small', name: 'Fake Small', efforts: [], defaultEffortId: null, hasPrice: false, withoutModes: [{ modeId: 'auto', reason: 'Fake Small cannot judge by itself what is safe.' }], strength: 'everyday' as const },
       { id: 'fake-mini-2', name: 'Fake Mini 2', efforts: [], defaultEffortId: null, hasPrice: false, withoutModes: [] },
       { id: 'fake-mini-1', name: 'Fake Mini 1', efforts: [], defaultEffortId: null, hasPrice: false, withoutModes: [] },
     ],
@@ -52,7 +52,7 @@ const KINDS = {
   },
   codex: {
     name: 'Fake Codex',
-    models: [{ id: 'fake-codex', name: 'Fake Codex Model', efforts, defaultEffortId: 'medium', hasPrice: false, withoutModes: [] }],
+    models: [{ id: 'fake-codex', name: 'Fake Codex Model', efforts, defaultEffortId: 'medium', hasPrice: false, withoutModes: [], strength: 'strong' as const }],
     // Other names for some of it, and no plan or auto.
     modes: [
       { id: 'read-only', name: 'Read only', kind: 'ask', description: 'Reads by itself, and asks before edits and commands.' },
@@ -66,7 +66,7 @@ const KINDS = {
   },
   antigravity: {
     name: 'Fake Antigravity',
-    models: [{ id: 'fake-gemini', name: 'Fake Gemini', efforts: [], defaultEffortId: null, hasPrice: true, withoutModes: [] }],
+    models: [{ id: 'fake-gemini', name: 'Fake Gemini', efforts: [], defaultEffortId: null, hasPrice: true, withoutModes: [], strength: 'everyday' as const }],
     modes: MODES.map((mode) => ({ ...mode, onlyBetweenTurns: mode.id === 'auto' })),
     defaultModeId: 'edits',
     warnings: ['Puffin was not tested with this version.', 'Your own settings allow “npm *” without a question.'],

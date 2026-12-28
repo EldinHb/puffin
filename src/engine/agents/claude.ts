@@ -48,6 +48,7 @@ import { gitPlaces, withoutFollowing, type GitPlaces } from './places.ts';
 import { AutoCheck, UNCHECKED } from './auto-check.ts';
 import { ONLY_MAIN, answer, copyTools, gitTools, isMember, type PuffinTool } from './puffin-tools.ts';
 import { atLimit, claudeSubscription, type Subscription } from './subscription.ts';
+import { withStrength } from './strength.ts';
 
 // Claude Code through the Agent SDK, which runs the `claude` the user installed and signed in to.
 // Nothing outside this file knows the SDK. One turn is one process, which resumes the session.
@@ -110,7 +111,7 @@ export class ClaudeAgent implements AgentAdapter {
         if (signedIn) throw error;
         return null;
       });
-      agent.models = found?.models ?? [];
+      agent.models = withStrength('claude', found?.models ?? []);
       if (found) this.modelNames = found.names;
       signedIn ||= found?.hasKey ?? false; // Its short answer has been wrong. A session knows what it works with.
       agent.subscription = found?.subscription;

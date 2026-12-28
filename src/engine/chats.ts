@@ -65,6 +65,8 @@ import { factsFor, factsInWords, forgetFacts, keepFacts, keepSubject, subjectsOf
 import { Results, titleFrom } from './results.ts';
 import { isTooOld, newId, type Store } from './store.ts';
 import { aboutBefore } from './take-over.ts';
+import type { play, StageTurn } from './stage.ts';
+import type { Specialists } from './specialists.ts';
 import { fromAgents, Teams } from './teams.ts';
 import { explained } from '../system/problems.ts';
 
@@ -169,6 +171,10 @@ export class Chats {
   lowRoom: LowRoom | null = null;
   /** What the agent of a chat gets from the plugins. */
   toolsFor: (chatId: string, turn: ToolTurn) => AgentTool[] = () => [];
+  /** Who the agents of chats can ask. Set before the first turn. */
+  specialists: Specialists | null = null;
+  /** Only for the fake agent. */
+  play: typeof play | null = null;
   /** What the user says about the project, as this agent gets it. */
   notesFor: (chat: Chat) => string | null = ({ projectId }) => this.store.project(projectId)?.notes ?? null;
   private isFinding = false;
@@ -663,6 +669,7 @@ export class Chats {
       repositories: list.map((one) => ({ ...one, worktree: null, ...(ofOthers && { ofOthers }) })),
       worksInFolder: false,
       limit: limit ?? null,
+      withSpecialists: params.withSpecialists ?? this.specialists?.withSpecialists ?? 'ask',
       used: null,
       rewoundAt: null,
       removedAt: null,
@@ -681,7 +688,7 @@ export class Chats {
     checkTogether(this.store, list);
   }
 
-  async updateChat({ chatId, title, modelId, effortId, modeId, limit, repositories }: Params<'updateChat'>) {
+  async updateChat({ chatId, title, modelId, effortId, modeId, limit, withSpecialists, repositories }: Params<'updateChat'>) {
     const chat = this.chat(chatId);
     if (modeId !== undefined || repositories) checkIsOfUser(chat);
     const choice: Partial<Chat> =
@@ -697,6 +704,7 @@ export class Chats {
     // The agent first: when it refuses the mode, the chat must not say that it has it.
     if (choice.modeId && choice.modeId !== chat.modeId) await this.running.get(chatId)?.setMode?.(choice.modeId);
     if (limit !== undefined) choice.limit = limit;
+    if (withSpecialists !== undefined) choice.withSpecialists = withSpecialists;
     const changed = { ...this.chat(chatId), ...choice };
     this.store.write(() => {
       this.store.putChat(changed);
@@ -1637,6 +1645,7 @@ export class Chats {
     const over = new AbortController();
     const givenNow = () => this.givenNow(turn, adapter, repositories, running, events, over.signal);
     try {
+      if (given && (await this.play?.(this.onStage(turn, running, events), given))) return this.forget(turn.chatId);
       for (let tries = 1, unsent = given; ; tries++) {
         const input: TurnInput = { ...givenNow(), prompt: unsent, session: this.store.session(turn.chatId), isRewound: this.store.isEarlierSession(turn.chatId) };
         running.input = input;
@@ -1691,6 +1700,22 @@ export class Chats {
     const running = this.running.get(chatId);
     if (running) Object.assign(running, { first: null, handed: [] });
     this.store.setPrompt(chatId, null);
+  }
+
+  private onStage(turn: Turn, running: RunningTurn, events: TurnEvents): StageTurn {
+    const chat = this.store.chat(turn.chatId)!;
+    return {
+      store: this.store,
+      chat,
+      turn,
+      agents: this.agentList(),
+      specialists: this.specialists!.list(),
+      signal: running.stop.signal,
+      add: (item) => this.addItem(turn, item),
+      say: (text) => events.text(newId(), text),
+      ask: (item) => this.waitForUser<string>(turn, running, item),
+      begin: (item, answer) => this.store.write(() => void this.teams!.begin(this.store.chat(chat.id)!, item, answer)),
+    };
   }
 
   private sayNotSent(turn: Turn) {
@@ -2361,6 +2386,7 @@ export class Chats {
       this.expireQuestions(turn);
       for (const item of this.store.itemsOfTurn(turn.id)) {
         if (item.kind === 'step' && item.state === 'working') this.store.putItem({ ...item, state: 'stopped' });
+        if (item.kind === 'look' && (item.state === 'working' || item.state === 'waiting')) this.store.putItem({ ...item, state: 'stopped', endedAt: Date.now() });
       }
       const now = this.store.lastTurn(turn.chatId)!;
       this.store.putTurn({ ...now, endedAt: Date.now(), ...end });

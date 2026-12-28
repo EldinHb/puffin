@@ -135,8 +135,11 @@ export class Plugins {
     for (const one of this.plugins) if (!this.off().includes(one.manifest.id)) this.turnOn(one);
   }
 
+  /** One of them is on or off, or another version. */
+  onChange: () => void = () => {};
+
   /** Those from outside that are on. */
-  private outsideOn() {
+  outsideOn() {
     return this.plugins.flatMap(({ manifest }) => (this.outside.has(manifest.id) && this.halves.has(manifest.id) ? [{ manifest, hash: this.outside.get(manifest.id)!.hash }] : []));
   }
 
@@ -395,6 +398,7 @@ export class Plugins {
       work();
       this.choices.forget(id);
       this.store.announce({ type: 'plugin-removed', pluginId: id });
+      this.onChange();
     });
     const index = this.plugins.findIndex((one) => one.manifest.id === id);
     if (index !== -1) this.plugins.splice(index, 1);
@@ -714,6 +718,7 @@ export class Plugins {
     if (this.told.get(plugin.id) === now) return;
     this.told.set(plugin.id, now);
     this.store.announce({ type: 'plugin', plugin });
+    this.onChange();
   }
 
   private shown({ manifest }: EnginePlugin): Plugin {

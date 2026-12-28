@@ -153,6 +153,7 @@ function save(from: string, folder: string) {
         const file = Attachment.safeParse(json(row.body)).data;
         if (file && chats.has(String(row.chatId))) store.putFile(file, String(row.chatId));
       }
+      for (const row of rows.instructions) if (chats.has(String(row.chatId))) store.addInstructions(String(row.chatId), String(row.text), Number(row.at));
       for (const row of rows.picture) if (chats.has(String(row.chatId))) store.putPicture(String(row.id), String(row.chatId), String(row.data));
       for (const row of rows.received) if (chats.has(String(row.chatId))) store.setReceived(String(row.id), String(row.chatId));
       for (const row of rows.checkpoint) {
@@ -195,7 +196,7 @@ interface Parser<T> {
 }
 
 /** All that the store has. */
-export const TABLES = ['project', 'repository', 'chat', 'turn', 'item', 'task', 'agentMessage', 'change', 'trust', 'session', 'prompt', 'received', 'checkpoint', 'process', 'setting', 'job', 'sessionBefore', 'picture', 'file', 'outsidePlugin', 'pluginVersion', 'done'] as const;
+export const TABLES = ['project', 'repository', 'chat', 'turn', 'item', 'task', 'agentMessage', 'change', 'trust', 'session', 'prompt', 'received', 'checkpoint', 'process', 'setting', 'job', 'sessionBefore', 'picture', 'file', 'outsidePlugin', 'pluginVersion', 'done', 'instructions'] as const;
 type Table = (typeof TABLES)[number];
 
 /** `onLoss` gets the table, or nothing when it is about all. */

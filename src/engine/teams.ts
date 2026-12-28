@@ -227,8 +227,8 @@ export class Teams {
     const { team } = this.store.chat(lead.id)!;
     if (item.isMore && (team?.state ?? 'done') === 'done') throw new ProblemError('too-late', 'The team is not at work any more.', 'Answer no, and write to the lead what you want.');
     const itemId = item.isMore ? team!.itemId : item.id;
-    const members = item.workers.filter(({ isReviewer }) => withReview || !isReviewer).map(({ name, isReviewer }): Chat => {
-      const { agentId, modelId, effortId } = workers.find((one) => one.name === name)!;
+    const members = item.workers.filter(({ isReviewer }) => withReview || !isReviewer).map(({ name, isReviewer, specialistId: proposed }): Chat => {
+      const { agentId, modelId, effortId, specialistId = proposed } = workers.find((one) => one.name === name)!;
       const agent = this.host.agents().find(({ id }) => id === agentId)!;
       const model = agent.models.find(({ id }) => id === modelId)!;
       return {
@@ -248,7 +248,7 @@ export class Teams {
         used: null,
         rewoundAt: null,
         removedAt: null,
-        lead: { chatId: lead.id, itemId, name, isReviewer, taskId: null },
+        lead: { chatId: lead.id, itemId, name, ...(specialistId && { specialistId }), isReviewer, taskId: null },
       };
     });
     this.hasWork(lead.id);
@@ -279,7 +279,7 @@ export class Teams {
     return files.length ? { files } : {};
   }
 
-  private newTask(leadId: string, about: Pick<Task, 'workerId' | 'title' | 'text' | 'after' | 'isReview' | 'files'>): Task {
+  private newTask(leadId: string, about: Pick<Task, 'workerId' | 'title' | 'text' | 'why' | 'after' | 'isReview' | 'files'>): Task {
     const number = 1 + Math.max(0, ...this.store.tasks(leadId).map((one) => one.number));
     return { ...about, id: newId(), chatId: leadId, number, createdAt: Date.now(), startedAt: null, question: null, handedInAt: null, summary: null, check: null, changes: [], takenInAt: null, findings: [], reviewedAt: null, droppedAt: null };
   }
@@ -289,8 +289,8 @@ export class Teams {
     const before = this.open(leadId);
     const workers = this.workers(leadId);
     const tasks: Task[] = [];
-    for (const { title, text, worker } of given) {
-      tasks.push(this.newTask(leadId, { workerId: workers.find((one) => one.title === worker)!.id, title, text, after: [], isReview: false, ...this.filesOf(leadId, text) }));
+    for (const { title, text, why, worker } of given) {
+      tasks.push(this.newTask(leadId, { workerId: workers.find((one) => one.title === worker)!.id, title, text, ...(why && { why }), after: [], isReview: false, ...this.filesOf(leadId, text) }));
       this.store.putTask(tasks.at(-1)!);
     }
     const idOf = new Map([...before, ...tasks].map(({ title, id }) => [title, id]));

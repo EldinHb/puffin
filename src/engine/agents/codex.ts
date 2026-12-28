@@ -27,6 +27,7 @@ import { versionOf, type AgentProgram } from './program.ts';
 import { askTool, copyTools, gitTools, isMember, ONLY_MAIN } from './puffin-tools.ts';
 import { codexSubscription, freeAt, type CodexUse, type Subscription } from './subscription.ts';
 import { HOOK_KEY, hookCommand, LONG_WAIT, NOT_CHECKED, startTurnServer, type TurnServer } from './turn-server.ts';
+import { withStrength } from './strength.ts';
 
 // Codex through `codex app-server`, the one the user installed and signed in to. One turn is one
 // process, which resumes the thread. Codex runs a hook of ours before each tool; see codex-guard.ts.
@@ -123,7 +124,7 @@ export class CodexAgent implements AgentAdapter {
       agent.warnings = await checkCodex(program);
       const { models, config, isSignedIn, subscription } = await this.lookUp(program, process);
       agent.subscription = subscription;
-      agent.models = models;
+      agent.models = withStrength('codex', models);
       this.modelNames = new Map(models.map(({ id, name }) => [id, name]));
       agent.defaultModelId = models.find(({ id }) => id === config.model)?.id ?? models[0]?.id ?? null;
       if (!isSignedIn) throw notSignedIn('Puffin notices it by itself.');

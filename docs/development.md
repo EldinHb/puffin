@@ -218,6 +218,13 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
   - **Back to the first agent** is `returnToAgent({ chatId, agentId })`, for those in `chat.tookOver.before`. It has the memory from when it left, and gets what was said since. It starts nothing. Not offered by itself when the limit is over: the chat stays with the agent of now. Refused when the chat went back to before that agent left it.
 - **A message while a question holds up the agent** is its answer only with `repliesTo` and the id of that question. Send that when the box said “Answer, or write something else” (`answeredBy` gives the question) at the moment the user sent it. Without it the message waits as any other: it can have been written before the question came. Files go along; then the message stands in the chat too, with `repliesTo`.
 - **Keep in view:** `keepInView` with the id of a message and the words to show, or null to take it away. They are in `chat.inView`. A message with `repliesTo` of one takes it away. No agent hears of it before that.
+- **Specialists** (`src/protocol/specialists.ts`): `state.specialists` has all for the page, `specialistsFor(all, projectId)` those that a lead knows. `specialistProblem` says what is wrong in the form; the engine refuses with the same sentence. `insteadOf` has the line for an agent that is not there. Undo of Remove is `saveSpecialist` with the old id, and of Reset with what was there. For one of a plugin, show all of `text` before the switch and send `plugin.version` with it.
+  - **When the lead uses them:** `state.withSpecialists` for new chats, `withSpecialistsOf(chat)` for one chat, `WITH_SPECIALISTS` for the names and lines. `startChat` and `updateChat` take `withSpecialists`.
+  - **A look** is an item of kind `look`, and `lookWords(item)` has its line. All that it did is in the chat `item.workerId`, which is in `team.workers` of its chat (`chatOf`). So a chat can have `team` without `chat.team`: ask `chat.team` whether there is a team. `stopTurn` with the `workerId` stops only that look.
+  - **A plan:** `stagesOf(item)` has the order. When the user puts another specialist in the place of one, `chosenFor` gives its agent, model and effort, and the note; send it as `specialistId`. `pastWords` and `nearlyFull` are for the lines about use.
+  - **By itself:** a team item with `isByItself` is answered from the start and never waits.
+  - **At a limit:** a task with `waitsForAgent`; `taskStatus` says until when. “Let … do it” is `letOtherDo` with its `instead`.
+  - **See its instructions** is `loadInstructions` with the id of the chat of a worker.
 - **Helper agents:** a step or approval with a `helper` comes from that helper agent. Show its name. The step “Ask the helper agent …” that started it has the task in `detail` and the answer in `output`. The fake agent shows one with the word `helper`.
 - **A folder that is gone** makes the turn fail with `folder-missing`. After Continue the agent gets the same message.
 - **Checkpoint gaps:** `turn.checkpointGaps` lists what a checkpoint may not hold.
@@ -622,5 +629,17 @@ It takes a message you send during a turn after its next step. During `long` the
 | `forgets`, `breaks` | The worker ends twice without handing in, or its turn fails; both end with the lead |
 | `slow` | Ten more steps, to try Stop and Continue. With `limit` on the card: reaching it |
 | `chain` | The engine refuses the plan, because nothing in it could be done at the same time |
+
+**States of specialists.** A message that begins with `Show:` and one of these names puts that state on the screen (`src/engine/stage.ts`). They are real records. Most stay until Stop.
+
+| Message | Shows |
+| --- | --- |
+| `Show: look` | A designer who looked, with three remarks, and one who looks now |
+| `Show: looks` | A look in each state: done with an answer, done with a remark, a note and changed files, failed at a limit, stopped, working, and waiting for a place |
+| `Show: asked again` | One who worked here before, and one who lost its memory |
+| `Show: team plan` | The plan with specialists, reasons and stages. After a yes the team works |
+| `Show: team plan without codex` | The same while Fake Codex is not signed in |
+| `Show: team by itself` | A team that began without a question. It works |
+| `Show: team at a limit` | The same, with a task that waits for its agent and one that could take it over |
 
 One more thing to try: a file named `signed-out` in the data folder makes it report that nobody is signed in, and its turns fail on that, until you delete it. With `says-signed-out` it only says so, and its turns work. With `not-installed` it cannot be used at all. With a file named `late`, Fake Codex does not answer until you delete it. A file named `hold` there makes it stop writing after the words in the file, until you change or delete it.

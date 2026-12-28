@@ -24,6 +24,7 @@ import { placesOf, type TurnPlaces } from './places.ts';
 import { versionOf, type AgentProgram } from './program.ts';
 import { copyTools, isMember, type PuffinTool } from './puffin-tools.ts';
 import { HOOK_KEY, HOOK_TARGET, hookCommand, LONG_WAIT, NOT_CHECKED, startTurnServer, type TurnServer } from './turn-server.ts';
+import { withStrength } from './strength.ts';
 
 // Antigravity through `agy acp`, the one the user installed and signed in to. One turn is one process,
 // which resumes the conversation. It runs a hook of ours before each tool; see antigravity-guard.ts.
@@ -94,7 +95,7 @@ export class AntigravityAgent implements AgentAdapter {
       const program = await findAntigravity();
       agent.warnings = await checkAntigravity(program);
       const list = await listModels(program);
-      agent.models = readModels(list);
+      agent.models = withStrength('antigravity', readModels(list));
       this.modelNames = new Map(agent.models.map(({ id, name }) => [id, name]));
       // The settings have the name with the effort, as it is in the list.
       const { model } = userSettings();

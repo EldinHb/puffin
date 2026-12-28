@@ -24,6 +24,8 @@ import { Queue } from './queue.ts';
 import { logFault } from './log.ts';
 import { EngineServer } from './server.ts';
 import { Store } from './store.ts';
+import { Specialists } from './specialists.ts';
+import { play } from './stage.ts';
 import { Studio } from './studio.ts';
 import { Summaries } from './summaries.ts';
 
@@ -58,13 +60,15 @@ export interface EngineOptions {
   askToken?: AskToken;
   /** How long it stays when no window is open and nothing runs, in milliseconds. */
   idleTime?: number;
+  /** The fake agent can put states of specialists on the screen: see `stage.ts`. */
+  hasStage?: boolean;
   /** The database turned out to be damaged. The next engine tells the user. */
   onDamaged?: () => void;
   /** Called once, when it is idle, or when an app of another version waits and no agent is working. */
   onDone: () => void;
 }
 
-export async function startEngine({ folder, socketPath, key, build, agents, plugins: builtIn = [], fetchPlugin = (source, place) => fetchWithGit(source, place), askToken: askTokens = askToken, copies, clock: wall = systemClock, idleTime = 10_000, onDamaged = () => {}, onDone }: EngineOptions) {
+export async function startEngine({ folder, socketPath, key, build, agents, hasStage = false, plugins: builtIn = [], fetchPlugin = (source, place) => fetchWithGit(source, place), askToken: askTokens = askToken, copies, clock: wall = systemClock, idleTime = 10_000, onDamaged = () => {}, onDone }: EngineOptions) {
   const store = new Store(folder);
   const queue = new Queue();
   const kept = join(folder, 'kept');
@@ -94,6 +98,11 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
   for (const all of [keys, accounts]) all.keepOnly(plugins.list().map(({ id }) => id));
 
   const summaries = new Summaries(store, wall);
+  const specialists = new Specialists(store);
+  specialists.plugins = () => plugins.outsideOn().map(({ manifest }) => manifest);
+  plugins.onChange = () => specialists.tell();
+  chats.specialists = specialists;
+  if (hasStage) chats.play = play;
 
   let isReplaced = false;
   let idleSince = Date.now();
@@ -105,7 +114,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
     socketPath,
     key,
     build,
-    snapshot: () => ({ ...store.snapshot(), summary: summaries.shown(), agents: chats.agentList(), plugins: plugins.list(), lowRoom: chats.lowRoom, programs: chats.programs.list().flatMap(({ programs }) => programs) }),
+    snapshot: () => ({ ...store.snapshot(), summary: summaries.shown(), agents: chats.agentList(), specialists: specialists.list(), withSpecialists: specialists.withSpecialists, plugins: plugins.list(), lowRoom: chats.lowRoom, programs: chats.programs.list().flatMap(({ programs }) => programs) }),
     lastSeq: () => store.lastSeq(),
     changesSince: (seq) => store.changesSince(seq),
     onConnected: () => {
@@ -316,6 +325,27 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
       removePrompt: ({ id }) => {
         store.removePrompt(id);
         return {};
+      },
+      saveSpecialist: ({ id, specialist }) => ({ id: specialists.save(id, specialist) }),
+      switchSpecialist: ({ id, isOn, version }) => {
+        specialists.switch(id, isOn, version);
+        return {};
+      },
+      resetSpecialist: ({ id }) => {
+        specialists.reset(id);
+        return {};
+      },
+      removeSpecialist: ({ id }) => {
+        specialists.remove(id);
+        return {};
+      },
+      setWithSpecialists: ({ withSpecialists }) => {
+        specialists.setWith(withSpecialists);
+        return {};
+      },
+      loadInstructions: ({ chatId }) => ({ all: store.instructions(chatId) }),
+      letOtherDo: () => {
+        throw new ProblemError('too-late', 'This task does not wait for its agent any more.');
       },
       agentCommands: async ({ agentId, projectId }) => ({ commands: await chats.agentCommands(agentId, projectId) }),
       setPlugin: async ({ pluginId, isOn }) => {

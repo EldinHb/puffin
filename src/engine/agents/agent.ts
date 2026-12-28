@@ -134,7 +134,7 @@ export interface Plan {
   /** Without an agent it is the same as the lead. */
   workers: { name: string; agent: string | null }[];
   /** None at all means: only a review of the work that this chat has. */
-  tasks: { title: string; text: string; worker: string; after: string[] }[];
+  tasks: { title: string; text: string; /** For the user, in a few words: why this worker. */ why?: string | undefined; worker: string; after: string[] }[];
   /** The user asked for a team in so many words, so that it is not refused because one agent is enough. */
   userAsked: boolean;
 }

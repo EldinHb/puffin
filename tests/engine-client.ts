@@ -135,7 +135,7 @@ export class TestClient {
 export async function start(pace = 0, agent?: AgentAdapter | AgentAdapter[], idleTime?: number, real?: (store: Store, queue: Queue) => Copies, plugins: EnginePlugin[] = agent ? [] : fakePlugins(pace), fetchPlugin: FetchPlugin = fakeFetch(pace)) {
   const copies = new ScriptedCopies(pace);
   const agents = agent ? [agent].flat() : (['fake', 'codex', 'antigravity'] as const).map((id) => new FakeAgent(pace, id, copies));
-  engine = await startEngine({ folder, socketPath: join(folder, 'engine.sock'), key: KEY, build: 'test', agents, plugins, fetchPlugin, copies: real ?? copies, idleTime, onDone: replaced });
+  engine = await startEngine({ folder, socketPath: join(folder, 'engine.sock'), key: KEY, build: 'test', agents, hasStage: !agent, plugins, fetchPlugin, copies: real ?? copies, idleTime, onDone: replaced });
   isOn = true;
 }
 /** Whether one runs that nobody stopped. */
