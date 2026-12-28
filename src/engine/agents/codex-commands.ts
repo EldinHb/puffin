@@ -1,7 +1,7 @@
 import { join, relative, resolve, sep } from 'node:path';
 import { SHELLS } from '../guard.ts';
 import { isInside, realPath } from '../paths.ts';
-import { readScript, RESERVED, RUNNERS, type Command, type Word } from '../shell.ts';
+import { isNowhere, readScript, RESERVED, RUNNERS, type Command, type Word } from '../shell.ts';
 import { filled } from '../values.ts';
 import { leavesFolder, readsKeys, ruleInWords } from './claude-tools.ts';
 
@@ -67,7 +67,7 @@ export function whatItDoes(source: string, cwd: string, projects: string[], rule
     const command = { ...found, words: withoutSigns(found.words) };
     const [first, ...args] = command.words;
     const one = command.words.length ? ofCommand(command, at, projects, rules, given) : 'reads';
-    const written = command.writes.filter(({ text, known }) => !(known && text === '/dev/null'));
+    const written = command.writes.filter((word) => !isNowhere(word));
     if (one === 'other' || !written.every((word) => isOurs(word, at, projects))) return 'other';
     if (one === 'edits' || written.length) does = 'edits';
     if (first?.text !== 'cd') continue;

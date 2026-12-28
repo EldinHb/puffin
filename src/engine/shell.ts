@@ -27,6 +27,9 @@ export interface Word {
   list?: Word[];
 }
 
+/** What is written there goes nowhere, and that is certain. */
+export const isNowhere = ({ text, known }: Word) => known && text === '/dev/null';
+
 export interface Command {
   words: Word[];
   /** The function that begins after this one. */
