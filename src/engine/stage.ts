@@ -47,7 +47,7 @@ const SCENES: Record<string, (on: StageTurn) => Promise<void>> = {
   looks: async (on) => {
     on.say('Several look at the same time, and each ends in another way.');
     look(on, 'designer', { state: 'done', question: 'How should somebody take a link back?', why: 'The flow is new.', answer: '## One button\n\nPut **Take back** beside the link. After it the dialog says “The link does not work any more”.' });
-    look(on, 'reviewer', { state: 'done', question: 'Does this do what was asked?', why: 'It is done.', answer: 'It does.', remarks: ['An old link still works for a minute, because of the cache in `src/share.ts:41`.'], changed: ['src/share.ts', 'src/ui/Share.tsx'], note: 'Fake Codex is not signed in, so the same maker checks its own work.' });
+    look(on, 'reviewer', { state: 'done', question: 'Does this do what was asked?', why: 'It is done.', answer: 'It does.', remarks: ['An old link still works for a minute, because of the cache in `src/share.ts:41`.'], changed: ['src/share.ts', 'src/ui/Share.tsx'], note: 'Fake Codex is not signed in, so an agent that built it also checks it.' });
     look(on, 'tester', { state: 'failed', question: 'Does it work without a connection?', why: 'People use it in the garden.', problem: { code: 'agent-at-limit', message: 'Fake agent is at its limit.', fix: null, until: Date.now() + 90 * MINUTE } });
     look(on, 'backend', { state: 'stopped', question: 'Can this be done without a new table?', why: 'It would save a migration.' });
     look(on, 'security', { state: 'working', question: 'Can somebody guess a link?', why: 'Everybody with a link gets in.' });
@@ -83,6 +83,10 @@ const SCENES: Record<string, (on: StageTurn) => Promise<void>> = {
     const { id: agentId, name: agentName } = on.agents.find(({ id }) => id === 'codex')!;
     const { id, name, models } = on.agents[0]!;
     put(DIALOG, { waitsForAgent: { agentId, agentName, until: now + 90 * MINUTE, instead: { agentId: id, agentName: name, modelId: models[0]!.id, effortId: models[0]!.defaultEffortId } } });
+    const { workerId, id: taskId } = at(DRAW);
+    store.putMessage({ id: newId(), chatId: chat.id, number: 1, from: workerId, to: [chat.id], taskId, kind: 'handed-in', text: 'One dialog with three states: not shared, shared, and taken back.', needsAnswer: false, createdAt: now - 2 * MINUTE, waitingFor: [], removedAt: null });
+    const lead = store.chat(chat.id)!;
+    store.putChat({ ...lead, team: { ...lead.team!, messages: 1 } });
     await stay(on);
   },
 };
@@ -146,7 +150,7 @@ function planOf({ chat, agents, specialists }: StageTurn): NewTeamItem {
   return {
     kind: 'team',
     note: 'This needs a flow first, and then two parts that can be built side by side.',
-    workers: [...builders, { ...member('reviewer', builders.map(({ agentId }) => agentId)), why: 'another maker than who built it' }],
+    workers: [...builders, member('reviewer', builders.map(({ agentId }) => agentId))],
     tasks: TASKS.map(({ title, why, text, after }, index) => ({ title, why, text, after, worker: builders[index]!.name })),
     withoutAgents: agents.flatMap(({ id, problem }) => (problem ? [{ agentId: id, reason: problem.message }] : [])),
     mode: 'edits',

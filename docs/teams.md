@@ -113,8 +113,8 @@ A plugin that only draws. It reads the same tasks and the same `taskStatus` in `
 
 | Column | A card is here when the engine sees that | It says, for example |
 | --- | --- | --- |
-| **Plan** | the task had no turn yet | Waits for your yes · Waits for “Make the links” · Waits for a free place |
-| **Build** | it had a turn, and its files are not handed in, or changed since | Working · Waits for the lead · Needs your yes · Solves a clash · Tests failed, tries again · Stopped |
+| **Plan** | the task had no turn yet | Waits for your yes · Waits for “Make the links” and “Draw the button” · Waits for a free place |
+| **Build** | it had a turn, and its files are not handed in, or changed since | Working · Waits for your agent · Needs your yes · Solves a clash · Tests failed, tries again · Stopped |
 | **Check** | it is handed in, and not yet both tested and reviewed | Waits its turn · Running the tests · Being reviewed · 2 findings |
 | **Finish** | it is in the lead's copy, tested, and reviewed as it is now | Waits for the others · Ready to accept · Accepted |
 

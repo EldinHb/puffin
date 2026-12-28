@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type FormEvent } from 'react';
-import { workerOf, type ChatState, type KeptInView } from '../../protocol/index.ts';
+import { type ChatState, type KeptInView } from '../../protocol/index.ts';
 import { Icon } from '../components/Icon.tsx';
 import { iconOf, nameOfItem } from '../inbox/words.ts';
 import { drawNow, focusInside, panelElement } from '../lib/focus.ts';
@@ -14,6 +14,7 @@ import { AnsweringContext, useTyped, type Answering } from './answering.ts';
 import { Approval, Limit, Question } from './Ask.tsx';
 import { Gist } from './Exact.tsx';
 import { askRows, inAsks, isElsewhere, outOfView, unfold, unfolded, type AskRow } from './asks.ts';
+import { askerOf } from '../team/members.ts';
 
 const NONE: string[] = [];
 const answering: Answering = { isInbox: false, hasKeys: true, give: async (chatId, work) => void (await attempt(chatId, work)) };
@@ -134,10 +135,8 @@ function AskCard({ chat, row: { item, kept }, onShow }: { chat: ChatState; row: 
   switch (item.kind) {
     case 'question':
       return <Question item={item} unanswered="" />;
-    case 'approval': {
-      const worker = workerOf(chat, item);
-      return <Approval item={item} unanswered="" {...(worker && { from: { chatId: chat.chat.id, name: worker.title } })} />;
-    }
+    case 'approval':
+      return <Approval item={item} unanswered="" from={askerOf(chat, item)} />;
     case 'limit':
       return <Limit item={item} />;
     case 'watch':

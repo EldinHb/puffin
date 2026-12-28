@@ -25,7 +25,7 @@ test('two look at the same time, and the lead goes on with what they say', async
   await until(client, chatId, 'Done');
   const [designer, reviewer] = looksIn(client, chatId);
   expect(designer).toMatchObject({ name: 'Designer', state: 'done', question: 'Is the button clear?', why: 'Another eye sees more.', agentId: 'fake', modelId: 'fake-large', effortId: 'high', note: null, answer: '', changed: [], problem: null });
-  expect(lookWords(designer!).says).toBe(' looked: 2 remarks');
+  expect(lookWords(designer!).says).toBe(' checked this: 2 remarks');
   expect(reviewer).toMatchObject({ name: 'Reviewer', state: 'done', agentId: 'codex', answer: 'It is clear.', remarks: [] });
   expect(designer!.usage?.inputTokens).toBeGreaterThan(0);
   expect(lastText(client, chatId)).toContain('Designer says:\n1. The button says “OK”.');
@@ -58,7 +58,7 @@ test('one that fails, and one that forgets the tool', async () => {
   await until(client, chatId, 'Done');
   const [failed, forgot] = looksIn(client, chatId);
   expect(failed).toMatchObject({ state: 'failed', problem: { code: 'agent-at-limit' } });
-  expect(lookWords(failed!).says).toMatch(/^ could not finish: .*limit.* The lead goes on without it\.$/);
+  expect(lookWords(failed!).says).toMatch(/^ could not finish: .*limit.* Your agent goes on without it\.$/);
   expect(forgot).toMatchObject({ state: 'done', answer: 'It is clear.' });
   expect(lastText(client, chatId)).toContain('Designer could not finish:');
   expect(client.chat(chatId).chat.unread).toBe(client.chat(chatId).turns[0]!.id); // Of the lead itself.

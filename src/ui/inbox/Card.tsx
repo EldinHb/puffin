@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { ProblemError, workerOf, type ChatState, type Item, type NeedsYouItem, type ResultItem, type Waiting } from '../../protocol/index.ts';
+import { ProblemError, type ChatState, type Item, type NeedsYouItem, type ResultItem, type Waiting } from '../../protocol/index.ts';
 import { openChanges } from '../changes/open.ts';
 import { isEmptyDraft, openChat, problems, sendDraft } from '../chat/actions.ts';
 import { Approval, AskedRepository, Limit, Plan, Question } from '../chat/Ask.tsx';
@@ -34,6 +34,7 @@ import { openPreview, studioOf } from '../studio/studio.ts';
 import { iconOf, nameOf } from './words.ts';
 import { openPlace, placeButton } from './open.ts';
 import { chosen, choose, haveRead } from './inbox.ts';
+import { askerOf } from '../team/members.ts';
 
 /** The thing itself: the same card as in the chat where all that is needed to judge it fits here, and else what it is, in short. */
 export function Card({ one, isInView, tabId }: { one: Waiting; isInView: boolean; tabId: string }) {
@@ -86,10 +87,8 @@ function ItemCard({ item, chat, one }: { item: NeedsYouItem; chat: ChatState; on
   switch (item.kind) {
     case 'question':
       return <Question item={item} unanswered={unanswered} />;
-    case 'approval': {
-      const worker = workerOf(chat, item);
-      return <Approval item={item} unanswered={unanswered} {...(worker && { from: { chatId: chat.chat.id, name: worker.title } })} />;
-    }
+    case 'approval':
+      return <Approval item={item} unanswered={unanswered} from={askerOf(chat, item)} />;
     case 'plan':
       return <Plan item={item} unanswered={unanswered} />;
     case 'limit':

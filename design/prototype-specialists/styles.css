@@ -3,10 +3,9 @@
 .tasks li.planrow { display: flex; flex-wrap: wrap; padding: 0; gap: 0 8px; }
 .planrow > .task { flex: 1 1 240px; width: auto; min-width: 0; margin-right: 0; }
 .planrow > .chip { flex: none; }
-.planrow > .again { flex: none !important; font-size: var(--t-small); color: var(--on-surface-variant); }
 .planrow > .dim { flex-basis: 100%; }
-.planrow .warn { color: var(--on-surface); display: flex; gap: 6px; align-items: flex-start; }
-.planrow .warn .ic { width: 16px; height: 16px; flex: none; margin-top: 1px; }
+.teamplan .warn { color: var(--on-surface); display: flex; gap: 6px; align-items: flex-start; }
+.teamplan .warn .ic { width: 16px; height: 16px; flex: none; margin-top: 1px; }
 @container (max-width: 520px) { .planrow > .task { flex-basis: 100%; } .planrow > .chip { margin-left: 35px; } }
 .person { flex-wrap: nowrap; }
 .person > .mark { flex: none; }
@@ -30,3 +29,5 @@
 .limitrow { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding-left: 43px; }
 .sub-says { padding-left: 35px; }
 .turn > .bubbles { align-self: flex-end; }
+.choices { align-items: flex-end; gap: 10px; }
+.labelled { display: grid; gap: 4px; justify-items: start; font-size: var(--t-small); }

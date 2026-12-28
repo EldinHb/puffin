@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 const { chromium } = createRequire(process.env.MODULES ?? import.meta.url)('@playwright/test');
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
-const NAMES = ['plan', 'plan-change', 'plan-agent-missing', 'plan-narrow', 'work', 'by-itself-limit', 'look', 'asked-again', 'choice', 'settings', 'settings-edit', 'settings-states'];
+const NAMES = ['plan', 'plan-change', 'plan-agent-missing', 'plan-narrow', 'work', 'by-itself-limit', 'look', 'asked-again', 'choice', 'choice-running', 'settings', 'settings-edit', 'settings-states'];
 // CHROMIUM names a browser to use when Playwright has not downloaded its own.
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
 let wrong = 0;

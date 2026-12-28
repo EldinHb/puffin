@@ -18,7 +18,7 @@ import { canRead, openSource } from './github.ts';
 import { useItem } from './ProposalTabs.tsx';
 import { useCall } from './proposals.ts';
 import { WatchCard } from './WatchCards.tsx';
-import { isOnIn, saysOf } from './pull-list.ts';
+import { isOnIn, isSaidByMerge, saysOf } from './pull-list.ts';
 import { openRules } from './rules.ts';
 import { SayYes } from './SayYes.tsx';
 
@@ -49,21 +49,24 @@ export function PullPart({ pull, isPaused, place: { login, settings } }: { pull:
   // The rules say no to what the agent has comments on. Both at once is never shown.
   const hasComments = status.is === 'reviewed' && status.comments > 0;
   const open = (id: string) => focusInside(openChat(id).id);
+  const says = isLeft ? 'No agent looks at this one.' : isSaidByMerge(pull) ? null : `${saysOf(pull, isPaused)}.`;
   return (
     <section ref={part} className="promptform pullnow" aria-label="What the agent does here">
-      <div className="row">
-        <p role="status">{isLeft ? 'No agent looks at this one.' : `${saysOf(pull, isPaused)}.`}</p>
-        {workId && hasWork && (
-          <button type="button" className="text" onClick={() => open(workId)}>
-            What the agent did
-          </button>
-        )}
-        {chat && hasChat && (
-          <button type="button" className="text" onClick={() => open(chat.chatId)}>
-            Open its chat
-          </button>
-        )}
-      </div>
+      {(says || (workId && hasWork) || (chat && hasChat)) && (
+        <div className="row">
+          {says && <p role="status">{says}</p>}
+          {workId && hasWork && (
+            <button type="button" className="text" onClick={() => open(workId)}>
+              What the agent did
+            </button>
+          )}
+          {chat && hasChat && (
+            <button type="button" className="text" onClick={() => open(chat.chatId)}>
+              Open its chat
+            </button>
+          )}
+        </div>
+      )}
       {isMine && own && (
         <div className="setting owns">
           <span>

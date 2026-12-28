@@ -47,7 +47,7 @@ export function BoardTab({ about: projectId, isInView }: TabProps) {
   );
 }
 
-function TaskCard({ card: { id, chatId, chatTitle, taskId, title, look, isWorking, text, asks } }: { card: Card }) {
+function TaskCard({ card: { id, chatId, chatTitle, taskId, title, worker, look, isWorking, text, asks } }: { card: Card }) {
   return (
     <button type="button" className={cx('tcard', asks && 'need')} data-card={id} onClick={() => (asks ? goToAsk(chatId, asks.itemId) : openTask(chatId, taskId!))}>
       <b>{title}</b>
@@ -55,12 +55,17 @@ function TaskCard({ card: { id, chatId, chatTitle, taskId, title, look, isWorkin
       <span className="who">
         <AgentMark {...look} isWorking={isWorking} />
         {asks ? (
-          <b>
-            <Icon name={asks.icon} />
-            {text}
-          </b>
+          <span>
+            {worker}
+            <b>
+              <Icon name={asks.icon} />
+              {text}
+            </b>
+          </span>
         ) : (
-          <span>{text}</span>
+          <span>
+            {worker} · {text}
+          </span>
         )}
       </span>
     </button>
