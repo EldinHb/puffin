@@ -254,6 +254,10 @@ export class FakeAgent implements AgentAdapter {
       return;
     }
 
+    // "call the branch fix/frost" proposes that name, and goes on as otherwise.
+    const [, branch] = /call the branch (\S+)/i.exec(prompt) ?? [];
+    if (branch) events.commitMessage('Warn about frost on the day of the garden', undefined, branch);
+
     if (mode === 'plan') {
       await say('I look around first, and change nothing.');
       await step({ action: 'read', title: 'Read a file', detail: 'src/frost/warning.ts' }, null);

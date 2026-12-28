@@ -243,6 +243,10 @@ export class ScriptedCopies implements Copies {
     return Promise.resolve(DIFFS[path] ?? { before: null, after: 'A note.\n', omitted: null });
   }
 
+  knownNames({ repositories }: ResultItem) {
+    return Promise.resolve(repositories.map(() => ({ taken: ['main', 'feature', 'fix/frost'], main: ['main'] })));
+  }
+
   accept(chat: Chat, result: ResultItem, newBranch?: string) {
     const copy = this.copy(chat.id);
     const title = chat.title.toLowerCase();

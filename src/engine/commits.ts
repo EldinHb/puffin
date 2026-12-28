@@ -1,4 +1,5 @@
 import { ProblemError } from '../protocol/index.ts';
+import { styleOf } from './branch-names.ts';
 import { git, GitError, nullIfNone, settingsOf, withOwnSettings, type Entry } from './git.ts';
 import { shellEnv } from './shell-env.ts';
 
@@ -84,6 +85,10 @@ export const treeOf = (repository: string, commit: string) => git(repository, ['
 export const parentsOf = async (repository: string, commit: string) => (await git(repository, ['rev-list', '--no-walk', '--parents', commit])).split(' ').slice(1);
 export const commitAt = (repository: string, name: string) => git(repository, ['rev-parse', '--verify', '--quiet', `${name}^{commit}`]).catch(nullIfNone);
 export const branchOf = (folder: string) => git(folder, ['symbolic-ref', '--quiet', '--short', 'HEAD']).catch(nullIfNone);
+
+/** The names of the newest branches, as an example for a new one. */
+export const newestBranches = (repository: string): Promise<string[]> =>
+  git(repository, ['for-each-ref', '--sort=-committerdate', '--count=50', '--format=%(refname)', 'refs/heads', 'refs/remotes']).then((text) => styleOf(text.split('\n')), () => []);
 
 const MOST_SUBJECTS = 5;
 /** In characters. */

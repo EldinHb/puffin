@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { ProblemError, toProblem, type Attachment, type ChangedRepository, type Chat, type FileDiff, type Item, type Params, type Problem, type ResultItem, type TestRun, type Turn, testsOf, visible } from '../protocol/index.ts';
 import { reopenWith, settleAll } from './asks.ts';
+import { freeName, nameFrom } from './branch-names.ts';
 import { nameInCopy, namesOf, stillClashing } from './clashes.ts';
 import { HalfDoneError, type Accepted, type Copies, type Finished, type TellSaved } from './copies.ts';
 import type { PluginCommand } from './jobs.ts';
@@ -19,6 +20,13 @@ const LEFT_BEFORE = 'Leave out what was there before the agent began';
 const SUBJECT = 72;
 
 type Added = { [K in 'result' | 'step']: Omit<Extract<Item, { kind: K }>, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'> }['result' | 'step'];
+
+/** What the agent said that this work can be called. */
+interface Proposed {
+  /** By repository. */
+  messages: Map<string, string>;
+  branch: string | null;
+}
 
 type ResultId = Pick<Params<'acceptResult'>, 'chatId' | 'turnId' | 'itemId'>;
 
@@ -64,7 +72,7 @@ export class Results {
   }
 
   /** Shows what is in the copies after a turn. A turn that changed nothing leaves the result before it open. Returns whether anything is new. */
-  async show(turn: Turn, proposed: Map<string, string>, add: (item: Added) => void, isInTeam = false): Promise<boolean> {
+  async show(turn: Turn, { messages, branch }: Proposed, add: (item: Added) => void, isInTeam = false): Promise<boolean> {
     let made = await this.copies.finish(this.store.chat(turn.chatId)!, turn);
     if (!this.store.isOpen) return false;
     for (const { repositoryId, paths } of made.leftOut) {
@@ -86,7 +94,9 @@ export class Results {
     const last = this.last(turn.chatId);
     const before = last?.state === 'open' || last?.state === 'partly-accepted' ? last : undefined;
     const messageOf = ({ repositoryId, message }: Finished['repositories'][number]) =>
-      proposed.get(repositoryId) ?? message ?? (before?.repositories.find((one) => one.repositoryId === repositoryId && !one.accepted)?.message || this.subjectFor(turn));
+      messages.get(repositoryId) ?? message ?? (before?.repositories.find((one) => one.repositoryId === repositoryId && !one.accepted)?.message || this.subjectFor(turn));
+    // The work of before is in it too, so its name is still about this.
+    const named = { ...((branch ?? before?.branch) && { branch: branch ?? before!.branch }) };
     const toCards = () => made.repositories.map((one) => ({ ...one, message: messageOf(one), tests: null, accepted: null }));
     let repositories = toCards();
     /** Once in a chat, when no card says it: what the agent did there would seem to be gone. */
@@ -102,7 +112,7 @@ export class Results {
       this.store.write(() => {
         sayLeft([]);
         this.setSeen(turn.chatId);
-        if (proposed.size || isAboutUnseen(before.problem)) this.store.putItem({ ...before, problem: isAboutUnseen(before.problem) ? this.troubleOf(before) : before.problem, repositories: before.repositories.map((one) => ({ ...one, message: proposed.get(one.repositoryId) ?? one.message })) });
+        if (messages.size || isAboutUnseen(before.problem)) this.store.putItem({ ...before, problem: isAboutUnseen(before.problem) ? this.troubleOf(before) : before.problem, repositories: before.repositories.map((one) => ({ ...one, message: messages.get(one.repositoryId) ?? one.message })), ...named });
       });
       await this.markSaid(chat, turn, made);
       return false;
@@ -123,7 +133,7 @@ export class Results {
       if (before && !hasAccept) this.store.putItem({ ...before, state: 'replaced', problem: null });
       sayLeft(repositories);
       // The user has nothing to decide about work that Puffin sends by itself.
-      if (repositories.length) add({ kind: 'result', repositories, state: chat.byItself ? 'shown' : 'open', problem: this.clashIn(repositories), canBringBack: false });
+      if (repositories.length) add({ kind: 'result', repositories, state: chat.byItself ? 'shown' : 'open', problem: this.clashIn(repositories), canBringBack: false, ...named });
     });
     // When the engine dies before this, the chat says it once more.
     await this.markSaid(chat, turn, made);
@@ -274,6 +284,16 @@ export class Results {
     const changed = result.repositories.find((one) => one.repositoryId === repositoryId);
     if (!changed?.files.some((file) => file.path === path)) throw new ProblemError('not-found', `${path} is not in this result.`);
     return this.copies.diff(this.store.chat(id.chatId)!, result, repositoryId, path);
+  }
+
+  /** For the form of a new branch. What the agent proposed counts when it can be a name, and is free in every repository. */
+  async nameBranch(id: ResultId): Promise<string> {
+    const { branch, repositories, chatId } = this.find(id);
+    const known = await this.copies.knownNames(this.find(id)).catch((error: unknown) => {
+      logFault('looking which branches there are', error); // Accept says what is wrong, when it still is.
+      return [];
+    });
+    return freeName([...(branch ? [branch] : []), ...repositories.map(({ message }) => nameFrom(message)), nameFrom(this.store.chat(chatId)!.title)], known);
   }
 
   async accept({ messages = [], newBranch: asked, ...id }: Params<'acceptResult'>) {

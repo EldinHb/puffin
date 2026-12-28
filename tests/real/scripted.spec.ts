@@ -336,7 +336,7 @@ test('the agent proposes the commit message, and Accept uses it', async ({ real 
   const { requests } = await real.openScripted([
     [file('Write', { file_path: join(real.place, 'new.js'), content: 'new\n' })],
     [bash(`sed -i '' 's/new/${'a long text '.repeat(80)}/' new.js`)], // It can look like a path, and is none.
-    [{ name: 'mcp__puffin__propose_commit_message', input: { message: 'Add new.js\n\nIt was missing.' } }],
+    [{ name: 'mcp__puffin__propose_commit_message', input: { message: 'Add new.js\n\nIt was missing.', branch: 'fix/new-file' } }],
   ], { permissions: { allow: ['Bash(sed *)'] } });
   await real.start('Go.');
   expect(await real.answerAll(true)).toEqual([]);
@@ -344,7 +344,7 @@ test('the agent proposes the commit message, and Accept uses it', async ({ real 
   expect(requests.join('')).toContain('Its newest commits are called');
   expect(readFileSync(join(real.place, 'new.js'), 'utf8')).toContain('a long text');
   const result = real.chat.items.find((item) => item.kind === 'result')!;
-  expect(result).toMatchObject({ repositories: [{ message: 'Add new.js\n\nIt was missing.' }] });
+  expect(result).toMatchObject({ repositories: [{ message: 'Add new.js\n\nIt was missing.' }], branch: 'fix/new-file' });
   expect(steps(real)).toHaveLength(2); // The user sees the message in the result only.
   await real.ask('acceptResult', { chatId: real.chatId, turnId: result.turnId, itemId: result.id });
   expect(execFileSync('git', ['log', '-1', '--format=%B'], { cwd: real.project, encoding: 'utf8' }).trim()).toBe('Add new.js\n\nIt was missing.');

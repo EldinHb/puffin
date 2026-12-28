@@ -285,13 +285,14 @@ for (const name of ['codex', 'antigravity'] as const) {
     const model = await openWith(real, ({ results }) => [
       [add(join(real.place, 'new.txt'))], [add(join(real.placeOf('web'), 'b.txt'))],
       [tool('propose_commit_message', { message: 'Add new.txt\n\nIt was missing.' })],
-      [tool('propose_commit_message', { message: 'Add b.txt', repository: real.placeOf('web') })],
+      [tool('propose_commit_message', { message: 'Add b.txt', branch: 'fix/new-files', repository: real.placeOf('web') })],
     ][results] ?? 'Ready.');
     await real.start('Go.');
     expect((await real.answerAll(true)).map(({ title }) => title)).toHaveLength(2); // Only the two files.
     await real.until('Done');
     expect(model.requests.join('')).toContain('propose a commit message with the tool');
     expect(result(real).repositories.map(({ message }) => message)).toEqual(['Add new.txt\n\nIt was missing.', 'Add b.txt']);
+    expect(result(real).branch).toBe('fix/new-files');
     expect(real.chat.items.filter((item) => item.kind === 'step' && item.title.includes('propose'))).toEqual([]);
     const { id, turnId } = result(real);
     await real.ask('acceptResult', { chatId: real.chatId, turnId, itemId: id });

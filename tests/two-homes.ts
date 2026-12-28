@@ -92,7 +92,7 @@ async function makeHome(home: string, { more, work }: { more: Record<string, str
     agentWork(worktree!.folder);
     work(worktree!.folder);
   }
-  await new Results(store, copies).show(turn, new Map(), (item) => store.putItem({ id: 'r', chatId: 'c', turnId: 't', number: 1, createdAt: 1, ...item }));
+  await new Results(store, copies).show(turn, { messages: new Map(), branch: null }, (item) => store.putItem({ id: 'r', chatId: 'c', turnId: 't', number: 1, createdAt: 1, ...item }));
   store.close();
   clone(home, `${home}-as-it-was`);
 }

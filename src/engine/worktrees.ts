@@ -6,6 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { disk, ports } from '../platform/index.ts';
 import { ProblemError, visible, type ChangedFile, type Chat, type ChatRepository, type FileDiff, type Item, type Kept, type Problem, type Repository, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
+import { GIT_WORDS, knownFrom, plainOf, type KnownNames } from './branch-names.ts';
 import { branchOf, commitAsUser, commitAt, hiddenCommit, isAncestor, mergeFrom, nullIfNone, parentsOf, pathsBetween, treeOf, type Merged } from './commits.ts';
 import { cloneFiles, cloneFolder } from './clone.ts';
 import { clashesIn, clashesOf, inNewCopy, isOpen, namesOf, stillClashing, stillOpen, toAdd, unfinishedIn, withClashes, withSolved, type Clash } from './clashes.ts';
@@ -1063,6 +1064,13 @@ export class Worktrees implements Copies {
     return found;
   }
 
+  async knownNames({ repositories }: ResultItem): Promise<KnownNames[]> {
+    return Promise.all(repositories.map(async ({ repositoryId }) => {
+      const refs = await refsOf(await this.repositoryOf(repositoryId), 'refs/heads', 'refs/tags', 'refs/remotes');
+      return knownFrom([...refs].map(([ref, { leadsTo }]) => [ref, leadsTo]));
+    }));
+  }
+
   private async finishOne(job: Extract<Job, { kind: 'accept' }>): Promise<Recovered> {
     const [chat, result] = [this.store.chat(job.chatId)!, this.store.item(job.id) as ResultItem];
     return { chatId: job.chatId, itemId: job.id, ...(await this.goOn(job, chat, result, job.puts)) };
@@ -2030,9 +2038,6 @@ async function turnLinks(at: string, place: LinkPlace) {
   }));
 }
 
-/** The same for `a` and `A`, and for both ways to write `é`: on most Macs those are one file. */
-const plainOf = (name: string) => name.normalize('NFC').toLowerCase();
-
 /** Which branch makes that there cannot be one with this name: `a` and `a/b` cannot both be there. */
 async function branchesOf(repository: string): Promise<(name: string) => string | undefined> {
   const taken = [...(await refsOf(repository, 'refs/heads')).keys()].map((ref) => ref.slice('refs/heads/'.length));
@@ -2040,9 +2045,9 @@ async function branchesOf(repository: string): Promise<(name: string) => string 
   return (name) => taken.find((other) => below(other).startsWith(below(name)) || below(name).startsWith(below(other)));
 }
 
-/** A branch can have such a name, and then git and the user no longer mean the same with it: `@`, `FETCH_HEAD`, `heads/main`, a tag, or a whole commit id. */
+/** Whether git and the user no longer mean the same with it: `@`, `FETCH_HEAD`, `heads/main`, a tag, or a whole commit id. */
 async function isReadAsOther(repository: string, name: string): Promise<boolean> {
-  if (/^(@|stash|([a-z]+_)*head|(refs|heads|tags|remotes)\/.*|[0-9a-f]{40}|[0-9a-f]{64})$/i.test(name)) return true;
+  if (GIT_WORDS.test(name)) return true;
   const plain = plainOf(name);
   // In the order in which git looks for a name. Its own branches come last.
   const places = [`refs/${plain}`, `refs/tags/${plain}`, `refs/remotes/${plain}`, `refs/remotes/${plain}/head`];

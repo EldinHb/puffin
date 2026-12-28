@@ -10,6 +10,7 @@ import { forgetUndo, say, showSnack, type Undo } from '../shell/state.ts';
 import { attempt, setProblem } from './actions.ts';
 import { addToDraft, drafts, setDraft } from './drafts.ts';
 import { filesOf, returnFiles, setFiles } from './files.ts';
+import { typeBranch, typedBranches } from './branches.ts';
 import { changedMessages, forgetMessages, markUnused } from './messages.ts';
 import { tellReplaced } from './replaced.ts';
 import { isWorking } from './turns.ts';
@@ -106,6 +107,13 @@ function followMessages({ chatId, id, repositories }: ResultItem, sent: Sent) {
   looking.set(chatId, stop);
 }
 
+/** What to fill in for a new branch: what the user typed for this chat before, or else what the engine suggests. */
+export async function nameForBranch(result: ResultItem): Promise<string> {
+  const typed = typedBranches.get()[result.chatId];
+  if (typed) return typed;
+  return request('suggestBranch', naming(result)).then(({ name }) => name, () => ''); // Then the user thinks of one.
+}
+
 /** Into the branch where the work began, or into a new one, which leaves the branch and the files of the user as they are. */
 export const accept = (result: ResultItem, newBranch?: string) =>
   deal(result, 'Accepting', 'Accepted', async () => {
@@ -119,6 +127,7 @@ export const accept = (result: ResultItem, newBranch?: string) =>
       throw error;
     });
     forgetMessages(result.chatId);
+    typeBranch(result.chatId, '');
     setProblem(result.chatId, undefined); // Such as that this had to be finished first.
   });
 

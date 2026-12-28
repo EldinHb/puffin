@@ -87,12 +87,11 @@ test('from an issue to an answered review, and your own branch and files are as 
     await look('issue');
     await press('Start a chat about this');
     await view.getByRole('textbox', { name: 'Message' }).press('Enter');
-    await expect(view.getByRole('button', { name: 'Another way to accept' })).toBeVisible({ timeout: 30_000 });
+    await expect(view.getByRole('button', { name: 'Accept into a new branch' })).toBeVisible({ timeout: 30_000 });
     await look('chat');
 
     // Accept on a new branch, and a pull request from it.
-    await press('Another way to accept');
-    await page.getByRole('menuitem', { name: /^Accept into a new branch/ }).click();
+    await press('Accept into a new branch');
     await view.getByRole('textbox', { name: 'New branch' }).fill('fix-cold');
     await page.keyboard.press('Enter');
     await expect(view.locator('.accepted')).toContainText('Accepted into the new branch fix-cold', { timeout: 20_000 });

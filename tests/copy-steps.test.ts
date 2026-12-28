@@ -48,7 +48,7 @@ async function addTurn(home: string) {
   store.keepSession(turn.id, 'c');
   await copies.begin(store.chat('c')!, turn);
   for (const { worktree } of store.chat('c')!.repositories) writeFileSync(join(worktree!.folder, 'two.txt'), 'two\n');
-  await results.show(turn, new Map(), (item) => store.putItem({ id: 'r2', chatId: 'c', turnId: 't2', number: 2, createdAt: 2, ...item }));
+  await results.show(turn, { messages: new Map(), branch: null }, (item) => store.putItem({ id: 'r2', chatId: 'c', turnId: 't2', number: 2, createdAt: 2, ...item }));
   expect(last(store)).toMatchObject({ id: 'r2', state: 'open', problem: null });
   store.close();
 }
@@ -182,7 +182,7 @@ test('a crash at the end of a look does not make the next one say that there is 
     store.keepSession(turn.id, 'c');
     await copies.begin(store.chat('c')!, turn);
     for (const { worktree } of store.chat('c')!.repositories) writeFileSync(join(worktree!.folder, number === 2 ? 'two.txt' : 'three.txt'), 'more\n');
-    const show = () => results.show(turn, new Map(), (item) => store.putItem({ id: `r${number}`, chatId: 'c', turnId: turn.id, number, createdAt: number, ...item }));
+    const show = () => results.show(turn, { messages: new Map(), branch: null }, (item) => store.putItem({ id: `r${number}`, chatId: 'c', turnId: turn.id, number, createdAt: number, ...item }));
     if (number === 3) await show();
     else {
       // It looks once more when git fails for no known reason, and that fails too.

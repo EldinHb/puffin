@@ -46,6 +46,12 @@ const LINK = /^https:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/(issues|pull)\/\d+(?:[/?#]\S
 /** The address when this is the link of an issue or a pull request, and nothing else. */
 export const linkIn = (text: string) => (LINK.test(text.trim()) ? text.trim() : null);
 
+/** Whether the user can make a pull request there. Asked once, because where a repository belongs hardly ever changes. */
+export function useIsOnGitHub(repositoryId: string): boolean {
+  const isKnown = accounts.use({ repositoryId }, false).value !== null;
+  return accounts.use({ repositoryId }, !isKnown).value?.isOnGitHub ?? false;
+}
+
 export const canRead = () => pluginsOn().some(({ id }) => id === 'git');
 
 export const read = (address: string) => link.call('read', { repositoryId: null, link: address });

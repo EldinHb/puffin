@@ -1,3 +1,4 @@
+import type { KnownNames } from './branch-names.ts';
 import type { Left } from './from-before.ts';
 import type { Closed, Ran } from './run-command.ts';
 import { ProblemError, type ChangedRepository, type Chat, type FileDiff, type Kept, type Problem, type Repository, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
@@ -68,6 +69,8 @@ export interface Copies {
   finish(chat: Chat, turn: Turn, by?: 'turn' | 'engine' | 'user'): Promise<Finished>;
   /** The file as it was in the repository and as it is in this result. */
   diff(chat: Chat, result: ResultItem, repositoryId: string, path: string): Promise<FileDiff>;
+  /** What the branches of the repositories of this result are called, for a new one in each. */
+  knownNames(result: ResultItem): Promise<KnownNames[]>;
   /** With the `message` of each as its commit message. Throws when one of them cannot take it, and a HalfDoneError when an earlier try is half done and was asked for in another way. With a problem it was done in part, and could not be undone. `newBranch` makes that one, and the branch and files of the user stay as they are. */
   accept(chat: Chat, result: ResultItem, newBranch?: string): Promise<{ accepted: Accepted[]; problem: Problem | null }>;
   /** Throws when an Accept of this chat is half done. Only the same Accept finishes it, and before that nothing else may change its result or the copies. */

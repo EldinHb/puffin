@@ -50,7 +50,7 @@ import { IN_BACKGROUND, type AgentAdapter, type Always, type Answer, type Plan, 
 import type { Copies } from './copies.ts';
 import { inWords, told, type Files } from './files.ts';
 import { checkFolder, type ProjectSettings } from './folder.ts';
-import { newestSubjects, pathsBetween, treeOf } from './commits.ts';
+import { newestBranches, newestSubjects, pathsBetween, treeOf } from './commits.ts';
 import { capture, changedFiles, deleteCheckpoint, GitError, repositoryOf, saveCheckpoint } from './git.ts';
 import { planGitChange, type GitRequest } from './git-tool.ts';
 import { makeQuiet, ProcessTree, type Command } from './leftovers.ts';
@@ -87,6 +87,7 @@ const TEXT_INTERVAL = 40;
 const KEPT_OUTPUT = 20_000;
 /** In characters. */
 const LONGEST_MESSAGE = 5000;
+const LONGEST_PROPOSED = 200;
 /** With less than this, in bytes, the user hears what Puffin keeps. */
 const LITTLE_ROOM = 5e9;
 /** After how long without a message the copies of a chat make room. */
@@ -133,8 +134,12 @@ interface RunningTurn {
   input: TurnInput | null;
   /** The commit messages that the agent proposes, by repository. */
   messages: Map<string, string>;
+  /** The name that it proposes for a new branch, as it said it. */
+  branch: string | null;
   /** The first lines of the newest commits, by repository. They show how the user writes them. */
   subjects: Map<string, string[]>;
+  /** The names of the newest branches, in the same way. */
+  branches: Map<string, string[]>;
   /** The agent's processes and what they started. There are more when it began again during the turn. */
   processes: ProcessTree[];
   /** All commands of the agent, by its own key. */
@@ -363,7 +368,7 @@ export class Chats {
     if (worksInFolder) return;
     this.changing.add(id);
     await results
-      .show(turn, new Map(), (item) => this.addItem(turn, item), this.isInTeam(id))
+      .show(turn, { messages: new Map(), branch: null }, (item) => this.addItem(turn, item), this.isInTeam(id))
       .catch((error: unknown) => {
         logFault('looking what a turn changed', error);
         if (this.store.isOpen) this.sayUnseen(turn, failed(error instanceof GitError ? notSeen(error, false) : error).problem);
@@ -1349,6 +1354,12 @@ export class Chats {
     return this.results.diff(params);
   }
 
+  async suggestBranch(id: AskId) {
+    this.chat(id.chatId);
+    if (!this.results) throw new ProblemError('invalid', 'This chat works in the folder itself, so there is nothing to accept.');
+    return { name: await this.results.nameBranch(id) };
+  }
+
   async acceptResult(given: Params<'acceptResult'>) {
     const accepted = await this.change(given.chatId, (results) => results.accept(given));
     this.endTeam(given);
@@ -1620,7 +1631,7 @@ export class Chats {
     });
     void this.files?.tidy(chat.id).catch((error: unknown) => logFault('deleting files that the user took out', error));
 
-    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, first: prompt, isFirstOfUser, isCarried, handed: [], addresses: new Set(), always: new Map(), forChat: new Map(), messages: new Map(), subjects: new Map(), input: null, processes: [], isAtLimit: false, unseen: null, hasNews: false, hasShown: false, fault: null, isAwaited: false, aliveAt: Date.now(), doing: new Map(), commands: new Map(), look };
+    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, first: prompt, isFirstOfUser, isCarried, handed: [], addresses: new Set(), always: new Map(), forChat: new Map(), messages: new Map(), branch: null, subjects: new Map(), branches: new Map(), input: null, processes: [], isAtLimit: false, unseen: null, hasNews: false, hasShown: false, fault: null, isAwaited: false, aliveAt: Date.now(), doing: new Map(), commands: new Map(), look };
     this.running.set(chat.id, running);
     const { signal } = running.stop;
     signal.addEventListener('abort', () => {
@@ -1723,7 +1734,7 @@ export class Chats {
       const stays = this.store.isOpen && this.maySee(this.store.chat(turn.chatId));
       await Promise.all(running.processes.map((one) => (stays ? this.programs.add(turn.chatId, one, [...running.commands.values()], running.isAwaited) : one.end())));
       if (!chat.worksInFolder && this.store.isOpen) {
-        running.hasNews = await this.results!.show(turn, running.messages, (item) => this.addItem(turn, item), this.isInTeam(turn.chatId)).catch((error: unknown) => {
+        running.hasNews = await this.results!.show(turn, running, (item) => this.addItem(turn, item), this.isInTeam(turn.chatId)).catch((error: unknown) => {
           logFault('looking what a turn changed', error);
           const seen = error instanceof GitError ? notSeen(error, !signal.aborted && !running.isAtLimit) : error;
           running.unseen = failed(seen).problem;
@@ -2002,7 +2013,7 @@ export class Chats {
   private around(turn: Turn, repositories: TurnRepository[], running: RunningTurn): Pick<TurnInput, 'about' | 'innerProjects'> {
     const chat = this.store.chat(turn.chatId)!;
     const innerProjects = this.innerIn(repositories, (id) => chat.lead?.isReviewer || this.isOnPull(chat, id));
-    const about = [aboutCopies(chat, repositories, running.subjects), this.maySee(chat) ? aboutPrograms(this.programs.of(chat.id), this.agent(chat.agentId).adapter.leavesRunning ?? IN_BACKGROUND) : chat.lead?.isReviewer ? onlyReads(this.agent(chat.agentId).adapter.staysOnline) : 'What you leave running in the background is ended when your turn ends.', chat.byItself || chat.lead ? null : aboutAsks(this.store, chat), howItWorks(this.store.instructions(chat.id).at(-1)?.text), chat.tookOver ? aboutBefore(chat.tookOver, this.store.turns(chat.id), this.store.items(chat.id)) : null];
+    const about = [aboutCopies(chat, repositories, running), this.maySee(chat) ? aboutPrograms(this.programs.of(chat.id), this.agent(chat.agentId).adapter.leavesRunning ?? IN_BACKGROUND) : chat.lead?.isReviewer ? onlyReads(this.agent(chat.agentId).adapter.staysOnline) : 'What you leave running in the background is ended when your turn ends.', chat.byItself || chat.lead ? null : aboutAsks(this.store, chat), howItWorks(this.store.instructions(chat.id).at(-1)?.text), chat.tookOver ? aboutBefore(chat.tookOver, this.store.turns(chat.id), this.store.items(chat.id)) : null];
     return { about: about.filter((text) => text !== null).join('\n\n'), innerProjects };
   }
 
@@ -2023,7 +2034,10 @@ export class Chats {
       this.setOnPull(turn.chatId, given.id, (onPull) => ({ ...onPull, isPlaced: true }));
     }
     // A copy is the top of a repository of its own.
-    if (copy) running.subjects.set(given.id, await newestSubjects(copy.top, subjectsOf(this.store)));
+    if (copy) {
+      running.subjects.set(given.id, await newestSubjects(copy.top, subjectsOf(this.store)));
+      running.branches.set(given.id, await newestBranches(copy.top));
+    }
     const top = copy ? null : await findRepository(this.store, given).catch(() => null);
     const { agentId, repositories, byItself } = this.store.chat(turn.chatId)!;
     const { id, name, folder, sandbox, allowed } = repository(this.store, given.id);
@@ -2503,10 +2517,11 @@ export class Chats {
         if (this.asWorker(turn)) return Promise.reject(new ProblemError('invalid', 'Nobody in a team changes the settings of git but the lead.'));
         return this.changeGit(turn, running, request, repositoryId);
       },
-      commitMessage: (message, repositoryId) => {
+      commitMessage: (message, repositoryId, branch) => {
         const { repositories } = store.chat(turn.chatId)!;
         const cleaned = visible(message).trim().slice(0, LONGEST_MESSAGE);
         if (cleaned) running.messages.set(repositoryId ?? repositories[0]!.repositoryId, cleaned);
+        running.branch = visible(branch ?? '').trim().slice(0, LONGEST_PROPOSED) || running.branch;
       },
       session: (id) => {
         if (id !== null) begun(false); // Without a session it could not begin.
@@ -2723,7 +2738,7 @@ export class Chats {
 }
 
 /** What the agent has to know about a copy. The window tells the user the same. */
-function aboutCopies(chat: Chat, repositories: TurnRepository[], subjects: Map<string, string[]>): string | null {
+function aboutCopies(chat: Chat, repositories: TurnRepository[], { subjects, branches }: Pick<RunningTurn, 'subjects' | 'branches'>): string | null {
   if (chat.worksInFolder) return null;
   const theirs = chat.repositories[0]!.ofOthers;
   if (chat.byItself && theirs) return aboutReading(repositories[0]!, theirs);
@@ -2739,6 +2754,7 @@ function aboutCopies(chat: Chat, repositories: TurnRepository[], subjects: Map<s
     return [
       `${place}, on its own branch ${branch}${from}.`,
       ...(subjects.get(id)?.length ? [`  Its newest commits are called: ${subjects.get(id)!.map((one) => `“${one}”`).join(', ')}.`] : []),
+      ...(branches.get(id)?.length ? [`  The newest branches are called: ${branches.get(id)!.join(', ')}.`] : []),
       ...(uncommitted ? [`  The user had ${uncommitted === 1 ? 'one file' : `${uncommitted} files`} there with changes that are not committed. Your copy does not have those.`] : []),
       ...(missing.length ? [`  These are there and not in your copy, because git ignores them: ${missing.join(', ')}. When you need one, make it again in your copy (such as with an install) or ask the user.`] : []),
     ];
