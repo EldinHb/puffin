@@ -11,7 +11,7 @@ import type { ReviewItem } from '../src/protocol/index.ts';
 import { eventually, folder, naming, online, stop, type TestClient } from './engine-client.ts';
 import { agentIds, AT, callTool, last, opened, refusal } from './github-client.ts';
 import type { Pull } from './github.ts';
-import { github, plugin, repo, run, turns, twoAgents, works } from './watch-client.ts';
+import { github, held, plugin, repo, run, turns, twoAgents, works } from './watch-client.ts';
 import { atLimit } from '../src/engine/agents/subscription.ts';
 import { changesNothing, gitIn, home, project, read, write } from './worktree-client.ts';
 import { doneOf, wentOut } from './went-out.ts';
@@ -138,6 +138,41 @@ describe('reading', () => {
     expect(await refusal(posts(on.client, before))).toBe('This was already answered.');
     await aMoment();
     expect(turns).toHaveLength(2);
+  });
+
+  test.each(['waits', 'is written', 'begins just now'])('a review that the user started of the same commit and that %s is not replaced by one that was due', async (how) => {
+    const pull = theirs({ number: 40 });
+    const { client, repositoryId } = await opened();
+    await client.call(plugin, 'setPullsForAll', { leavesPart: false, reviewer: agentIds });
+    // The automatic one is on its way: it asks GitHub for what it will read.
+    const automatic = held('Read');
+    await client.call(plugin, 'setPulls', { repositoryId, isOn: true, own: 'nothing' });
+    const one = await follow(client);
+    await automatic.isThere;
+    let write = () => {};
+    const isWritten = new Promise<void>((over) => (write = over));
+    works(async (input) => {
+      if (how !== 'waits') await isWritten;
+      await callTool(input, 'propose_review', { text: 'The one of the user.', comments: [] });
+    });
+    const own = how === 'begins just now' ? held('Read') : null;
+    const started = client.call(plugin, 'startReview', { repositoryId, projectId: client.state.projects[0]!.id, number: 40, ...agentIds });
+    if (own) await own.isThere;
+    else {
+      const { chatId } = await started;
+      await client.ask('loadChat', { chatId });
+      if (how === 'waits') await eventually(() => expect(client.chat(chatId).items.find(({ kind }) => kind === 'review')).toMatchObject({ state: 'open' }));
+    }
+    automatic.go();
+    await aMoment();
+    own?.go();
+    const { chatId } = await started;
+    write();
+    await client.ask('loadChat', { chatId });
+    await eventually(() => expect(one(40)).toMatchObject({ status: { is: 'reviewed' }, chat: { chatId } }));
+    await aMoment();
+    expect(client.chat(chatId).items.find(({ kind }) => kind === 'review')).toMatchObject({ state: 'open', text: expect.stringContaining('The one of the user.') as string, commit: pull.headOid });
+    expect([turns.length, client.state.chats.size]).toEqual([1, 1]);
   });
 
   test('new commits are read again three times, and then the user hears that it changes often', async () => {

@@ -71,6 +71,10 @@ const EVENTS = { comment: 'COMMENT', approve: 'APPROVE', 'ask-changes': 'REQUEST
 const DONE = { comment: 'COMMENTED', approve: 'APPROVED', 'ask-changes': 'CHANGES_REQUESTED' } as const;
 const asOne = (path: string, text: string) => `${path}: ${text}`;
 
+/** The user started a review of the same commit, so an agent does not read it beside them. */
+export class HasOwn extends Error {}
+const keyOf = (at: Address, number: number) => JSON.stringify([at.host, named(at).toLowerCase(), number]);
+
 /** Reviews of the pull requests of others: the agent proposes, the user chooses, and Puffin posts it as one. */
 export class Reviews {
   private readonly turns = new OnePerItem();
@@ -133,7 +137,7 @@ export class Reviews {
   async start(asked: Asked): Promise<{ chatId: string }> {
     const { host, topOf } = this.tools;
     const { base: { address: at } } = await placesOf(host, await topOf(asked.repositoryId));
-    const key = JSON.stringify([at.host, named(at).toLowerCase(), asked.number]);
+    const key = keyOf(at, asked.number);
     const now = this.starting.get(key) ?? this.startOne(asked, at).finally(() => this.starting.delete(key));
     this.starting.set(key, now);
     return now;
@@ -151,7 +155,7 @@ export class Reviews {
       if (!now || !isEarlier(there, { head: now.headRefOid, base: now.baseRefName ?? there.into ?? '' })) return { chatId: there.chatId };
     }
     const { chatId } = await this.begin(asked, false);
-    if (url) await this.replace(url, chatId);
+    await this.replace(this.of(chatId)!.source.url, chatId);
     return { chatId };
   }
 
@@ -176,11 +180,18 @@ export class Reviews {
   /** Whether this agent can read without anything that others wrote being able to run, and with nobody to ask. */
   canAlone = (agentId: string) => !NOT_WITH.some((one) => one.agentId === agentId);
 
-  /** Nobody reads along: the agent gets no tool but reading, and what would ask is refused. */
-  startAlone(asked: Asked) {
+  /** Nobody reads along: the agent gets no tool but reading, and what would ask is refused. Unless `isAsked`, a review that the user started of the same commit goes first: `HasOwn`. */
+  startAlone(asked: Asked, isAsked: boolean) {
     const not = NOT_WITH.find(({ agentId }) => agentId === asked.agentId);
     if (not) throw new ProblemError('invalid', not.reason, 'Choose another agent for reviews in Settings, Pull requests.');
-    return this.begin(asked, true);
+    return this.begin(asked, true, isAsked);
+  }
+
+  /** One that the user started is there, is being written, or begins just now. */
+  private hasOwn(url: string, at: Address, number: number, now: { head: string; base: string }): boolean {
+    if (this.starting.has(keyOf(at, number))) return true;
+    const there = this.going(url);
+    return there !== null && this.tools.host.chats.get(there.chatId)?.forPull?.does !== 'review' && !isEarlier(there, now);
   }
 
   /** The chats of those, as far as they are there. */
@@ -192,7 +203,7 @@ export class Reviews {
     });
   }
 
-  private begin({ repositoryId, number, ...chat }: Asked, isAlone: boolean) {
+  private begin({ repositoryId, number, ...chat }: Asked, isAlone: boolean, isAsked = true) {
     const { host, github, own, topOf, during } = this.tools;
     return during('fetching a pull request', async () => {
       const top = await topOf(repositoryId);
@@ -214,6 +225,8 @@ export class Reviews {
       const ofOthers = { commit: commit!, base };
       const only = await onlyBase(git, tip!, commit!);
       const files = !isAlone || only === null ? null : (await filesRead(host, top, only, commit!));
+      // Nothing waits between this and the chat, so whoever starts one after it finds this one.
+      if (!isAsked && this.hasOwn(source.url, at, number, { head: commit!, base: pull.base })) throw new HasOwn();
       const chatId = isAlone
         ? host.chats.open(params, { alone: { withLeftOut: false }, ofOthers, forPull: { url: source.url, does: 'review', chatId: null } })
         : await host.chats.start(params, { said: asText(read), ofOthers });

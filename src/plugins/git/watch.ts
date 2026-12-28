@@ -154,8 +154,8 @@ export class Watching {
     const pull = await askFull(github, base.address, number);
     const before = this.all.get(pull.url);
     if (before && !before.hasEnded) {
-      if (before.own) throw new ProblemError('already-answered', 'Agents are on for this pull request already.', 'Look at it in the list of all pull requests.');
-      return { chatId: before.chatId };
+      if (!before.own) return { chatId: before.chatId };
+      this.checkIsOff(before, before.own);
     }
     if (!pull.isMine) throw new ProblemError('invalid', 'Only your own pull requests can be watched.');
     if (pull.state !== 'OPEN') throw new ProblemError('invalid', `This pull request is ${pull.state === 'MERGED' ? 'merged' : 'closed'} already.`);
@@ -170,10 +170,23 @@ export class Watching {
       source, chatId, repositoryId, at: base.address, number, remote: place.remote, from: place.address, branch: pull.branch, account: pull.login, signature: signature?.trim() ? visible(signature).trim() : null, mostRounds, roundsAtOnce: mostRounds, rounds: 0, alsoFrom: [],
       seen: pick(false), ticked: pick(true), strangers: {}, others: marksIn(pull, this.installation), again: {}, short: null, lookedAt: now, fullAt: 0, eventAt: now, nextAt: 0, quiet: null, round: null, card: null, problem: null, troubles: 0, asksFirst, isEnding: false, hasEnded: false,
     };
+    // Agents were on for it, and are off. What the list knows of it ends here, so that only one of the two sends something.
+    if (before?.own && !before.hasEnded) this.finish(before);
     this.all.set(pull.url, one);
     this.save(one);
     this.later(0);
     return { chatId };
+  }
+
+  /** A watch cannot begin while agents are on for it in the list, or while a part of a round from then still has to go out. */
+  private checkIsOff(one: Kept, own: OwnPull) {
+    if (this.mayWork(one)) throw new ProblemError('already-answered', 'Agents are on for this pull request already.', 'Look at it in the list of all pull requests.');
+    if (!this.goesOn(one)) return;
+    const home = own.homeId ? this.tools.host.chats.get(own.homeId) : undefined;
+    const where = home?.removedAt === null ? ` in the chat “${home.title}”` : '';
+    throw one.card
+      ? new ProblemError('already-answered', 'A round from when agents were on waits for your answer. A part of it is on GitHub already.', `Answer it${where}, and start watching after that.`)
+      : new ProblemError('already-answered', 'Puffin still sends the rest of a round from when agents were on. A part of it is on GitHub already.', `Look at it${where}, and start watching when it is done.`);
   }
 
   end(url: string) {
@@ -378,6 +391,8 @@ export class Watching {
   /** Throws when it cannot be stored, or when the plugin stops. Then the step after it does not happen. */
   private save(one: Kept) {
     this.stopping.signal.throwIfAborted();
+    // A step that was on its way when a watch took its place stores nothing over that.
+    if (this.all.get(one.source.url) !== one && one.hasEnded) return;
     this.tools.host.store.write({ [KEY + one.source.url]: one.own && one.hasEnded ? undefined : one });
     this.rest(one);
     for (const tell of this.followers) tell();
@@ -458,6 +473,7 @@ export class Watching {
 
   /** Waits for the user. */
   private ask(one: Kept, why: Why, text: string, note: string | null = null, units = one.round?.units ?? [], asksFor?: string[], signIn?: { saidNo: boolean }): false {
+    if (one.hasEnded) return false;
     // Nobody would see it. What is there stays, and the rest does not go.
     if (isHalf(one) && this.isGone(one)) {
       if (one.own) this.putDown(one);
@@ -472,6 +488,7 @@ export class Watching {
   }
 
   private finish(one: Kept) {
+    if (one.hasEnded && this.all.get(one.source.url) !== one) return;
     const { host } = this.tools;
     const { card, round } = one;
     const isWorking = round?.phase === 'agent' || round?.phase === 'check';
@@ -1329,7 +1346,7 @@ export class Watching {
       return this.ask(one, 'clash', 'Another Puffin answers in this pull request too, so the two would work on the same comments.');
     }
     const { units, strangers } = await this.newIn(one, pull);
-    if (!this.mayWork(one)) return false;
+    if (one.hasEnded || !this.mayWork(one)) return false;
     for (const [name, said] of strangers) this.tellStranger(one, name, said);
     units.push(...this.failedIn(one, own, checks, units.length));
     if (!units.length) {

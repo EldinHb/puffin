@@ -6,7 +6,7 @@ import { IsPaused, NoRoom, Unsure } from './outward.ts';
 import type { Facts } from './pull-facts.ts';
 import { asReviewed, heldBy } from './pull-status.ts';
 import { askAccounts } from './read-facts.ts';
-import { isEarlier, type Reviews } from './review.ts';
+import { HasOwn, isEarlier, type Reviews } from './review.ts';
 import { notPlain } from './rounds.ts';
 import { keyIn } from './sensitive.ts';
 import { checkPart, projectOf, type AtOnce, type Tools } from './shared.ts';
@@ -253,7 +253,10 @@ export class Others implements Worker {
         if (read?.state === 'read' && read.toPost) await this.postByItself(read);
       } catch (error) {
         const one = this.all.get(url);
-        if (one && error instanceof NoRoom) this.put({ ...one, problem: null, troubles: 0, nextAt: Date.now() + this.pause });
+        // The list begins it again when that one is put away.
+        if (error instanceof HasOwn) {
+          if (one && !one.isByHand) this.forget(one);
+        } else if (one && error instanceof NoRoom) this.put({ ...one, problem: null, troubles: 0, nextAt: Date.now() + this.pause });
         else this.trouble(url, error);
       } finally {
         this.busy.delete(url);
@@ -286,7 +289,7 @@ export class Others implements Worker {
     const full = host.chats.fullNow(agent.agentId, agent.modelId);
     if (full) throw new ProblemError(full.code, full.message, BY_ITSELF, full.until);
     const known = this.list().find(one.url);
-    const { chatId, commit, into, base, files } = await this.reviews.startAlone({ repositoryId: one.repositoryId, number: one.number, projectId: project.id, ...agent });
+    const { chatId, commit, into, base, files } = await this.reviews.startAlone({ repositoryId: one.repositoryId, number: one.number, projectId: project.id, ...agent }, one.isByHand);
     if (this.all.get(one.url) !== one) return host.chats.remove(chatId); // Turned off, or closed, in the meantime.
     this.put({ ...one, chatId, commit, into, isOld: false, state: 'reading', problem: null });
     if (known && this.list().settingsOf(one.repositoryId).isOn) {

@@ -8,7 +8,7 @@ import { ballOf, inWords } from '../src/plugins/git/pull-status.ts';
 import type { TurnInput } from '../src/engine/agents/agent.ts';
 import { inboxOf, type ResultItem, type RoundItem, type WatchItem } from '../src/protocol/index.ts';
 import { eventually, naming, online, stop, type TestClient } from './engine-client.ts';
-import { last, opened, refusal } from './github-client.ts';
+import { agentIds, last, opened, refusal } from './github-client.ts';
 import type { Pull } from './github.ts';
 import { AT } from './github-client.ts';
 import { atLimit } from '../src/engine/agents/subscription.ts';
@@ -993,6 +993,123 @@ describe('stopping it', () => {
     await eventually(() => expect(on.one()!.status).toEqual({ is: 'merged' }));
     await eventually(() => expect(on.client.chat(card.chatId).items.find(({ id }) => id === card.id)).toMatchObject({ state: 'dropped' }));
     expect(commits()).toBe(1);
+  });
+});
+
+describe('a watch of its own after agents were on and off again', () => {
+  const watch = ({ client, repositoryId, projectId }: On, more: object = {}) => client.call(plugin, 'watch', { repositoryId, number: 7, projectId, ...agentIds, mostRounds: 5, limit: null, signature: null, comments: [], asksFirst: true, ...more }).then(({ chatId }) => chatId);
+  const off = ({ client, repositoryId }: On) => client.call(plugin, 'setPulls', { repositoryId, isOn: false });
+  const watches = async (client: TestClient) => {
+    const values = await client.watch(plugin, 'watches', {});
+    return () => last(values)!.watches.map(({ chatId, asksFirst, state }) => ({ chatId, asksFirst, state }));
+  };
+  const itemOf = (client: TestClient, chatId: string, why: WatchItem['why']) => itemsIn(client, chatId).find((item): item is WatchItem => item.kind === 'watch' && item.why === why && item.state === 'open');
+
+  test('while they are on it is refused; then it begins, asks first, and is still there after a restart', async () => {
+    const on = await turnedOn();
+    expect(await refusal(watch(on))).toBe('Agents are on for this pull request already.');
+    // A look of the list is on its way when the watch takes its place.
+    const look = held('Full');
+    const thread = says('Make it better.');
+    await look.isThere;
+    await off(on);
+    const chatId = await watch(on, { comments: [thread.comments[0]!.id] });
+    look.go();
+    await eventually(() => expect(itemOf(on.client, chatId, 'ready')).toBeDefined());
+    const all = await watches(on.client);
+    expect(all()).toEqual([{ chatId, asksFirst: true, state: 'needs-you' }]);
+    // Agents go by themselves again in the rest of the project, and the choice for this one stays.
+    await on.client.call(plugin, 'setPulls', { repositoryId: on.repositoryId, isOn: true });
+    await sleep(400);
+    stop();
+    await run();
+    const client = await online();
+    await client.ask('loadChat', { chatId });
+    const now = await watches(client);
+    expect(now()).toEqual([{ chatId, asksFirst: true, state: 'needs-you' }]);
+    await sleep(400);
+    expect([turns.length, commits(), thread.comments.length, await wentOut(client)]).toEqual([1, 1, 1, []]);
+    const item = itemOf(client, chatId, 'ready')!;
+    await client.call(plugin, 'answerWatch', { ...naming(item), goOn: true, text: null, also: [], ...namedIn(client, item) });
+    await eventually(() => expect(thread.resolved).toBe(true));
+    expect([commits(), thread.comments.length]).toEqual([2, 2]);
+  });
+
+  test('a look from before that fails after it changes nothing of the watch, also when agents are on again', async () => {
+    const on = await turnedOn();
+    github.fail(/^Full$/, 'away');
+    const look = held('Full');
+    says('Make it better.');
+    await look.isThere;
+    await off(on);
+    // After its beginning the watch hears nothing any more, so it stores nothing that would hide this.
+    let isBegun = false;
+    github.holds = (name) => (name === 'Short' || (name === 'Full' && isBegun) ? new Promise<void>(() => {}) : void (isBegun ||= name === 'Full'));
+    const chatId = await watch(on);
+    await on.client.call(plugin, 'setPulls', { repositoryId: on.repositoryId, isOn: true });
+    look.go();
+    await sleep(400);
+    stop();
+    github.holds = () => undefined;
+    await run();
+    const now = await watches(await online());
+    expect(now()).toMatchObject([{ chatId, asksFirst: true }]);
+  });
+
+  test('a question from before about somebody new goes, because the watch asks its own', async () => {
+    const on = await turnedOn();
+    says('Do this.', 'ravi');
+    const card = await asked(on, 'stranger');
+    await off(on);
+    const chatId = await watch(on);
+    await eventually(() => expect(on.client.chat(card.chatId).items.find(({ id }) => id === card.id)).toMatchObject({ state: 'dropped' }));
+    says('And this.', 'ravi');
+    await eventually(() => expect(itemOf(on.client, chatId, 'stranger')).toBeDefined());
+  });
+
+  test('what waited for a yes from before can not go out any more', async () => {
+    const on = await turnedOn('prepare');
+    const thread = says('Make it better.');
+    const before = await asked(on, 'ready');
+    const named = namedIn(on.client, before);
+    await off(on);
+    const chatId = await watch(on, { asksFirst: false });
+    expect(await refusal(on.client.call(plugin, 'answerWatch', { ...naming(before), goOn: true, text: null, also: [], ...named }))).toBe('This was already answered, or watching ended.');
+    await sleep(400);
+    expect([commits(), thread.comments.length]).toEqual([1, 1]); // It was there already, and nobody chose it.
+    says('And this.');
+    await eventually(() => expect(itemsIn(on.client, chatId).find(({ kind }) => kind === 'round')).toMatchObject({ state: 'done' }));
+    expect([commits(), thread.comments.length]).toEqual([2, 1]);
+  });
+
+  test.each(['is still sent', 'waits for the user'])('a round of which a part is there and that %s goes first', async (how) => {
+    const on = await turnedOn();
+    const waits = how === 'waits for the user';
+    let go = () => {};
+    if (waits) github.fail(/replies/, 'away', 1000);
+    else github.holds = (name) => {
+      if (!/replies/.test(name)) return undefined;
+      github.holds = () => undefined;
+      return new Promise<void>((over) => (go = over));
+    };
+    const thread = says('Make it better.');
+    if (waits) await asked(on, 'unknown-send');
+    else await eventually(() => expect(github.calls.some((name) => /replies/.test(name))).toBe(true));
+    const { title } = on.client.state.chats.get(on.home())!.chat;
+    const card = cards(on).find(({ state }) => state === 'open');
+    await off(on);
+    const { repositoryId, projectId } = on;
+    const answer = await on.client.request('callPlugin', { pluginId: 'git', name: 'watch', params: { repositoryId, number: 7, projectId, ...agentIds, mostRounds: 5, limit: null, signature: null, comments: [] } });
+    expect(answer).toMatchObject({ problem: waits
+      ? { message: 'A round from when agents were on waits for your answer. A part of it is on GitHub already.', fix: `Answer it in the chat “${title}”, and start watching after that.` }
+      : { message: 'Puffin still sends the rest of a round from when agents were on. A part of it is on GitHub already.', fix: `Look at it in the chat “${title}”, and start watching when it is done.` } });
+    github.faults.length = 0;
+    go();
+    if (waits) await on.client.call(plugin, 'answerWatch', { ...naming(card!), goOn: true, text: null, also: [], ...namedIn(on.client, card!) });
+    await eventually(() => expect(thread.resolved).toBe(true));
+    await eventually(async () => expect(await refusal(watch(on))).toBe('It was done.'));
+    await sleep(300);
+    expect([turns.length, commits(), thread.comments.length]).toEqual([1, 2, 2]);
   });
 });
 
