@@ -36,6 +36,8 @@ test('work on a branch of the user or of the chat goes into that one', () => {
 
 test('a branch that takes nothing more is not offered', () => {
   expect(ways({ target: 'fix/one', branches: [mine({ pull: pull('merged') }), MAIN] })).toMatchObject({ first: 'main', main: 'main', about: expect.stringContaining('Pull request 83 of fix/one is merged already') as string });
+  expect(ways({ target: 'fix/one', branches: [mine({ isMerged: true }), MAIN] })).toMatchObject({ first: 'main', about: 'fix/one is merged into the default branch already, so this work needs a new branch.' });
+  expect(ways({ target: 'fix/two', branches: [branch('fix/two', { isOfChat: true }), mine({ isMerged: true }), MAIN] }).others).toEqual([]);
   for (const more of [{ pull: pull('closed') }, { state: 'gone' }, { state: 'behind' }, { state: 'diverged' }] as const) {
     expect(ways({ target: 'fix/one', branches: [mine(more), MAIN] }).first, JSON.stringify(more)).toBe('choose');
     expect(ways({ target: 'fix/two', branches: [branch('fix/two', { isOfChat: true }), mine(more), MAIN] }).others, JSON.stringify(more)).toEqual([]);
@@ -50,4 +52,11 @@ test('with two repositories one main button is right for both', () => {
   expect(ways(one, { target: 'fix/one', branches: [mine(), MAIN] }).others).toEqual([]);
   // The second one would go into main, so all goes into a new one, which says whose commits it has.
   expect(ways(one, { target: 'main', branches: [MAIN] })).toMatchObject({ first: 'new', target: null, buildsOn: ['fix/one'] });
+});
+
+test('a character in a name that hides shows in what is said, and the name itself stays as git has it', () => {
+  const name = 'fix/\u202Eeno';
+  const { about, target } = ways({ target: name, branches: [branch(name, { isOfChat: true, state: 'gone' }), MAIN] });
+  expect(about).toBe('The branch fix/⟨U+202E⟩eno is not there any more.');
+  expect(target).toBe(name);
 });

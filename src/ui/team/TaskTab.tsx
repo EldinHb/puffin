@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import type { Task, TestRun } from '../../protocol/index.ts';
+import { visible, type Task, type TestRun } from '../../protocol/index.ts';
 import { DiffFile } from '../changes/DiffFile.tsx';
 import { fileKey } from '../changes/open.ts';
 import { goToAsk, openChat } from '../chat/actions.ts';
@@ -115,7 +115,7 @@ function Check({ task: { check, waitsFor } }: { task: Task }) {
           {check.clashes.map((path, index) => (
             <span key={path}>
               {index > 0 && ', '}
-              <code>{path}</code>
+              <code>{visible(path)}</code>
             </span>
           ))}
           .

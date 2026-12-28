@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { NOT_TRIED, YES, type PullPlace } from '../../../plugins/git/contract.ts';
+import { visible } from '../../../protocol/index.ts';
 import { Notice } from '../../chat/Notice.tsx';
 import { arrived } from '../../lib/arrivals.ts';
 import { listed, plural } from '../../lib/text.ts';
@@ -74,7 +75,7 @@ export function SayYesFor({ asks, place: { repositoryId, login }, onYes, onNo }:
             </li>
             {trial.rules.paths.length > 0 && (
               <li>
-                Never when it changes <code>{trial.rules.paths.join(', ')}</code>
+                Never when it changes <code>{trial.rules.paths.map(visible).join(', ')}</code>
               </li>
             )}
             <li>Not more than {trial.rules.perDay} in a day</li>

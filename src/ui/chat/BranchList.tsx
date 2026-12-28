@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
-import type { Chat, ChatState } from '../../protocol/index.ts';
+import { visible, type Chat, type ChatState } from '../../protocol/index.ts';
 import { Icon } from '../components/Icon.tsx';
 import { Words } from '../components/Words.tsx';
 import { drawNow, focusInside, panelElement } from '../lib/focus.ts';
@@ -58,7 +58,7 @@ export function BranchChip({ tabId, chat }: { tabId: string; chat: Chat }) {
   const main = first && mainOf(first);
   const isWrong = main !== undefined && (isTrouble(main) || isOver(main));
   const about = !first || isWrong ? '' : main!.toPush ? 'not pushed yet' : pullsShort(first.all.map(({ pull }) => pull));
-  const goesOn = first ? listed(now.map(({ name }) => name)) : `a new branch from ${separateFrom}`;
+  const goesOn = first ? listed(now.map(({ name }) => visible(name))) : `a new branch from ${separateFrom}`;
   const why = main && (mostAbout(main) ?? about);
   return (
     <button
@@ -165,7 +165,7 @@ function OpenList({ tabId, chat: state }: { tabId: string; chat: ChatState }) {
             <Row icon="check_circle" isCurrent name={NEW(separateFrom)} says="Goes on here · You name it when you accept" onPick={() => void pick(null, true)} />
           )}
           {can.map((row) => (
-            <Row key={row.name} icon={row.isCurrent ? 'check_circle' : 'call_split'} isCurrent={row.isCurrent} isOff={isOff} name={row.name} says={saysOf(row, hasMore)} onPick={() => void pick(row.name, row.isCurrent)}>
+            <Row key={row.name} icon={row.isCurrent ? 'check_circle' : 'call_split'} isCurrent={row.isCurrent} isOff={isOff} name={visible(row.name)} says={saysOf(row, hasMore)} onPick={() => void pick(row.name, row.isCurrent)}>
               {row.all.some(({ pull }) => pull) && row.all.map(({ repositoryId, pull }) => pull && <PullButton key={repositoryId} pull={pull} of={hasMore ? nameOf(repositoryId) : null} onOpen={() => closeList(tabId, false)} />)}
             </Row>
           ))}
@@ -188,7 +188,7 @@ function OpenList({ tabId, chat: state }: { tabId: string; chat: ChatState }) {
   );
 }
 
-export const defaultOf = (rows: BranchRow[]) => rows.flatMap(({ all }) => all.flatMap(({ base }) => base ?? [])).find((base) => !rows.some(({ name }) => name === base)) ?? 'the default branch';
+export const defaultOf = (rows: BranchRow[]) => visible(rows.flatMap(({ all }) => all.flatMap(({ base }) => base ?? [])).find((base) => !rows.some(({ name }) => name === base)) ?? 'the default branch');
 
 /** Work that is not accepted yet goes along to another branch. */
 const hasOpenResult = ({ items }: ChatState) => {
@@ -257,7 +257,7 @@ export function About({ branches: { problem, seenAt }, fixed, isCard }: { branch
 
 /** The work that is not accepted yet cannot be without these. */
 export function Refused({ chat, buildsOn, onStay, onLeave }: { chat: ChatState; buildsOn: string[]; onStay: () => void; onLeave: () => void }) {
-  const names = listed(buildsOn);
+  const names = listed(buildsOn.map(visible));
   const accept = () => {
     onLeave();
     goToName(chat.chat.id);

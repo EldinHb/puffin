@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { fileSize, toProblem, type Kept, type Result } from '../../protocol/index.ts';
+import { fileSize, toProblem, visible, type Kept, type Result } from '../../protocol/index.ts';
 import { Notice } from '../chat/Notice.tsx';
 import { onBack, request } from '../client.ts';
 import { day, listed, plural } from '../lib/text.ts';
@@ -116,8 +116,8 @@ function KeptRow({ one, onDelete }: { one: Kept; onDelete: () => void }) {
     <li aria-labelledby={`kept-${id}`}>
       <div>
         <b id={`kept-${id}`}>{whatOf(one)}</b>
-        <code>{from}</code>
-        {files.length > 0 && <small>{filesOf(one)}</small>}
+        <code>{visible(from)}</code>
+        {files.length > 0 && <small>{visible(filesOf(one))}</small>}
         {commits.map((commit) => (
           <small key={commit.id}>
             Commit “{commit.title}”. To get it back: <code>git branch a-name {commit.id.slice(0, 10)}</code>

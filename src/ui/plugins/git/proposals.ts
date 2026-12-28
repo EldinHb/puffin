@@ -92,13 +92,15 @@ export function forget(itemId: string) {
 const aboutOf = ({ chatId, id }: Pick<ResultItem, 'chatId' | 'id'>) => `${chatId}/${id}`;
 export const openProposal = (kind: typeof DRAFT | typeof REVIEW, { chatId, id }: Pick<ResultItem, 'chatId' | 'id'>) => openTab(kind, aboutOf({ chatId, id }), { isBeside: true });
 
-/** The agent writes them. The card comes in the chat. */
-export const draftPulls = (result: ResultItem) => act(result.id, () => link.call('draftPulls', naming(result)));
+/** The agent writes them. The card comes in the chat. `only`: these branches, because the others have a pull request already. */
+export const draftPulls = (result: ResultItem, only?: { repositoryId: string; branch: string }[]) =>
+  act(result.id, () => (only ? link.call('draftBranchPulls', { chatId: result.chatId, places: only }) : link.call('draftPulls', naming(result))));
 
 export const waitingDrafts = ({ drafts }: PullRequestItem) => drafts.filter(({ opened }) => !opened);
 
-export async function openPulls(item: PullRequestItem, isMeant = false) {
-  const drafts = waitingDrafts(item).map(({ repositoryId, title, text }) => {
+/** `only` for when the others have a pull request already. */
+export async function openPulls(item: PullRequestItem, isMeant = false, only?: string[]) {
+  const drafts = waitingDrafts(item).filter(({ repositoryId }) => !only || only.includes(repositoryId)).map(({ repositoryId, title, text }) => {
     const own = pullEdits.get()[pullKey(item.id, repositoryId)];
     return { repositoryId, title: (own?.title ?? title).trim(), text: own?.text ?? text, isDraft: own?.isDraft ?? false };
   });

@@ -1,6 +1,6 @@
 import { useCallback, useSyncExternalStore, type ComponentType } from 'react';
 import type { TabType } from '../../plugin-api/index.ts';
-import { chatStatus, type ChatState, type ClientState } from '../../protocol/index.ts';
+import { chatStatus, visible, type ChatState, type ClientState } from '../../protocol/index.ts';
 import { ChangesTab } from '../changes/ChangesTab.tsx';
 import { BranchChangesTab } from '../changes/BranchChangesTab.tsx';
 import { BRANCH_CHANGES, branchOf, partsOf } from '../changes/open.ts';
@@ -79,7 +79,7 @@ const KINDS: Record<string, TabKind> = {
   },
   [BRANCH_CHANGES]: {
     icon: 'difference',
-    title: (about) => `Changes: ${branchOf(about).branch}`,
+    title: (about) => `Changes: ${visible(branchOf(about).branch)}`,
     exists: (about, state) => {
       const { chatId, repositoryId, branch } = branchOf(about);
       return state.chats.get(chatId)?.chat.repositories.some((one) => one.repositoryId === repositoryId && one.branches?.some(({ name }) => name === branch)) ?? false;

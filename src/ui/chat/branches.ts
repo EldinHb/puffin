@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { ProblemError, toProblem, type BranchesOf, type Params, type Problem } from '../../protocol/index.ts';
+import { ProblemError, toProblem, visible, type BranchesOf, type Params, type Problem } from '../../protocol/index.ts';
 import { engineState, onBack, onBranches, request, subscribe } from '../client.ts';
 import { isRecord } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
@@ -94,8 +94,8 @@ export async function goOnWith(chatId: string, name: string | null): Promise<Ref
   const refusal = await chooseBranch(chatId, places);
   if (refusal) return refusal;
   const target = engineState().chats.get(chatId)?.chat.repositories.find(({ repositoryId }) => repositoryId === own[0]?.repositoryId)?.worktree?.target;
-  const undo = { name: name === null ? 'Go back to the branch from before' : `Go back from ${name}`, run: () => void goBack(chatId, before) };
-  showSnack(name === null ? `Your next message starts from ${target ?? 'the default branch'}` : `Your next message goes on with ${name}`, undo);
+  const undo = { name: name === null ? 'Go back to the branch from before' : `Go back from ${visible(name)}`, run: () => void goBack(chatId, before) };
+  showSnack(name === null ? `Your next message starts from ${visible(target ?? 'the default branch')}` : `Your next message goes on with ${visible(name)}`, undo);
   forgetAfterMessage(chatId, undo);
   return null;
 }
@@ -112,7 +112,7 @@ export function chooseBranch(chatId: string, places: Places): Promise<Refusal | 
   return move;
 }
 
-export const whyNot = ({ buildsOn, problem }: Refusal): Problem => problem ?? { code: 'invalid', message: `The work that is not accepted yet needs ${listed(buildsOn)}, so this chat goes on there.`, fix: null };
+export const whyNot = ({ buildsOn, problem }: Refusal): Problem => problem ?? { code: 'invalid', message: `The work that is not accepted yet needs ${listed(buildsOn.map(visible))}, so this chat goes on there.`, fix: null };
 
 /** The engine takes no message while the chat goes to another branch. One that was meant for a branch where the chat cannot go is not for the one where it stays, so then this throws. */
 export async function whenMoved(chatId: string) {

@@ -140,8 +140,11 @@ const newIn = (says: Remark[], url: string): Pick<WatchItem, 'comments' | 'threa
   };
 };
 
+/** The played GitHub refuses something of a chat, because somebody else pushed there or opened a pull request. */
+export type OnOthers = (chatId: string, did: 'pushed' | 'opened') => void;
+
 /** Plays git and GitHub in memory. No program runs, and nothing is sent. */
-export const fakeGit = (pace = 15, onRefused: (chatId: string) => void = () => {}) => ({
+export const fakeGit = (pace = 15, onOthers: OnOthers = () => {}) => ({
   manifest,
   contract,
   start(host: Host): EngineHalf<typeof contract> {
@@ -561,7 +564,7 @@ export const fakeGit = (pace = 15, onRefused: (chatId: string) => void = () => {
           signedIn();
           await wait(60);
           if (host.chats.get(chatId)?.title.toLowerCase().includes('push refused')) {
-            onRefused(chatId);
+            onOthers(chatId, 'pushed');
             throw new ProblemError('diverged', 'Somebody pushed to pull request 50 since. Nothing was sent.', 'Bring them together with `git pull` on this branch, then push again.');
           }
           return {};
@@ -569,6 +572,7 @@ export const fakeGit = (pace = 15, onRefused: (chatId: string) => void = () => {
         openPulls: async ({ chatId, itemId, drafts }) => {
           signedIn();
           if (titleOf(chatId).includes('opened meanwhile')) {
+            onOthers(chatId, 'opened');
             host.chats.changeItem(itemId, { problem: { code: 'already-answered', message: 'Pull request 50 of fix/one is open already. Nothing was sent, and it does not have the title and text from here.', fix: 'Push this work to pull request 50.' } });
             return {};
           }

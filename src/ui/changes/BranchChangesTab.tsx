@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { toProblem, type ChangedFile, type Result } from '../../protocol/index.ts';
+import { toProblem, visible, type ChangedFile, type Result } from '../../protocol/index.ts';
 import { FileFacts } from '../chat/Result.tsx';
 import { useBranches } from '../chat/branches.ts';
 import { Notice } from '../chat/Notice.tsx';
@@ -45,15 +45,15 @@ export function BranchChangesTab({ tab }: { tab: Tab }) {
   }, [chatId, repositoryId, branch, isOnline, places, version, setProblem]);
 
   return (
-    <div className="scroll changes" ref={scroller} tabIndex={0} data-first role="region" aria-label={`What changed in ${branch}`}>
+    <div className="scroll changes" ref={scroller} tabIndex={0} data-first role="region" aria-label={`What changed in ${visible(branch)}`}>
       {problem && <Notice problem={problem} />}
       {changes && (
         <>
           <p className="lede">
             {changes.files.length ? `${plural(changes.files.length, 'file')} changed` : 'Nothing is changed'} <Delta added={sum(changes.files, 'added')} removed={sum(changes.files, 'removed')} />{' '}
             <span className="dim">
-              in {branch}
-              {hasMore && ` of ${nameOf(repositoryId)}`}, compared with {changes.base}
+              in {visible(branch)}
+              {hasMore && ` of ${nameOf(repositoryId)}`}, compared with {visible(changes.base)}
             </span>
           </p>
           {changes.files.map((file) => (

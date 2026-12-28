@@ -29,6 +29,8 @@ const DIFFS: Record<string, FileDiff> = {
 
 /** What has no lines to show. */
 const RUNNABLE: ChangedFile = { path: 'scripts/water.sh', added: 0, removed: 0, change: 'changed', canRun: true };
+/** Turned around, the end of its name reads "txt.exe". */
+const HIDDEN: ChangedFile = { path: 'src/frost/notes\u202Eexe.txt', added: 0, removed: 0, change: 'added', isBinary: true };
 const PICTURE: ChangedFile = { path: 'assets/tomato.png', added: 0, removed: 0, change: 'added', isBinary: true };
 
 /** What clashes is on the list too when it is as it was on the branch. */
@@ -40,7 +42,7 @@ const LARGE: ChangedFile = { path: 'src/plants.ts', added: 40, removed: 40, chan
 const plants = (change: string) => Array.from({ length: 20_000 }, (_, line) => `export const plant${line} = { row: ${line}, name: "${line % 500 === 250 ? change : 'Bean'}" };\n`).join('');
 
 function linesOf(path: string): FileDiff {
-  if (path === PICTURE.path) return { before: null, after: null, omitted: 'binary' };
+  if (path === PICTURE.path || path === HIDDEN.path) return { before: null, after: null, omitted: 'binary' };
   if (path === RUNNABLE.path) return { before: 'npm run water\n', after: 'npm run water\n', omitted: null };
   if (path === LARGE.path) return { before: plants('Leek'), after: plants('Beet'), omitted: null };
   return DIFFS[path] ?? { before: null, after: 'A note.\n', omitted: null };
@@ -232,7 +234,7 @@ export class ScriptedCopies implements Copies {
     // Only a turn makes something, or the look that comes instead of the one that failed after it.
     if (isNew && !isOfTeam && first && (by === 'turn' ? copy.history.at(-1)?.turn !== turn.number : isLate)) {
       const known = files[first] ?? [];
-      const next = copy.text.includes('large') ? LARGE : copy.text.includes('program') ? RUNNABLE : copy.text.includes('picture') ? PICTURE : WORK[known.length];
+      const next = copy.text.includes('large') ? LARGE : copy.text.includes('program') ? RUNNABLE : copy.text.includes('picture') ? PICTURE : copy.text.includes('hidden name') ? HIDDEN : WORK[known.length];
       files[first] = [...known, next ?? { path: `notes/${turn.number}.md`, added: 1, removed: 0, change: 'added' }];
     }
     if (by === 'turn' && isNew && !isOfTeam && copy.text.includes('both')) for (const id of others) files[id] = OTHER_WORK;
@@ -272,19 +274,19 @@ export class ScriptedCopies implements Copies {
   }
 
   private stateIn(chat: Chat, one: ChatBranch, looks = true): StateOf {
-    const now = stateIn(chat, one, looks, this.copy(chat.id).accepted);
+    const now = stateIn(chat, one, looks, this.copy(chat.id).accepted, this.opened.has(chat.id));
     if (now.toPush && this.apart.has(chat.id)) return { state: chat.title.toLowerCase().includes('remote moved') ? this.caughtUp.has(chat.id) ? 'here' : 'behind' : 'diverged', ...(now.pull && { pull: now.pull }) };
     return this.caughtUp.has(chat.id) && now.state === 'behind' ? { ...now, state: 'here' } : now;
   }
 
-  /** Also for a merged one. "branch gone" in the title plays that Puffin cannot show it, "picture" and "large" files without lines and with many. */
+  /** Also for a merged one. "branch gone" in the title plays that Puffin cannot show it, "picture" and "large" files without lines and with many, and "hidden name" one with a character that turns its name around. */
   branchChanges(chat: Chat, repositoryId: string, branch: string): Promise<BranchChanges> {
     const at = chat.repositories.findIndex((one) => one.repositoryId === repositoryId);
     const made = chat.repositories[at]?.branches?.find(({ name }) => name === branch);
     if (!made) return Promise.reject(new ProblemError('not-found', `${branch} is not a branch of this chat.`));
     const title = chat.title.toLowerCase();
     if (title.includes('branch gone')) return Promise.reject(new ProblemError('not-found', `Puffin cannot show what ${branch} changes. The branch is not there any more.`));
-    const files = at ? OTHER_WORK : [...WORK, ...(title.includes('picture') ? [PICTURE] : []), ...(title.includes('large') ? [LARGE] : [])];
+    const files = at ? OTHER_WORK : [...WORK, ...(title.includes('picture') ? [PICTURE] : []), ...(title.includes('hidden name') ? [HIDDEN] : []), ...(title.includes('large') ? [LARGE] : [])];
     return Promise.resolve({ base: made.base ?? 'main', commit: COMMIT, files });
   }
 
@@ -294,11 +296,12 @@ export class ScriptedCopies implements Copies {
     return linesOf(path);
   }
 
-  /** Somebody else pushed to the pull request of this chat, which it heard when its own push was refused. */
-  pushedByOthers(chatId: string) {
-    this.apart.add(chatId);
+  /** Somebody else pushed to the pull request of this chat, or opened it, which it heard when its own push or pull request was refused. */
+  didOthers(chatId: string, did: 'pushed' | 'opened') {
+    (did === 'pushed' ? this.apart : this.opened).add(chatId);
   }
 
+  private readonly opened = new Set<string>();
   private readonly apart = new Set<string>();
   private readonly caughtUp = new Set<string>();
 
@@ -517,12 +520,14 @@ export class ScriptedCopies implements Copies {
 }
 
 /** How a branch that the chat made is now, by the words in its title. */
-function stateIn({ title }: Chat, { pull }: ChatBranch, looks: boolean, result: Copy['accepted']): StateOf {
+function stateIn({ title }: Chat, { pull }: ChatBranch, looks: boolean, result: Copy['accepted'], isOpened: boolean): StateOf {
   const has = (words: string) => title.toLowerCase().includes(words);
   const state = has('merged pull') ? 'merged' : has('closed pull') ? 'closed' : 'open';
-  const now = pull && (looks ? { number: pull.number, url: pull.url, state, seenAt: Date.now() } as const : pullIn(pull));
+  const others = { number: 50, url: 'https://example.com/garden/greenhouse/pull/50' };
+  const known = pull ?? (isOpened || has('by hand') ? others : undefined);
+  const now = known && (looks || !pull ? { number: known.number, url: known.url, state, seenAt: Date.now() } as const : pullIn(pull));
   if (!now && has('merged locally')) return { state: 'here', isMerged: true };
-  if (!now && has('by hand')) return { state: 'ahead', pull: { number: 50, url: 'https://example.com/garden/greenhouse/pull/50', state: 'open', seenAt: Date.now() }, toPush: { commit: COMMIT, count: 1, subjects: [title] } };
+  if (now?.state === 'open' && has('by hand')) return { state: 'ahead', pull: now, toPush: { commit: COMMIT, count: 1, subjects: [title] } };
   if (now?.state === 'open' && has('to push of others')) return { state: 'ahead', pull: now, toPush: { commit: 'b0bafe7'.repeat(6).slice(0, 40), count: 2, subjects: ['Water before nine', 'Name the beds'] } };
   if (now?.state === 'open' && has('to push')) return { state: 'ahead', pull: now, toPush: { commit: COMMIT, count: 1, subjects: [title], ...(result && { result }) } };
   return { state: has('branch gone') ? 'gone' : has('diverged') ? 'diverged' : has('remote moved') ? 'behind' : 'here', ...(now && { pull: now }) };

@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { visible } from '../../../protocol/index.ts';
 import { Markdown } from '../../chat/markdown/Markdown.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { plural } from '../../lib/text.ts';
@@ -45,9 +46,10 @@ interface About {
 }
 
 /** A comment with its replies, as one block. What others wrote looks like nothing that the user wrote in a chat. */
-export function Thread({ path, line, isSolved = false, startsOpen = false, said: [first, ...replies], more, url, children }: About) {
+export function Thread({ path: raw, line, isSolved = false, startsOpen = false, said: [first, ...replies], more, url, children }: About) {
   // One that is solved while the user reads it stays open, so that nothing moves.
   const [isOpen, setOpen] = useState(!isSolved || startsOpen);
+  const path = raw && visible(raw);
   const where = path && (line ? `${path}:${line}` : path);
   if (!first) return null;
   return (

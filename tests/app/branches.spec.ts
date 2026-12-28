@@ -587,3 +587,149 @@ test('with two repositories the cost and the word make room before the branch is
   await expect(garden.view.locator('.chips .repositories')).toBeVisible();
   await expect(garden.view.locator('.chips .unit')).toBeHidden();
 });
+
+const goHome = (garden: Puffin) => side(garden).locator('[data-chat]').first().click();
+const pushDialog = (garden: Puffin) => garden.page.getByRole('dialog', { name: 'Push 1 commit to pull request 50?' });
+async function pushes(garden: Puffin) {
+  await garden.view.getByRole('button', { name: 'Push it to pull request 50' }).click();
+  await expect(pushDialog(garden).getByRole('listitem')).toHaveCount(1);
+  await expect(pushDialog(garden)).toContainText('This commit was not made in this chat.');
+  await garden.asked(pushDialog(garden));
+  await pushDialog(garden).getByRole('button', { name: 'Push', exact: true }).click();
+  await expect(garden.view.getByRole('button', { name: 'Push it to pull request 50' })).toHaveCount(0);
+}
+
+test('a branch that the user merged without a pull request takes nothing more, and new work starts from main', async ({ garden }) => {
+  await garden.say('A job');
+  await accept(garden, 'fix/one');
+  await garden.palette('Branches of this chat');
+  await retitle(garden, 'A job merged locally');
+  await chip(garden).click(); // It looks again.
+  await expect(pick(garden, 'fix/one')).toContainText('Goes on here · Merged. Start something separate for new work');
+  await garden.page.keyboard.press('Escape');
+  await expect(chip(garden).locator('.trouble')).toBeVisible();
+  await expect(card(garden, 'fix/one')).toContainText('Merged. Start something separate for new work');
+  await expect(card(garden, 'fix/one').getByRole('button', { name: 'Make a pull request' })).toHaveCount(0);
+  await expect(card(garden, 'fix/one').getByRole('button', { name: 'What changed' })).toBeVisible();
+  await expect(side(garden).locator('.trouble')).toHaveCount(0);
+  await goHome(garden);
+  await garden.say('More');
+  await expect(garden.view.locator('.result')).toContainText('fix/one is merged into the default branch already, so this work needs a new branch.');
+  await expect(garden.view.getByRole('button', { name: 'Go on from main' })).toBeVisible();
+  await expect(garden.view.getByRole('button', { name: 'Accept into fix/one' })).toHaveCount(0);
+  await shoot(garden, 'merged locally');
+  expect((await weakText(garden.page)).weak).toEqual([]);
+});
+
+test('with a pull request that somebody opened by hand, the work goes to that one: from the result and from the panel', async ({ garden }) => {
+  const { view, page } = garden;
+  await garden.say('A job');
+  await accept(garden, 'fix/one');
+  await retitle(garden, 'A job by hand');
+  const make = view.getByRole('button', { name: 'Make a pull request' });
+  await make.click();
+  await expect(view.getByText('Pull request 50 of fix/one is open already. Push this work to that one.')).toBeVisible();
+  await expect(make).toHaveCount(0);
+  await expect(view.getByRole('button', { name: 'Push it to pull request 50' })).toHaveCount(1);
+  await expect(view.locator('.proposal')).toHaveCount(0); // The agent wrote nothing.
+  await shoot(garden, 'by hand');
+  expect((await weakText(page)).weak).toEqual([]);
+  await pushes(garden);
+  await expect(view.getByText('Pull request 50 of fix/one is open already. It has this work now.')).toBeVisible();
+
+  await garden.palette('Branches of this chat');
+  await expect(card(garden, 'fix/one').getByRole('button', { name: 'Push it to pull request 50' })).toBeVisible();
+  await expect(card(garden, 'fix/one').getByRole('button', { name: 'Make a pull request' })).toHaveCount(0);
+});
+
+test('from the panel, a pull request that is there already gives the push in place of a new one', async ({ garden }) => {
+  await garden.say('A job');
+  await accept(garden, 'fix/one');
+  await garden.palette('Branches of this chat');
+  const make = card(garden, 'fix/one').getByRole('button', { name: 'Make a pull request' });
+  await expect(make).toBeEnabled();
+  await expect(panel(garden).getByText('Looking on GitHub')).toHaveCount(0);
+  await retitle(garden, 'A job by hand');
+  await make.click();
+  await expect(card(garden, 'fix/one')).toContainText('Pull request 50 of fix/one is open already. Push this work to pull request 50.');
+  await expect(make).toHaveCount(0);
+  await expect(card(garden, 'fix/one')).toBeFocused();
+  const push = card(garden, 'fix/one').getByRole('button', { name: 'Push it to pull request 50' });
+  await garden.page.waitForTimeout(450);
+  await push.click();
+  await expect(garden.page.getByText('Pushed to pull request 50', { exact: true })).toHaveCount(1);
+  await expect(card(garden, 'fix/one')).not.toContainText('is open already');
+});
+
+for (const hasIt of [false, true]) {
+  test(`a pull request that somebody opened just before the click: nothing goes, and ${hasIt ? 'it has the work already' : 'the work can go to that one'}`, async ({ garden }) => {
+    const { view, page } = garden;
+    await garden.say('A job');
+    await accept(garden, 'fix/one');
+    await view.getByRole('button', { name: 'Make a pull request' }).click();
+    await view.locator('.proposal').getByRole('button', { name: 'Look at it' }).click();
+    await view.getByRole('textbox', { name: 'Title' }).fill('My own title');
+    await retitle(garden, `A job opened meanwhile${hasIt ? '' : ' to push'}`);
+    const open = view.getByRole('button', { name: 'Open pull request' });
+    await open.click();
+    const said = 'Pull request 50 of fix/one is open already. Nothing was sent, and it does not have the title and text from here.';
+    const then = hasIt ? 'It has this work already. Change its title and text on GitHub.' : 'Push this work to that one.';
+    await expect(view.getByText(`${said} ${then}`)).toBeVisible();
+    await expect(open).toHaveCount(0);
+    await expect(view.getByRole('textbox', { name: 'Title' })).toHaveValue('My own title'); // To copy.
+    await expect(view.getByRole('button', { name: 'Put away' })).toBeVisible();
+    await expect(view.getByRole('button', { name: 'Pull request 50', exact: true })).toBeVisible();
+    const push = view.getByRole('button', { name: 'Push it to pull request 50' });
+    await expect(push).toHaveCount(hasIt ? 0 : 1);
+    await shoot(garden, `opened meanwhile${hasIt ? ', has it' : ''}`);
+    expect((await weakText(page)).weak).toEqual([]);
+    await goHome(garden);
+    const proposal = view.locator('.proposal');
+    await expect(proposal).toContainText(then);
+    await expect(view.getByRole('button', { name: 'Push it to pull request 50' })).toHaveCount(hasIt ? 0 : 1); // Once in the chat.
+    await shoot(garden, `opened meanwhile card${hasIt ? ', has it' : ''}`);
+    if (!hasIt) {
+      await proposal.getByRole('button', { name: 'Push it to pull request 50' }).click();
+      await garden.asked(pushDialog(garden));
+      await pushDialog(garden).getByRole('button', { name: 'Push', exact: true }).click();
+      await expect(proposal).toContainText('It has this work now.');
+    }
+    await proposal.getByRole('button', { name: 'Put away' }).click();
+    await expect(proposal).toHaveCount(0);
+  });
+}
+
+test('a character that turns a name around is written out, wherever a branch or a file is named', async ({ garden }) => {
+  const { page, view } = garden;
+  const [raw, name] = ['fix/one\u202Efdp', 'fix/one⟨U+202E⟩fdp'];
+  await garden.say('A job with a hidden name');
+  await garden.say('And more of the hidden name');
+  await expect(view.locator('.result .path').filter({ hasText: 'notes⟨U+202E⟩exe.txt' }).first()).toBeVisible();
+  const box = view.getByRole('textbox', { name: 'New branch' });
+  await expect(box).toHaveValue(/./);
+  await box.fill(raw);
+  await box.press('Enter');
+  await expect(view.locator('.accepted').last()).toContainText(`Accepted into the new branch ${name}`);
+  await expect(chip(garden)).toHaveAccessibleName(`Your next message goes on with ${name}. No pull request yet`);
+  await expect(chip(garden)).toHaveAttribute('data-tip', new RegExp('fix/one⟨U\\+202E⟩fdp'));
+  await expect(side(garden).locator('.mid').first()).toHaveAttribute('data-tip', name);
+  await chip(garden).click();
+  await expect(pick(garden, name)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await garden.palette('Branches of this chat');
+  await card(garden, name).getByRole('button', { name: 'What changed' }).click();
+  await expect(page.getByRole('region', { name: `What changed in ${name}` })).toContainText('notes⟨U+202E⟩exe.txt'); // The engine got the name as it is.
+  await expect(page.getByRole('region', { name: 'src/frost/notes⟨U+202E⟩exe.txt' })).toBeVisible();
+  await shoot(garden, 'hidden name');
+  await goHome(garden);
+  await view.getByRole('button', { name: 'Make a pull request' }).last().click();
+  await expect(view.locator('.proposal')).toContainText(`${name} into main`);
+  await view.locator('.proposal').getByRole('button', { name: 'Look at it' }).click();
+  await expect(view.getByText(`${name} into main`)).toBeVisible();
+  // Nowhere on the page, also not in a tip or in what a screen reader says. What the user typed or looks for is a key.
+  const left = await page.evaluate(() => [...document.querySelectorAll('body *')].flatMap((one) => [
+    ...[...one.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent ?? ''),
+    ...['aria-label', 'data-tip', 'title', 'aria-description'].map((key) => one.getAttribute(key) ?? ''),
+  ]).filter((text) => text.includes('\u202e')));
+  expect(left).toEqual([]);
+});

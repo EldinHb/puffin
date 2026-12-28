@@ -1,5 +1,5 @@
 import type { files as contract } from '../../../plugins/files/contract.ts';
-import { toProblem, type Place } from '../../../protocol/index.ts';
+import { toProblem, visible, type Place } from '../../../protocol/index.ts';
 import { isRecord, isTextList } from '../../lib/check.ts';
 import { savedStore } from '../../lib/saved.ts';
 import { createStore } from '../../lib/store.ts';
@@ -110,7 +110,8 @@ async function rename(place: Place, path: string, to: string) {
 export async function remove(place: Place, path: string) {
   try {
     const { undo } = await link.call('remove', { place, path });
-    showSnack(`${nameOf(path)} is removed.`, { name: `Bring back “${nameOf(path)}”`, run: () => void link.call('bringBack', { undo }).then(() => say(`${nameOf(path)} is back`), told) });
+    const name = visible(nameOf(path));
+    showSnack(`${name} is removed.`, { name: `Bring back “${name}”`, run: () => void link.call('bringBack', { undo }).then(() => say(`${name} is back`), told) });
     return true;
   } catch (error) {
     return told(error);

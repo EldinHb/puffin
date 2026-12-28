@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import { NOT_WHOLE } from '../../../plugins/git/contract.ts';
-import type { PullRequestItem, ReviewItem } from '../../../protocol/index.ts';
+import { visible, type PullRequestItem, type ReviewItem } from '../../../protocol/index.ts';
 import { useAnswering } from '../../chat/answering.ts';
 import { Entering } from '../../chat/Entering.tsx';
 import { Notice } from '../../chat/Notice.tsx';
@@ -16,6 +16,7 @@ import { linkProps } from '../../shell/links.ts';
 import { allPulls } from './all-pulls.ts';
 import { canRead, nameOf } from './github.ts';
 import { Looked } from './Looked.tsx';
+import { PushInstead, useTaken } from './PushToPull.tsx';
 import { approve, DRAFT, drop, isOutdated, openProposal, putAway, REVIEW, reviewEdits, useCall, waitingDrafts } from './proposals.ts';
 import { loginOf } from './pull-list.ts';
 import { AllOfIt, useWholeChange } from './WholeChange.tsx';
@@ -24,8 +25,8 @@ import { AllOfIt, useWholeChange } from './WholeChange.tsx';
 
 const OFF = 'The plugin Git is off. Turn it on under Plugins to go on with this.';
 
-/** `yes` is for a review of which the whole change is above it. `isFine`: nothing that the agent said speaks against that. */
-function Buttons({ item, kind, yes, isFine = false }: { item: PullRequestItem | ReviewItem; kind: typeof DRAFT | typeof REVIEW; yes?: { login: string; commit: string } | null; isFine?: boolean }) {
+/** `yes` is for a review of which the whole change is above it. `isFine`: nothing that the agent said speaks against that. `isTaken`: there is nothing to open any more. */
+function Buttons({ item, kind, yes, isFine = false, isTaken = false }: { item: PullRequestItem | ReviewItem; kind: typeof DRAFT | typeof REVIEW; yes?: { login: string; commit: string } | null; isFine?: boolean; isTaken?: boolean }) {
   const { isBusy } = useCall(item.id);
   const { isInbox, give } = useAnswering();
   const row = useRef<HTMLDivElement>(null);
@@ -40,7 +41,7 @@ function Buttons({ item, kind, yes, isFine = false }: { item: PullRequestItem | 
       <button type="button" className="text" aria-disabled={isBusy || undefined} onClick={() => void (isInbox ? give(item.chatId, () => putAway(item), 'Put away') : drop(item))}>
         Put away
       </button>
-      <button type="button" className={yes && isFine ? 'text' : 'filled'} onClick={() => focusInside(openProposal(kind, item).id)}>
+      <button type="button" className={isTaken || (yes && isFine) ? 'text' : 'filled'} onClick={() => focusInside(openProposal(kind, item).id)}>
         Look at it
       </button>
       {yes && item.kind === 'review' && (
@@ -54,8 +55,11 @@ function Buttons({ item, kind, yes, isFine = false }: { item: PullRequestItem | 
 
 export function PullRequestCard({ item }: { item: PullRequestItem }) {
   const { drafts, state, problem } = item;
-  const { problem: own } = useCall(item.id);
+  const { isBusy, problem: own } = useCall(item.id);
   const opened = drafts.flatMap(({ opened }) => opened ?? []);
+  const waiting = waitingDrafts(item);
+  const wrong = own ?? problem;
+  const { taken } = useTaken(item.chatId, waiting, wrong, state === 'open' && canRead() && !isBusy);
   if (state !== 'open') {
     return (
       <Entering as="div" kind="rise" className="msg" id={`${item.id}-answer`}>
@@ -70,13 +74,12 @@ export function PullRequestCard({ item }: { item: PullRequestItem }) {
         {state === 'done' && problem && <Notice problem={problem} />}
         {state === 'dropped' && (
           <p className="dim">
-            <Icon name="close" /> You put {opened.length ? 'the rest' : drafts.length === 1 ? 'the pull request' : 'the pull requests'} away. The work is still on {listed([...new Set(drafts.map(({ branch }) => branch))])}.
+            <Icon name="close" /> You put {opened.length ? 'the rest' : drafts.length === 1 ? 'the pull request' : 'the pull requests'} away. The work is still on {listed([...new Set(drafts.map(({ branch }) => visible(branch)))])}.
           </p>
         )}
       </Entering>
     );
   }
-  const waiting = waitingDrafts(item);
   return (
     <Entering as="section" kind="grow" className="card proposal" id={item.id} label="Pull request to open">
       <h3>
@@ -87,13 +90,14 @@ export function PullRequestCard({ item }: { item: PullRequestItem }) {
         <div key={repositoryId}>
           <b>{title}</b>
           <small className="dim">
-            {repository}, {branch} into {base}
+            {repository}, {visible(branch)} into {visible(base)}
             {opened && '. This one is open'}
           </small>
         </div>
       ))}
-      {(own ?? problem) && <Notice problem={(own ?? problem)!} />}
-      <Buttons item={item} kind={DRAFT} />
+      {taken.length > 0 && <PushInstead chatId={item.chatId} taken={taken} problem={wrong} isWritten />}
+      {wrong && (!taken.length || wrong.code !== 'already-answered') && <Notice problem={wrong} />}
+      <Buttons item={item} kind={DRAFT} isTaken={taken.length === waiting.length} />
     </Entering>
   );
 }
@@ -159,7 +163,7 @@ export function ReviewCard({ item, saysWhich = true }: { item: ReviewItem; saysW
       {comments.slice(0, MOST_COMMENTS).map(({ id, path, line, text }) => (
         <div key={id} className="remark">
           <code>
-            {path}:{line}
+            {visible(path)}:{line}
           </code>
           <Markdown text={text} isStreaming={false} />
         </div>

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { beforeInWords, type AnyPull, type Before } from '../../../plugins/git/contract.ts';
+import { visible } from '../../../protocol/index.ts';
 import { useAnswering } from '../../chat/answering.ts';
 import { Entering } from '../../chat/Entering.tsx';
 import { Notice } from '../../chat/Notice.tsx';
@@ -42,7 +43,7 @@ export function BeforeCard({ pull: { source, own }, before }: { pull: AnyPull; b
                 <b>{nameOfAuthor({ ...one, isMine: false })}</b>
                 {one.isRequest && ' asked for changes'}
               </span>
-              {one.path && <code>{one.path}</code>}
+              {one.path && <code>{visible(one.path)}</code>}
               <LongTheirs text={one.text} />
               <button type="button" className="link" aria-label={`Open the comment of ${nameOfAuthor({ ...one, isMine: false })} on GitHub`} {...linkProps(one.url)}>
                 Open on GitHub

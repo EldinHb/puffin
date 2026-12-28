@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { Entry } from '../../../plugins/files/contract.ts';
-import type { Place } from '../../../protocol/index.ts';
+import { visible, type Place } from '../../../protocol/index.ts';
 import { useEngine } from '../../client.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { useStore } from '../../lib/store.ts';
@@ -101,7 +101,8 @@ interface RowProps {
   isOpen: boolean;
 }
 
-function Row({ place, path, name, depth, entry, isTop = false, isOpen }: RowProps) {
+function Row({ place, path, name: raw, depth, entry, isTop = false, isOpen }: RowProps) {
+  const name = visible(raw);
   const row = useRef<HTMLButtonElement>(null);
   const more = useRef<HTMLButtonElement>(null);
   const isShown = useIsShown(FILE, aboutFile(place, path));
@@ -195,7 +196,7 @@ function NameBox({ now, depth }: { now: Naming; depth: number }) {
     <form className="namebox" style={{ '--d': depth }} onSubmit={submit}>
       <input
         className="input rename"
-        aria-label={now.what === 'rename' ? `New name of ${old}` : `Name of the new ${now.what}`}
+        aria-label={now.what === 'rename' ? `New name of ${visible(old)}` : `Name of the new ${now.what}`}
         placeholder={now.what === 'rename' ? undefined : `Name of the ${now.what}`}
         spellCheck={false}
         autoComplete="off"

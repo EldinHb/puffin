@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { BranchesOf, Chat } from '../../src/protocol/index.ts';
-import { branchesNow, isOver, isTrouble, mostAbout, pullsShort, saidInFull, shownInList, usable, type BranchNow, type Pull } from '../../src/ui/chat/branch-words.ts';
+import { branchesNow, isFinished, isOver, isTrouble, mostAbout, pullsShort, saidInFull, shownInList, usable, type BranchNow, type Pull } from '../../src/ui/chat/branch-words.ts';
 
 type Repository = Chat['repositories'][number];
 const repository = (id: string, target: string | null, branches: Repository['branches']) => ({ repositoryId: id, access: 'write', worktree: { target }, branches }) as unknown as Repository;
@@ -11,6 +11,9 @@ test('a branch says one thing, the first that is true', () => {
   const toPush = { commit: 'c', count: 2, subjects: ['a', 'b'] };
   const all: [Partial<BranchNow>, string | null][] = [
     [{ pull: pull('merged'), state: 'gone' }, 'Merged, so nothing more goes into it'],
+    [{ isMerged: true }, 'Merged, so nothing more goes into it'],
+    [{ isMerged: true, state: 'gone', isCurrent: true }, 'Merged. Start something separate for new work'],
+    [{ isMerged: true, state: 'diverged', toPush }, 'Merged, so nothing more goes into it'],
     [{ state: 'gone', pull: pull('closed') }, 'Not on this computer any more'],
     [{ pull: pull('merged'), isCurrent: true }, 'Merged. Start something separate for new work'],
     [{ pull: pull('closed'), state: 'behind' }, 'Closed, so nothing more goes into it'],
@@ -38,6 +41,16 @@ test('a mark only for what stands in the way', () => {
   // Every chat whose work is done has one of these, so the list of chats does not warn about it.
   expect([isTrouble, isOver].map((is) => is(branch({ pull: pull('merged'), isCurrent: true })))).toEqual([false, true]);
   expect(isOver(branch({ pull: pull('merged') }))).toBe(false);
+});
+
+test('one that the user merged without a pull request takes nothing more, as one that GitHub merged', () => {
+  expect(isFinished(branch({ isMerged: true }))).toBe(true);
+  for (const state of ['gone', 'behind', 'diverged'] as const) expect(isTrouble(branch({ state, isMerged: true, isCurrent: true })), state).toBe(false);
+  const chat = (more: object) => ({ repositories: [repository('a', 'fix/one', [{ name: 'fix/one', base: 'main', ...more }])] });
+  expect(branchesNow(chat({ isMerged: true }), null).rows[0]).toMatchObject({ isFinished: true, isCurrent: true });
+  const place = (more: object) => ({ repositoryId: 'a', hasRemote: true, target: 'fix/one', problem: null, branches: [{ name: 'fix/one', isOfChat: true, base: 'main', state: 'here', ...more }] }) as unknown as BranchesOf;
+  expect(branchesNow(chat({}), [place({ isMerged: true })]).rows[0]!.isFinished).toBe(true);
+  expect(branchesNow(chat({ isMerged: true }), [place({})]).rows[0]!.isFinished).toBe(false); // New commits since then.
 });
 
 test('pull requests in a few letters', () => {

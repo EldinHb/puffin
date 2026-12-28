@@ -1,4 +1,4 @@
-import type { BranchesOf, Chat, ChatBranch } from '../../protocol/index.ts';
+import { visible, type BranchesOf, type Chat, type ChatBranch } from '../../protocol/index.ts';
 import { plural } from '../lib/text.ts';
 
 // The branches of a chat and what is said about them, the same at the message box, in the list of chats and in the panel.
@@ -22,6 +22,8 @@ export interface BranchNow {
   state: BranchesOf['branches'][number]['state'];
   isOpen: boolean;
   pull?: Pull | undefined;
+  /** By the user, without a pull request. */
+  isMerged?: boolean | undefined;
   toPush?: BranchesOf['branches'][number]['toPush'];
   /** In words, or null when there is none. */
   remote: 'GitHub' | 'the remote' | null;
@@ -65,6 +67,7 @@ export function branchesNow({ repositories }: Of, places: BranchesOf[] | null | 
         state: now?.state ?? (one.isGone ? 'gone' : 'here'),
         isOpen: now?.isOpen ?? false,
         pull: now?.pull ?? (one.pull && pullOf(one.pull)),
+        isMerged: now ? now.isMerged : one.isMerged,
         toPush: now?.toPush,
         remote,
       };
@@ -78,14 +81,17 @@ export function branchesNow({ repositories }: Of, places: BranchesOf[] | null | 
   rows.sort((a, b) => Number(b.isCurrent) - Number(a.isCurrent));
   const isSeparate = rows.length > 0 && !rows.some(({ isCurrent }) => isCurrent);
   const targets = repositories.flatMap(({ worktree }) => (worktree?.target ? [worktree.target] : []));
-  return { rows, separateFrom: isSeparate ? (targets[0] ?? 'the default branch') : null };
+  return { rows, separateFrom: isSeparate ? visible(targets[0] ?? 'the default branch') : null };
 }
 
-export const isFinished = ({ state, pull }: BranchNow) => pull?.state === 'merged' || pull?.state === 'closed' || state === 'gone';
+/** With a pull request, or by the user themselves. */
+export const hasMerged = ({ pull, isMerged }: Pick<BranchNow, 'pull' | 'isMerged'>) => pull?.state === 'merged' || isMerged === true;
+
+export const isFinished = (branch: BranchNow) => hasMerged(branch) || branch.pull?.state === 'closed' || branch.state === 'gone';
 
 /** Something stands in the way of the next Accept, or of a push. */
 export const isTrouble = (branch: BranchNow) =>
-  (!isFinished(branch) && (branch.state === 'behind' || branch.state === 'diverged')) || (branch.isCurrent && branch.state === 'gone' && branch.pull?.state !== 'merged');
+  (!isFinished(branch) && (branch.state === 'behind' || branch.state === 'diverged')) || (branch.isCurrent && branch.state === 'gone' && !hasMerged(branch));
 
 /** The next message would go on with it, and nothing more can go into it. That is so in every chat whose work is done, so only the places where the next message is chosen warn about it. */
 export const isOver = (branch: BranchNow) => branch.isCurrent && isFinished(branch);
@@ -93,8 +99,9 @@ export const isOver = (branch: BranchNow) => branch.isCurrent && isFinished(bran
 const upper = (text: string) => text[0]!.toUpperCase() + text.slice(1);
 
 /** The one thing that is most worth knowing about it. Null when that is only its open pull request, or nothing. */
-export function mostAbout({ isCurrent, pull, state, toPush, remote }: BranchNow): string | null {
-  if (pull?.state === 'merged') return isCurrent ? 'Merged. Start something separate for new work' : 'Merged, so nothing more goes into it';
+export function mostAbout(branch: BranchNow): string | null {
+  const { isCurrent, pull, state, toPush, remote } = branch;
+  if (hasMerged(branch)) return isCurrent ? 'Merged. Start something separate for new work' : 'Merged, so nothing more goes into it';
   if (state === 'gone') return 'Not on this computer any more';
   if (pull?.state === 'closed') return isCurrent ? 'Closed. Start something separate, or open it again on GitHub' : 'Closed, so nothing more goes into it';
   if (state === 'behind') return `${upper(remote ?? 'the remote')} has newer commits`;
@@ -106,7 +113,7 @@ export function mostAbout({ isCurrent, pull, state, toPush, remote }: BranchNow)
 /** For a card, where there is room. */
 export function saidInFull(branch: BranchNow): string | null {
   const { pull, state } = branch;
-  if (state === 'gone' && pull?.state === 'closed') return `Not on this computer any more. Pull request ${pull.number} is closed`;
+  if (state === 'gone' && pull?.state === 'closed' && !branch.isMerged) return `Not on this computer any more. Pull request ${pull.number} is closed`;
   return mostAbout(branch) ?? (pull ? (pull.state === 'unknown' ? `Pull request ${pull.number}` : `Pull request ${pull.number} is ${pull.state}`) : null);
 }
 

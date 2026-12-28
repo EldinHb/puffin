@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { inWords } from '../../../plugins/git/contract.ts';
-import { ProblemError, toProblem, type ClientState, type FailedCheck, type Item, type Problem, type ResultItem, type RoundItem, type WatchItem } from '../../../protocol/index.ts';
+import { ProblemError, toProblem, visible, type ClientState, type FailedCheck, type Item, type Problem, type ResultItem, type RoundItem, type WatchItem } from '../../../protocol/index.ts';
 import { openChanges } from '../../changes/open.ts';
 import { useAnswering, useTyped } from '../../chat/answering.ts';
 import { Entering } from '../../chat/Entering.tsx';
@@ -120,7 +120,7 @@ export function Round({ item, result }: { item: RoundItem; result: ResultItem | 
           <Change files={files} tests={tests} result={result} />
           {pushed && (
             <p className="dim">
-              Pushed <code>{pushed.commit.slice(0, 7)}</code> to <code>{pushed.branch}</code>.
+              Pushed <code>{pushed.commit.slice(0, 7)}</code> to <code>{visible(pushed.branch)}</code>.
             </p>
           )}
           <Answers round={item} />
@@ -313,7 +313,7 @@ function Left({ item, title }: { item: WatchItem; title: string }) {
           return (
             <div key={id}>
               <b>{author}</b>
-              {place && <code>{place.line ? `${place.path}:${place.line}` : place.path}</code>}
+              {place?.path && <code>{visible(place.path)}{place.line && `:${place.line}`}</code>}
               <LongTheirs text={said} />
             </div>
           );

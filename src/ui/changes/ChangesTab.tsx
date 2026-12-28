@@ -1,5 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react';
-import { resultStatus, toProblem, type ChangedFile, type ResultItem } from '../../protocol/index.ts';
+import { resultStatus, toProblem, visible, type ChangedFile, type ResultItem } from '../../protocol/index.ts';
 import { Notice } from '../chat/Notice.tsx';
 import { FileFacts } from '../chat/Result.tsx';
 import { renewed, resultOf } from '../chat/results.ts';
@@ -53,7 +53,7 @@ function Changes({ result, scroller }: { result: ResultItem; scroller: RefObject
   const files = result.repositories.flatMap((one) => one.files);
   const sum = (key: 'added' | 'removed') => files.reduce((sum, file) => sum + file[key], 0);
   const branches = [...new Set(result.repositories.flatMap(({ accepted }) => accepted?.branch ?? []))];
-  const state = result.state === 'accepted' ? `accepted into ${branches.join(' and ')}` : resultStatus(result).icon === 'result' ? 'not accepted yet' : resultStatus(result).text;
+  const state = result.state === 'accepted' ? `accepted into ${branches.map(visible).join(' and ')}` : resultStatus(result).icon === 'result' ? 'not accepted yet' : resultStatus(result).text;
   return (
     <>
       <p className="lede">

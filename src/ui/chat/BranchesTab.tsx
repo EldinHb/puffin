@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { toProblem, type ChatState } from '../../protocol/index.ts';
+import { toProblem, visible, type ChatState } from '../../protocol/index.ts';
 import { openBranchChanges } from '../changes/open.ts';
 import { loadChat, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
@@ -13,11 +13,11 @@ import type { Tab } from '../panes/workspace.ts';
 import { canRead, openPull } from '../plugins/git/github.ts';
 import { KeyNotice } from '../plugins/git/KeyNotice.tsx';
 import { act, useCall } from '../plugins/git/proposals.ts';
-import { isApart, refusalOf, Subjects, usePush } from '../plugins/git/PushToPull.tsx';
+import { isApart, NotAllMine, refusalOf, Subjects, usePush } from '../plugins/git/PushToPull.tsx';
 import { link } from '../plugins/git/repository.ts';
 import { say, showSnack } from '../shell/state.ts';
 import { openChat } from './actions.ts';
-import { isFinished, isOver, isTrouble, saidInFull, type BranchNow } from './branch-words.ts';
+import { hasMerged, isFinished, isOver, isTrouble, saidInFull, type BranchNow } from './branch-words.ts';
 import { getNewer, goOnWith, lookAtBranches, moving, type Refusal } from './branches.ts';
 import { About, defaultOf, Refused } from './BranchList.tsx';
 import { Notice } from './Notice.tsx';
@@ -186,6 +186,8 @@ function Card({ tabId, chat: { chat }, branch, isOff, hasProblem, goesWith, onGo
   const said = [saidInFull(branch), branch.isOpen && 'Open in your folder', isTrouble(branch) && isCurrent && meansFor(branch)].filter(Boolean).join('. ');
   /** What the user sent last. Where somebody else pushed too there is nothing to push any more, and why it was refused stays. */
   const [tried, setTried] = useState<string>();
+  /** Then it is not news any more that somebody opened a pull request by hand. */
+  const [pushed, setPushed] = useState(false);
   const pushing = usePush({ chatId: chat.id, repositoryId, branch: name }, toPush?.commit ?? tried, `pull request ${pull?.number}`);
   const refused = toPush || isApart(state) ? pushing.problem : null;
   const key = `branch:${chat.id}:${repositoryId}:${name}`;
@@ -207,7 +209,7 @@ function Card({ tabId, chat: { chat }, branch, isOff, hasProblem, goesWith, onGo
   const push = async (isMeant = false) => {
     if (pull && toPush && !pushing.isBusy && !hasProblem) {
       setTried(toPush.commit);
-      await pushing.push({ pull, toPush }, isMeant);
+      if (await pushing.push({ pull, toPush }, isMeant)) setPushed(true);
     }
     keepFocus();
   };
@@ -216,21 +218,24 @@ function Card({ tabId, chat: { chat }, branch, isOff, hasProblem, goesWith, onGo
     // Git can bring them in where the branch is open, and Puffin where it is not.
     const works = await act(key, () => (branch.isOpen ? link.call('pull', { repositoryId, how: null }) : getNewer(chat.id, repositoryId, name)));
     await lookAtBranches(chat.id);
-    if (works) showSnack(`${name} has the newer commits now`);
+    if (works) showSnack(`${visible(name)} has the newer commits now`);
     keepFocus();
   };
   const makePull = async () => {
     if (isOff || hasProblem) return;
-    if (!(await act(key, () => link.call('draftBranchPulls', { chatId: chat.id, places: [{ repositoryId, branch: name }] })))) return;
+    if (!(await act(key, () => link.call('draftBranchPulls', { chatId: chat.id, places: [{ repositoryId, branch: name }] })))) {
+      await lookAtBranches(chat.id); // Somebody can have opened one by hand.
+      return keepFocus();
+    }
     say('The agent writes the pull request');
     focusInside(openChat(chat.id).id);
   };
 
   return (
     <li className={cx('node', isCurrent && 'is-now', isFinished(branch) && 'is-over')}>
-      <i className="knot">{pull?.state === 'merged' && <Icon name="merge" />}</i>
-      <section ref={card} className="bcard" aria-label={name} tabIndex={-1} data-branch={name}>
-        <Top name={name} isCurrent={isCurrent} />
+      <i className="knot">{hasMerged(branch) && <Icon name="merge" />}</i>
+      <section ref={card} className="bcard" aria-label={visible(name)} tabIndex={-1} data-branch={name}>
+        <Top name={visible(name)} isCurrent={isCurrent} />
         {last && (
           <p>
             <bdi>{last.title}</bdi> <span className="dim">· {dayAndTime(last.at)}</span>
@@ -252,9 +257,11 @@ function Card({ tabId, chat: { chat }, branch, isOff, hasProblem, goesWith, onGo
             <Subjects toPush={toPush} />
           </ul>
         )}
-        {toPush && !toPush.result && <p>{toPush.count === 1 ? 'This commit was not made in this chat.' : 'Not all of these commits were made in this chat.'}</p>}
+        {toPush && <NotAllMine toPush={toPush} />}
         {refused && <KeyNotice problem={refusalOf(refused, state)} onMeant={() => void push(true)} />}
-        {problem && <Notice problem={problem} />}
+        {problem && !(problem.code === 'already-answered' && pushed) && (
+          <Notice problem={problem.code === 'already-answered' && pull && !toPush ? { ...problem, fix: isApart(state) ? null : 'It has this work already.' } : problem} />
+        )}
         <div ref={buttons} className="row">
           {toPush && pull && !isFinished(branch) && refused?.code !== 'diverged' && (
             <button type="button" className="filled" aria-disabled={hasProblem || pushing.isBusy || undefined} onClick={() => void push()}>
@@ -272,14 +279,14 @@ function Card({ tabId, chat: { chat }, branch, isOff, hasProblem, goesWith, onGo
             </button>
           )}
           {pull ? (
-            <button type="button" className="text" onClick={() => focusInside(openPull(pull, tabId).id)}>
+            <button key="pull" type="button" className="text" onClick={() => focusInside(openPull(pull, tabId).id)}>
               Pull request {pull.number}
             </button>
           ) : (
-            state !== 'gone' &&
+            !isFinished(branch) &&
             remote === 'GitHub' &&
             canRead() && (
-              <button type="button" className="text" aria-disabled={isOff ?? (hasProblem || isBusy || undefined)} onClick={() => void makePull()}>
+              <button key="make" type="button" className="text" aria-disabled={isOff ?? (hasProblem || isBusy || undefined)} onClick={() => void makePull()}>
                 Make a pull request
               </button>
             )

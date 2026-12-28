@@ -2,7 +2,7 @@ import type { AnyPull, PullRequest } from '../../../plugins/git/contract.ts';
 import { Delta } from '../../components/Delta.tsx';
 import { Theirs } from '../../components/Theirs.tsx';
 import { plural } from '../../lib/text.ts';
-import type { Source } from '../../../protocol/index.ts';
+import { visible, type Source } from '../../../protocol/index.ts';
 import { allPulls } from './all-pulls.ts';
 import { canRead, nameOf, nameOfAuthor, pulls } from './github.ts';
 
@@ -42,7 +42,7 @@ export function Facts({ pull: { branch, base, isDraft, state, review, checks, op
   return (
     <p className="facts">
       <span>
-        <code>{branch}</code> into <code>{base}</code>
+        <code>{visible(branch)}</code> into <code>{visible(base)}</code>
       </span>
       {lines && files !== undefined && (
         <span>

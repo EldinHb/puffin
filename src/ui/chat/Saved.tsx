@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { visible } from '../../protocol/index.ts';
 import { Icon } from '../components/Icon.tsx';
 import { useCopy } from '../shell/copy.ts';
 import type { SavedFile } from './replaced.ts';
@@ -10,12 +11,12 @@ export const Saved = ({ files, what }: { files: SavedFile[]; what: (path: ReactN
       <p>
         <Icon name="error" />
         <span>
-          {what(<code>{path}</code>)} but Puffin keeps it here, for 14 days that you use it:
+          {what(<code>{visible(path)}</code>)} but Puffin keeps it here, for 14 days that you use it:
         </span>
       </p>
       <div className="row">
-        <code tabIndex={0} role="group" aria-label={`Where your version of ${path} is`}>
-          {place}
+        <code tabIndex={0} role="group" aria-label={`Where your version of ${visible(path)} is`}>
+          {visible(place)}
         </code>
         <CopyPath path={place} />
       </div>

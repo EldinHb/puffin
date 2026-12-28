@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { ReviewItem } from '../../../protocol/index.ts';
+import { visible, type ReviewItem } from '../../../protocol/index.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { LongTheirs, Theirs } from '../../components/Theirs.tsx';
 import { plural } from '../../lib/text.ts';
@@ -28,7 +28,7 @@ export function Looked({ item: { looked, commit } }: { item: ReviewItem }) {
           <Icon name="front_hand" />
           <div>
             <p>
-              This pull request changes the rules of the project itself. The agent was told to go by those on <bdi>{rules.branch}</bdi>, so look at these yourself:
+              This pull request changes the rules of the project itself. The agent was told to go by those on <bdi>{visible(rules.branch)}</bdi>, so look at these yourself:
             </p>
             <Paths paths={rules.changed} />
           </div>
@@ -58,7 +58,7 @@ export function Looked({ item: { looked, commit } }: { item: ReviewItem }) {
           {rules && rules.read.length > 0 && (
             <div>
               <b>
-                Rules of the project that it read, from <bdi>{rules.branch}</bdi>
+                Rules of the project that it read, from <bdi>{visible(rules.branch)}</bdi>
               </b>
               <Paths paths={rules.read} />
             </div>

@@ -1,5 +1,5 @@
 import { memo, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { chatStatus, isUnhurried, toProblem, type Chat } from '../../protocol/index.ts';
+import { chatStatus, isUnhurried, toProblem, visible, type Chat } from '../../protocol/index.ts';
 import { BRANCH_CHANGES, branchOf } from '../changes/open.ts';
 import { hasResultProblem } from '../chat/results.ts';
 import { newChat, openChat, removeChat } from '../chat/actions.ts';
@@ -248,7 +248,7 @@ function BranchItem({ row: { name, all, isCurrent, isFinished }, row, onOpen }: 
   // What its pull request became says enough, and is shorter.
   const said = isFinished && main.pull ? null : mostAbout(main);
   return (
-    <button type="button" className={cx('item sub', isCurrent && 'is-now')} aria-label={[name, isCurrent && 'goes on here', said ?? pullsShort(pulls)].filter(Boolean).join(', ')} onClick={onOpen}>
+    <button type="button" className={cx('item sub', isCurrent && 'is-now')} aria-label={[visible(name), isCurrent && 'goes on here', said ?? pullsShort(pulls)].filter(Boolean).join(', ')} onClick={onOpen}>
       <Icon name={isWrong ? 'error' : isCurrent ? 'check_circle' : 'call_split'} filled={isCurrent && !isWrong} className={isWrong ? 'trouble' : isCurrent ? 'nowmark' : undefined} />
       <span className="t">
         <BranchName name={name} />

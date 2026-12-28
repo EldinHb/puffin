@@ -1,5 +1,5 @@
 import type { git as contract, GitFile, GitState, PushPlan } from '../../../plugins/git/contract.ts';
-import { toProblem, type KeptCommit, type Problem } from '../../../protocol/index.ts';
+import { toProblem, visible, type KeptCommit, type Problem } from '../../../protocol/index.ts';
 import type { SavedFile } from '../../chat/replaced.ts';
 import { fileKey, wanted } from '../../changes/open.ts';
 import { onBack } from '../../client.ts';
@@ -105,7 +105,7 @@ export async function tick(repositoryId: string, files: GitFile[], isStaged: boo
   }
 }
 
-const named = (files: GitFile[]) => (files.length === 1 ? nameOf(files[0]!.path) : plural(files.length, 'file'));
+const named = (files: GitFile[]) => (files.length === 1 ? visible(nameOf(files[0]!.path)) : plural(files.length, 'file'));
 
 /** Without a question, because it can be taken back. */
 export async function discard(repositoryId: string, files: GitFile[]) {
@@ -188,7 +188,7 @@ export const askPush = (repositoryId: string) =>
 export async function push(repositoryId: string, plan: PushPlan, isMeant = false) {
   change(repositoryId, { plan: null });
   const works = await act(repositoryId, 'push', async () => void (await link.call('push', { repositoryId, planId: plan.planId, isMeant })), ({ code }) => (code === 'diverged' ? 'pull' : code === 'too-late' ? 'push' : code === 'has-key' ? { push: plan } : null));
-  if (works) showSnack(`Pushed to ${plan.branch}.`);
+  if (works) showSnack(`Pushed to ${visible(plan.branch)}.`);
 }
 
 export async function pull(repositoryId: string, how: 'merge' | 'rebase' | null = null) {
@@ -214,12 +214,12 @@ export const branchesOf = async (repositoryId: string) => (await link.call('bran
 
 export async function switchTo(repositoryId: string, branch: string, isNew = false) {
   const works = await act(repositoryId, 'other', () => link.call('switchTo', { repositoryId, branch, isNew }));
-  if (works) say(`Now on ${branch}`);
+  if (works) say(`Now on ${visible(branch)}`);
   return works;
 }
 
 export async function removeBranch(repositoryId: string, branch: string) {
-  if (await act(repositoryId, 'other', async () => void (await link.call('removeBranch', { repositoryId, branch })))) showSnack(`${branch} is removed.`);
+  if (await act(repositoryId, 'other', async () => void (await link.call('removeBranch', { repositoryId, branch })))) showSnack(`${visible(branch)} is removed.`);
 }
 
 export const giveUp = (repositoryId: string) =>
@@ -230,7 +230,7 @@ export const giveUp = (repositoryId: string) =>
 
 const namesOf = (commits: KeptCommit[]) => `“${commits[0]!.title}”${commits.length > 1 ? ` and ${plural(commits.length - 1, 'more commit')}` : ''}`;
 
-export const branchName = ({ branch, head }: Pick<GitState, 'branch' | 'head'>) => branch ?? (head ? `No branch, at ${head.slice(0, 7)}` : 'No branch');
+export const branchName = ({ branch, head }: Pick<GitState, 'branch' | 'head'>) => (branch !== null ? visible(branch) : head ? `No branch, at ${head.slice(0, 7)}` : 'No branch');
 
 /** The first state of a repository, also when no list follows it. */
 export const stateSoon = (repositoryId: string) =>

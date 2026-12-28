@@ -1,5 +1,6 @@
 import type { TabType, WindowPlugin } from '../../../plugin-api/index.ts';
 import type { GitState } from '../../../plugins/git/contract.ts';
+import { visible } from '../../../protocol/index.ts';
 import { engineState } from '../../client.ts';
 import { drawNow, focusInside } from '../../lib/focus.ts';
 import { say, showSide, showSnack } from '../../shell/state.ts';
@@ -100,7 +101,7 @@ export const gitWindow: WindowPlugin = {
         .slice(0, 5)
         .map(({ name }) => ({
           id: `branch ${id} ${name}`,
-          title: `Switch to ${name}`,
+          title: `Switch to ${visible(name)}`,
           sub: all.length > 1 ? engineState().repositories.find((one) => one.id === id)?.name ?? '' : '',
           icon: 'call_split',
           kind: 'Branch',

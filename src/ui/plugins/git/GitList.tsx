@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { GitFile, GitState, PushPlan } from '../../../plugins/git/contract.ts';
-import { toProblem } from '../../../protocol/index.ts';
+import { toProblem, visible } from '../../../protocol/index.ts';
 import { Saved } from '../../chat/Saved.tsx';
 import { useEngine } from '../../client.ts';
 import { Icon } from '../../components/Icon.tsx';
@@ -103,12 +103,12 @@ async function chooseBranch(anchor: HTMLElement, repositoryId: string, now: stri
   try {
     const all = await branchesOf(repositoryId);
     const old = all.filter(({ name, isHere, isMerged }) => isHere && isMerged && name !== now);
-    const remove = () => openMenu(anchor, 'Remove a branch', [{ head: 'All of it is in this branch too' }, ...old.slice(0, MOST_IN_MENU).map(({ name }): MenuItem => ({ text: name, icon: 'delete', run: () => void removeBranch(repositoryId, name) }))]);
+    const remove = () => openMenu(anchor, 'Remove a branch', [{ head: 'All of it is in this branch too' }, ...old.slice(0, MOST_IN_MENU).map(({ name }): MenuItem => ({ text: visible(name), icon: 'delete', run: () => void removeBranch(repositoryId, name) }))]);
     openMenu(anchor, 'Branch', [
       { text: 'New branch', icon: 'add', run: () => change(repositoryId, { isNamingBranch: true }) },
       ...(old.length ? [{ text: 'Remove a branch', icon: 'delete', run: remove } as const] : []),
       { head: all.length > MOST_IN_MENU ? 'The newest. Command K finds the others' : 'Branches' },
-      ...all.slice(0, MOST_IN_MENU).map(({ name, isHere }): MenuItem => ({ text: name, sub: isHere ? null : 'Not on this computer yet', checked: name === now, run: () => void (name !== now && switchTo(repositoryId, name)) })),
+      ...all.slice(0, MOST_IN_MENU).map(({ name, isHere }): MenuItem => ({ text: visible(name), sub: isHere ? null : 'Not on this computer yet', checked: name === now, run: () => void (name !== now && switchTo(repositoryId, name)) })),
     ]);
   } catch (error) {
     showSnack(toProblem(error).message);
@@ -357,10 +357,11 @@ function Tick({ isOn, isPart, label, onChange }: { isOn: boolean; isPart: boolea
 
 function FileRow({ repositoryId, file }: { repositoryId: string; file: GitFile }) {
   const { path, from, staged } = file;
+  const shown = visible(path);
   const more = useRef<HTMLButtonElement>(null);
   const place = { kind: 'own', repositoryId } as const;
   const showMenu = () =>
-    openMenu(more.current!, `File: ${path}`, [
+    openMenu(more.current!, `File: ${shown}`, [
       ...(file.change !== 'deleted' && isOn('files') ? [{ text: 'Open the file', icon: 'draft', run: () => focusInside(openFile(place, path).id) } as const] : []),
       { text: 'Discard the changes', icon: 'undo', run: () => void discard(repositoryId, [file]) },
     ]);
@@ -379,14 +380,14 @@ function FileRow({ repositoryId, file }: { repositoryId: string; file: GitFile }
         showMenu();
       }}
     >
-      <Tick isOn={staged === 'yes'} isPart={staged === 'part'} label={`In the next commit: ${path}`} onChange={flip} />
-      <button type="button" className="item" data-tip={from ? `${path}. ${FROM} ${from}` : path} onClick={() => openDiff(repositoryId, path)} onKeyDown={onKeyDown}>
+      <Tick isOn={staged === 'yes'} isPart={staged === 'part'} label={`In the next commit: ${shown}`} onChange={flip} />
+      <button type="button" className="item" data-tip={from ? `${shown}. ${FROM} ${visible(from)}` : shown} onClick={() => openDiff(repositoryId, path)} onKeyDown={onKeyDown}>
         <span className="t">
-          {nameOf(path)} <small>{folderOf(path)}</small>
+          {nameOf(shown)} <small>{folderOf(shown)}</small>
         </span>
         <small className={cx(file.change === 'conflict' && 'problem')}>{CHANGES[file.change]}</small>
       </button>
-      <button ref={more} type="button" className="icon" aria-label={`More for ${path}`} aria-haspopup="menu" onClick={showMenu}>
+      <button ref={more} type="button" className="icon" aria-label={`More for ${shown}`} aria-haspopup="menu" onClick={showMenu}>
         <Icon name="more_horiz" />
       </button>
     </div>
@@ -474,7 +475,8 @@ function Commit({ commit: { id, title, at } }: { commit: GitState['unpushed'][nu
 function AskPush({ repositoryId, plan }: { repositoryId: string; plan: PushPlan }) {
   const cancel = useRef<HTMLButtonElement>(null);
   const id = useId();
-  const { address, branch, isNewBranch, commits, more } = plan;
+  const { address, isNewBranch, commits, more } = plan;
+  const branch = visible(plan.branch);
   const close = () => change(repositoryId, { plan: null });
   const count = commits.length + more;
   return (

@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { visible } from '../../protocol/index.ts';
 import { keepAndRemove, removeNow } from '../chat/actions.ts';
 import { Notice } from '../chat/Notice.tsx';
 import { nameOf } from '../chat/repositories.ts';
@@ -8,7 +9,7 @@ import { Confirm } from './Confirm.tsx';
 import { removal, type OwnBranch, type Removal as Asked } from './state.ts';
 
 /** "feature", and with more repositories "feature in garden-planner" */
-export const branchNames = (branches: OwnBranch[], hasMore: boolean) => listed(branches.map(({ repositoryId, name }) => (hasMore ? `${name} in ${nameOf(repositoryId)}` : name)));
+export const branchNames = (branches: OwnBranch[], hasMore: boolean) => listed(branches.map(({ repositoryId, name }) => (hasMore ? `${visible(name)} in ${nameOf(repositoryId)}` : visible(name))));
 
 /** Asks before a chat goes that is the only one to show some of its work. Any other chat goes at once. */
 export function Removal({ chatId, title, branches, hasMore, leave }: Asked) {

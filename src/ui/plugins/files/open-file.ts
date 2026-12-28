@@ -1,6 +1,6 @@
 import { Text } from '@codemirror/state';
 import type { FileText } from '../../../plugins/files/contract.ts';
-import { toProblem, type Place, type Problem } from '../../../protocol/index.ts';
+import { toProblem, visible, type Place, type Problem } from '../../../protocol/index.ts';
 import { talkAbout } from '../../changes/open.ts';
 import { engineState } from '../../client.ts';
 import { Editor } from '../../editor/editor.ts';
@@ -184,7 +184,7 @@ export class OpenFile {
       this.settle(saved.version, doc);
       this.set({ seen: 'text' });
       this.keepDraft(this.editor?.view.state.doc ?? doc);
-      say(`${nameOf(path)} is saved`);
+      say(`${visible(nameOf(path))} is saved`);
     } catch (error) {
       const problem = toProblem(error);
       this.set(problem.code === 'file-changed' ? { hasClash: true } : { problem });

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { TabProps } from '../../../plugin-api/index.ts';
-import type { Problem } from '../../../protocol/index.ts';
+import { visible, type Problem } from '../../../protocol/index.ts';
 import { Notice } from '../../chat/Notice.tsx';
 import { Path } from '../../chat/Result.tsx';
 import { engineState } from '../../client.ts';
@@ -50,7 +50,7 @@ export function FileTab({ about, kept, keep }: TabProps) {
     <div className="fileview">
       <header className="filebar">
         <PlaceMark place={place} />
-        <span className="path file" data-tip={path} data-tip-if-cut>
+        <span className="path file" data-tip={visible(path)} data-tip-if-cut>
           <Path path={path} />
         </span>
         {isUnsaved && canWrite && !hasClash && !isGone && (
@@ -118,7 +118,7 @@ export function FileTab({ about, kept, keep }: TabProps) {
             )}
           </Instead>
         ) : isGone ? (
-          <Instead title={`${nameOf(path)} is not there any more`} text="When it comes back, it shows here.">
+          <Instead title={`${visible(nameOf(path))} is not there any more`} text="When it comes back, it shows here.">
             <button type="button" className="tonal" onClick={() => closeThis(about)}>
               Close this tab
             </button>

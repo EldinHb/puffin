@@ -1,4 +1,4 @@
-import type { ChangedRepository, Chat, Repository, ResultItem } from '../../protocol/index.ts';
+import { visible, type ChangedRepository, type Chat, type Repository, type ResultItem } from '../../protocol/index.ts';
 import { listed, plural } from '../lib/text.ts';
 
 // What the user should know before Accept, in words. A note that is the same for all repositories is
@@ -40,7 +40,7 @@ export function notesOn(result: Pick<ResultItem, 'repositories'>, chat: Chat, al
       ...(gaps.includes('changing-files') ? ['Accept may leave out files that kept changing at the end of the work.'] : []),
       ...notes,
       ...(skippedHooks.length ? [`Accept does not run your ${listed(skippedHooks)} ${skippedHooks.length === 1 ? 'hook' : 'hooks'}.${needsTests ? ' A test command can do that check.' : ''}`] : []),
-      ...(missing.length ? [`${tests ? 'The tests ran' : 'The agent worked'} without ${listed(missing)}, because git leaves ${missing.length === 1 ? 'it' : 'them'} out of a copy.`] : []),
+      ...(missing.length ? [`${tests ? 'The tests ran' : 'The agent worked'} without ${listed(missing.map(visible))}, because git leaves ${missing.length === 1 ? 'it' : 'them'} out of a copy.`] : []),
     ];
   };
   const own = new Map(result.repositories.map((one) => [one.repositoryId, notesOf(one)]));

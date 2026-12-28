@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { isUnhurried, resultStatus, type ChangedFile, type ChangedRepository, type Problem, type ResultItem, type StatusIcon, type TestRun } from '../../protocol/index.ts';
+import { isUnhurried, resultStatus, visible, type ChangedFile, type ChangedRepository, type Problem, type ResultItem, type StatusIcon, type TestRun } from '../../protocol/index.ts';
 import { openChanges } from '../changes/open.ts';
 import { useEngine } from '../client.ts';
 import { Delta } from '../components/Delta.tsx';
@@ -12,7 +12,7 @@ import { useStore } from '../lib/store.ts';
 import { canRunText, listed, plainOutput, plural } from '../lib/text.ts';
 import { canRead } from '../plugins/git/github.ts';
 import { draftPulls, useCall } from '../plugins/git/proposals.ts';
-import { PushToPull } from '../plugins/git/PushToPull.tsx';
+import { PushInstead, PushToPull, useTaken } from '../plugins/git/PushToPull.tsx';
 import { PluginLines } from '../plugins/outside/slots.tsx';
 import { openRepositorySettings } from '../settings/open.ts';
 import { openMenu } from '../shell/state.ts';
@@ -371,7 +371,7 @@ export function Files({ files, clashes = [], onOpen }: { files: ChangedFile[]; c
       {(isAll ? files : files.slice(0, FILES_AT_FIRST)).map((file) => {
         const row = (
           <>
-            <span className="path file" data-tip={file.path}>
+            <span className="path file" data-tip={visible(file.path)}>
               <Path path={file.path} />
             </span>
             <FileFacts file={file} isClashing={clashes.includes(file.path)} />
@@ -398,7 +398,8 @@ export function FileFacts({ file: { change, canRun, isBinary }, isClashing = fal
 }
 
 /** A long path loses letters in its folders, never in the name of the file. */
-export function Path({ path }: { path: string }) {
+export function Path({ path: raw }: { path: string }) {
+  const path = visible(raw);
   const at = path.lastIndexOf('/') + 1;
   return (
     <>
@@ -448,15 +449,18 @@ const Notes = ({ title, texts, children }: { title?: string; texts: string[]; ch
     </div>
   );
 
-const IntoBranch = ({ accepted: { branch, commit, newer, isElsewhere, isNewBranch } }: { accepted: NonNullable<ChangedRepository['accepted']> }) => (
-  <>
-    <b>Accepted into {isNewBranch && 'the new branch '}{branch}</b> on this computer. <code>{commit.slice(0, 7)}</code>
-    {(isElsewhere || isNewBranch || newer > 0) && '.'}
-    {isNewBranch && ' Your own branch and files are as they were.'}
-    {isElsewhere && !isNewBranch && ` Your folder is not on ${branch}, so the files there did not change. Switch to ${branch} to see the work.`}
-    {newer > 0 && ` There ${newer === 1 ? 'was 1 newer commit' : `were ${newer} newer commits`} on ${branch} that the agent and the tests did not see.`}
-  </>
-);
+const IntoBranch = ({ accepted: { branch: name, commit, newer, isElsewhere, isNewBranch } }: { accepted: NonNullable<ChangedRepository['accepted']> }) => {
+  const branch = visible(name);
+  return (
+    <>
+      <b>Accepted into {isNewBranch && 'the new branch '}{branch}</b> on this computer. <code>{commit.slice(0, 7)}</code>
+      {(isElsewhere || isNewBranch || newer > 0) && '.'}
+      {isNewBranch && ' Your own branch and files are as they were.'}
+      {isElsewhere && !isNewBranch && ` Your folder is not on ${branch}, so the files there did not change. Switch to ${branch} to see the work.`}
+      {newer > 0 && ` There ${newer === 1 ? 'was 1 newer commit' : `were ${newer} newer commits`} on ${branch} that the agent and the tests did not see.`}
+    </>
+  );
+};
 
 /** What the user saved at the very moment that Accept replaced the file. It can come a moment after the rest. */
 const SavedMeanwhile = ({ saved }: { saved: NonNullable<ChangedRepository['accepted']>['saved'] }) => (
@@ -487,21 +491,37 @@ function AcceptedInPart({ item }: { item: ResultItem }) {
   );
 }
 
-/** Only from a new branch, and until there is one. */
-function ToPullRequest({ item }: { item: ResultItem }) {
+/** Only from a new branch, and until there is one. The button stands beside the children, and what came of it below them. */
+function ToPullRequest({ item, children }: { item: ResultItem; children: ReactNode }) {
   const { isBusy, problem } = useCall(item.id);
+  const isRefused = problem?.code === 'already-answered';
+  const branches = useEngine((state) => state.chats.get(item.chatId)?.chat.repositories);
+  const places = item.repositories.flatMap(({ repositoryId, accepted }) => (accepted ? [{ repositoryId, branch: accepted.branch }] : []));
+  const { taken, isUnsure } = useTaken(item.chatId, places, problem, isRefused);
+  const ofChat = ({ repositoryId, branch }: (typeof places)[number]) => branches?.find((one) => one.repositoryId === repositoryId)?.branches?.find(({ name }) => name === branch);
+  /** With a pull request, also one that somebody made elsewhere, or merged without one. */
+  const isDone = (place: (typeof places)[number]) => {
+    const { isMerged, pull } = ofChat(place) ?? {};
+    return isMerged || (pull && (pull.wasMerged || pull.endedAt === undefined)) || taken.some(({ repositoryId }) => repositoryId === place.repositoryId);
+  };
+  const free = places.some(isDone) ? places.filter((place) => ofChat(place) && !isDone(place)) : places;
   const isThere = useEngine((state) => {
     const chat = state.chats.get(item.chatId);
     return chat === undefined || isAtWork(chat) || chat.items.some((one) => one.kind === 'pull-request' && one.state !== 'dropped' && one.createdAt > item.createdAt);
   });
-  if (isThere || !canRead() || !item.repositories.some(({ accepted }) => accepted?.isNewBranch)) return null;
+  if (isThere || !canRead() || !item.repositories.some(({ accepted }) => accepted?.isNewBranch)) return <div className="row">{children}</div>;
   return (
     <>
-      <button type="button" className="tonal" aria-disabled={isBusy || undefined} onClick={() => void draftPulls(item)}>
-        <Icon name="merge" />
-        Make a pull request
-      </button>
-      {problem && <Notice problem={problem} />}
+      <div className="row">
+        {children}
+        {free.length > 0 && !isUnsure && (
+          <button type="button" className="tonal" aria-disabled={isBusy || undefined} onClick={() => void draftPulls(item, free.length < places.length ? free : undefined)}>
+            <Icon name="merge" />
+            Make a pull request{free.length < places.length && ` for ${listed(free.map(({ repositoryId }) => nameOf(repositoryId)))}`}
+          </button>
+        )}
+      </div>
+      {taken.length > 0 ? <PushInstead chatId={item.chatId} taken={taken} problem={problem} /> : problem && <Notice problem={problem} />}
     </>
   );
 }
@@ -513,17 +533,19 @@ const NotDone = ({ item }: { item: ResultItem }) => {
 
 function Accepted({ item, count }: { item: ResultItem; count: string }) {
   const isLast = useIsLast(item);
+  const isRefused = useCall(item.id).problem?.code === 'already-answered';
+  const isAsked = useEngine((state) => state.chats.get(item.chatId)?.items.some((one) => one.kind === 'pull-request' && one.state === 'open') ?? false);
+  const isElsewhere = isRefused || isAsked; // The push stands with the refusal, or on the card with the pull request to open.
   return (
     <Entering as="div" kind="rise" className="msg accepted" id={`${item.id}-answer`}>
       <Repositories result={item}>{WhereItWent}</Repositories>
       <NotDone item={item} />
-      <div className="row">
+      <ToPullRequest item={item}>
         <button type="button" className="text" onClick={() => openChanges(item)}>
           {count}
         </button>
-        <ToPullRequest item={item} />
-      </div>
-      {isLast && <PushToPull item={item} />}
+      </ToPullRequest>
+      {isLast && !isElsewhere && <PushToPull item={item} />}
     </Entering>
   );
 }

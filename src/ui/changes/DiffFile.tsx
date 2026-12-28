@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
-import { toProblem, type FileDiff } from '../../protocol/index.ts';
+import { toProblem, visible, type FileDiff } from '../../protocol/index.ts';
 import { exactPieces } from '../chat/exact.ts';
 import { highlightLines, type CodePiece } from '../chat/markdown/highlight.ts';
 import { Notice } from '../chat/Notice.tsx';
@@ -90,11 +90,11 @@ export function DiffFile({ id, path, facts, size, version, load, canRun, onLine,
   };
 
   return (
-    <section ref={section} className="dfile" data-file={id} aria-label={path}>
+    <section ref={section} className="dfile" data-file={id} aria-label={visible(path)}>
       <h4>
         <button type="button" aria-expanded={isOpen} onClick={fold}>
           <Icon name="chevron_right" />
-          <span className="path file" data-tip={path}>
+          <span className="path file" data-tip={visible(path)}>
             <Path path={path} />
           </span>
           {facts}

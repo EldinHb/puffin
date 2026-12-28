@@ -1,5 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { Found } from '../../../plugins/search/contract.ts';
+import { visible } from '../../../protocol/index.ts';
 import { useEngine } from '../../client.ts';
 import { Icon } from '../../components/Icon.tsx';
 import type { IconName } from '../../icons/icons.ts';
@@ -95,10 +96,10 @@ const FileHits = memo(function FileHits({ file, hasMore }: { file: FileFound; ha
   const toggle = () => shutFiles.set((all) => new Set(isShut ? [...all].filter((one) => one !== key) : [...all, key]));
   return (
     <>
-      <button type="button" className="item dir" aria-expanded={!isShut} data-tip={path} data-tip-if-cut onClick={toggle}>
+      <button type="button" className="item dir" aria-expanded={!isShut} data-tip={visible(path)} data-tip-if-cut onClick={toggle}>
         <Icon name="chevron_right" />
         <span className="t">
-          {nameOf(path)} <small>{[repository, folderOf(path)].filter(Boolean).join(', ')}</small>
+          {visible(nameOf(path))} <small>{[repository, visible(folderOf(path))].filter(Boolean).join(', ')}</small>
         </span>
         <small>{lines.length}</small>
       </button>

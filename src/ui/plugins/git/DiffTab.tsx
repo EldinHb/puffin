@@ -1,6 +1,7 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import type { TabProps } from '../../../plugin-api/index.ts';
 import type { GitFile } from '../../../plugins/git/contract.ts';
+import { visible } from '../../../protocol/index.ts';
 import { DiffFile, type LineAct } from '../../changes/DiffFile.tsx';
 import { fileKey, wanted } from '../../changes/open.ts';
 import { Notice } from '../../chat/Notice.tsx';
@@ -35,7 +36,7 @@ export function DiffTab({ about: repositoryId }: TabProps) {
         value && (
           <>
             <p className="lede">
-              {value.files.length ? `${plural(value.files.length, 'file')} changed` : 'Nothing is changed'} <span className="dim">{value.branch ? `on ${value.branch}` : branchName(value)}</span>
+              {value.files.length ? `${plural(value.files.length, 'file')} changed` : 'Nothing is changed'} <span className="dim">{value.branch ? `on ${visible(value.branch)}` : branchName(value)}</span>
             </p>
             {value.files.map((file) => (
               <FileParts key={file.path} repositoryId={repositoryId} head={value.head} file={file} scroller={scroller} />
@@ -63,7 +64,7 @@ function FileParts({ repositoryId, head, file, scroller }: { repositoryId: strin
       facts={
         <>
           {parts.length > 1 && <small className="dim">{part === 'commit' ? 'In the next commit' : 'Not in it yet'}</small>}
-          {change !== 'changed' && <small className="dim">{from ? `${FROM} ${from}` : CHANGES[change]}</small>}
+          {change !== 'changed' && <small className="dim">{from ? `${FROM} ${visible(from)}` : CHANGES[change]}</small>}
         </>
       }
       size={ROOM}

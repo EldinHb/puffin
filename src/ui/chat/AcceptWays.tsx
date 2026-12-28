@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import type { BranchesOf, Chat, ResultItem } from '../../protocol/index.ts';
+import { visible, type BranchesOf, type Chat, type ResultItem } from '../../protocol/index.ts';
 import { request } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { arrived } from '../lib/arrivals.ts';
@@ -48,6 +48,7 @@ export function AcceptWays({ item, chat, isReady, isWaiting }: { item: ResultIte
   const isKnown = places !== undefined && suggested !== undefined;
   const ways = waysFor(item, chat, places ?? []);
   const { first, target, buildsOn, main, others, about } = ways;
+  const below = listed(buildsOn.map(visible));
   const isNaming = isAsked || first === 'new';
   const name = text ?? typed ?? suggested ?? '';
 
@@ -66,7 +67,7 @@ export function AcceptWays({ item, chat, isReady, isWaiting }: { item: ResultIte
 
   if (!isKnown) return <div className="row end waits" />;
 
-  const into = target ? `Accept into ${target}` : 'Accept';
+  const into = target ? `Accept into ${visible(target)}` : 'Accept';
   const move = async (branch: string | null) => {
     const missing = await moveTo(item, branch);
     if (missing) setNeeds(missing);
@@ -77,8 +78,8 @@ export function AcceptWays({ item, chat, isReady, isWaiting }: { item: ResultIte
   };
   const askWhich = (anchor: HTMLElement) =>
     openMenu(anchor, 'Another new branch', [
-      { text: `Separate, from ${main ?? 'the default branch'}`, sub: `Without the commits of ${listed(buildsOn)}. ${LOOK_FIRST}`, icon: 'call_split', run: () => void move(null) },
-      { text: `Builds on ${listed(buildsOn)}`, sub: 'The new branch has those commits too.', icon: 'account_tree', run: askName },
+      { text: `Separate, from ${visible(main ?? 'the default branch')}`, sub: `Without the commits of ${below}. ${LOOK_FIRST}`, icon: 'call_split', run: () => void move(null) },
+      { text: `Builds on ${below}`, sub: 'The new branch has those commits too.', icon: 'account_tree', run: askName },
     ]);
   const askOther = (anchor: HTMLElement) =>
     openMenu(
@@ -86,8 +87,8 @@ export function AcceptWays({ item, chat, isReady, isWaiting }: { item: ResultIte
       'Accept',
       buildsOn.length
         ? [
-            ...others.map((one) => ({ text: `Put it on ${one}`, sub: LOOK_FIRST, icon: 'account_tree' as const, run: () => void move(one) })),
-            { text: 'Another new branch', sub: `Separate, or one that builds on ${listed(buildsOn)}.`, icon: 'call_split', run: () => askWhich(anchor) },
+            ...others.map((one) => ({ text: `Put it on ${visible(one)}`, sub: LOOK_FIRST, icon: 'account_tree' as const, run: () => void move(one) })),
+            { text: 'Another new branch', sub: `Separate, or one that builds on ${below}.`, icon: 'call_split', run: () => askWhich(anchor) },
           ]
         : [
             { text: into, sub: 'The changes come into your own branch, on this computer only.', icon: 'check', run: () => void accept(item) },
@@ -109,7 +110,7 @@ export function AcceptWays({ item, chat, isReady, isWaiting }: { item: ResultIte
       <p className="dim">{[IN_COPY, about].filter(Boolean).join(' ')}</p>
       {needs.length > 0 && !isNaming && (
         <p role="status">
-          This work needs the commits of {listed(needs)}, so it cannot be separate. Nothing changed. It can go into a new branch that builds on {listed(needs)}.
+          This work needs the commits of {listed(needs.map(visible))}, so it cannot be separate. Nothing changed. It can go into a new branch that builds on {listed(needs.map(visible))}.
         </p>
       )}
       {isNaming && (
@@ -117,7 +118,7 @@ export function AcceptWays({ item, chat, isReady, isWaiting }: { item: ResultIte
           <Name key={String(isAsked)} name={name} isAsked={isAsked} isWaiting={isWaiting} onName={(next) => (setText(next), typeBranch(item.chatId, next))} />
           <p className="dim">
             {item.repositories.length > 1 && 'Each repository gets a branch with this name. '}
-            {buildsOn.length > 0 && `It has the commits of ${listed(buildsOn)} too. `}
+            {buildsOn.length > 0 && `It has the commits of ${below} too. `}
             {BESIDE}
           </p>
         </>
@@ -168,7 +169,7 @@ function Main({ ways: { first, main, target }, isNaming, isReady, isOff, hasName
   if (needs.length) {
     return (
       <button key="build" type="button" className={className} aria-disabled={isOff} onClick={onBuild}>
-        Build on {listed(needs)}
+        Build on {listed(needs.map(visible))}
       </button>
     );
   }
@@ -180,8 +181,8 @@ function Main({ ways: { first, main, target }, isNaming, isReady, isOff, hasName
     );
   }
   return (
-    <button key={first} type="button" className={className} aria-disabled={isOff} aria-label={first === 'into' && target ? `Accept into ${target}` : undefined} onClick={first === 'main' ? onMain : onInto}>
-      {first === 'main' ? `Go on from ${main ?? 'the default branch'}` : <Into target={target} />}
+    <button key={first} type="button" className={className} aria-disabled={isOff} aria-label={first === 'into' && target ? `Accept into ${visible(target)}` : undefined} onClick={first === 'main' ? onMain : onInto}>
+      {first === 'main' ? `Go on from ${visible(main ?? 'the default branch')}` : <Into target={target} />}
     </button>
   );
 }

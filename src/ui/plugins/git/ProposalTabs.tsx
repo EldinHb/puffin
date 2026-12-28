@@ -1,6 +1,6 @@
 import { useEffect, type ReactNode } from 'react';
 import type { TabProps } from '../../../plugin-api/index.ts';
-import { toProblem, type Item, type PullRequestItem, type ReviewItem } from '../../../protocol/index.ts';
+import { toProblem, visible, type Item, type PullRequestItem, type ReviewItem } from '../../../protocol/index.ts';
 import { partsOf } from '../../changes/open.ts';
 import { Notice } from '../../chat/Notice.tsx';
 import { SourceLink } from '../../chat/SourceLink.tsx';
@@ -14,6 +14,7 @@ import { accounts } from './github.ts';
 import { KeyNotice } from './KeyNotice.tsx';
 import { Looked } from './Looked.tsx';
 import { Facts, usePull, Which } from './PullFacts.tsx';
+import { PushInstead, useTaken } from './PushToPull.tsx';
 import { drop, editPull, editReview, forget, isOutdated, openPulls, postReview, pullEdits, pullKey, reviewEdits, reviewOf, useCall, waitingDrafts, type Says } from './proposals.ts';
 
 const itemOf = (about: string, state = engineState()): Item | undefined => {
@@ -84,6 +85,9 @@ function Drafts({ item }: { item: PullRequestItem }) {
   const waiting = waitingDrafts(item);
   const opened = item.drafts.flatMap(({ opened }) => opened ?? []);
   const wrong = problem ?? item.problem;
+  const { taken, isUnsure } = useTaken(item.chatId, waiting, wrong, waiting.length > 0 && !isBusy);
+  const free = waiting.filter(({ repositoryId }) => !taken.some((one) => one.repositoryId === repositoryId));
+  const open = (isMeant: boolean) => void openPulls(item, isMeant, taken.length ? free.map(({ repositoryId }) => repositoryId) : undefined);
   return (
     <>
       <h2>{waiting.length > 1 ? `${waiting.length} pull requests to open` : waiting.length ? 'Pull request to open' : opened.length > 1 ? 'The pull requests are open' : 'The pull request is open'}</h2>
@@ -93,16 +97,19 @@ function Drafts({ item }: { item: PullRequestItem }) {
       {waiting.map((draft) => (
         <Draft key={draft.repositoryId} itemId={item.id} draft={draft} isBusy={isBusy} />
       ))}
-      {wrong && <KeyNotice problem={wrong} onMeant={() => void openPulls(item, true)} />}
+      {taken.length > 0 && <PushInstead chatId={item.chatId} taken={taken} problem={wrong} isWritten />}
+      {wrong && (!taken.length || wrong.code !== 'already-answered') && <KeyNotice problem={wrong} onMeant={() => open(true)} />}
       {!waiting.length && wrong?.code === 'sent-otherwise' && <NotSent item={item} />}
       {waiting.length > 0 && (
         <div className="row end">
           <button type="button" className="text" aria-disabled={isBusy || undefined} onClick={() => void drop(item)}>
             Put away
           </button>
-          <button type="button" className="filled" aria-disabled={isBusy || undefined} onClick={() => void openPulls(item)}>
-            {isBusy ? 'Opening…' : waiting.length > 1 ? `Open ${waiting.length} pull requests` : 'Open pull request'}
-          </button>
+          {free.length > 0 && !isUnsure && (
+            <button type="button" className="filled" aria-disabled={isBusy || undefined} onClick={() => !isBusy && open(false)}>
+              {isBusy ? 'Opening…' : free.length > 1 ? `Open ${free.length} pull requests` : taken.length ? `Open the one for ${free[0]!.repository}` : 'Open pull request'}
+            </button>
+          )}
         </div>
       )}
     </>
@@ -142,7 +149,7 @@ function Draft({ itemId, draft: { repositoryId, repository, branch, base, title,
     <section className="promptform" aria-label={`Pull request for ${repository}`}>
       <Sender repositoryId={repositoryId} to={repository} />
       <p className="dim">
-        <code>{branch}</code> into <code>{base}</code>
+        <code>{visible(branch)}</code> into <code>{visible(base)}</code>
       </p>
       <label>
         <span>Title</span>
@@ -230,7 +237,7 @@ function Review({ item, isInView }: { item: ReviewItem; isInView: boolean }) {
         </div>
       </div>
       {comments.map(({ id, path, line, side, code, text, isTicked }) => {
-        const place = `${path}:${line}`;
+        const place = `${visible(path)}:${line}`;
         return (
           <section key={id} className="promptform comment" aria-label={`Comment on ${place}`}>
             <label className="tickline">
