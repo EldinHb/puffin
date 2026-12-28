@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import { accountFaults, askedBy, goesWith, MICROSOFT, signInHost, fitsField, KB, Manifest, MB, NEED_WHICH, PLUGIN_API, plainOf, PRODUCT, fileSize, surfacesLeft, surfacesOfOther, unreadable, visible, type Finding } from '../protocol/index.ts';
+import { accountFaults, askedBy, goesWith, MICROSOFT, signInHost, fitsField, KB, Manifest, MB, NEED_WHICH, PLUGIN_API, plainOf, PRODUCT, SPECIALIST_SIZES, fileSize, surfacesLeft, surfacesOfOther, unreadable, visible, type Finding } from '../protocol/index.ts';
 import { toolName } from './plugin-agents.ts';
 import { hashOf, isPlain, readFolder, shown, type PluginFiles } from '../system/plugin-files.ts';
 
@@ -177,8 +177,8 @@ function checkAdds({ description, categories, tabs, commands, settings, hasSetti
 }
 
 /** What agents get of it. Also fills in what is in the files with instructions, so that everyone who has the manifest has all words. */
-function checkAgent({ agent, code, commands, permissions, id }: Manifest, files: Map<string, Buffer>, say: (level: Finding['level'], where: string, message: string) => void) {
-  const { tools, skills, prompts } = agent ?? { tools: [], skills: [], prompts: [] };
+function checkAgent({ agent, code, commands, permissions, needs, id }: Manifest, files: Map<string, Buffer>, say: (level: Finding['level'], where: string, message: string) => void) {
+  const { tools, skills, prompts, specialists } = agent ?? { tools: [], skills: [], prompts: [], specialists: [] };
   const fault = (where: string, message: string) => say('error', `plugin.json: agent.${where}`, message);
   const line = (where: string, text: string, most: number) => {
     if (!isPlain(text) || text.trim() !== text || text.length > most) fault(where, `This has to be one line of ${most} characters at most, without characters that cannot be seen.`);
@@ -187,7 +187,7 @@ function checkAgent({ agent, code, commands, permissions, id }: Manifest, files:
     if (!text.trim() || text.length > most || visible(text) !== text) fault(where, `This has to be a text of ${most.toLocaleString('en')} characters at most, without characters that cannot be seen.`);
   };
   if (tools.length && !permissions.includes('agents:tools')) fault('tools', 'Tools for agents need the right “agents:tools” in permissions.');
-  if ((skills.length || prompts.length) && !permissions.includes('agents:words')) fault(skills.length ? 'skills' : 'prompts', 'Words for agents need the right “agents:words” in permissions.');
+  if ((skills.length || prompts.length || specialists.length) && !permissions.includes('agents:words')) fault(skills.length ? 'skills' : prompts.length ? 'prompts' : 'specialists', 'Words for agents need the right “agents:words” in permissions.');
   if (tools.length && code === undefined) fault('tools', 'Only code can do this. Name it: "code": "main.js".');
   for (const [index, one] of tools.entries()) {
     const where = `tools.${index}`;
@@ -203,23 +203,31 @@ function checkAgent({ agent, code, commands, permissions, id }: Manifest, files:
       if (field.type === 'choice') for (const [index, choice] of field.choices.entries()) line(`${where}.input.${at}.choices.${index}`, choice, 100);
     }
   }
-  for (const [kind, all] of [['skills', skills], ['prompts', prompts]] as const) {
+  for (const [kind, all] of [['skills', skills], ['prompts', prompts], ['specialists', specialists]] as const) {
     for (const [index, one] of all.entries()) {
-      line(`${kind}.${index}.name`, one.name, 60);
+      line(`${kind}.${index}.name`, one.name, kind === 'specialists' ? SPECIALIST_SIZES.name : 60);
       if (!/^[a-z][a-z0-9-]{0,39}$/.test(one.id)) fault(`${kind}.${index}.id`, 'This has to be a name of small letters, digits and - only, 40 at most.');
       if (all.findIndex((other) => other.id === one.id) !== index) fault(`${kind}.${index}.id`, `There are two with the name “${shown(one.id)}”.`);
     }
   }
-  for (const [index, one] of skills.entries()) {
-    line(`skills.${index}.when`, one.when, 300);
-    if (one.text) fault(`skills.${index}.text`, `Write this in ${one.file}. ${PRODUCT} reads it there.`);
+  const fill = (where: string, one: { file: string; text: string }, most: number) => {
+    if (one.text) fault(`${where}.text`, `Write this in ${one.file}. ${PRODUCT} reads it there.`);
     const file = files.get(one.file);
     one.text = file?.toString().replaceAll('\r\n', '\n') ?? '';
-    if (!file) fault(`skills.${index}.file`, `There is no file ${one.file}.`);
-    else words(`skills.${index}.file`, one.text, 20_000);
+    if (!file) fault(`${where}.file`, `There is no file ${one.file}.`);
+    else words(`${where}.file`, one.text, most);
+  };
+  for (const [index, one] of skills.entries()) {
+    line(`skills.${index}.when`, one.when, 300);
+    fill(`skills.${index}`, one, 20_000);
   }
+  for (const [index, one] of specialists.entries()) {
+    line(`specialists.${index}.line`, one.line, SPECIALIST_SIZES.line);
+    fill(`specialists.${index}`, one, SPECIALIST_SIZES.text);
+  }
+  if (specialists.length && !/^1\.([3-9]|\d\d)/.test(needs ?? '')) say('warning', 'plugin.json: needs', `Say "needs": "1.3", because specialists came with that. An older ${PRODUCT} then says so.`);
   for (const [index, one] of prompts.entries()) words(`prompts.${index}.text`, one.text, 20_000);
-  if ([...tools.map((one) => one.description), ...skills.map((one) => one.text), ...prompts.map((one) => one.text)].join('').length > MOST_WORDS) fault('skills', `All words for agents together can be ${MOST_WORDS.toLocaleString('en')} characters at most. A person has to read them too.`);
+  if ([...tools.map((one) => one.description), ...skills.map((one) => one.text), ...prompts.map((one) => one.text), ...specialists.map((one) => one.text)].join('').length > MOST_WORDS) fault('skills', `All words for agents together can be ${MOST_WORDS.toLocaleString('en')} characters at most. A person has to read them too.`);
 }
 
 function checkRights({ permissions }: Manifest, fault: Fault) {

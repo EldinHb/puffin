@@ -44,7 +44,7 @@ import {
 } from './claude-tools.ts';
 import { inBase64, isGiven, refusesCommand, refusesFile } from './given-files.ts';
 import { inParts, type Next } from './parts.ts';
-import { gitPlaces, withoutFollowing, type GitPlaces } from './places.ts';
+import { gitPlaces, topOf, withoutFollowing, type GitPlaces } from './places.ts';
 import { AutoCheck, UNCHECKED } from './auto-check.ts';
 import { ONLY_MAIN, answer, copyTools, gitTools, isMember, type PuffinTool } from './puffin-tools.ts';
 import { atLimit, claudeSubscription, type Subscription } from './subscription.ts';
@@ -89,6 +89,7 @@ const modeNamed = (name: PermissionMode | undefined) => Object.keys(CLAUDE_MODES
 
 export class ClaudeAgent implements AgentAdapter {
   readonly worksAlone = true;
+  readonly onlyLooks = true;
   /** What `claude` calls its models, by the name that the model has for itself and by the one to choose it with. */
   private modelNames = new Map<string, string>();
 
@@ -410,6 +411,8 @@ function serversOf([main, ...others]: TurnRepository[]): Record<string, unknown>
 interface Places extends Pick<GitPlaces, 'worktrees' | 'closed' | 'hasFilters'> {
   /** The folders where git keeps the commits, which commands may write. */
   gitFolders: string[];
+  /** Those of what it may only read. */
+  gitToRead: string[];
   /** By the top of each repository. */
   branches: Map<string, NonNullable<GitPlaces['branches']>>;
   /** The closed files that a hook in the Claude settings starts. */
@@ -438,6 +441,7 @@ async function placesFor(env: Record<string, string>, input: Work, extras: Extra
   const scripts = scriptsOfHooks(env, extras, input);
   return {
     gitFolders: all.flatMap(({ gitFolder, access }) => (gitFolder && access === 'change' ? [gitFolder] : [])),
+    gitToRead: all.flatMap(({ gitFolder, access }) => (gitFolder && access === 'read' ? [gitFolder] : [])),
     branches: new Map(all.flatMap(({ repository, branches }) => (repository && branches ? [[repository, branches]] : []))),
     worktrees: all.flatMap(({ worktrees }) => worktrees),
     closed: [...all.flatMap(({ closed }) => closed), ...scripts],
@@ -446,7 +450,7 @@ async function placesFor(env: Record<string, string>, input: Work, extras: Extra
   };
 }
 
-type OfTurn = Pick<Work, 'repositories' | 'folder' | 'origin' | 'about' | 'notes' | 'hasCheckpoint' | 'sandbox' | 'modeId' | 'isAlone' | 'nobodyAnswers' | 'files'> & { extras: Extras; places: Places; alone?: Alone };
+type OfTurn = Pick<Work, 'repositories' | 'folder' | 'origin' | 'about' | 'notes' | 'hasCheckpoint' | 'sandbox' | 'modeId' | 'isAlone' | 'isLook' | 'nobodyAnswers' | 'files'> & { extras: Extras; places: Places; alone?: Alone };
 
 function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (pid: number) => void, turn?: OfTurn, extras = turn?.extras): Options {
   const [main, ...others] = turn?.repositories ?? [];
@@ -462,7 +466,7 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
   const instructions = [
     ...(isAlone ? [ALONE_RULES] : hasSandbox ? [RULES] : []),
     ...(hasSandbox && turn?.places.hookScripts.length ? [HOOK_RULE(turn.places.hookScripts)] : []),
-    ...(turn?.about ? [`# Where you work\n\n${turn.about}\n\nBefore you end a turn in which you changed files, propose a commit message with the tool ${MESSAGE_TOOL}. That commits nothing: when the user asks for a commit, make it with git.`] : []),
+    ...(turn?.about ? [`# Where you work\n\n${turn.about}${turn.isLook ? '' : `\n\nBefore you end a turn in which you changed files, propose a commit message with the tool ${MESSAGE_TOOL}. That commits nothing: when the user asks for a commit, make it with git.`}`] : []),
     ...(turn?.notes ? [`# What the user says about this project\n\n${turn.notes}`] : []),
     ...[ownInstructions(env)].flatMap((text) => (text ? [`# The user's own instructions, for all projects\n\n${text}`] : [])),
     ...new Set([...(turn ? leftOutInstructions(turn.origin, isAlone ? null : turn.folder) : []), ...others.flatMap(({ origin, folder }) => besideInstructions(origin, folder))]),
@@ -524,8 +528,7 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
         },
         filesystem: {
           denyRead: [...placed('denyRead'), ...hidden, ...(alone?.sight.closed ?? []), ...(turn?.files ? [turn.files.all] : [])],
-          ...(turn?.files && { allowRead: [turn.files.folder] }),
-          ...(turn && alone && { allowRead: [...alone.sight.open, turn.folder, ...turn.places.gitFolders, alone.room.folder] }),
+          ...(turn && { allowRead: [...(turn.files ? [turn.files.folder] : []), ...(alone ? [...alone.sight.open, ...turn.repositories.map(turn.isLook ? topOf : ({ folder }) => folder), ...turn.places.gitFolders, ...turn.places.gitToRead, alone.room.folder] : [])] }),
           // Git's folder can be outside the project, for a part of a repository or a linked worktree.
           allowWrite: [...(turn?.places.gitFolders ?? []), ...(alone ? [alone.room.folder, CWD_FILES] : [])],
           // What git and `claude` would run later, outside the sandbox.
@@ -689,7 +692,7 @@ class Guard {
   private readonly allowed = new Map<string, string[]>();
 
   constructor(
-    private readonly turn: Pick<Work, 'repositories' | 'folder' | 'hasCheckpoint' | 'sandbox' | 'modeId' | 'isAlone' | 'files'>,
+    private readonly turn: Pick<Work, 'repositories' | 'folder' | 'hasCheckpoint' | 'sandbox' | 'modeId' | 'isAlone' | 'isLook' | 'files'>,
     private readonly dataFolder: string,
     private readonly places: Places,
     private readonly events: TurnEvents,
@@ -808,8 +811,9 @@ class Guard {
   /** What an agent does by itself stays in its copy, also what it reads: nobody sees it before it goes out. */
   private refusalAlone(name: string, input: ToolInput): string | null {
     if (!ALONE_TOOLS.includes(name) && name !== 'Agent' && name !== MESSAGE_TOOL && !isProposal(name)) return NOT_ALONE;
-    const { folder } = this.turn;
-    const isInCopy = [input.file_path, input.notebook_path, input.path].every((path) => typeof path !== 'string' || isInside(realPath(folder), realPath(resolve(folder, path.replace(/^~(?=\/|$)/, homedir())))));
+    const { folder, files } = this.turn;
+    const isOwn = (path: string) => isGiven(files, path) || this.turn.repositories.some((one) => isInside(realPath(this.turn.isLook ? topOf(one) : one.folder), path));
+    const isInCopy = [input.file_path, input.notebook_path, input.path].every((path) => typeof path !== 'string' || isOwn(realPath(resolve(folder, path.replace(/^~(?=\/|$)/, homedir())))));
     return isInCopy && !(name === 'Glob' && typeof input.pattern === 'string' && /^[/~]|\.\./.test(input.pattern)) ? null : 'Puffin lets you work by itself, so you can only read and change what is in your copy.';
   }
 

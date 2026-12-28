@@ -9,6 +9,7 @@ import { isAllowed, ruleAbout, userRules } from '../src/engine/agents/antigravit
 import { AntigravityReader } from '../src/engine/agents/antigravity-reader.ts';
 import { AntigravityAgent } from '../src/engine/agents/antigravity.ts';
 import type { Step, TurnEvents, TurnInput } from '../src/engine/agents/agent.ts';
+import type { GivenFiles } from '../src/engine/agents/given-files.ts';
 import { projectInstructions } from '../src/engine/agents/codex-instructions.ts';
 import { readSettings, whatFolderBrings } from '../src/engine/folder.ts';
 import type { ProblemError, Usage } from '../src/protocol/index.ts';
@@ -293,13 +294,30 @@ test('the output of a command is what the command said', () => {
   expect(command('b', 'Command exited with code 1.\n\nNo output from the command.', 1)).toMatchObject({ state: 'failed', output: null });
 });
 
-function guard(modeId: string, answer = false, allow: 'none' | 'count' | 'rewritten' = 'none', rules: { allow?: string[]; deny?: string[]; denyElsewhere?: string[]; ask?: string[] } = {}) {
+function guard(modeId: string, answer = false, allow: 'none' | 'count' | 'rewritten' = 'none', rules: { allow?: string[]; deny?: string[]; denyElsewhere?: string[]; ask?: string[] } = {}, more: { isLook?: boolean; files?: GivenFiles } = {}) {
   const asked: string[] = [];
-  const turn = { repositories: [{ id: 'one', name: 'one', access: 'change' as const, folder, origin: '/user/one', repository: null, hasCheckpoint: false, allowRules: [] }], sandbox: false, hookScripts: [], hasToken: false, places: { worktrees: [], closed: [] } };
+  const turn = { repositories: [{ id: 'one', name: 'one', access: 'change' as const, folder, origin: '/user/one', repository: null, hasCheckpoint: false, allowRules: [] }], sandbox: false, hookScripts: [], hasToken: false, places: { worktrees: [], closed: [] }, ...more };
   const one = new AntigravityGuard(turn, join(folder, 'data'), modeId, { approve: ({ title, reason }) => (asked.push(`${title}: ${reason}`), Promise.resolve(answer)) }, allow, { allow: [], deny: [], denyElsewhere: [], ask: [], ...rules }, () => 'helper');
   const call = (name: string, args: object): AgyCall => ({ id: 'x', name, args: { ...args }, cwd: folder, helper: null });
   return { one, asked, before: (name: string, args: object) => one.before(call(name, args)) };
 }
+
+test('while it looks, only reading goes on, and nobody is asked', async () => {
+  const files = { folder: join(folder, 'all/mine'), all: join(folder, 'all'), namedIn: () => Promise.resolve([]) };
+  for (const modeId of ['edits', 'full', 'auto']) {
+    const { before, asked } = guard(modeId, true, 'count', { allow: ['command(*)', 'write_file(*)'] }, { isLook: true, files });
+    const answers = async (calls: [string, object][]) => (await Promise.all(calls.map(([name, args]) => before(name, args)))).map((answer) => answer.do);
+    const command = (CommandLine: string): [string, object] => ['run_command', { CommandLine }];
+    const mcp = (ToolName: string): [string, object] => ['call_mcp_tool', { ServerName: 'puffin', ToolName, Arguments: {} }];
+    expect(await answers([['read_file', { Path: join(folder, 'a.txt') }], ['read_file', { Path: join(files.folder, 'x.png') }], command('git diff'), command('git status && cat a.txt | head -3'), mcp('propose_answer'), ['update_steps', {}]]), modeId).not.toContain('refuse');
+    const no: [string, object][] = [
+      command('touch x'), command('git commit -am x'), command('git push'), command('curl http://example.com'), command('node x.js'), command('cat a.txt > b.txt'), ['run_command', { CommandLine: { a: 1 } }], ['read_file', { Path: join(files.all, 'other/x.png') }], ['read_file', { Path: join(folder, 'data/engine.key') }],
+      ['write_file', { Path: join(folder, 'a.txt'), Content: 'x' }], ['edit_file', { Path: join(folder, 'a.txt'), Target: 'a', Replacement: 'b' }], ['search_web', { query: 'x' }], ['invoke_subagent', { Prompt: 'x' }], ['run_workflow', {}], ['schedule', {}], ['anything_new', {}], mcp('other'), ['call_mcp_tool', { ServerName: 'mine', ToolName: 'post', Arguments: {} }],
+    ];
+    for (const one of no) expect(await answers([one]), `${modeId} ${JSON.stringify(one)}`).toEqual(['refuse']);
+    expect(asked).toEqual([]);
+  }
+});
 
 test('a command or file name that cannot be read asks in every mode, and an empty command does not', async () => {
   for (const modeId of ['ask', 'edits', 'plan', 'auto', 'full']) {

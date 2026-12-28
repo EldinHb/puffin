@@ -569,6 +569,8 @@ What to know before you change it:
 - The other repositories of a chat are not given as `--add-dir`, because their hooks, servers and skills would then count for the whole chat. It can work there without it.
 - A new version: run the tests, then change `TESTED`. A new model needs a line in the price list, or it has tokens and no dollars.
 
+**An agent that can look for a lead** has `onlyLooks`, and may only have it when the agent itself cannot get around it. With `turn.isLook` it runs in the folders of the lead, `access` is `read`, nobody answers, and nothing may be changed there: not with a command, not with a tool of its own, and also not by a hook or server that the project brings, so those do not start. It reads those repositories as a whole, git's folder and `turn.files`, and nothing else of the user. `tests/real/looks.spec.ts` proves it with the three real programs. Claude Code and Codex have their own sandbox for commands and our hook for the rest, as when they work alone. The sandbox of Antigravity does not close its own tools, so all of it runs in one from us (`sandbox.looking`), in an empty folder. That one leaves the network open, because the model is there, so our hook lets only commands go that read. Where there is no such sandbox, Antigravity does not look, and the specialist gets the agent of the chat, with a note.
+
 ## The fake agent
 
 A word in the message chooses what it does:
@@ -608,6 +610,7 @@ A word in the message chooses what it does:
 | `unnamed`, `own message` | The agent proposes no commit message, so it is made from yours; the other repositories get a message of their own |
 | `repository` | Asks for the folder `greenhouse-api` beside yours. With `only read` too: to read it |
 | `team`, best in the first message | Proposes a team; see below |
+| `ask Designer: Is it clear?`, on a line of its own | Asks that specialist for a look; several lines ask at the same time. In the question: `slow`, `fails` (at its limit), `without the tool`, `all is well`. With “Alone” chosen, a line `in your words: …` is what it says that you wrote |
 | `expensive` | Two dollars for each of four steps, to reach a limit |
 | anything, in the mode Plan | A plan that waits for you. After your yes the rest of this table |
 | anything, in the mode Ask | The same as below, with a question before the edit and one before the tests |

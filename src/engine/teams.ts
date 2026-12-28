@@ -72,6 +72,8 @@ export interface Host {
   silence(chatId: string): { since: number; doing: { command: string | null; title: string; since: number }[] } | null;
   /** Does something with the copies of a chat that is not running, and lets no turn begin meanwhile. */
   hold<T>(chatId: string, work: () => Promise<T>): Promise<T>;
+  /** Others than teams can wait for a place too. */
+  onPlace(): void;
   /** Makes a result of what the lead has by now. */
   showWork(chatId: string): void;
 }
@@ -701,7 +703,7 @@ export class Teams {
     return this.store.lastTurn(workerId)?.state === 'stopped' && !this.freed.has(workerId);
   }
 
-  private hasPlace(leadId: string): boolean {
+  hasPlace(leadId: string): boolean {
     const busy = this.store.allWorkers().filter(({ id }) => this.host.isRunning(id));
     const isIn = (most: number, mostInAll: number) => busy.length < mostInAll && busy.filter(({ lead }) => lead!.chatId === leadId).length < most;
     if (!isIn(MOST.atOnce, MOST.atOnceInAll)) return false;
@@ -709,9 +711,15 @@ export class Teams {
     // Nothing tells when the computer has less to do.
     this.lookingAgain ??= setTimeout(() => {
       this.lookingAgain = null;
-      if (this.store.isOpen) for (const id of this.leads()) this.next(id);
+      this.placeIsFree();
     }, LOOK_AGAIN).unref();
     return false;
+  }
+
+  /** Somebody who counts for the places is done, or the computer is less busy. */
+  placeIsFree() {
+    if (this.store.isOpen) for (const id of this.leads()) this.next(id);
+    this.host.onPlace();
   }
 
   /** Begins a turn of a worker or the lead, with a task or with what others wrote. */
@@ -811,6 +819,7 @@ export class Teams {
     this.next(leadId);
     // Its place is free for another team.
     for (const id of this.leads()) if (id !== leadId) this.next(id);
+    this.host.onPlace();
   }
 
   /** It asked someone, and did not hear anything yet. */
@@ -1147,7 +1156,7 @@ export class Teams {
   /** The last team of which the turn with the plan is there. Its tasks are on the board, and those of the teams before it are not. */
   private setTeam(leadId: string) {
     const { team: before, ...lead } = this.store.chat(leadId)!;
-    const last = this.store.workers(leadId).findLast((one) => this.turnOf(leadId, one.lead!.itemId))?.lead!.itemId;
+    const last = this.store.workers(leadId).findLast((one) => this.store.item(one.lead!.itemId)?.kind === 'team' && this.turnOf(leadId, one.lead!.itemId))?.lead!.itemId;
     if (before?.itemId === last) return;
     const members = new Set(this.store.workers(leadId).flatMap((one) => (one.lead!.itemId === last ? [one.id] : [])));
     for (const one of this.store.tasks(leadId)) {

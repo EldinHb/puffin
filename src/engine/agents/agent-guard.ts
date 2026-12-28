@@ -67,6 +67,7 @@ export interface GuardTurn {
   hasToken: boolean;
   /** As in `TurnInput`. */
   isAlone?: boolean;
+  isLook?: boolean;
   files?: Pick<GivenFiles, 'folder' | 'all'>;
 }
 
@@ -136,7 +137,7 @@ export abstract class AgentGuard {
     return this.turn.repositories.filter(({ access }) => access === 'change');
   }
 
-  private does = (command: string, cwd: string) => whatItDoes(command, cwd, this.writable.map(({ folder }) => folder), this.rulesFor(command, cwd), this.turn.files?.folder);
+  protected does = (command: string, cwd: string) => whatItDoes(command, cwd, this.writable.map(({ folder }) => folder), this.rulesFor(command, cwd), this.turn.files?.folder);
 
   /** A worktree that Puffin made in this turn, after the user agreed. */
   addWorktree(path: string) {

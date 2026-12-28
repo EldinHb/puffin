@@ -16,7 +16,7 @@ Decided. **P6 is built:** the Studio, with its repository, documents, tools, pre
 | A better look at a block in an answer, such as a diagram | **Block**: a quiet button on code blocks of the kinds that the plugin names. It opens a tab beside the chat with that text | Only the block that you clicked |
 | Another start page, board, or files, search or git screen | **Replace**: a panel in its place, chosen by you | One click goes back |
 | What you can do: palette, pane keys, menus | **Commands** | Puffin's keys and yours come first |
-| What agents know and can do | **Agent tools, skills, prompts** | Section 4 |
+| What agents know and can do | **Agent tools, skills, prompts, specialists** | Section 4 |
 | When you hear of something | **Notifications** | Begin with the plugin's name, at most five an hour |
 
 **What stays Puffin's own:** approvals and trust, Accept with its card and changes, the review before a push or post, the Inbox, spending, modes, the conversation (a plugin can add to it and restyle it, not replace it), the bar with a plugin's name on its tab, and Puffin's words. Whoever can rename “Reject” decides for you, so there are no translations in this round. All of this, and the window with rights, lies in a layer that no theme reaches (`data-own`): it can take the theme's colours, with the contrast kept, and nothing else.
@@ -86,9 +86,10 @@ Asked in the fixed window of the prototype, answered over a channel that no plug
 ## 4. Agents
 
 - **A tool** is called `plugin_<id>_<name>`, with `_` for each `-` of the id. Codex would show it that way to its model, and so instructions can name a tool for all three agents. Its code has the rights of the plugin, not those of the agent. Its answer reaches the agent as words of others. It gets `{ input, chatId, places }`; the places are the files that this agent works on. It cannot run a command in the chat of the agent that calls it, because that agent is at work there and can do it itself.
-- **Its description and all skills and prompts are instructions,** so they cannot be marked that way. You read them in full before you agree, and an update that changes one asks again. At most 60,000 characters of a plugin.
+- **Its description and all skills, prompts and specialists are instructions,** so they cannot be marked that way. You read them in full before you agree, and an update that changes one asks again. At most 60,000 characters of a plugin.
 - **A skill** is an .md file with a line that says when to read it. Agents see only that line, in one tool `plugin_skill`, and read the rest when they need it. So it works the same with all three. **A prompt** stands beside your own. You see its text before you send it.
-- **No kinds of their own for roles and workflows.** A workflow for a team is a skill, such as “before a release, propose a team with a tester”. The agent then proposes that team, and you say yes or no as always. A kind of its own would need much code for the same.
+- **A specialist** is an .md file (4,000 characters) with a name, a line that says what it is good at, and “strong” or “everyday”. The agent of a chat can ask it to look at its work (`docs/teams.md`). It only reads, names no agent, and gets no tool, file or site of the plugin. Each is off until you turned it on in Specialists, with all its words before you, and off again when an update changes them. To let one change files, copy it: then it is yours. Needs 1.3 of the interface.
+- **No kind of its own for workflows.** A workflow for a team is a skill, such as “before a release, propose a team with a tester”. The agent then proposes that team, and you say yes or no as always. A kind of its own would need much code for the same.
 - **Modes.** A tool says whether it only reads; Puffin holds it to that: such a tool runs in a second, sealed process of the plugin that can read what you agreed to, and cannot change, send, run, keep or show anything. In one process it could remember what it got and send it a minute later. Rights count at each call, whatever the words of a plugin say. Each call is a step in the chat, with the plugin's name.
 
 | | Only reads | Changes, runs, or has network |
@@ -167,7 +168,7 @@ On the page of the plugin each tool has one of these choices. It holds in every 
   - `theme` with its parts, and `layout`: the order of the rail, what is hidden, the side of the sidebar, density. Both count when the user chooses the look of this plugin in Appearance, and what they set there themselves comes first.
   - `keys`: section 12.
   - `code`: a .js file. `slots`: a badge on a category, or a line at the reply box or on a result, with the tab that it `opens`. A command with `runs` is done by the code.
-  - `agent`: `tools` (name, title, description, `onlyReads`, `input`), `skills` (an .md file and when to read it) and `prompts`. `needs` is there. `permissions` also takes a right with its paths, hosts or commands.
+  - `agent`: `tools` (name, title, description, `onlyReads`, `input`), `skills` (an .md file and when to read it), `prompts` and `specialists`. `needs` is there. `permissions` also takes a right with its paths, hosts or commands.
 - **Requests:** `lookAtPlugin` (folder or address, gives a proposal with its hash), `installPlugin` (that hash, and what was agreed), `usePluginVersion`, `removePlugin` with undo, `lookForUpdates`, `startStudio`, `showPlugins` (the projects on the screen), `runPluginCommand`, `leaveOutPlugins`. `callPlugin` and `watchPlugin` get `from`, which the window fills in by the port. `Plugin` also tells origin, versions, rights and what is wrong.
 - **Tables:** `plugin_version` (id, hash, origin, commit, manifest, rights agreed, when) and `plugin_data` (version, copy of its data). Which version is in use, and a plugin's own data, stay where they are. `chat.studio` holds the id.
 - **From the window:** the panel host with name bar and focus guard; the list and page of Plugins; the window with rights; slots, parts and layout; the preview; Appearance from data. **From the app:** the address `puffin-panel:`, the blocks on network and lookups, and ending a process. The fake engine plays all of it.
