@@ -91,7 +91,6 @@ test('from an issue to an answered review, and your own branch and files are as 
     await look('chat');
 
     // Accept on a new branch, and a pull request from it.
-    await press('Accept into a new branch');
     await view.getByRole('textbox', { name: 'New branch' }).fill('fix-cold');
     await page.keyboard.press('Enter');
     await expect(view.locator('.accepted')).toContainText('Accepted into the new branch fix-cold', { timeout: 20_000 });

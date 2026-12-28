@@ -256,7 +256,7 @@ export class ScriptedCopies implements Copies {
     return Promise.resolve(repositories.map(() => ({ taken: ['main', 'feature', 'fix/frost'], main: ['main'] })));
   }
 
-  /** "merged pull", "closed pull", "remote moved", "branch gone", "diverged" and "to push" in the title play that of a branch that the chat made. */
+  /** "merged pull", "closed pull", "remote moved", "branch gone", "diverged" and "to push" in the title play that of a branch that the chat made, and "no connection" that no remote answers. */
   branches(chat: Chat, looks: boolean): Promise<BranchesOf[]> {
     const at = chat.updatedAt;
     const plain = { isOfChat: false, isOpen: false, isOnRemote: false, base: null, last: { title: 'Start the garden planner', at: chat.createdAt }, isDefault: false, isShared: false, state: 'here' as const };
@@ -265,7 +265,7 @@ export class ScriptedCopies implements Copies {
       const made = branches.toReversed().map((one) => ({ ...plain, name: one.name, isOfChat: true, isOnRemote: !!one.pull, base: one.base, last: one.last ?? { title: chat.title, at }, ...this.stateIn(chat, one, looks) }));
       const all = [...made, { ...plain, name: 'main', isOpen: true, isOnRemote: true, isDefault: true, isShared: true }];
       const { target } = worktree;
-      return [{ repositoryId, hasRemote: true, target, branches: all.sort((a, b) => Number(b.name === target) - Number(a.name === target)), problem: null }];
+      return [{ repositoryId, hasRemote: true, target, branches: all.sort((a, b) => Number(b.name === target) - Number(a.name === target)), problem: looks && chat.title.toLowerCase().includes('no connection') ? { code: 'github-unavailable', message: 'GitHub did not answer in time.', fix: null } : null }];
     }));
   }
 
@@ -339,7 +339,8 @@ export class ScriptedCopies implements Copies {
       return Promise.reject(new ProblemError('cannot-accept', 'You are changing src/frost/warning.ts yourself. Nothing was changed.', 'Commit or undo your change in that file, then accept again.'));
     }
     const targetOf = (id: string) => chat.repositories.find(({ repositoryId }) => repositoryId === id)?.worktree?.target ?? 'main';
-    for (const { repositoryId } of result.repositories) {
+    for (const { repositoryId, accepted } of result.repositories) {
+      if (accepted) continue;
       const target = targetOf(repositoryId);
       const made = chat.repositories.find((one) => one.repositoryId === repositoryId)?.branches?.find(({ name }) => name === target);
       if (!made) continue;

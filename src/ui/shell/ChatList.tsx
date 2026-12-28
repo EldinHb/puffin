@@ -1,5 +1,6 @@
 import { memo, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { chatStatus, isUnhurried, toProblem, type Chat } from '../../protocol/index.ts';
+import { BRANCH_CHANGES, branchOf } from '../changes/open.ts';
 import { hasResultProblem } from '../chat/results.ts';
 import { newChat, openChat, removeChat } from '../chat/actions.ts';
 import { howMany, programCount } from '../chat/programs.ts';
@@ -7,7 +8,7 @@ import { withoutOldRuns } from '../chat/runs.ts';
 import { BranchName } from '../chat/BranchName.tsx';
 import { branchesNow, isTrouble, mainOf, mostAbout, pullsShort, shownInList, type BranchesNow, type BranchRow, type Pull } from '../chat/branch-words.ts';
 import { knownBranches } from '../chat/branches.ts';
-import { openBranches } from '../chat/open-branches.ts';
+import { BRANCHES, openBranches } from '../chat/open-branches.ts';
 import { request, useEngine } from '../client.ts';
 import { chatCommands, projectCommands, run } from '../commands/commands.ts';
 import { Icon } from '../components/Icon.tsx';
@@ -16,10 +17,11 @@ import { ownProjects, placed, placeOf } from '../lib/places.ts';
 import { useStore } from '../lib/store.ts';
 import { cx, goesOnAt, plural } from '../lib/text.ts';
 import { useIsPast } from '../lib/useNow.ts';
-import { activeTab } from '../panes/workspace.ts';
+import { focusedPane } from '../panes/tree.ts';
+import { activeTab, workspace } from '../panes/workspace.ts';
 import { pluginsOn } from '../plugins/registry.ts';
 import { openMenu, renaming, showSnack, side, toggleBranches, toggleProject } from './state.ts';
-import { SideScroll, useIsShown } from './Sidebar.tsx';
+import { SideScroll } from './Sidebar.tsx';
 
 export function ChatList() {
   const projects = ownProjects(useEngine((state) => state.projects));
@@ -89,6 +91,13 @@ function ProjectChats({ id, name, place }: { id: string; name: string; place: st
   );
 }
 
+/** Whether the focused pane shows this chat, its branches or what changed on one of them. */
+const useIsOfFocused = (chatId: string) =>
+  useStore(workspace, ({ layout, tabs }) => {
+    const { kind, about } = tabs.find((tab) => tab.id === focusedPane(layout).active) ?? {};
+    return ((kind === 'chat' || kind === BRANCHES) && about === chatId) || (kind === BRANCH_CHANGES && branchOf(about ?? null).chatId === chatId);
+  });
+
 export const ChatRow = memo(function ChatRow({ chatId }: { chatId: string }) {
   const chat = useEngine((state) => state.chats.get(chatId)?.chat);
   const status = useEngine((state) => {
@@ -114,7 +123,7 @@ export const ChatRow = memo(function ChatRow({ chatId }: { chatId: string }) {
     const now = state.chats.get(chatId);
     return now ? programCount(now) : 0;
   });
-  const isShown = useIsShown('chat', chatId);
+  const isShown = useIsOfFocused(chatId);
   // Only what the open chat asked for its message box anyway. The list itself asks nobody.
   const places = useStore(knownBranches, (all) => (isShown ? all[chatId] : null));
   const branches = useMemo(() => (chat ? branchesNow(chat, places) : NO_BRANCHES), [chat, places]);

@@ -22,6 +22,7 @@ test('work for a shared branch goes into a new one, but only where there is a re
   expect(ways({ target: 'main', branches: [MAIN] })).toMatchObject({ first: 'new', target: 'main', buildsOn: [] });
   expect(ways({ target: 'develop', branches: [branch('develop', { isShared: true }), MAIN] }).first).toBe('new');
   expect(ways({ target: 'main', branches: [MAIN], hasRemote: false }).first).toBe('into');
+  expect(ways({ target: 'main', branches: [mine(), MAIN], hasRemote: false }).first).toBe('new'); // The user began something separate.
   expect(ways({ target: 'main' }).first).toBe('into'); // Puffin does not know.
   expect(ways({ target: null, branches: [MAIN] }).first).toBe('new'); // Accept has no other place.
 });

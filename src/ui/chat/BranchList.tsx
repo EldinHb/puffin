@@ -21,6 +21,8 @@ import { useBranchesOf, whyFixed, type BranchesOfChat } from './useBranchesOf.ts
 const list = createStore<{ tabId: string; refusal: Refusal | null } | null>(null);
 const useIsOpen = (tabId: string) => useStore(list, (one) => one?.tabId === tabId);
 
+/** Letters of a name that always have room, and with them its end. */
+const LEAST = 11;
 const NEW = (from: string) => `New branch, from ${from}`;
 
 export function openBranchList(tabId: string) {
@@ -66,7 +68,7 @@ export function BranchChip({ tabId, chat }: { tabId: string; chat: Chat }) {
       onClick={() => (isOpen ? closeList(tabId, true) : openBranchList(tabId))}
     >
       <Icon name={isWrong ? 'error' : 'call_split'} className={isWrong ? 'trouble' : undefined} />
-      <span className="bname">{first ? <BranchName name={first.name} hasTip={false} /> : NEW(separateFrom!)}</span>
+      <span className="bname" style={{ minWidth: `${Math.min(first?.name.length ?? LEAST, LEAST) * 0.46}em` }}>{first ? <BranchName name={first.name} hasTip={false} /> : NEW(separateFrom!)}</span>
       {now.length > 1 && <span className="more">+{now.length - 1}</span>}
       {about && <span className="prnow">{about}</span>}
       <Icon name="keyboard_arrow_down" />
@@ -110,7 +112,9 @@ function OpenList({ tabId, chat: state }: { tabId: string; chat: ChatState }) {
     if (fixed || isMoving) return;
     const refused = await goOnWith(chat.id, name);
     if (list.get()?.tabId !== tabId) return;
-    if (!refused) return closeList(tabId, true);
+    // The row can be gone already, and then the user can be typing.
+    const { activeElement } = document;
+    if (!refused) return closeList(tabId, activeElement === document.body || !!box.current?.contains(activeElement));
     list.set({ tabId, refusal: refused });
     drawNow();
     box.current?.querySelector<HTMLElement>('[data-refusal]')?.focus({ preventScroll: true });

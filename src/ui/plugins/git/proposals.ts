@@ -2,6 +2,7 @@ import type { CallParams } from '../../../plugin-api/index.ts';
 import type { git, PullRequest } from '../../../plugins/git/contract.ts';
 import { ProblemError, toProblem, type Problem, type PullRequestItem, type ResultItem, type ReviewItem } from '../../../protocol/index.ts';
 import { openChat } from '../../chat/actions.ts';
+import { lookAtBranches } from '../../chat/branches.ts';
 import { lastChoice, resolve } from '../../chat/drafts.ts';
 import { engineState, onBack } from '../../client.ts';
 import { isRecord } from '../../lib/check.ts';
@@ -105,6 +106,7 @@ export async function openPulls(item: PullRequestItem, isMeant = false) {
     if (drafts.some(({ title }) => !title)) throw new ProblemError('invalid', 'A pull request needs a title.');
     await link.call('openPulls', { ...naming(item), drafts, isMeant });
   });
+  void lookAtBranches(item.chatId); // Else nobody knows yet that it is open.
   // Halfway through, what was not opened keeps what the user wrote.
   const now = engineState().chats.get(item.chatId)?.items.find(({ id }) => id === item.id);
   if (!works || (now?.kind === 'pull-request' && now.state === 'open')) return;

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { toProblem, type ChatState, type ResultItem } from '../../protocol/index.ts';
+import { openBranchChanges } from '../changes/open.ts';
 import { loadChat, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { drawNow, focusInside } from '../lib/focus.ts';
@@ -262,6 +263,11 @@ function Card({ chat: { chat, items }, branch, isOff, hasProblem, goesWith, onGo
                 Make a pull request
               </button>
             )
+          )}
+          {state !== 'gone' && (
+            <button type="button" className="text" onClick={() => focusInside(openBranchChanges(chat.id, repositoryId, name).id)}>
+              What changed
+            </button>
           )}
         </div>
         {canGo && goesWith > 1 && <p className="dim">{goesWith === 2 ? 'Both repositories go' : `All ${goesWith} repositories go`} on with it.</p>}

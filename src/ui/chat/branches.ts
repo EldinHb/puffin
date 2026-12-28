@@ -24,7 +24,10 @@ async function ask(chatId: string, looks: boolean) {
   // What the remotes say is newer than any answer that did not ask them, also when that was asked later.
   if (!looks && asked < (answered.get(chatId) ?? 0)) return;
   answered.set(chatId, looks ? ++count : asked);
-  knownBranches.set((now) => ({ ...now, [chatId]: answer ?? now[chatId] ?? null }));
+  const before = knownBranches.get()[chatId];
+  // Without asking the remotes nobody knows whether they answer again.
+  const next = looks ? answer : answer?.map((one) => ({ ...one, problem: one.problem ?? before?.find(({ repositoryId }) => repositoryId === one.repositoryId)?.problem ?? null }));
+  knownBranches.set((now) => ({ ...now, [chatId]: next ?? now[chatId] ?? null }));
 }
 
 const looks = new Map<string, Promise<void>>();

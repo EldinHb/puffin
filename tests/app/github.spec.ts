@@ -309,6 +309,7 @@ test('later work goes on in the branch of the chat, and another new one says whe
   await expect(main(garden)).toHaveText('Accept into a new branch');
   await expect(branchBox(garden)).toHaveValue('fix/two');
   await expect(view.getByText('It has the commits of')).toHaveCount(0);
+  await garden.asked(view.locator('.result'));
   await main(garden).click();
   await expect(view.locator('.accepted').last()).toContainText('Accepted into the new branch fix/two');
   // And back on the first one.
@@ -317,6 +318,7 @@ test('later work goes on in the branch of the chat, and another new one says whe
   await more(garden).click();
   await choose(garden, /^Put it on fix\/one/);
   await expect(main(garden)).toHaveText('Accept into fix/one');
+  await garden.asked(view.locator('.result'));
   await main(garden).click();
   await expect(view.locator('.accepted').last()).toContainText('Accepted into fix/one');
 });
@@ -332,6 +334,7 @@ test('work that needs the commits of its branch cannot be separate, and can go i
   await expect(view.getByText('This work needs the commits of fix/one, so it cannot be separate. Nothing changed.')).toBeVisible();
   await shoot(garden, 'needs');
   await expect(main(garden)).toHaveText('Build on fix/one');
+  await garden.asked(view.locator('.result'));
   await main(garden).click();
   await expect(branchBox(garden)).toBeFocused(); // One click only asks for the name.
   await expect(main(garden)).toHaveText('Accept into a new branch');
@@ -361,20 +364,32 @@ test('a click that was meant for the button before does nothing when the main bu
   await garden.say('More. Call the branch fix/two');
   await expect(main(garden)).toHaveText('Choose a new branch');
   await main(garden).click();
-  // The next button stands in the same place at once, and is pressed in the same moment.
-  await garden.page.evaluate(() => {
-    const row = document.querySelector('.result .row.end')!;
-    new MutationObserver((_, watcher) => {
-      const button = row.querySelector<HTMLElement>('.filled');
-      if (button?.textContent !== 'Accept into a new branch') return;
-      watcher.disconnect();
-      button.click();
-    }).observe(row, { childList: true, subtree: true, characterData: true });
-  });
+  // The next button stands in the same place at once, and is pressed as soon as it works.
+  const pressed = garden.page.evaluate(
+    () =>
+      new Promise<boolean>((resolve) => {
+        const look = () => {
+          const button = document.querySelector<HTMLElement>('.result .row.end .filled');
+          if (button?.textContent !== 'Accept into a new branch' || button.hasAttribute('aria-disabled')) return;
+          watcher.disconnect();
+          let isHeard = false;
+          button.addEventListener('click', () => (isHeard = true), { once: true });
+          button.click();
+          resolve(isHeard);
+        };
+        const watcher = new MutationObserver(look);
+        watcher.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true });
+      }),
+  );
   await choose(garden, /^Separate, from main/);
+  expect(await pressed).toBe(false); // Pressed, and held back.
   await expect(main(garden)).toHaveText('Accept into a new branch');
   await garden.page.waitForTimeout(300);
   await expect(garden.view.locator('.accepted')).toHaveCount(1);
+  // The same press counts once the user can have read it.
+  await garden.asked(garden.view.locator('.result'));
+  await main(garden).click();
+  await expect(garden.view.locator('.accepted')).toHaveCount(2);
 });
 
 /** From the newest Accept. */

@@ -55,8 +55,8 @@ export function waysFor({ repositories }: Pick<ResultItem, 'repositories'>, chat
   if (merged) return { ...ways, first: 'main', about: `Pull request ${merged.pull!.number} of ${merged.name} is merged already, so this work needs a new branch.` };
   const wrong = ofChat.map(wrongWith).find((one) => one !== null);
   if (wrong) return { ...ways, first: 'choose', about: wrong };
-  // Nothing to open a pull request on without a remote.
-  const isNew = all.some(({ place, on }) => place?.hasRemote && (on ? on.isShared && !on.isOfChat : place.target === null));
+  // Nothing to open a pull request on without a remote. Then only a chat that has branches of its own already began something separate.
+  const isNew = all.some(({ place, on }) => place && (place.hasRemote || place.branches.some(({ isOfChat }) => isOfChat)) && (on ? on.isShared && !on.isOfChat : place.target === null));
   const pull = target !== null && !isNew ? all.find(({ on }) => on?.pull && on.pull.state !== 'closed')?.on?.pull : undefined;
   return { ...ways, first: isNew ? 'new' : 'into', about: pull ? `${target} belongs to pull request ${pull.number}.` : null };
 }
