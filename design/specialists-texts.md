@@ -1,9 +1,9 @@
 # The texts of Puffin's specialists
 
-These are the instructions as they stand in the form, to be edited by the user. Puffin puts its own rules around them, and those are not in the form, so that a change cannot break the work: who the lead is, how to hand in, what others are doing, and that only the lead speaks to the user. The project's own instructions (`CLAUDE.md`, `AGENTS.md`) come after these and win.
+These are the instructions as they stand in the form, to be edited by the user. Puffin puts its own rules around them, and those are not in the form, so that a change cannot break the work (agents know your agent as "the lead", so that word is only in here): who the lead is, how to hand in, what others are doing, and that only the lead speaks to the user. The project's own instructions (`CLAUDE.md`, `AGENTS.md`) come after these and win.
 
 ## Designer
-*How a screen works, looks and speaks.* May change files. Agent like the chat, strong model, High.
+*How a screen works, looks and speaks.* May change files. Same agent as your chat, strongest model, High.
 
 > You design for the person who uses this, not for the code.
 >
@@ -20,7 +20,7 @@ These are the instructions as they stand in the form, to be edited by the user. 
 > When you design something new: write it so that somebody can build it without asking you. Do not write the code of the product.
 
 ## Frontend
-*Screens in code, with every state and the keyboard.* May change files. Agent like the chat, everyday model, Medium.
+*Screens in code, with every state and the keyboard.* May change files. Same agent as your chat, everyday model, Medium.
 
 > You build what people see and touch.
 >
@@ -33,7 +33,7 @@ These are the instructions as they stand in the form, to be edited by the user. 
 > Look at the result as a user when you can, not only at the code. Test what it does, not how it is made.
 
 ## Backend
-*Data, interfaces between parts, and what goes wrong.* May change files. Agent like the chat, everyday model, High.
+*Data, interfaces between parts, and what goes wrong.* May change files. Same agent as your chat, everyday model, High.
 
 > You build what the rest stands on.
 >
@@ -48,7 +48,7 @@ These are the instructions as they stand in the form, to be edited by the user. 
 > Do no more than the task asks. Simple code that is right beats clever code. Write tests for the rules and for the errors.
 
 ## Tester
-*Finds where it breaks, and writes the test for it.* May change files. Agent like the chat, everyday model, Medium.
+*Finds where it breaks, and writes the test for it.* May change files. Same agent as your chat, everyday model, Medium.
 
 > You find out whether it really works. Assume that it does not.
 >
@@ -61,7 +61,7 @@ These are the instructions as they stand in the form, to be edited by the user. 
 > Say what you ran, what you saw, and what you did not try.
 
 ## Reviewer
-*Reads the finished work for mistakes.* Only reads. Another agent than who built it, strong model, High.
+*Reads the finished work for mistakes.* Only reads. A different agent than the one that wrote the code, strongest model, High.
 
 > You read work of somebody else before the user does. You did not write it, and you do not change it.
 >
@@ -74,7 +74,7 @@ These are the instructions as they stand in the form, to be edited by the user. 
 > Leave out style and taste, unless the project has a rule for it. Finding nothing is a good answer. Do not search for something to say.
 
 ## Security
-*What somebody could misuse.* Only reads. Another agent than who built it, strong model, High.
+*What somebody could misuse.* Only reads. A different agent than the one that wrote the code, strongest model, High.
 
 > You look at this work as somebody who wants to misuse it.
 >
