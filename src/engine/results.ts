@@ -502,7 +502,8 @@ export class Results {
     // Its own moment, by which it can be undone.
     const now = Math.max(Date.now(), (this.store.chat(chatId)!.rewoundAt ?? 0) + 1);
     await this.change(chatId, (chat) => this.copies.rewind(chat, turn, now, () => {
-      this.store.putChat({ ...onTargets(chat, turn.targets), rewoundAt: now, rewoundTargets: targetsOf(chat) });
+      const asIs = this.store.chat(chatId)!; // As it is by now: its team can have ended meanwhile.
+      this.store.putChat({ ...onTargets(asIs, turn.targets), rewoundAt: now, rewoundTargets: targetsOf(asIs) });
       this.store.removeTurns(chatId, turn.number, now);
       also(now);
       // The agent forgets what is taken away.
@@ -526,7 +527,8 @@ export class Results {
     if (rewoundAt === null) throw new ProblemError('too-late', 'There is nothing to bring back any more.');
     const first = await this.change(chatId, (chat) => this.copies.undoRewind(chat, () => {
       const before = this.open(chatId);
-      this.store.putChat({ ...onTargets(chat, chat.rewoundTargets), rewoundAt: null, rewoundTargets: undefined });
+      const asIs = this.store.chat(chatId)!;
+      this.store.putChat({ ...onTargets(asIs, asIs.rewoundTargets), rewoundAt: null, rewoundTargets: undefined });
       this.store.restoreTurns(chatId, rewoundAt);
       also(rewoundAt);
       this.store.setSession(chatId, this.store.keptSession(chatId) ?? null, true);

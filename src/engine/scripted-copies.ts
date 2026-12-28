@@ -341,8 +341,8 @@ export class ScriptedCopies implements Copies {
       return Promise.reject(new ProblemError('cannot-accept', 'You are changing src/frost/warning.ts yourself. Nothing was changed.', 'Commit or undo your change in that file, then accept again.'));
     }
     const targetOf = (id: string) => chat.repositories.find(({ repositoryId }) => repositoryId === id)?.worktree?.target ?? 'main';
-    for (const { repositoryId, accepted } of result.repositories) {
-      if (accepted) continue;
+    for (const { repositoryId, accepted: isIn } of result.repositories) {
+      if (isIn) continue; // The rest goes after it.
       const target = targetOf(repositoryId);
       const made = chat.repositories.find((one) => one.repositoryId === repositoryId)?.branches?.find(({ name }) => name === target);
       if (!made) continue;
