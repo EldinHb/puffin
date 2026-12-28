@@ -8,7 +8,7 @@ import { useStore } from '../lib/store.ts';
 import { listed } from '../lib/text.ts';
 import { openMenu } from '../shell/state.ts';
 import { typeBranch, typedBranches, useBranches } from './branches.ts';
-import { accept, moveTo, naming, throwAway } from './results.ts';
+import { accept, moveTo, throwAway } from './results.ts';
 import { waysFor, type Ways } from './ways.ts';
 
 const IN_COPY = 'These changes are in a copy. Your project only changes when you accept them.';

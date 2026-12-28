@@ -491,6 +491,11 @@ export class Store {
     return this.read(Chat, 'from chat where id = ?', id)[0];
   }
 
+  /** Those in which an Accept made a branch, also when their records do not say so yet. */
+  chatsWithNewBranch(): string[] {
+    return this.db.prepare(`select distinct chatId from item where body like '%"isNewBranch":true%'`).all().map(({ chatId }) => String(chatId));
+  }
+
   /** Without removed ones. */
   chats(): Chat[] {
     return this.read(Chat, `from chat where body ->> 'removedAt' is null order by rowid`);

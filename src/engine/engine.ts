@@ -7,6 +7,8 @@ import { isPreview, ProblemError, STUDIO, StudioDid, toProblem } from '../protoc
 import { filesFolder, studioFolder } from '../system/data-folder.ts';
 import { explained } from '../system/problems.ts';
 import type { AgentAdapter } from './agents/agent.ts';
+import { BranchRecords } from './branch-records.ts';
+import { BranchNews } from './branch-news.ts';
 import { Chats } from './chats.ts';
 import { Files } from './files.ts';
 import type { Copies } from './copies.ts';
@@ -83,6 +85,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
   queue.onDone = plugins.acted;
   chats.onSignedIn = plugins.signedIn;
   chats.onOther = plugins.withOther;
+  chats.pullOf = plugins.pullOf;
   plugins.start();
   purgeProjects(store);
   const reserved = builtIn.map(({ manifest: { id, name } }) => ({ id, name }));
@@ -104,13 +107,19 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
   chats.specialists = specialists;
   if (hasStage) chats.play = play;
 
+  const branches: BranchNews = new BranchNews({ load: (chatId, looks) => chats.loadBranches(chatId, looks), tell: (chatId) => server.tell({ type: 'branches', chatId }), hasWindows: () => server.hasWindows() });
+  const branchRecords: BranchRecords = new BranchRecords(store, () => server.hasWindows());
+  plugins.whenActed(branches.acted);
+  plugins.whenActed(branchRecords.acted);
+  plugins.onPulls = (repositoryId, pulls) => void branchRecords.pullsSeen(repositoryId, pulls).catch((error: unknown) => logFault('keeping what became of pull requests', error));
+
   let isReplaced = false;
   let idleSince = Date.now();
   let agentsCheckedAt = Date.now();
   let purgedAt = Date.now();
   let goneOnAt = 0;
   let roomAt = Date.now();
-  const server = new EngineServer({
+  const server: EngineServer = new EngineServer({
     socketPath,
     key,
     build,
@@ -118,6 +127,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
     lastSeq: () => store.lastSeq(),
     changesSince: (seq) => store.changesSince(seq),
     onConnected: () => {
+      branchRecords.acted();
       if (Date.now() - agentsCheckedAt < AGENT_CHECK) return;
       agentsCheckedAt = Date.now();
       void chats.findAgents();
@@ -275,6 +285,9 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
         await chats.solveConflict(result);
         return {};
       },
+      loadBranches: async ({ chatId, looks }) => ({ repositories: await branches.load(chatId, looks === true) }),
+      getNewerCommits: async (params) => ({ count: await chats.getNewerCommits(params) }),
+      chooseBranch: async ({ chatId, places }) => ({ buildsOn: await chats.chooseBranch(chatId, places) }),
       lookAgain: async (result) => {
         await chats.lookAgain(result);
         return {};
@@ -480,9 +493,12 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
   store.onChange = (change) => {
     server.broadcast(change);
     plugins.saw(change.change);
+    branches.saw(change.change);
+    branchRecords.saw(change.change);
     if (change.change.type === 'done') summaries.tell();
   };
   await refreshUntrusted(store);
+  branchRecords.start();
   await server.listen();
 
   // A turn that waits for the user cannot finish when no window can reach this engine. It is left
@@ -541,6 +557,8 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
     close() {
       clearInterval(clock);
       server.close();
+      branches.stop();
+      branchRecords.stop();
       void plugins.close();
       void previews.close();
       store.close();

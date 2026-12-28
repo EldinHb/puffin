@@ -3,7 +3,7 @@ import type { BranchesOf, Chat, ResultItem } from '../../src/protocol/index.ts';
 import { waysFor } from '../../src/ui/chat/ways.ts';
 
 type Branch = BranchesOf['branches'][number];
-const branch = (name: string, more: Partial<Branch> = {}): Branch => ({ name, isOfChat: false, isOpen: false, isDefault: false, isShared: false, state: 'here', ...more });
+const branch = (name: string, more: Partial<Branch> = {}): Branch => ({ name, isOfChat: false, base: null, isOnRemote: false, isOpen: false, isDefault: false, isShared: false, state: 'here', ...more });
 const MAIN = branch('main', { isDefault: true, isShared: true });
 const pull = (state: 'open' | 'merged' | 'closed' | 'unknown') => ({ number: 83, url: 'u', state });
 const mine = (more: Partial<Branch> = {}) => branch('fix/one', { isOfChat: true, ...more });

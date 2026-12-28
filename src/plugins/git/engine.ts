@@ -12,7 +12,8 @@ import { git as contract, manifest, type GitState } from './contract.ts';
 import { OwnGit } from './own.ts';
 import { isSame, GitHub, type Address } from './github.ts';
 import { isOfGitHub, placesOf } from './address.ts';
-import { AllPulls, LIST_PACES, type ListPaces } from './all-pulls.ts';
+import { AllPulls, LIST_PACES, type ListPaces, type Worker } from './all-pulls.ts';
+import type { Facts } from './pull-facts.ts';
 import { Approvals } from './approvals.ts';
 import { ByHand } from './by-hand.ts';
 import { Merges } from './merges.ts';
@@ -98,7 +99,14 @@ export const gitWith = (paces: Paces) => ({
     const approvals: Approvals = new Approvals(tools, reviews, () => others, trial, () => pulls);
     const merges: Merges = new Merges(tools, () => pulls);
 
-    const pulls: AllPulls = new AllPulls(tools, paces.list ?? LIST_PACES, [watching, others, trial, approvals, merges], (url) => pullRequests.madeBy(url), { stopsOf: trial.stopsOf, mergeOf: merges.mergeOf, blockedOf: merges.blockedOf, mergedAt: merges.mergedAt });
+    const seenOf = ({ branch, number, url, head }: Facts, state: 'open' | 'merged' | 'closed') => ({ branch, number, url, state, head });
+    /** The chats that made these pull requests say how they are. */
+    const forChats: Worker = {
+      doing: () => null,
+      seen: ({ repositoryId }, all) => host.pullsSeen(repositoryId, all.filter(({ isMine }) => isMine).map((one) => seenOf(one, 'open'))),
+      gone: ({ repositoryId }, facts, state) => host.pullsSeen(repositoryId, [seenOf(facts, state)]),
+    };
+    const pulls: AllPulls = new AllPulls(tools, paces.list ?? LIST_PACES, [watching, others, trial, approvals, merges, forChats], (url) => pullRequests.madeBy(url), { stopsOf: trial.stopsOf, mergeOf: merges.mergeOf, blockedOf: merges.blockedOf, mergedAt: merges.mergedAt });
     const byHand = new ByHand(tools, (url) => {
       const known = pulls.find(url);
       return known ? { at: known.place.at, number: known.facts.number, repositoryId: known.place.repositoryId } : { ...readLink(url, null), repositoryId: null };
@@ -359,6 +367,8 @@ export const gitWith = (paces: Paces) => ({
         },
         draftPulls: (id) => pullRequests.draft(id),
         openPulls: (given) => pullRequests.open(given),
+        draftBranchPulls: ({ chatId, places }) => pullRequests.draftOf(chatId, places),
+        pushToPull: (given) => during('a push', () => pullRequests.pushTo(given)),
         startReview: (given) => reviews.start(given),
         postReview: (given) => reviews.post(given),
         readChange: (id) => reviews.change(id),
@@ -432,6 +442,7 @@ export const gitWith = (paces: Paces) => ({
         trial: ({ repositoryId }, send) => trial.follow(repositoryId, send),
       },
       running: () => [...new Set([...busy].map(({ what }) => what)), ...watching.running(), ...pulls.running()],
+      pullOf: (repositoryId, branch, url) => pullRequests.of(repositoryId, branch, url),
       withOther: (chatId, to) => watching.withOther(chatId, to) || others.withOther(chatId, to),
       inProject: (projectId) => [...watching.inProject(projectId), ...pulls.inProject(projectId)],
       onProject: (projectId, change) => {

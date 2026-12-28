@@ -93,6 +93,9 @@ export type Watch = z.infer<typeof Watch>;
 
 /** What the agent of a chat is asked, in the name of the user, for the drafts of pull requests. */
 export const WRITE_PULLS = { one: 'Write the pull request.', many: 'Write a pull request for each repository.' };
+/** The copy of the agent can stand on another branch. `git log` in it knows those of the user. */
+export const writePullOf = (all: { repository: string; branch: string; base: string; commit: string; from: string }[]) =>
+  `${all.length > 1 ? 'Write a pull request for each repository.' : 'Write the pull request.'} ${all.map(({ repository, branch, base, commit, from }) => `In ${repository} it is about the branch ${branch}, from ${base}. These commits go in, and nothing else that you did: \`git log ${from.slice(0, 12)}..${commit.slice(0, 12)}\`.`).join(' ')}`;
 
 /** Says that an agent wrote it. The user can change this line or switch it off, for each watch and each pull request. */
 export const SIGNATURE = '🤖 Written by an AI agent, through Puffin.';
@@ -468,6 +471,16 @@ export const git = contract({
     }) },
     /** The agent of the chat writes a title and text for each repository. A "pull-request" item follows. Only after Accept into a new branch. */
     draftPulls: { permission: null, params: z.strictObject({ ...item }), result: nothing },
+    /**
+     * The same as `draftPulls`, for any branch of the chat without an open pull request, one in each repository: all commits that it has now go in, against the `base` of the branch. An item "pull-request" follows in the last turn, with its
+     * `commits`. Commits that come on the branch after that do not go along.
+     */
+    draftBranchPulls: { permission: null, params: z.strictObject({ chatId: id, places: z.array(z.strictObject({ repositoryId: id, branch: z.string().min(1) })).min(1) }), result: nothing },
+    /**
+     * Sends the commit that this result was accepted as to the pull request that its branch belongs to, after a click of the user on that. `url` is
+     * the pull request as it was on screen, and `commit` that of `accepted`. Never with force. Refused when the pull request is another one or not open any more, or when somebody pushed there since, or when it would send another number of commits.
+     */
+    pushToPull: { permission: null, params: z.strictObject({ ...item, repositoryId: id, url: z.string().min(1), commit: z.string().min(1), /** How many commits the user saw that go along: `toPush` of `loadBranches`. */ count: z.number().int().positive(), /** As with `openPulls`, for the messages of the commits. */ isMeant: z.boolean().optional() }), result: nothing },
     /** With the texts as the user left them. Sending it again opens only what is not open yet. */
     openPulls: { permission: null, params: z.strictObject({ ...item, drafts: z.array(z.strictObject({ repositoryId: id, title: z.string().trim().min(1), text: z.string(), isDraft: z.boolean() })).min(1), /** The user saw that something in it looks like a key ("has-key"), and means it. */ isMeant: z.boolean().optional() }), result: nothing },
     /**

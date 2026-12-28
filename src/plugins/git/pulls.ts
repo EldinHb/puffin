@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import type { AgentTool } from '../../plugin-api/index.ts';
+import type { AgentTool, Contract, EngineHalf } from '../../plugin-api/index.ts';
 import { ProblemError, toProblem, visible, type PullRequestItem } from '../../protocol/index.ts';
 import { placesOf } from './address.ts';
-import { SIGNATURE, WRITE_PULLS } from './contract.ts';
+import { SIGNATURE, WRITE_PULLS, writePullOf } from './contract.ts';
 import { isSame, named, NotDone, type Address } from './github.ts';
 import { doPush, messagesOf } from './push.ts';
 import { askAboutKeys } from './sensitive.ts';
@@ -39,6 +39,9 @@ interface Part {
   title: string;
   text: string;
   template: string | null;
+  /** For a branch as a whole: where its commits begin, and what they are. */
+  from?: string;
+  commits?: { count: number; subjects: string[] };
 }
 
 interface Job {
@@ -52,6 +55,7 @@ interface Job {
 }
 
 type Drafts = PullRequestItem['drafts'];
+type PullNow = NonNullable<Awaited<ReturnType<NonNullable<EngineHalf<Contract>['pullOf']>>>>;
 interface Found {
   number: number;
   url: string;
@@ -116,8 +120,10 @@ export class Pulls {
   async draft(id: ItemId) {
     const { host } = this.tools;
     const result = findItem(host, id, 'result');
-    const accepted = result.repositories.flatMap((one) => (one.accepted?.isNewBranch ? [{ ...one, accepted: one.accepted }] : []));
+    const accepted = result.repositories.flatMap((one) => (one.accepted && this.isMade(id.chatId, one.repositoryId, one.accepted) ? [{ ...one, accepted: one.accepted }] : []));
     if (!accepted.length) throw new ProblemError('invalid', 'There is no new branch to open a pull request from.', 'Accept into a new branch first.');
+    const opened = accepted.flatMap(({ repositoryId, accepted: { branch } }) => this.openedFrom(id.chatId, repositoryId, branch).filter(({ item }) => this.jobs().find(({ itemId }) => itemId === item)?.resultId !== result.id).map(() => branch));
+    if (opened.length) throw new ProblemError('already-answered', `${opened.join(' and ')} has a pull request already.`, 'Push this work to that one.');
     return this.turns.run(result.id, async () => {
       const before = this.jobs().find(({ resultId }) => resultId === result.id);
       const shown = before && host.chats.item(before.itemId);
@@ -125,17 +131,63 @@ export class Pulls {
       if (shown?.kind === 'pull-request' && shown.state === 'done') throw new ProblemError('already-answered', 'The pull request of this work is open already.');
       const parts: Part[] = [];
       for (const { repositoryId, accepted: { commit, branch }, message } of accepted) parts.push(await this.partFor(id.chatId, repositoryId, commit, branch, message));
-      const job: Job = { chatId: id.chatId, resultId: result.id, itemId: randomUUID(), parts, isShown: false };
-      this.put(job);
-      try {
-        host.chats.ask(id.chatId, parts.length > 1 ? WRITE_PULLS.many : WRITE_PULLS.one);
-      } catch (error) {
-        host.store.write({ [`draft:${result.id}`]: before });
-        throw error;
-      }
-      this.tools.goOn(this.show(job));
-      return {};
+      return this.write(id.chatId, result.id, parts, before, parts.length > 1 ? WRITE_PULLS.many : WRITE_PULLS.one);
     });
+  }
+
+  /** For all that is on a branch of the chat now, also when the chat went on elsewhere. */
+  async draftOf(chatId: string, places: { repositoryId: string; branch: string }[]) {
+    const { host, topOf } = this.tools;
+    const chat = host.chats.get(chatId);
+    if (!chat) throw new ProblemError('not-found', 'This chat does not exist any more.');
+    if (new Set(places.map(({ repositoryId }) => repositoryId)).size < places.length) throw new ProblemError('invalid', 'Choose one branch in each repository.');
+    const key = `branches:${chatId}:${places.map(({ repositoryId, branch }) => `${repositoryId}:${branch}`).sort().join(',')}`;
+    return this.turns.run(key, async () => {
+      const before = this.jobs().find(({ resultId }) => resultId === key);
+      const shown = before && host.chats.item(before.itemId);
+      if (before && (!before.isShown || (shown?.kind === 'pull-request' && shown.state === 'open'))) return {};
+      const parts: Part[] = [];
+      for (const { repositoryId, branch } of places) {
+        if (!this.branchesOf(chatId, repositoryId).some(({ name }) => name === branch)) throw new ProblemError('not-found', `${visible(branch)} is not a branch of this chat.`);
+        const now = await this.of(repositoryId, branch, undefined);
+        if (now?.state === 'open') throw new ProblemError('already-answered', `Pull request ${now.number} of ${branch} is open already.`, 'Push new work to that one.');
+        if (now?.state === 'merged') throw new ProblemError('too-late', `Pull request ${now.number} of ${branch} is merged already.`, 'Put new work on the default branch, then accept it into a new branch.');
+        const top = await topOf(repositoryId);
+        const git: Git = (...args) => host.git(top, args);
+        const commit = await ask(git, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`);
+        if (!commit) throw new ProblemError('not-found', `The branch ${branch} is not there any more.`);
+        const message = await git('log', '-1', '--format=%B', commit);
+        const part = await this.partFor(chatId, repositoryId, commit, branch, message);
+        const at = await this.baseIn(git, part);
+        if (!at) throw new ProblemError('not-found', `Puffin does not know the branch ${part.base} on this computer, so it cannot say what would go in.`, 'Fetch first.');
+        const range = [commit, `^${at}`];
+        const [count, subjects] = await Promise.all([git('rev-list', '--count', ...range), git('log', '--format=%s', '--max-count=20', ...range)]);
+        if (!Number(count)) throw new ProblemError('no-commits', `${branch} has nothing that ${part.base} does not have.`);
+        parts.push({ ...part, from: at, commits: { count: Number(count), subjects: subjects.split('\n').filter(Boolean).map((one) => visible(one)) } });
+      }
+      return this.write(chatId, key, parts, before, writePullOf(parts.map((part) => ({ ...part, from: part.from! }))));
+    });
+  }
+
+  /** Where the commits of a pull request begin. */
+  private async baseIn(git: Git, { base, commit, remote }: Part) {
+    for (const name of [`refs/remotes/${remote}/${base}`, `refs/heads/${base}`]) if (await ask(git, 'rev-parse', '--verify', '--quiet', `${name}^{commit}`)) return ask(git, 'merge-base', name, commit);
+    return null;
+  }
+
+  /** The agent begins, and the item follows. */
+  private write(chatId: string, resultId: string, parts: Part[], before: Job | undefined, text: string) {
+    const { host } = this.tools;
+    const job: Job = { chatId, resultId, itemId: randomUUID(), parts, isShown: false };
+    this.put(job);
+    try {
+      host.chats.ask(chatId, text);
+    } catch (error) {
+      host.store.write({ [`draft:${resultId}`]: before });
+      throw error;
+    }
+    this.tools.goOn(this.show(job));
+    return {};
   }
 
   private async partFor(chatId: string, repositoryId: string, commit: string, branch: string, message: string): Promise<Part> {
@@ -143,11 +195,15 @@ export class Pulls {
     const top = await topOf(repositoryId);
     const git: Git = (...args) => host.git(top, args);
     const { own, base: { address: at } } = await placesOf(host, top);
-    const target = host.chats.get(chatId)?.repositories.find((one) => one.repositoryId === repositoryId)?.worktree?.target;
-    const { repository } = await github.ask<{ repository: { nameWithOwner: string; isArchived: boolean; defaultBranchRef: { name: string } | null; ref: { name: string } | null } | null }>(at, QUERIES.target, { owner: at.owner, name: at.name, ref: `refs/heads/${target ?? ''}` });
+    // One that was merged into another is done with, so what it went into comes in its place.
+    const known = this.branchesOf(chatId, repositoryId);
+    const baseOf = (name: string | null | undefined) => known.find((one) => one.name === name);
+    let from = baseOf(branch)?.base;
+    for (let below = baseOf(from), left = known.length; below?.pull?.wasMerged && left > 0; below = baseOf(from), left--) from = below.base;
+    const { repository } = await github.ask<{ repository: { nameWithOwner: string; isArchived: boolean; defaultBranchRef: { name: string } | null; ref: { name: string } | null } | null }>(at, QUERIES.target, { owner: at.owner, name: at.name, ref: `refs/heads/${from ?? ''}` });
     if (!repository) throw noRepository(at);
     if (repository.isArchived) throw new ProblemError('invalid', `${repository.nameWithOwner} is archived on GitHub, so it takes no pull requests.`);
-    const base = repository.ref && target && target !== branch ? target : repository.defaultBranchRef?.name;
+    const base = repository.ref && from && from !== branch ? from : repository.defaultBranchRef?.name;
     if (!base) throw new ProblemError('no-commits', `${repository.nameWithOwner} has no branch on GitHub yet.`, 'Push the main branch first.');
     const [title, ...rest] = message.trim().split('\n');
     return { repositoryId, own: own.address, remote: own.remote, at, repository: repository.nameWithOwner, branch, base, commit, title: oneLine(title || branch).slice(0, LONGEST_TITLE), text: rest.join('\n').trim(), template: await templateIn(git, commit) };
@@ -161,7 +217,7 @@ export class Pulls {
     if (!job) return;
     host.chats.addItem(chatId, {
       kind: 'pull-request', problem: null, state: 'open',
-      drafts: job.parts.map(({ repositoryId, repository, branch, base, title, text }) => ({ repositoryId, repository, branch, base, title, text: signed(text, SIGNATURE), opened: null })),
+      drafts: job.parts.map(({ repositoryId, repository, branch, base, title, text, commits }) => ({ repositoryId, repository, branch, base, ...(commits && { commits }), title, text: signed(text, SIGNATURE), opened: null })),
     }, itemId);
     this.put({ ...job, isShown: true });
   }
@@ -211,6 +267,79 @@ export class Pulls {
     return (await ask((...args) => host.git(top, args), 'cat-file', '-e', `${part.commit}^{commit}`)) === null ? '' : messagesOf(host, top, { ...part, known: null });
   }
 
+  private branchesOf = (chatId: string, repositoryId: string) => this.tools.host.chats.get(chatId)?.repositories.find((one) => one.repositoryId === repositoryId)?.branches ?? [];
+
+  /** Whether the chat made this branch, also in an earlier result. */
+  private isMade = (chatId: string, repositoryId: string, { branch, isNewBranch }: { branch: string; isNewBranch?: boolean }) => isNewBranch || this.branchesOf(chatId, repositoryId).some(({ name }) => name === branch);
+
+  private openedFrom(chatId: string, repositoryId: string, branch: string) {
+    return this.jobs().flatMap(({ chatId: of, itemId }) => {
+      const item = of === chatId ? this.tools.host.chats.item(itemId) : undefined;
+      return item?.kind === 'pull-request' && item.drafts.some((one) => one.repositoryId === repositoryId && one.branch === branch && one.opened) ? [{ item: itemId }] : [];
+    });
+  }
+
+  /** The pull request of a branch: the open one, the one that the chat knows, or the last one that ended with work of this branch. */
+  async of(repositoryId: string, branch: string, url: string | undefined): Promise<PullNow | null> {
+    const { host, topOf } = this.tools;
+    const top = await topOf(repositoryId);
+    const git: Git = (...args) => host.git(top, args);
+    const places = await placesOf(host, top).catch((error: unknown) => {
+      if (error instanceof ProblemError) return null; // Not on GitHub, or without a remote.
+      throw error;
+    });
+    if (!places) return null;
+    const { own, base: { address: at } } = places;
+    const all = await this.allOf({ own: own.address, at, branch });
+    const shown = ({ number, url: of, state }: Found): PullNow => ({ number, url: of, state: state === 'OPEN' ? 'open' : state === 'MERGED' ? 'merged' : 'closed' });
+    const known = all.find((one) => one.state === 'OPEN') ?? all.find((one) => one.url === url);
+    if (known) return shown(known);
+    // An old one with the same name can be about something else.
+    for (const one of all.toReversed()) if ((await ask(git, 'merge-base', '--is-ancestor', one.headRefOid, `refs/heads/${branch}`)) !== null) return shown(one);
+    return null;
+  }
+
+  /** Sends the accepted commit to the pull request that the user saw, after their click. */
+  pushTo({ repositoryId, url, commit, count, isMeant, ...id }: ItemId & { repositoryId: string; url: string; commit: string; count: number; isMeant?: boolean }) {
+    const { host, own: ownGit, topOf } = this.tools;
+    return this.turns.run(`${repositoryId}:${url}`, async () => {
+      const result = findItem(host, id, 'result');
+      const accepted = result.repositories.find((one) => one.repositoryId === repositoryId)?.accepted;
+      if (!accepted || accepted.commit !== commit) throw new ProblemError('invalid', 'This is not the work that was accepted. Nothing was sent.', 'Look at the result again.');
+      const { branch } = accepted;
+      const top = await topOf(repositoryId);
+      const { own, base } = await placesOf(host, top);
+      const pull = (await this.allOf({ own: own.address, at: base.address, branch })).find((one) => one.url === url);
+      if (!pull) throw new ProblemError('not-found', `This pull request does not come from ${branch}. Nothing was sent.`, 'Look at the branches of this chat again.');
+      if (pull.state !== 'OPEN') throw new ProblemError('too-late', `Pull request ${pull.number} is ${pull.state === 'MERGED' ? 'merged' : 'closed'} by now. Nothing was sent.`, pull.state === 'MERGED' ? 'Put this work on the default branch, then accept it into a new branch.' : 'Open it again on GitHub first.');
+      const { remote } = own;
+      const git: Git = (...args) => host.git(top, args);
+      const target = `refs/heads/${branch}`;
+      const tip = async () => (await ownGit.run(top, ['ls-remote', '--quiet', remote, target])).split(/\s/)[0] || null;
+      const part = { own: own.address, branch, commit };
+      await host.inTurn(repositoryId, async () => {
+        const there = await tip();
+        if (there === commit) return this.tools.out.isThere(pushOf(part));
+        if (!there) throw new ProblemError('not-found', `The remote has no branch ${branch} any more. Nothing was sent.`, 'Look at the pull request on GitHub.');
+        const isOlder = (await ask(git, 'cat-file', '-e', `${there}^{commit}`)) !== null && (await ask(git, 'merge-base', '--is-ancestor', there, commit)) !== null;
+        if (!isOlder) throw new ProblemError('diverged', `The remote has commits on ${branch} that this work does not have, for example because somebody pushed there. Nothing was sent.`, `Pull ${branch} first, then let the agent go on from there.`);
+        const now = Number(await git('rev-list', '--count', commit, `^${there}`));
+        if (now !== count) throw new ProblemError('too-late', `This would send ${now} ${now === 1 ? 'commit' : 'commits'}, and not the ${count} that you saw. Nothing was sent.`, 'Look at the branches of this chat again.');
+        await askAboutKeys(host, [await messagesOf(host, top, { commit, known: there, remote })], isMeant);
+        await this.tools.out.send({
+          thing: pushOf(part), what: 'push', url: null, by: 'yes',
+          about: { ...this.aboutOf({ repositoryId, repository: named(base.address) }, id.chatId), about: branch, commit, url: commitUrl(own.address, commit), facts: ['You sent it to the pull request in the chat.', `It went to pull request ${pull.number} of ${named(base.address)}.`] },
+          find: async () => ((await tip()) === commit ? commit : null),
+          go: async () => {
+            await doPush(ownGit, host, top, { remote, address: '', branch, commit, target, tracking: `refs/remotes/${remote}/${branch}`, known: there });
+            return commit;
+          },
+        });
+      });
+      return {};
+    });
+  }
+
   /** What is there already, also from before a break, is not made again. */
   private async openOne(part: Part, texts: { title: string; body: string; draft: boolean }, id: string, chatId: string): Promise<Pick<Found, 'number' | 'url' | 'title'> & { isNew?: boolean }> {
     const { github, host, topOf, out } = this.tools;
@@ -245,7 +374,7 @@ export class Pulls {
     });
   }
 
-  private aboutOf = ({ repositoryId, repository }: Part, chatId: string): About => ({
+  private aboutOf = ({ repositoryId, repository }: Pick<Part, 'repositoryId' | 'repository'>, chatId: string): About => ({
     projectId: this.tools.host.chats.get(chatId)?.projectId ?? projectOf(this.tools.host.projects(), repositoryId)?.id ?? null, chatId, about: repository, facts: [YES],
   });
 
@@ -261,14 +390,15 @@ export class Pulls {
       if (there === commit) return out.isThere(pushOf(part));
       if (there) {
         if ((await ask(git, 'merge-base', '--is-ancestor', commit, there)) !== null) return out.isThere(pushOf(part));
-        throw new ProblemError('diverged', `GitHub has a branch ${branch} already, with other work. Nothing was sent for ${repository}.`, 'Rename or remove that branch on GitHub, then try again.');
+        // It was pushed before, and this only adds to it.
+        if ((await ask(git, 'merge-base', '--is-ancestor', there, commit)) === null) throw new ProblemError('diverged', `GitHub has a branch ${branch} already, with other work. Nothing was sent for ${repository}.`, 'Rename or remove that branch on GitHub, then try again.');
       }
       if ((await ask(git, 'cat-file', '-e', `${commit}^{commit}`)) === null) throw new ProblemError('not-found', `The commit of ${branch} is not in your repository any more.`);
       await out.send({
         thing: pushOf(part), what: 'push', url: null, by: 'yes',
         about: { ...this.aboutOf(part, chatId), about: branch, commit, url: commitUrl(part.own, commit), facts: [YES, `It went to ${named(part.own)}.`] }, find: async () => ((await tip()) === commit ? commit : null),
         go: async () => {
-          await doPush(own, host, top, { remote, address: '', branch, commit, target, tracking: `refs/remotes/${remote}/${branch}`, known: null });
+          await doPush(own, host, top, { remote, address: '', branch, commit, target, tracking: `refs/remotes/${remote}/${branch}`, known: there });
           return commit;
         },
       });
@@ -277,12 +407,17 @@ export class Pulls {
 
   /** One from a fork can have a branch with the same name. An old one with the same name has other commits. */
   private async find(part: Part): Promise<Found | null> {
+    const all = await this.allOf(part);
+    return all.find(({ state }) => state === 'OPEN') ?? all.find(({ headRefOid }) => headRefOid === part.commit) ?? null;
+  }
+
+  /** The last ones that come from this branch, the oldest first. */
+  private async allOf(part: Pick<Part, 'own' | 'at' | 'branch'>): Promise<Found[]> {
     const { github } = this.tools;
     const { repository } = await github.ask<{ repository: { nameWithOwner: string; pullRequests: { nodes: (Found | null)[] } } | null }>(part.at, QUERIES.ofBranch, { owner: part.at.owner, name: part.at.name, branch: part.branch });
     if (!repository) throw noRepository(part.at);
     const from = isSame(part.own, part.at) ? repository.nameWithOwner : named(part.own);
-    const all = repository.pullRequests.nodes.filter((one): one is Found => one?.headRepository?.nameWithOwner.toLowerCase() === from.toLowerCase());
-    return all.find(({ state }) => state === 'OPEN') ?? all.find(({ headRefOid }) => headRefOid === part.commit) ?? null;
+    return repository.pullRequests.nodes.filter((one): one is Found => one?.headRepository?.nameWithOwner.toLowerCase() === from.toLowerCase());
   }
 
   /** Each names the others. Once: what is there says so itself. */
@@ -313,7 +448,7 @@ export class Pulls {
 }
 
 const YES = 'You opened the pull request in the chat.';
-const pushOf = ({ own, branch, commit }: Part) => `push:${own.host}/${named(own)}:${branch}:${commit}`;
+const pushOf = ({ own, branch, commit }: Pick<Part, 'own' | 'branch' | 'commit'>) => `push:${own.host}/${named(own)}:${branch}:${commit}`;
 const oneLine = (text: string) => visible(text.replace(/\s+/g, ' ').trim());
 const pick = (one: { title: string; text: string } | undefined) => one && { title: one.title, text: one.text };
 

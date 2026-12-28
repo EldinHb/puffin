@@ -1,7 +1,10 @@
 import { basename, dirname } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { ProblemError, type ChangedFile, type Chat, type FileDiff, type Kept, type Repository, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
-import { HalfDoneError, type Accepted, type Copies, type Finished } from './copies.ts';
+import { ProblemError, type BranchesOf, type ChangedFile, type Chat, type ChatBranch, type FileDiff, type Kept, type Repository, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
+import { pullIn } from './branch-looks.ts';
+import type { BranchPlace } from './chat-branches.ts';
+import { HalfDoneError, type Accepted, type Copies, type Finished, type Stands } from './copies.ts';
+import { alsoHas, hasOther, refusalOf, type StateOf } from './branch-refusals.ts';
 import { GitError } from './git.ts';
 
 /** What a chat changes, one more file after each turn. */
@@ -247,7 +250,42 @@ export class ScriptedCopies implements Copies {
     return Promise.resolve(repositories.map(() => ({ taken: ['main', 'feature', 'fix/frost'], main: ['main'] })));
   }
 
-  accept(chat: Chat, result: ResultItem, newBranch?: string) {
+  /** "merged pull", "closed pull", "remote moved", "branch gone", "diverged" and "to push" in the title play that of a branch that the chat made. */
+  branches(chat: Chat, looks: boolean): Promise<BranchesOf[]> {
+    const at = chat.updatedAt;
+    const plain = { isOfChat: false, isOpen: false, isOnRemote: false, base: null, last: { title: 'Start the garden planner', at: chat.createdAt }, isDefault: false, isShared: false, state: 'here' as const };
+    return Promise.resolve(chat.repositories.flatMap(({ repositoryId, worktree, branches = [] }) => {
+      if (!worktree) return [];
+      const made = branches.toReversed().map((one) => ({ ...plain, name: one.name, isOfChat: true, isOnRemote: !!one.pull, base: one.base, last: one.last ?? { title: chat.title, at }, ...this.stateIn(chat, one, looks) }));
+      const all = [...made, { ...plain, name: 'main', isOpen: true, isOnRemote: true, isDefault: true, isShared: true }];
+      const { target } = worktree;
+      return [{ repositoryId, hasRemote: true, target, branches: all.sort((a, b) => Number(b.name === target) - Number(a.name === target)), problem: null }];
+    }));
+  }
+
+  private stateIn(chat: Chat, one: ChatBranch, looks = true): StateOf {
+    const now = stateIn(chat, one, looks);
+    return this.caughtUp.has(chat.id) && now.state === 'behind' ? { ...now, state: 'here' } : now;
+  }
+
+  private readonly caughtUp = new Set<string>();
+
+  getNewer(chat: Chat, _: string, branch: string): Promise<number> {
+    if (chat.title.toLowerCase().includes('diverged')) return Promise.reject(hasOther(branch));
+    this.caughtUp.add(chat.id);
+    return Promise.resolve(2);
+  }
+
+  /** "builds on" in the title plays that the work cannot be without the branch that it is on. */
+  stand(chat: Chat, places: BranchPlace[], decide: (to: Stands[]) => void): Promise<string[]> {
+    const from = (id: string) => chat.repositories.find(({ repositoryId }) => repositoryId === id)?.worktree?.target ?? 'main';
+    const to = places.map(({ repositoryId, branch }) => ({ repositoryId, branch: branch ?? 'main' })).filter(({ repositoryId, branch }) => branch !== from(repositoryId));
+    if (to.length && chat.title.toLowerCase().includes('builds on')) return Promise.resolve([...new Set(to.map(({ repositoryId }) => from(repositoryId)))]);
+    if (to.length) decide(to);
+    return Promise.resolve([]);
+  }
+
+  accept(chat: Chat, result: ResultItem, newBranch?: string, buildsOn?: string[]) {
     const copy = this.copy(chat.id);
     const title = chat.title.toLowerCase();
     const isFirst = !copy.wasRefused;
@@ -277,7 +315,15 @@ export class ScriptedCopies implements Copies {
     if (isFirst && title.includes('editing')) {
       return Promise.reject(new ProblemError('cannot-accept', 'You are changing src/frost/warning.ts yourself. Nothing was changed.', 'Commit or undo your change in that file, then accept again.'));
     }
-    const accepted: Accepted[] = result.repositories.map(({ repositoryId }) => ({ repositoryId, commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', branch: newBranch ?? 'main', isNewBranch: !!newBranch, newer: title.includes('newer') ? 3 : 0, isElsewhere: title.includes('elsewhere'), saved: title.includes('saving') ? [{ path: 'src/frost/warning.ts', place: '/tmp/puffin-fake/kept/now/was/old/src/frost/warning.ts' }] : [] }));
+    const targetOf = (id: string) => chat.repositories.find(({ repositoryId }) => repositoryId === id)?.worktree?.target ?? 'main';
+    for (const { repositoryId } of result.repositories) {
+      const target = targetOf(repositoryId);
+      const made = chat.repositories.find((one) => one.repositoryId === repositoryId)?.branches?.find(({ name }) => name === target);
+      if (!made) continue;
+      const refusal = refusalOf(target, this.stateIn(chat, made), newBranch) ?? (newBranch && !buildsOn?.includes(target) ? alsoHas(newBranch, target) : null);
+      if (refusal) return Promise.reject(refusal);
+    }
+    const accepted: Accepted[] = result.repositories.map(({ repositoryId }) => ({ repositoryId, commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', base: targetOf(repositoryId), branch: newBranch ?? targetOf(repositoryId), isNewBranch: !!newBranch, newer: title.includes('newer') ? 3 : 0, isElsewhere: title.includes('elsewhere'), saved: title.includes('saving') ? [{ path: 'src/frost/warning.ts', place: '/tmp/puffin-fake/kept/now/was/old/src/frost/warning.ts' }] : [] }));
     const messages = Object.fromEntries(result.repositories.map(({ repositoryId, message }) => [repositoryId, message]));
     const other = Object.entries(copy.halfDone?.messages ?? {}).find(([id, message]) => messages[id] !== message);
     if (other) {
@@ -432,4 +478,13 @@ export class ScriptedCopies implements Copies {
     if (!copy) this.copies.set(chatId, (copy = { text: '', files: {}, history: [], before: {}, shown: '', wasRefused: false, halfDone: null, failsToPut: 0, clashesFor: 0, unseen: null, task: '', wrong: new Set() }));
     return copy;
   }
+}
+
+/** How a branch that the chat made is now, by the words in its title. */
+function stateIn({ title }: Chat, { pull }: ChatBranch, looks: boolean): StateOf {
+  const has = (words: string) => title.toLowerCase().includes(words);
+  const state = has('merged pull') ? 'merged' : has('closed pull') ? 'closed' : 'open';
+  const now = pull && (looks ? { number: pull.number, url: pull.url, state, seenAt: Date.now() } as const : pullIn(pull));
+  if (now?.state === 'open' && has('to push')) return { state: 'ahead', pull: now, toPush: { commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', count: 1, subjects: [title] } };
+  return { state: has('branch gone') ? 'gone' : has('diverged') ? 'diverged' : has('remote moved') ? 'behind' : 'here', ...(now && { pull: now }) };
 }

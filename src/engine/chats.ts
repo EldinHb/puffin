@@ -3,6 +3,7 @@ import { join, relative } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import {
+  type BranchesOf,
   addUsage,
   limitOf,
   Agent,
@@ -47,7 +48,9 @@ import type { AgentTool, RoundFacts, ToolTurn } from '../plugin-api/index.ts';
 import { teamTools } from './agents/puffin-tools.ts';
 import { aboutAsks, aboutReply, answeredSince, askTools, forgetUndone, inOneLine, openAsks, redo, reopen, replyTo, settle, undoSince } from './asks.ts';
 import { IN_BACKGROUND, type AgentAdapter, type Always, type Answer, type Plan, type PlanAnswer, type TeamCalls, type TurnEvents, type TurnInput, type TurnRepository } from './agents/agent.ts';
-import type { Copies } from './copies.ts';
+import { noted } from './branch-records.ts';
+import { targetsOf, withBranches, type BranchPlace } from './chat-branches.ts';
+import type { Copies, PullOf } from './copies.ts';
 import { inWords, told, type Files } from './files.ts';
 import { checkFolder, type ProjectSettings } from './folder.ts';
 import { newestBranches, newestSubjects, pathsBetween, treeOf } from './commits.ts';
@@ -1373,6 +1376,42 @@ export class Chats {
     this.startTurn(chat, [...chat.waiting, newMessage(text)]);
   }
 
+  set pullOf(ask: PullOf) {
+    if (this.copies) this.copies.pullOf = ask;
+  }
+
+  /** Where the work of a chat can go. Also while the agent works: it changes nothing. */
+  async loadBranches(chatId: string, looks: boolean): Promise<BranchesOf[]> {
+    const chat = this.chat(chatId);
+    if (!this.copies || chat.worksInFolder) return [];
+    const all = await this.copies.branches(withBranches(this.store, chat), looks);
+    const now = this.store.chat(chatId);
+    if (!looks || !now) return all;
+    // The list of chats shows this too.
+    const after = withBranches(this.store, now);
+    const next = { ...after, repositories: after.repositories.map((one) => (one.branches ? { ...one, branches: one.branches.map((it) => {
+      const pull = all.find(({ repositoryId }) => repositoryId === one.repositoryId)?.branches.find(({ name }) => name === it.name)?.pull;
+      return pull && pull.state !== 'unknown' ? { ...it, pull: noted(it.pull, { ...pull, state: pull.state }) } : it;
+    }) } : one)) };
+    if (JSON.stringify(next) !== JSON.stringify(now)) this.store.putChat(next);
+    return all;
+  }
+
+  /** Also while the agent works: its copy stays as it is. */
+  async getNewerCommits({ chatId, repositoryId, branch }: Params<'getNewerCommits'>): Promise<number> {
+    const chat = this.chat(chatId);
+    checkIsOfUser(chat);
+    if (!this.copies || chat.worksInFolder) throw new ProblemError('invalid', 'This chat works in the folder itself, so this is not possible.');
+    return this.copies.getNewer(withBranches(this.store, chat), repositoryId, branch);
+  }
+
+  chooseBranch(chatId: string, places: BranchPlace[]): Promise<string[]> {
+    const chat = this.chat(chatId);
+    checkIsOfUser(chat);
+    if (chat.lead) throw new ProblemError('invalid', 'The copies of a team follow those of its chat.', 'Choose the branch in the chat of the team.');
+    return this.change(chatId, (results) => results.chooseBranch(chatId, places));
+  }
+
   lookAgain(id: AskId) {
     return this.change(id.chatId, (results) => results.lookAgain(id));
   }
@@ -1716,7 +1755,7 @@ export class Chats {
     if (!chat.worksInFolder) {
       const isKept = await this.checkpoint(turn, main, async () => {
         const gaps = await this.copies!.begin(this.store.chat(turn.chatId)!, turn);
-        this.store.putTurn({ ...this.store.lastTurn(turn.chatId)!, checkpointId: turn.id, checkpointGaps: gaps });
+        this.store.putTurn({ ...this.store.lastTurn(turn.chatId)!, checkpointId: turn.id, checkpointGaps: gaps, targets: targetsOf(this.store.chat(turn.chatId)!) });
         return true;
       }, running);
       if (!isKept) for (const one of repositories) one.hasCheckpoint = false; // Then the agent asks more.
@@ -2013,7 +2052,7 @@ export class Chats {
   private around(turn: Turn, repositories: TurnRepository[], running: RunningTurn): Pick<TurnInput, 'about' | 'innerProjects'> {
     const chat = this.store.chat(turn.chatId)!;
     const innerProjects = this.innerIn(repositories, (id) => chat.lead?.isReviewer || this.isOnPull(chat, id));
-    const about = [aboutCopies(chat, repositories, running), this.maySee(chat) ? aboutPrograms(this.programs.of(chat.id), this.agent(chat.agentId).adapter.leavesRunning ?? IN_BACKGROUND) : chat.lead?.isReviewer ? onlyReads(this.agent(chat.agentId).adapter.staysOnline) : 'What you leave running in the background is ended when your turn ends.', chat.byItself || chat.lead ? null : aboutAsks(this.store, chat), howItWorks(this.store.instructions(chat.id).at(-1)?.text), chat.tookOver ? aboutBefore(chat.tookOver, this.store.turns(chat.id), this.store.items(chat.id)) : null];
+    const about = [aboutCopies(chat, repositories, running, this.store.turns(chat.id).findLast(({ number }) => number < turn.number)?.targets), this.maySee(chat) ? aboutPrograms(this.programs.of(chat.id), this.agent(chat.agentId).adapter.leavesRunning ?? IN_BACKGROUND) : chat.lead?.isReviewer ? onlyReads(this.agent(chat.agentId).adapter.staysOnline) : 'What you leave running in the background is ended when your turn ends.', chat.byItself || chat.lead ? null : aboutAsks(this.store, chat), howItWorks(this.store.instructions(chat.id).at(-1)?.text), chat.tookOver ? aboutBefore(chat.tookOver, this.store.turns(chat.id), this.store.items(chat.id)) : null];
     return { about: about.filter((text) => text !== null).join('\n\n'), innerProjects };
   }
 
@@ -2079,7 +2118,7 @@ export class Chats {
 
   /** The copies of a team begin with what its lead has. */
   private isOnPull({ lead, repositories }: Chat, repositoryId: string) {
-    return (lead ? this.store.chat(lead.chatId)!.repositories : repositories).some((one) => one.repositoryId === repositoryId && one.onPull !== undefined);
+    return (lead ? this.store.chat(lead.chatId)!.repositories : repositories).some((one) => one.repositoryId === repositoryId && (one.onPull ?? one.onRemote) !== undefined);
   }
 
   private setOnPull(chatId: string, repositoryId: string, change: (onPull: NonNullable<ChatRepository['onPull']>) => ChatRepository['onPull']) {
@@ -2738,23 +2777,26 @@ export class Chats {
 }
 
 /** What the agent has to know about a copy. The window tells the user the same. */
-function aboutCopies(chat: Chat, repositories: TurnRepository[], { subjects, branches }: Pick<RunningTurn, 'subjects' | 'branches'>): string | null {
+function aboutCopies(chat: Chat, repositories: TurnRepository[], { subjects, branches: newest }: Pick<RunningTurn, 'subjects' | 'branches'>, before: Turn['targets']): string | null {
   if (chat.worksInFolder) return null;
   const theirs = chat.repositories[0]!.ofOthers;
   if (chat.byItself && theirs) return aboutReading(repositories[0]!, theirs);
   if (chat.byItself) return aboutAlone(repositories[0]!);
   const lines = repositories.flatMap(({ id, folder, origin, access }) => {
-    const { worktree, ofOthers, onPull } = chat.repositories.find((one) => one.repositoryId === id)!;
+    const { worktree, ofOthers, onPull, branches = [] } = chat.repositories.find((one) => one.repositoryId === id)!;
     if (!worktree) return [];
     const { branch, target, uncommitted, missing } = worktree;
+    const was = before?.find(({ repositoryId }) => repositoryId === id);
     const from = onPull ? `, made from pull request ${onPull.number} of the user as it was on GitHub, with the branch ${onPull.branch}` : target ? `, made from ${target}` : '';
     if (ofOthers) return [aboutOthers(folder, origin, ofOthers)];
     const place = `- ${folder} is a copy of ${origin}`;
     if (access === 'read') return [`${place}, only to read. The user does not want anything in it to change, and Puffin leaves out what does.`];
     return [
       `${place}, on its own branch ${branch}${from}.`,
+      ...(branches.length ? [`  This chat has the ${branches.length === 1 ? 'branch' : 'branches'} ${branches.map(({ name }) => name).join(', ')} in the user's repository. Only the user can put your copy on another branch, with the branch at the message box in Puffin. When they ask you to go on in another one, tell them so before you change anything.`] : []),
+      ...(was && was.branch !== target ? [`  Since your last turn it was put on ${target}, so its files can be different from what you read before. Read them again.`] : []),
       ...(subjects.get(id)?.length ? [`  Its newest commits are called: ${subjects.get(id)!.map((one) => `“${one}”`).join(', ')}.`] : []),
-      ...(branches.get(id)?.length ? [`  The newest branches are called: ${branches.get(id)!.join(', ')}.`] : []),
+      ...(newest.get(id)?.length ? [`  The newest branches are called: ${newest.get(id)!.join(', ')}.`] : []),
       ...(uncommitted ? [`  The user had ${uncommitted === 1 ? 'one file' : `${uncommitted} files`} there with changes that are not committed. Your copy does not have those.`] : []),
       ...(missing.length ? [`  These are there and not in your copy, because git ignores them: ${missing.join(', ')}. When you need one, make it again in your copy (such as with an install) or ask the user.`] : []),
     ];
