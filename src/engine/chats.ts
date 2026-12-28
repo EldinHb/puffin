@@ -69,7 +69,7 @@ import { aboutBefore } from './take-over.ts';
 import type { play, StageTurn } from './stage.ts';
 import type { Specialists } from './specialists.ts';
 import { memoryInWords, memoryOf } from './memory.ts';
-import { aboutLook, howItWorks, isSaidIn, Looks, type LookTurn } from './looks.ts';
+import { aboutLook, howItWorks, isSaidIn, Looks, ONLY_READS, type LookTurn } from './looks.ts';
 import { fromAgents, Teams, TIMES } from './teams.ts';
 import { explained } from '../system/problems.ts';
 
@@ -226,8 +226,10 @@ export class Chats {
       if (to.lead) this.teams?.tell(lead.id, `Puffin could not copy the file “${name}” for ${who}, who works without it. The user knows. Tell ${who} in words what is in it, if that helps.`);
     };
     this.results = copies && new Results(store, copies);
+    const cannotLook = (agentId: string) => (this.agents.get(agentId)?.adapter.onlyLooks ? null : 'cannot be kept from changing files here');
     this.teams = copies && new Teams(store, copies, {
       agents: () => this.agentList(),
+      cannotLook,
       specialists: () => this.specialists!.list(),
       filesIn: (leadId, text) => (this.files?.namedOf(leadId, text) ?? []).slice(0, MOST_FILES),
       start: (chat, text, prompt) => this.startTurn(chat, [newMessage(text)], { startedBy: 'team', prompt }),
@@ -269,7 +271,7 @@ export class Chats {
     });
     this.looks = this.teams && new Looks(store, {
       agents: () => this.agentList(),
-      cannotLook: (agentId) => (this.agents.get(agentId)?.adapter.onlyLooks ? null : 'cannot be kept from changing files here'),
+      cannotLook,
       specialists: () => this.specialists?.list() ?? [],
       start: (chat, text, look) => this.startTurn(chat, [newMessage(text)], { startedBy: 'team', prompt: fromAgents(`The lead asks: ${text}`), look }),
       stop: (chatId) => this.stopTurn(chatId),
@@ -1674,6 +1676,7 @@ export class Chats {
     if (running.look) return this.lookAt(turn, settings, prompt, adapter, running, events);
     const { signal } = running.stop;
     const chat = this.store.chat(turn.chatId)!;
+    if (chat.lead?.isReviewer && !adapter.onlyLooks) throw new ProblemError('agent-unavailable', 'This agent cannot be kept from changing files here, so it cannot review.', 'Let another agent do it.');
     const all = this.repositoriesOf(chat);
     for (const { folder } of all) checkFolder(folder, 'choose Continue');
     if (!chat.worksInFolder) await this.results?.finishAccepts(chat.id);
@@ -1957,6 +1960,7 @@ export class Chats {
     const { modelId, effortId, agentId, byItself, lead, repositories: listed } = chat;
     const { signal } = running.stop;
     const team = this.teamCalls(turn, running);
+    const isReview = lead?.isReviewer ?? false;
     const ask = (item: Omit<QuestionItem, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'>) => {
       signal.throwIfAborted();
       events.flush();
@@ -1965,6 +1969,8 @@ export class Chats {
     const now = repositories.map((one) => {
       const { sandbox, allowed } = repository(this.store, one.id);
       const access = listed.find(({ repositoryId }) => repositoryId === one.id)?.access ?? 'read'; // Taken out of the chat.
+      // Who reviews is held to only reading in the same way as who looks.
+      if (isReview) return { ...one, access: 'read' as const, sandbox: true, settings: one.settings.map(onlyForbids), servers: [], allowRules: [] };
       return { ...one, access, sandbox: sandbox || byItself !== undefined, allowRules: one.isOfOthers || byItself ? [] : rulesFor(allowed, agentId) };
     });
     const onlyAsked = () => (withSpecialistsOf(this.store.chat(chat.id)!) === 'alone' || this.isUnattended(turn) ? this.wordsOfUser(chat.id) : null);
@@ -1973,7 +1979,7 @@ export class Chats {
       return this.addItem(turn, item);
     }, onlyAsked) ?? []);
     return {
-      repositories: now as [TurnRepository], ...this.around(turn, now, running), notes: this.notesFor(chat), modelId, effortId, modeId: this.modeOfTurn(turn, adapter), signal, isAlone: byItself !== undefined, opened: byItself?.open, nobodyAnswers: byItself !== undefined || lead !== undefined || this.isRun(turn), team, ...(!byItself && this.files && { files: this.files.forTurn(turn.chatId, adapter.seesVideo ?? false) }),
+      repositories: now as [TurnRepository], ...this.around(turn, now, running), notes: this.notesFor(chat), modelId, effortId, modeId: this.modeOfTurn(turn, adapter), signal, isAlone: byItself !== undefined || isReview, ...(isReview && { isLook: true }), opened: byItself?.open, nobodyAnswers: byItself !== undefined || lead !== undefined || this.isRun(turn), team, ...(!byItself && this.files && { files: this.files.forTurn(turn.chatId, adapter.seesVideo ?? false) }),
       tools: [...(lead ? [] : this.toolsFor(turn.chatId, this.toolTurn(turn, AbortSignal.any([signal, over]), now, events))), ...(byItself || lead ? [] : askTools(this.store, chat.id, ask, signal)), ...looks, ...teamTools(team)],
     };
   }
@@ -1981,8 +1987,8 @@ export class Chats {
   /** What the agent has to know about these repositories together. */
   private around(turn: Turn, repositories: TurnRepository[], running: RunningTurn): Pick<TurnInput, 'about' | 'innerProjects'> {
     const chat = this.store.chat(turn.chatId)!;
-    const innerProjects = this.innerIn(repositories, (id) => this.isOnPull(chat, id));
-    const about = [aboutCopies(chat, repositories, running.subjects), this.maySee(chat) ? aboutPrograms(this.programs.of(chat.id), this.agent(chat.agentId).adapter.leavesRunning ?? IN_BACKGROUND) : 'What you leave running in the background is ended when your turn ends.', chat.byItself || chat.lead ? null : aboutAsks(this.store, chat), howItWorks(this.store.instructions(chat.id).at(-1)?.text), chat.tookOver ? aboutBefore(chat.tookOver, this.store.turns(chat.id), this.store.items(chat.id)) : null];
+    const innerProjects = this.innerIn(repositories, (id) => chat.lead?.isReviewer || this.isOnPull(chat, id));
+    const about = [aboutCopies(chat, repositories, running.subjects), this.maySee(chat) ? aboutPrograms(this.programs.of(chat.id), this.agent(chat.agentId).adapter.leavesRunning ?? IN_BACKGROUND) : chat.lead?.isReviewer ? ONLY_READS : 'What you leave running in the background is ended when your turn ends.', chat.byItself || chat.lead ? null : aboutAsks(this.store, chat), howItWorks(this.store.instructions(chat.id).at(-1)?.text), chat.tookOver ? aboutBefore(chat.tookOver, this.store.turns(chat.id), this.store.items(chat.id)) : null];
     return { about: about.filter((text) => text !== null).join('\n\n'), innerProjects };
   }
 

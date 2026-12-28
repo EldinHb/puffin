@@ -61,6 +61,8 @@ const REVIEW = 'Review the work';
 /** What a team needs of the chats. */
 export interface Host {
   agents(): Agent[];
+  /** Why this agent cannot be held to only reading, after its name. */
+  cannotLook(agentId: string): string | null;
   specialists(): Specialist[];
   /** Begins a turn that is not from the user. `text` is what the user sees of it; the agent gets `prompt`. */
   start(chat: Chat, text: string, prompt: string): boolean;
@@ -195,15 +197,18 @@ export class Teams {
     if (without.length === agents.length) throw no('None of the agents on this computer can work in a team now.');
     // The first two reasons are in `chosenFor` itself.
     const cannot = without.map(({ agentId }) => ({ agentId, why: 'has no mode that a worker can have' }));
+    const cannotReview = [...cannot, ...this.cannotReview()];
+    const canReview = agents.some(({ id }) => !cannotReview.some(({ agentId }) => agentId === id));
+    if (!canReview && (reviewers?.length || !tasks.length)) throw no('None of the agents on this computer can be kept from changing files, so nobody can review.');
     const member = (name: string, specialist: Specialist, isReviewer: boolean, makers: string[], why?: string): ProposedWorker => {
-      const { note, ...choice } = chosenFor({ ...specialist, mayChange: !isReviewer }, lead, agents, makers, cannot);
+      const { note, ...choice } = chosenFor({ ...specialist, mayChange: !isReviewer }, lead, agents, makers, isReviewer ? cannotReview : cannot);
       const before = memoryOf(this.store, lead.id, specialist.id, choice.agentId, name)?.before;
       return { name, specialistId: specialist.id, ...choice, isReviewer, ...(why && { why: visible(why) }), ...(note && { note }), ...(before && { before }) };
     };
     const members = builders.map(({ name, specialist }) => member(name, specialist, false, []));
     // Someone who did not make it, of another vendor when there is one.
     const makers = tasks.length ? members.map(({ agentId }) => agentId) : [lead.agentId];
-    for (const { specialist, why } of looking) members.push(member(uniqueName(specialist.name, members.map(({ name }) => name)), specialist, true, makers, why));
+    for (const { specialist, why } of canReview ? looking : []) members.push(member(uniqueName(specialist.name, members.map(({ name }) => name)), specialist, true, makers, why));
     const kind = agents.find(({ id }) => id === lead.agentId)?.modes.find(({ id }) => id === lead.modeId)?.kind;
     const past = this.past();
     return {
@@ -251,6 +256,11 @@ export class Teams {
     }
   }
 
+  private cannotReview = () => this.host.agents().flatMap(({ id }) => {
+    const why = this.host.cannotLook(id);
+    return why === null ? [] : [{ agentId: id, why }];
+  });
+
   private cannotWork({ id: agentId, problem, models, modes }: Agent) {
     if (problem) return { agentId, reason: problem.message };
     if (!models.length) return { agentId, reason: 'It has no models now.' };
@@ -271,6 +281,8 @@ export class Teams {
       const cannot = item.withoutAgents.find((one) => one.agentId === agentId) ?? this.cannotWork(agent);
       if (cannot) throw new ProblemError('invalid', cannot.reason, `Choose another agent for ${name}.`);
       if (!agent.models.some(({ id }) => id === modelId)) throw new ProblemError('invalid', `${agent.name} does not have this model.`, 'Choose another model.');
+      const why = proposed.isReviewer && this.host.cannotLook(agentId);
+      if (why) throw new ProblemError('invalid', `${agent.name} ${why}, so it cannot review.`, `Choose another agent for ${name}.`);
       const specialist = this.specialist(specialistId ?? proposed.specialistId);
       if (specialist && !specialist.mayChange && !proposed.isReviewer) throw new ProblemError('invalid', `${specialist.name} only reads, so it cannot do this.`, 'Choose another specialist.');
     }
@@ -932,7 +944,7 @@ export class Teams {
 
   /** Who could do it now. */
   private insteadOf({ agentId: own, lead }: Chat, agents: Agent[]): NonNullable<Task['waitsForAgent']>['instead'] {
-    const cannot = agents.flatMap((agent) => (agent.id === own || this.cannotWork(agent) || this.host.limitOf(agent.id) !== undefined ? [{ agentId: agent.id, why: 'cannot now' }] : []));
+    const cannot = agents.flatMap((agent) => (agent.id === own || this.cannotWork(agent) || this.host.limitOf(agent.id) !== undefined || (lead!.isReviewer && this.host.cannotLook(agent.id)) ? [{ agentId: agent.id, why: 'cannot now' }] : []));
     if (cannot.length === agents.length) return null;
     const specialist = this.host.specialists().find(({ id }) => id === lead!.specialistId);
     const { agentId, modelId, effortId } = chosenFor({ agent: LIKE_CHAT, model: specialist?.model ?? LIKE_CHAT, effortId: specialist?.effortId ?? null, mayChange: !lead!.isReviewer }, this.store.chat(lead!.chatId)!, agents, [], cannot);
@@ -947,6 +959,8 @@ export class Teams {
     if (!agent || agent.id === worker.agentId) throw new ProblemError('invalid', 'This has to be another agent.');
     const cannot = this.cannotWork(agent);
     if (cannot) throw new ProblemError('invalid', cannot.reason, 'Choose another agent, or let it wait.');
+    const why = worker.lead!.isReviewer && this.host.cannotLook(agent.id);
+    if (why) throw new ProblemError('invalid', `${agent.name} ${why}, so it cannot review.`, 'Choose another agent, or let it wait.');
     const until = this.host.limitOf(agent.id);
     if (until !== undefined) throw new ProblemError('agent-at-limit', `${agent.name} is at its limit too.`, 'Choose another agent, or let it wait.', until ?? undefined);
     const model = agent.models.find(({ id }) => id === choice.modelId);

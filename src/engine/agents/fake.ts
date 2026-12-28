@@ -202,7 +202,7 @@ export class FakeAgent implements AgentAdapter {
     if (prompt.startsWith('The user answers your question:')) return say('Then I change that now.');
     const asks = (word: string) => prompt.toLowerCase().includes(word);
 
-    if (isLook) return this.look(prompt.toLowerCase(), tools, say, step);
+    if (isLook && !team) return this.look(prompt.toLowerCase(), tools, say, step);
 
     // "ask Designer: Is it clear?" on a line of its own asks a specialist; several lines ask at the same time. "in your words: …" goes with it.
     const looks = [...prompt.matchAll(/^ask ([^:\n]+): (.+)$/gm)];

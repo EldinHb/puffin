@@ -150,7 +150,9 @@ test('each begins with its own instructions, and keeps those when they change', 
   expect(heardBy('Backend')[0]!.input.about).toContain('# How you work\n\n');
   expect(heardBy('Backend')[0]!.input.about).not.toContain('You design for the person');
   expect(heardBy('Lead')[0]!.input.about).not.toContain('# How you work');
-  expect(heardBy('Reviewer')[0]!.input.repositories[0].access).toBe('read');
+  // Held by the system itself, as a look: tests/real/looks.spec.ts has what that means for each agent.
+  expect(heardBy('Reviewer')[0]!.input).toMatchObject({ isLook: true, isAlone: true, nobodyAnswers: true, repositories: [{ access: 'read', sandbox: true, servers: [], allowRules: [] }] });
+  expect(heardBy('Backend')[0]!.input.isLook).toBeUndefined();
   const designer = client.chat(id).team!.workers.find(({ chat }) => chat.title === 'Designer')!.chat;
   expect((await client.ask('loadInstructions', { chatId: designer.id })).all).toMatchObject([{ text: expect.stringContaining('You design for the person') as string }]);
 });
@@ -258,4 +260,17 @@ test('“By itself” starts one team for what the user wrote. A next one, and o
   await isDone(client, id);
   await eventually(() => expect(cards(client, id)).toMatchObject([{ isByItself: true }, { state: 'open' }]));
   expect(cards(client, id)[1]!.isByItself).toBeUndefined();
+});
+
+test('an agent that cannot be held to only reading does not review', async () => {
+  stop();
+  const [fake, codex] = agents;
+  await start(0, [fake!, { ...codex!, onlyLooks: false }], undefined, () => new ScriptedCopies(0));
+  const client = await online();
+  await eventually(() => expect(client.state.agents).toHaveLength(2));
+  const { card } = await propose(client, { tasks: [task('Backend'), task('Frontend')] });
+  expect(card.workers.at(-1)).toMatchObject({ name: 'Reviewer', agentId: 'fake' });
+  const other = client.state.agents.find(({ id }) => id === 'codex')!.models[0]!.id;
+  await expect(client.ask('answerTeam', yes(card, { Reviewer: { agentId: 'codex', modelId: other } }))).rejects.toThrow('Fake Codex cannot be kept from changing files here, so it cannot review.');
+  await client.ask('answerTeam', yes(card, { Backend: { agentId: 'codex', modelId: other } })); // To build it can.
 });

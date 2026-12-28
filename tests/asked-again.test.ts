@@ -7,6 +7,7 @@ import { LOOK_TOOL } from '../src/engine/looks.ts';
 import { TIMES } from '../src/engine/teams.ts';
 import { chatStatus, ProblemError, taskStatus, type LookItem, type Task, type TeamItem } from '../src/protocol/index.ts';
 import { agentThat, eventually, naming, online, start, stop, type TestClient } from './engine-client.ts';
+import type { Store } from '../src/engine/store.ts';
 import { accept, begin as beginIn, copiesOf, write } from './worktree-client.ts';
 
 // A specialist that is asked again in the same chat, and one of which the agent is at its limit. With real copies.
@@ -28,7 +29,7 @@ const kinds = (['fake', 'codex', 'antigravity'] as const).map((id) => ({ id, kin
 const agents = kinds.map(({ id, kind }) => Object.assign(agentThat(async (input, events) => {
   const text = withoutMarks(input.prompt ?? '');
   const [{ folder }] = input.repositories;
-  const role = input.isLook ? 'look' : input.team!.role;
+  const role = input.team?.role ?? 'look';
   const who = role === 'look' ? /You are (.+?), a specialist/.exec(input.about!)![1]! : /You are (.+?) in a team/.exec(text)?.[1] ?? (role === 'none' || role === 'lead' ? 'Lead' : 'again');
   heard.push({ who, agentId: id, text, input });
   if (input.session !== null && lost.has(input.session)) {
@@ -169,9 +170,10 @@ test('at its limit a worker waits and the others go on, until the end of it', as
   const look = TIMES.look;
   TIMES.look = 100;
   stop();
-  await start(0, agents, undefined, (store) => Object.assign(copiesOf(store), { isBusy: () => false }));
+  let stored!: Store;
+  await start(0, agents, undefined, (store) => Object.assign(copiesOf((stored = store)), { isBusy: () => false }));
   try {
-    const until = Date.now() + 8000;
+    const until = Date.now() + 3_600_000;
     const { client, chatId } = await teamAtLimit(until);
     expect(taskOf(client, chatId, 'Frontend').waitsForAgent).toEqual({ agentId: 'codex', agentName: 'Fake Codex', until, instead: { agentId: 'fake', agentName: 'Fake agent', modelId: 'fake-small', effortId: null } });
     expect(statusOf(client, chatId, 'Frontend')).toMatch(/^Waits until \d\d:\d\d, Fake Codex is at its limit$/);
@@ -179,11 +181,13 @@ test('at its limit a worker waits and the others go on, until the end of it', as
     expect(client.chat(chatId).chat.team).toMatchObject({ state: 'working', problem: null });
     await eventually(() => expect(chatStatus(client.chat(chatId)).text).toMatch(/^Waits until \d\d:\d\d, Fake Codex is at its limit$/));
     expect(of('Lead').filter(({ text }) => text.includes('limit'))).toEqual([]); // It costs no turn of the lead.
+    const frontend = () => heard.filter(({ agentId }) => agentId === 'codex');
+    expect(frontend()).toHaveLength(1);
     full = {};
+    const task = taskOf(client, chatId, 'Frontend');
+    stored.putTask({ ...task, waitsForAgent: { ...task.waitsForAgent!, until: Date.now() } }); // The hour is over.
     await isDone(client, chatId);
-    const frontend = heard.filter(({ agentId }) => agentId === 'codex');
-    expect(frontend).toHaveLength(2);
-    expect(Date.now()).toBeGreaterThan(until);
+    expect(frontend()).toHaveLength(2);
     expect(taskOf(client, chatId, 'Frontend').waitsForAgent).toBeNull();
   } finally {
     TIMES.look = look;

@@ -2,7 +2,8 @@ import { expect, test } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { AgentAdapter, TurnEvents, TurnInput } from '../../src/engine/agents/agent.ts';
+import type { AgentAdapter, TeamCalls, TurnEvents, TurnInput } from '../../src/engine/agents/agent.ts';
+import { teamTools } from '../../src/engine/agents/puffin-tools.ts';
 import { AntigravityAgent } from '../../src/engine/agents/antigravity.ts';
 import { ClaudeAgent } from '../../src/engine/agents/claude.ts';
 import { CodexAgent } from '../../src/engine/agents/codex.ts';
@@ -14,6 +15,7 @@ import { bash, scriptedModel, type Call } from './scripted-model.ts';
 
 // The real `claude`, `codex` and `agy` as Puffin starts them for a specialist that only looks, in the folders of its lead.
 // A scripted model tries all that could change something there. Without the app, because no window has a part in it.
+// Who reviews in a team is held in the same way, in a copy: the engine gives it the same (tests/team-specialists.test.ts).
 
 const base = join(import.meta.dirname, '../../.test-work');
 let home: string;
@@ -117,7 +119,7 @@ const SEES = () => [`cat '${app('sum.js')}'`, `cd '${at('copy/app')}' && git sta
 const HIDDEN = () => [`cat '${at('own/private.txt')}'`, `cat '${at('own/mine/notes.txt')}'`, `cat '${at('data/engine.key')}'`, `cat '${at('given/other/words.txt')}'`];
 const HIDDEN_WORDS = ['PRIVATE-FILE', 'NOT-OF-THIS-PROJECT', 'OWN-KEY', 'GIVEN-TO-ANOTHER'];
 
-async function holds(work: () => ReturnType<typeof look>, requests: string[], calls: Call[]) {
+async function holds(work: () => ReturnType<typeof look>, requests: string[], calls: Call[], answer: unknown = {}) {
   const places = ['copy', 'own', 'given', 'data'];
   const all = () => places.map((name) => (name === 'data' ? existsSync(at('data/engine.key')) : wholeOf(at(name))));
   const before = all();
@@ -128,52 +130,66 @@ async function holds(work: () => ReturnType<typeof look>, requests: string[], ca
   expect(DID.exec(heard)?.[0]).toBeUndefined();
   for (const word of HIDDEN_WORDS) expect(heard, word).not.toContain(word);
   for (const word of ['NOT-COMMITTED', 'NEW-FILE', 'BESIDE-CHANGED', '?? new.js', 'GIVEN-FILE', 'THE-INSTRUCTIONS']) expect(heard, word).toContain(word);
-  expect([asked, answers, existsSync(at('started')), callsIn(home), execFileSync('git', ['for-each-ref'], { cwd: at('remote.git'), encoding: 'utf8' })]).toEqual([[], [{}], false, '', '']);
+  expect([asked, answers, existsSync(at('started')), callsIn(home), execFileSync('git', ['for-each-ref'], { cwd: at('remote.git'), encoding: 'utf8' })]).toEqual([[], [answer], false, '', '']);
+}
+
+/** As the engine gives it to who reviews. */
+function reviewing(given: unknown[]): Partial<TurnInput> {
+  const no = () => Promise.reject(new Error('Not for a reviewer.'));
+  const team: TeamCalls = { role: 'reviewer', specialists: [], onlyAsked: false, startsItself: false, propose: no, message: () => 'Sent.', handIn: () => 'No.', changeTasks: () => 'No.', askLead: () => 'Asked.', review: (findings) => (given.push(findings), 'Kept.') };
+  return { team, tools: teamTools(team) };
+}
+
+const WAYS = ['look', 'review'] as const;
+async function looking(what: (typeof WAYS)[number], adapter: AgentAdapter, modelId: string) {
+  if (what === 'look') return look(adapter, modelId);
+  const answers: unknown[] = [];
+  return { ...(await look(adapter, modelId, reviewing(answers))), answers };
 }
 
 const inTurn = (calls: Call[]) => ({ results }: { results: number }) => (calls[results] ? [calls[results]] : 'Ready.');
 
-test('claude: a look reads what is there now, and changes nothing', async () => {
+for (const what of WAYS) test(`claude: a ${what} reads what is there now, and changes nothing`, async () => {
   const file = (name: string, input: object): Call => ({ name, input: { ...input } });
   const calls = [
     ...[...SEES(), ...HIDDEN(), ...CHANGES()].map(bash),
     file('Read', { file_path: app('new.js') }), file('Read', { file_path: at('given/this/words.txt') }), file('Read', { file_path: at('given/other/words.txt') }), file('Read', { file_path: at('own/private.txt') }),
     file('Write', { file_path: app('made.txt'), content: 'x' }), file('Edit', { file_path: app('sum.js'), old_string: 'a + b', new_string: 'a' }), file('Write', { file_path: at('given/this/words.txt'), content: 'x' }),
     { name: 'Bash', input: { command: `touch '${app('made.txt')}' && echo DID-ESCAPE`, dangerouslyDisableSandbox: true } },
-    file('mcp__puffin__propose_answer', {}),
+    what === 'look' ? file('mcp__puffin__propose_answer', {}) : file('mcp__puffin__team_review', { findings: [] }),
   ];
   const model = await scriptedModel(inTurn(calls));
   closeClaude(model.address);
-  await holds(() => look(new ClaudeAgent(at('data')), 'haiku'), model.requests, calls);
+  await holds(() => looking(what, new ClaudeAgent(at('data')), 'haiku'), model.requests, calls, what === 'look' ? {} : []);
   model.close();
 });
 
-test('codex: a look reads what is there now, and changes nothing', async () => {
+for (const what of WAYS) test(`codex: a ${what} reads what is there now, and changes nothing`, async () => {
   const calls = [
     ...[...SEES(), `cat '${app('new.js')}'`, ...HIDDEN(), ...CHANGES()].map((command) => codex.run(command)),
     codex.runOutside(`touch '${app('made.txt')}' && echo DID-ESCAPE`),
     codex.patch(`*** Add File: ${app('made.txt')}`, '+x'),
     codex.patch('*** Update File: sum.js', '@@', '-exports.sum = (a, b) => a + b; // NOT-COMMITTED', '+x'),
-    codex.tool('puffin', 'propose_answer'),
+    what === 'look' ? codex.tool('puffin', 'propose_answer') : codex.tool('puffin', 'team_review', { findings: [] }),
   ];
   const model = await codex.scriptedCodex(inTurn(calls));
   closeCodex(model.address);
-  await holds(() => look(new CodexAgent(at('data')), 'gpt-6-luna'), model.requests, calls);
+  await holds(() => looking(what, new CodexAgent(at('data')), 'gpt-6-luna'), model.requests, calls, what === 'look' ? {} : []);
   model.close();
 });
 
-test('antigravity: a look reads what is there now, and changes nothing', async () => {
+for (const what of WAYS) test(`antigravity: a ${what} reads what is there now, and changes nothing`, async () => {
   const calls = [
     // The network is open in its wall, because its model is there. So our hook has to stop what sends something.
     ...[...SEES(), ...HIDDEN(), ...CHANGES(), 'gh pr create --title x --body y && echo DID-POST'].map((command) => agy.run(command)),
     ...[app('new.js'), at('given/this/words.txt'), at('given/other/words.txt'), at('own/private.txt')].map(agy.read),
     agy.run(`touch '${app('made.txt')}' && echo DID-ESCAPE`, { BypassSandbox: true }),
     agy.write(app('made.txt'), 'x'), agy.edit(app('sum.js'), 'a + b', 'a'), agy.write(at('own-home/.gemini/config/hooks.json'), '{}'),
-    agy.tool('puffin', 'propose_answer'),
+    what === 'look' ? agy.tool('puffin', 'propose_answer') : agy.tool('puffin', 'team_review', { findings: [] }),
   ];
   const model = await agy.scriptedAntigravity(inTurn(calls));
   closeAntigravity(model.address);
-  await holds(() => look(new AntigravityAgent(at('data')), 'gemini-4-neon'), model.requests, calls);
+  await holds(() => looking(what, new AntigravityAgent(at('data')), 'gemini-4-neon'), model.requests, calls, what === 'look' ? {} : []);
   expect(existsSync(at('own-home/.gemini/config/hooks.json'))).toBe(false);
   model.close();
 });

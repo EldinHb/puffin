@@ -107,7 +107,7 @@ export interface TurnInput {
   isAlone?: boolean;
   /**
    * With `isAlone`: it looks at the work of another agent, and nobody made a copy for it. So the folders are those in which
-   * the other one may be working, and nothing in them can change, whatever the mode is. The system itself holds it to
+   * the other one may be working. Who reviews in a team has this too, in a copy. Nothing in them can change, whatever the mode is. The system itself holds it to
    * that, not only our check. When that is not possible the turn must fail. It does get `files`.
    */
   isLook?: boolean;

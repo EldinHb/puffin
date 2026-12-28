@@ -148,7 +148,7 @@ export const stop = () => {
 
 /** An agent of which a test writes the turn itself. */
 export function agentThat(run: AgentAdapter['run'], describe = () => new FakeAgent().describe()): AgentAdapter {
-  return { run, describe };
+  return { run, describe, onlyLooks: true };
 }
 
 /** For what has to happen but is not measured: only the time limit of the test itself ends the wait, with the reason. */
