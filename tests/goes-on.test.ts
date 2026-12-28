@@ -4,6 +4,7 @@ import { expect, test } from 'vitest';
 import { withBranches } from '../src/engine/chat-branches.ts';
 import type { PullNow } from '../src/engine/copies.ts';
 import { acceptedOnce, copiesIn, FIRST, lastResult, nextTurn, placesTo, subjectsOf, targetsIn, theyPush, withRemote, type Opened } from './goes-on.ts';
+import { withFaults } from './steps.ts';
 import { forAll, git, idOf, NAMES, NEW, OLD, useHomes } from './two-homes.ts';
 
 // After an Accept into a new branch the chat goes on: there, in a second branch apart from it, or back where it was.
@@ -120,6 +121,19 @@ test('newer commits come to a branch that is open nowhere, and nothing else of t
   expect([git(api, 'rev-parse', FIRST), mine()]).toEqual([git(other, 'rev-parse', FIRST), before]);
   expect((await branches(one))[0]!.branches[0]).toMatchObject({ state: 'here', last: { title: 'theirs in more.txt' } });
   await expect(get('main')).rejects.toEqual(refused('not-found', /main is not a branch of this chat/));
+
+  // The user opens it while the remote answers.
+  theyPush(other, FIRST, 'during.txt');
+  let isOpened = false;
+  const onStep = (name: string) => {
+    if (name !== 'git fetch' || isOpened) return;
+    isOpened = true;
+    git(api, 'worktree', 'add', '-q', join(home, 'meanwhile'), FIRST);
+  };
+  const then = git(api, 'rev-parse', FIRST);
+  await withFaults({ isEveryGit: true, onStep }, () => expect(get()).rejects.toEqual(refused('invalid', /is open in a folder of yours/)));
+  expect([isOpened, git(api, 'rev-parse', FIRST), git(join(home, 'meanwhile'), 'status', '--porcelain')]).toEqual([true, then, '']);
+  git(api, 'worktree', 'remove', join(home, 'meanwhile'));
 
   // Open in another folder of the user: its files would not follow.
   git(api, 'worktree', 'add', '-q', join(home, 'second'), FIRST);
