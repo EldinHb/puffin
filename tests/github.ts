@@ -204,11 +204,11 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
 
   private question(name: string, given: { owner: string; name: string; number: number; branch: string; ref: string; text: string }) {
     if (name === 'Search') {
-      const [, at, words] = /^repo:(\S+) is:issue is:open in:title,body "(.*)"$/.exec(given.text)!;
+      const [, at, words] = /^repo:(\S+) is:issue is:open in:title,body "([^"\\]*)"$/.exec(given.text)!;
       return done({ data: { search: { nodes: this.repos.get(at!)!.issues.filter(({ title }) => title.includes(words!)).map((one) => this.issue(at!, one)) } } });
     }
     if (name === 'Find') {
-      const [, places, , words] = /^((?:repo:\S+ )+)is:open (in:title,body "(.*)"|sort:updated-desc)$/.exec(given.text)!;
+      const [, places, , words] = /^((?:repo:\S+ )+)is:open (in:title,body "([^"\\]*)"|sort:updated-desc)$/.exec(given.text)!;
       const all = [...places!.matchAll(/repo:(\S+)/g)].flatMap(([, at]) => this.findables(at!));
       return done({ data: { search: { nodes: all.filter(({ title, state }) => state === 'OPEN' && title.includes(words ?? '')) } } });
     }
