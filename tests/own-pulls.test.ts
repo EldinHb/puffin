@@ -444,7 +444,8 @@ describe('from before', () => {
     replies(mine, 'Yes, I know.', 'sam');
     pull.runs = [{ name: 'lint', conclusion: 'FAILURE' }];
     const on = await turnedOn();
-    await eventually(() => expect(on.one()!.status).toEqual({ is: 'before', comments: 1, checks: 1 }));
+    // The question stands beside what is so on GitHub.
+    await eventually(() => expect(on.one()).toMatchObject({ status: { is: 'check-failed' }, before: { comments: 1, checks: 1, from: [{ author: { login: 'noor' }, text: 'Old one.', path: 'a.txt', isRequest: false }] } }));
     expect(turns).toHaveLength(0);
     await on.client.call(plugin, 'takeBefore', { url: URL, isYes });
     if (isYes) {
@@ -463,7 +464,79 @@ describe('from before', () => {
       await ended(on);
     }
     expect(mine.comments).toHaveLength(2);
+    expect(on.one()).not.toHaveProperty('before');
     expect(await refusal(on.client.call(plugin, 'takeBefore', { url: URL, isYes }))).toContain('Nothing from before waits');
+  });
+
+  const wait = ({ client }: On) => client.state.plugins.flatMap(({ waits = [] }) => waits).find(({ source }) => source?.number === 7);
+  const review = (author: string, state: string, body: string) => (pull.verdicts ??= []).push({ id: `v${pull.verdicts.length + 1}`, author, body, state, at: now() });
+  test('an approved one with old words beside it is ready to merge, and asks nothing', async () => {
+    review('kim', 'CHANGES_REQUESTED', 'Not like this.');
+    review('kim', 'APPROVED', 'lgtm');
+    review('noor', 'APPROVED', 'Nice.');
+    pull.comments = [{ id: 'k1', author: 'noor', body: 'lgtm' }];
+    pull.reviews.push({ url: 'r', body: '', author: 'noor', event: 'APPROVE', commit: tip(), comments: [] });
+    pull.checks = 'SUCCESS';
+    const on = await turnedOn();
+    await eventually(() => expect(on.one()).toMatchObject({ status: { is: 'to-merge' }, merge: { approvedBy: ['noor'], stops: [] } }));
+    await eventually(() => expect(wait(on)).toMatchObject({ group: 'to-merge', title: 'Ready to merge' }));
+    await sleep(300);
+    expect(on.one()).not.toHaveProperty('before');
+    expect(turns).toHaveLength(0);
+  });
+
+  test.each<[string, () => void]>([
+    ['a word that is no thread', () => (pull.comments = [{ id: 'k1', author: 'noor', body: 'I like it.' }])],
+    ['a review that only says something', () => review('noor', 'COMMENTED', 'I like it.')],
+    ['a request that its author took back', () => {
+      review('noor', 'CHANGES_REQUESTED', 'Not like this.');
+      review('noor', 'APPROVED', '');
+    }],
+    ['a thread on code that changed since', () => Object.assign(says('Old one.'), { outdated: true })],
+    ['a thread that came with an approval', () => Object.assign(says('Old one.'), { with: 'APPROVED' })],
+    ['a thread that is solved', () => Object.assign(says('Old one.'), { resolved: true })],
+    ['what the user wrote', () => says('To do.', 'sam')],
+  ])('%s is no question, and nothing for the agent', async (_, wrote) => {
+    wrote();
+    const on = await turnedOn();
+    await sleep(400);
+    expect(on.one()).not.toHaveProperty('before');
+    expect([wait(on), turns.length]).toEqual([undefined, 0]);
+  });
+
+  test('a request for changes waits in the Inbox with who wrote it, and goes when there is nothing to decide any more', async () => {
+    review('noor', 'CHANGES_REQUESTED', `Not like this.\n\n${'Really not. '.repeat(40)}`);
+    const old = says('Old one.', 'kim');
+    const on = await turnedOn();
+    await eventually(() => expect(on.one()?.before).toMatchObject({ comments: 2, checks: 0, from: [{ author: { login: 'noor' }, isRequest: true, path: null }, { author: { login: 'kim' }, text: 'Old one.', isRequest: false }] }));
+    const { text } = on.one()!.before!.from[0]!;
+    expect([text.startsWith('Not like this. Really not. '), text.length]).toEqual([true, 200]);
+    await eventually(() => expect(wait(on)).toMatchObject({ group: 'before', title: 'Should the agent work on 2 older comments?' }));
+    const { version } = wait(on)!;
+    Object.assign(old, { outdated: true });
+    await eventually(() => expect(wait(on)).toMatchObject({ title: 'Should the agent work on an older comment?' }));
+    expect(wait(on)!.version).not.toBe(version);
+    pull.decision = 'APPROVED';
+    await eventually(() => expect(on.one()).not.toHaveProperty('before'));
+    expect(turns).toHaveLength(0);
+  });
+
+  test('hidden characters in older words are shown by their number, and the cut leaves every character whole', async () => {
+    says(`A\u202E\u200B\u0007b ${'🌱'.repeat(300)}`);
+    const on = await turnedOn();
+    await eventually(() => expect(on.one()?.before?.comments).toBe(1));
+    const { text } = on.one()!.before!.from[0]!;
+    expect(text).toMatch(/^A⟨U\+202E⟩⟨U\+200B⟩⟨U\+0007⟩b 🌱+…$/u);
+    expect(text).not.toMatch(/\p{C}/u);
+    expect([...text]).toHaveLength(200);
+  });
+
+  test('an older thread that is open waits beside the status of an approved one, and not in the Inbox', async () => {
+    says('Old one.');
+    pull.decision = 'APPROVED';
+    const on = await turnedOn();
+    await eventually(() => expect(on.one()).toMatchObject({ status: { is: 'to-merge' }, before: { comments: 1 } }));
+    await eventually(() => expect(wait(on)).toMatchObject({ group: 'to-merge' }));
   });
 });
 
@@ -955,7 +1028,7 @@ describe('stopping it', () => {
     await sleep(300);
     expect([commits(), thread.comments.length]).toEqual([1, 1]);
     await on.client.call(plugin, 'setPull', { url: URL, own: 'by-itself' });
-    await eventually(() => expect(on.one()!.status).toEqual({ is: 'before', comments: 1, checks: 0 }));
+    await eventually(() => expect(on.one()!.before).toMatchObject({ comments: 1, checks: 0 }));
     await sleep(200);
     expect(turns).toHaveLength(1);
   });

@@ -333,17 +333,33 @@ test('a pull request has one review at a time: its tab shows it, and a newer com
 test('a review says what the agent found, and after posting it the next one is there', async ({ garden }) => {
   test.setTimeout(60_000);
   const { page, view } = garden;
-  for (const [title, says] of [['Say thank you in the footer', 'The agent found nothing'], ['Read the forecast in parts', 'The agent has 2 comments']] as const) {
+  for (const [title, says] of [['Say thank you in the footer', 'The agent has no comments'], ['Read the forecast in parts', 'The agent has 2 comments']] as const) {
     await garden.openPull(title);
     await view.getByRole('button', { name: 'Review it with Fake agent' }).click();
     await expect(card(garden)).toContainText(says);
   }
   await expect(card(garden)).toContainText('“Read the forecast in parts”');
+  // What it went by is for the user only, and says first when the pull request changes the rules of the project.
+  const looked = card(garden).getByRole('region', { name: 'What the agent looked at' });
+  await expect(looked).toContainText('This pull request changes the rules of the project itself. The agent was told to go by those on main, so look at these yourself:“CLAUDE.md”');
+  await expect(looked).toContainText('The agent had the whole repository at 38c0ffe, not only the change. It read 3 other files.');
+  await expect(looked).not.toContainText('src/frost.ts');
+  await looked.getByRole('button', { name: 'What it looked at' }).press('Enter');
+  await expect(looked.getByRole('button', { name: 'Show less' })).toBeFocused();
+  await expect(looked.getByRole('listitem')).toHaveText(['“CLAUDE.md”', '“src/frost.ts”', '“src/plan.ts”', '“tests/forecast.test.ts”', '“AGENTS.md”', '“.claude/rules/tests.md”']);
+  await expect(looked).toContainText('Only you see this. None of it is posted.');
+  for (const mode of ['dark', 'light']) {
+    await garden.palette(`${mode} mode`);
+    await looked.scrollIntoViewIfNeeded();
+    await garden.settled();
+    expect((await weakText(page)).weak).toEqual([]);
+    if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/looked ${mode}.png` });
+  }
   await expect(card(garden)).toContainText('Two things before this can go in.');
   await expect(card(garden)).toContainText('src/forecast.ts:14');
   await expect(card(garden)).toContainText('Together would be faster.');
   await garden.palette('inbox');
-  await expect(garden.waiting.locator('.inrow')).toHaveText([/^“Say thank you in the footer”Nothing found/, /^“Read the forecast in parts”2 comments/]);
+  await expect(garden.waiting.locator('.inrow')).toHaveText([/^“Say thank you in the footer”No comments/, /^“Read the forecast in parts”2 comments/]);
   await garden.waiting.locator('.inrow').last().click();
   await expect(view.getByRole('heading', { name: 'Pull request 38 of noor' })).toBeVisible();
   await expect(view.locator('.where-from .quoted')).toHaveText('“Read the forecast in parts”');
@@ -367,7 +383,7 @@ test('a review says what the agent found, and after posting it the next one is t
   await expect(garden.tab('Review to look at')).toHaveCount(0);
   await expect(garden.tab('Inbox')).toHaveAttribute('aria-selected', 'true');
   await expect(garden.waiting.locator('.inrow')).toHaveCount(1);
-  await expect(card(garden)).toContainText('The agent found nothing');
+  await expect(card(garden)).toContainText('The agent has no comments');
   await expect(view.getByRole('region', { name: 'What waits for you' })).toBeFocused();
   await garden.asked(card(garden));
   await card(garden).getByRole('button', { name: 'Look at it' }).press('Enter');

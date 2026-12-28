@@ -23,6 +23,7 @@ import { isFront } from '../lib/front.ts';
 import { useStore } from '../lib/store.ts';
 import { inWords, withoutFix } from '../lib/problems.ts';
 import { listed } from '../lib/text.ts';
+import { BeforeOf } from '../plugins/git/BeforeCard.tsx';
 import { PullRequestCard, ReviewCard } from '../plugins/git/Cards.tsx';
 import { canRead } from '../plugins/git/github.ts';
 import { MergeOf } from '../plugins/git/MergeCard.tsx';
@@ -39,6 +40,7 @@ export function Card({ one, isInView, tabId }: { one: Waiting; isInView: boolean
   const chat = useEngine((state) => state.chats.get(one.chatId ?? ''));
   const isLoaded = useLoaded(chat);
   if (one.wait?.group === 'to-merge' && one.wait.source && canRead()) return <MergeOf url={one.wait.source.url} otherwise={<PluginCard one={one} />} />;
+  if (one.wait?.group === 'before' && one.wait.source && canRead()) return <BeforeOf url={one.wait.source.url} otherwise={<PluginCard one={one} />} />;
   if (one.wait) return <PluginCard one={one} />;
   if (!chat || !isLoaded) return null; // In a moment. A chat that is gone has nothing to answer.
   const item = one.item && (itemIn(chat, one.item.id) as NeedsYouItem | undefined);

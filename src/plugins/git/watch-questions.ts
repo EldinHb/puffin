@@ -18,7 +18,7 @@ export const WATCH_QUESTIONS = {
   full: `query Full($owner: String!, $name: String!, $number: Int!, $threads: String, $comments: String, $reviews: String) { viewer { login } repository(owner: $owner, name: $name) { nameWithOwner
     pullRequest(number: $number) { number url title state updatedAt headRefName headRefOid baseRefName viewerDidAuthor headRepository { nameWithOwner }
       reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login } } } }
-      reviewThreads(first: 50, after: $threads) { ${PAGE} nodes { id isResolved viewerCanResolve path line originalLine start: comments(first: 1) { nodes { ${COMMENT} databaseId state } } comments(last: 60) { totalCount nodes { ${COMMENT} databaseId state } } } }
+      reviewThreads(first: 50, after: $threads) { ${PAGE} nodes { id isResolved isOutdated viewerCanResolve path line originalLine start: comments(first: 1) { nodes { ${COMMENT} databaseId state pullRequestReview { state } } } comments(last: 60) { totalCount nodes { ${COMMENT} databaseId state } } } }
       comments(first: 100, after: $comments) { ${PAGE} nodes { ${COMMENT} } }
       reviews(first: 100, after: $reviews) { ${PAGE} nodes { ${COMMENT} state submittedAt } } } } }`,
   mayWrite: `query MayWrite($owner: String!, $name: String!, $login: String!) { repository(owner: $owner, name: $name) { nameWithOwner
@@ -58,12 +58,13 @@ interface OnCodeNode extends CommentNode {
 interface ThreadNode {
   id: string;
   isResolved: boolean;
+  isOutdated: boolean;
   viewerCanResolve: boolean;
   path: string;
   line: number | null;
   originalLine: number | null;
   /** Its first comment, also when it has more than are asked for. */
-  start: { nodes: (OnCodeNode | null)[] };
+  start: { nodes: ((OnCodeNode & { pullRequestReview: { state: string } | null }) | null)[] };
   comments: { totalCount: number; nodes: (OnCodeNode | null)[] };
 }
 interface PullNode {
@@ -106,6 +107,8 @@ export interface Talk {
   line: number | null;
   isResolved: boolean;
   canResolve: boolean;
+  /** It can still ask for something: a thread on code as it is now that did not come with an approval, or a request for changes that its author did not take back. */
+  isAsking: boolean;
   /** Oldest first. The first one began it. */
   said: Written[];
   /** How many came after the first one that are not here. */
@@ -152,15 +155,19 @@ export async function askFull(github: GitHub, at: Address, number: number): Prom
     if (!repository) throw noRepository(at);
     const one = repository.pullRequest;
     if (!one) throw new ProblemError('not-found', `${named(at)} has no pull request ${number}.`);
-    const plain = { path: null, line: null, isResolved: false, canResolve: false, more: 0, replyTo: null };
+    const plain = { path: null, line: null, isResolved: false, canResolve: false, isAsking: false, more: 0, replyTo: null };
     for (const thread of one.reviewThreads.nodes) {
       // What the user did not send yet is not said yet.
       const all = [...new Map([...(thread?.start.nodes ?? []), ...(thread?.comments.nodes ?? [])].flatMap((it) => (it ? [[it.id, it]] : []))).values()];
       const said = all.filter(({ state }) => state !== 'PENDING');
-      if (thread && said.length) talks.push({ kind: 'thread', id: thread.id, path: thread.path, line: thread.line ?? thread.originalLine, isResolved: thread.isResolved, canResolve: thread.viewerCanResolve, said: said.map(written), more: Math.max(0, thread.comments.totalCount - all.length), replyTo: said[0]!.databaseId });
+      if (thread && said.length) talks.push({ kind: 'thread', id: thread.id, path: thread.path, line: thread.line ?? thread.originalLine, isResolved: thread.isResolved, canResolve: thread.viewerCanResolve, isAsking: !thread.isResolved && !thread.isOutdated && thread.start.nodes[0]?.pullRequestReview?.state !== 'APPROVED', said: said.map(written), more: Math.max(0, thread.comments.totalCount - all.length), replyTo: said[0]!.databaseId });
     }
     for (const it of one.comments.nodes) if (it) talks.push({ kind: 'comment', id: it.id, ...plain, said: [written(it)] });
-    for (const it of one.reviews.nodes) if (it?.submittedAt && it.body.trim()) talks.push({ kind: 'review', id: it.id, ...plain, said: [written(it)] });
+    for (const it of one.reviews.nodes) if (it?.submittedAt) {
+      // The last yes or no of somebody is what counts of them.
+      if (['APPROVED', 'CHANGES_REQUESTED'].includes(it.state)) for (const talk of talks) if (talk.kind === 'review' && talk.said[0]!.author.login === person(it.author).login) talk.isAsking = false;
+      if (it.body.trim()) talks.push({ kind: 'review', id: it.id, ...plain, isAsking: it.state === 'CHANGES_REQUESTED', said: [written(it)] });
+    }
     const lists = { threads: one.reviewThreads, comments: one.comments, reviews: one.reviews };
     for (const name of ['threads', 'comments', 'reviews'] as const) after[name] = lists[name].pageInfo.endCursor ?? after[name];
     if (!Object.values(lists).some(({ pageInfo }) => pageInfo.hasNextPage)) {

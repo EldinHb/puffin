@@ -5,7 +5,7 @@ import { ProblemError, toProblem, visible, type PluginWait, type Source, type Wa
 import { placesOf } from './address.ts';
 import { byGitHub, type Doing, type Place } from './all-pulls.ts';
 import { askChecks, type Checks, type Failed } from './checks.ts';
-import { INSTEAD, MEANS, MOST_ROUNDS, NOT_WITH, type Chosen, type git as contract, type Own, type PullSettings, type PullsForAll } from './contract.ts';
+import { INSTEAD, MEANS, MOST_ROUNDS, NOT_WITH, type Before as BeforeOf, type Chosen, type git as contract, type Own, type PullSettings, type PullsForAll } from './contract.ts';
 import { isSame, named, NotDone, SignInNeeded, type Address } from './github.ts';
 import { commitUrl, IsPaused, NoRoom, sourceOf, Unsure, type About } from './outward.ts';
 import type { Facts } from './pull-facts.ts';
@@ -51,6 +51,13 @@ const BY_ITSELF = 'Puffin goes on by itself when that is over.';
 /** The same thread comes back this often before the user is asked. */
 const MOST_AGAIN = 2;
 const LONGEST_OUTPUT = 6000;
+/** Of comments from before, in the list. */
+const MOST_FROM = 10;
+/** `text` is `visible` already, and no character is cut in two, because half of one is nothing that can be shown. */
+const firstWords = (text: string) => {
+  const line = [...text.replace(/\s+/g, ' ').trim()];
+  return line.length > 200 ? `${line.slice(0, 199).join('')}…` : line.join('');
+};
 /** What comes in this often during a round joins it. After that it is for the next one. */
 const MOST_JOINS = 5;
 
@@ -352,10 +359,17 @@ export class Watching {
     }
     if (!own) return null;
     if (item?.kind === 'watch') return { ...about, status: { is: 'stopped', why: item.why } };
-    const before = Object.keys(own.before);
-    if (before.length) return { ...about, status: { is: 'before', comments: before.filter((id) => !isCheck(id)).length, checks: before.filter(isCheck).length } };
     // What the agent answered waits for the others. Only what the user took on is theirs.
     return { ...about, status: byGitHub({ ...facts, openThreads: own.left.filter((id) => !isCheck(id)).length }) };
+  }
+
+  /** What was there before agents were on, and waits for a yes or a no. */
+  beforeOf(url: string): BeforeOf | undefined {
+    const one = this.all.get(url);
+    if (!one?.own || one.hasEnded || !this.mayWork(one)) return undefined;
+    const { before, beforeFrom: from = [] } = one.own;
+    const checks = Object.keys(before).filter(isCheck).length;
+    return from.length || checks ? { comments: from.length, checks, from: from.slice(0, MOST_FROM) } : undefined;
   }
 
   inProject = (projectId: string) => watchedThere(this.in(projectId).map(({ number }) => String(number)));
@@ -918,8 +932,8 @@ export class Watching {
     // In the list of all a no goes to who asked, with its reason. After the last round the user hears of it.
     const against = round.answers.filter(({ number, kind }) => (one.own && unitOf(round, number).kind !== 'check' ? kind !== 'disagree' : true) && (WHY[kind] || (kind === 'answer' && unitOf(round, number).kind === 'check')));
     if (against.length) {
-      const why = WHY[against[0]!.kind] ?? 'unclear';
       const isAboutCheck = unitOf(round, against[0]!.number).kind === 'check';
+      const why = (!isAboutCheck && WHY[against[0]!.kind]) || 'unclear';
       const text = isAboutCheck ? 'The agent could not solve why a check fails.' : { disagrees: 'The agent does not agree with a comment.', unclear: 'The agent does not understand a comment well enough.', 'too-much': 'A comment asks for more than this pull request is about.' }[why];
       return this.ask(one, why, text, against.map((answer) => answer.text).join('\n\n'), against.map(({ number }) => unitOf(round, number)));
     }
@@ -1229,7 +1243,7 @@ export class Watching {
       if (isYes) one.ticked[id] = hash;
       else one.seen[id] = isCheck(id) ? LEFT : hash;
     }
-    one.own.before = {};
+    Object.assign(one.own, { before: {}, beforeFrom: [] });
     one.nextAt = 0;
     this.save(one);
     this.later(0);
@@ -1379,6 +1393,21 @@ export class Watching {
     const open = pull.talks.filter((talk) => !isSolved(one, talk));
     const isThere = (id: string) => (isCheck(id) ? (checks?.failed.some((it) => it.id === id) ?? false) : open.some(({ said }) => said.some((it) => it.id === id)));
     own.before = Object.fromEntries(Object.entries(own.before).filter(([id]) => isThere(id)));
+    const isApproved = this.list().find(one.source.url)?.facts.review === 'approved';
+    own.beforeFrom = [];
+    for (const { kind, isAsking, path, said } of open) {
+      const waits = said.filter(({ id }) => own.before[id] !== undefined);
+      if (!waits.length) continue;
+      // What asks for nothing is no question, and nothing for the agent.
+      if (isAsking && !(isApproved && kind === 'review')) {
+        const { author, text, url } = waits.at(-1)!;
+        own.beforeFrom.push({ author, text: firstWords(text), url, path, isRequest: kind === 'review' });
+      } else for (const { id } of waits) {
+        one.seen[id] = own.before[id]!;
+        delete own.before[id];
+      }
+    }
+    own.beforeFrom.reverse();
     own.solved = own.solved.filter((id) => pull.talks.some((talk) => talk.id === id && talk.isResolved));
     own.left = own.left.filter((id) => (isCheck(id) ? isThere(id) : open.some((talk) => talk.id === id && !talk.said.at(-1)!.isMine)));
   }

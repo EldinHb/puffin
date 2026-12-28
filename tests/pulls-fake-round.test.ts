@@ -18,7 +18,7 @@ test.each([
   const lists = await client.watch(plugin, 'allPulls', {});
   const one = () => lists.at(-1)!.pulls.find(({ source }) => source.number === 43)!;
   await client.call(plugin, 'setPulls', { repositoryId, isOn: true });
-  await eventually(() => expect(one().status.is).toBe('before'));
+  await eventually(() => expect(one().before?.comments).toBe(1));
   await client.call(plugin, 'takeBefore', { url: one().source.url, isYes: true });
   await eventually(() => expect(one().status.is).toBe('ready'));
   const { chatId, itemId } = one().chat!;

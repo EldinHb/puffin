@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import type { CallParams, Host } from '../../plugin-api/index.ts';
 import { ProblemError, type Problem, type ReviewItem, type WatchItem } from '../../protocol/index.ts';
 import { Followers } from '../followers.ts';
-import { Merge, MOST_ROUNDS, PullSettings, WentBack, PullsForAll, type AnyPull, type Chosen, type git as contract, type Own, type PullPlace, type Watch } from './contract.ts';
+import { asKept, Merge, MOST_ROUNDS, settingsIn, type PullSettings, WentBack, PullsForAll, type AnyPull, type Chosen, type git as contract, type Own, type PullPlace, type Watch } from './contract.ts';
 import { fakeTrial } from './fake-trial.ts';
 import { Otherwise } from './outward.ts';
 import { asReviewed, backOf, waitOf, type PullStatus } from './pull-status.ts';
@@ -16,6 +16,8 @@ const LIMIT = 'github-limit';
 export const REPLIED = 'github-replied';
 /** The same for a repository whose rules do not allow a merge, for somebody who asks for changes in what Puffin approved, and for a newer commit in it. */
 const PROTECTED = 'github-protected';
+/** While a file with this name is in the data folder, a comment is open in one that GitHub would merge all the same. */
+const OPEN = 'github-open-comment';
 const DISAGREES = 'github-disagrees';
 /** It can have what happened in it, such as "dismissed". */
 function disagreement(): Pick<WentBack, 'is' | 'who'> {
@@ -29,7 +31,7 @@ export const headOf = (number: number) => `${number}${existsSync(NEWER) ? 'ca5ca
 const MOVED = 'github-moved';
 const HOUR = 60 * 60 * 1000;
 
-type Given = Pick<AnyPull, 'source' | 'author' | 'isMine' | 'isDraft'> & { status: PullStatus; checks?: AnyPull['checks']; review?: AnyPull['review']; asOf?: number };
+type Given = Pick<AnyPull, 'source' | 'author' | 'isMine' | 'isDraft'> & { status: PullStatus; checks?: AnyPull['checks']; review?: AnyPull['review']; before?: AnyPull['before']; asOf?: number };
 
 /** Plays the list of all pull requests: every status once, and what the calls change. */
 export function fakePulls({ host, me, list, problem, watchOf, reviewOf, cardOf, saidIn, begin }: {
@@ -41,7 +43,7 @@ export function fakePulls({ host, me, list, problem, watchOf, reviewOf, cardOf, 
   /** An agent works on what is there now. */
   begin: (url: string, repositoryId: string, asksFirst: boolean) => void;
 }) {
-  const settingsOf = (repositoryId: string) => PullSettings.parse(host.store.get(`pulls:${repositoryId}`) ?? {});
+  const settingsOf = (repositoryId: string) => settingsIn(host.store.get(`pulls:${repositoryId}`));
   const trial = fakeTrial(host, me);
   const backIn = (repositoryId: string) => WentBack.nullable().parse(host.store.get(`back:${repositoryId}`) ?? null);
   const isPaused = () => host.store.get('pulls-paused') === true;
@@ -63,9 +65,9 @@ export function fakePulls({ host, me, list, problem, watchOf, reviewOf, cardOf, 
     return null;
   };
   const BLOCKED = 'The rules of the repository do not allow it yet.';
-  const mergeOf = ({ number }: { number: number }) => ({ commit: `${number}c0ffee`, base: 'main', way: 'squash' as const, approvedBy: ['noor'], ...(number === 36 && existsSync(MOVED) && (JSON.parse(readFileSync(MOVED, 'utf8')) as Partial<Merge>)), stops: existsSync(PROTECTED) ? [{ rule: 'allowed' as const, why: BLOCKED, about: null }] : [] });
+  const mergeOf = ({ number }: { number: number }) => ({ commit: `${number}c0ffee`, base: 'main', way: 'squash' as const, approvedBy: ['noor'], ...(number === 36 && existsSync(MOVED) && (JSON.parse(readFileSync(MOVED, 'utf8')) as Partial<Merge>)), stops: existsSync(PROTECTED) ? [{ rule: 'allowed' as const, why: BLOCKED, about: null }] : existsSync(OPEN) ? [{ rule: 'comments' as const, why: 'A comment is still open.', about: null, isForUser: true }] : [] });
   /** What an agent does by itself needs it to be on. */
-  const statusOf = ({ source: { url, number }, isMine, status }: Given, { isOn, approve, merge }: PullSettings): PullStatus => {
+  const statusOf = ({ source: { url, number }, isMine, status }: Given, { isOn, approve }: PullSettings): PullStatus => {
     const watch = watchOf(url);
     const card = cardOf(url);
     if (watch?.state === 'working') return { is: 'works', comments: saidIn(number).length, who: [...new Set(saidIn(number))], checks: 0, round: watch.rounds, of: MOST_ROUNDS };
@@ -73,19 +75,19 @@ export function fakePulls({ host, me, list, problem, watchOf, reviewOf, cardOf, 
     if (watch?.state === 'needs-you' && card) return card.why === 'ready' ? { is: 'ready' } : card.why === 'left' ? { is: 'left', who: card.comments.map(({ author }) => author) } : { is: 'stopped', why: card.why };
     if (watch?.isMerged) return { is: 'merged' };
     if (watch?.workId && watch.state === 'watching') return watch.isLeft ? { is: 'comments', comments: saidIn(number).length } : { is: 'waits-review', who: ['noor'] };
-    if (status.is === 'before' && taken.has(url)) return taken.get(url) ? { is: isPaused() ? 'paused' : 'turn' } : { is: 'waits-review', who: ['noor'] };
+    if (taken.get(url)) return { is: isPaused() ? 'paused' : 'turn' };
     const played = reviewed.get(url) ?? status;
     if (merged.has(url)) return merged.get(url)!;
     const review = reviewOf(number);
     if (review) return review.item ? asReviewed(review.item) : { is: 'reviews' };
-    if (played.is === 'to-merge' && isOn && merge !== 'never' && leftReady.has(url)) return { is: 'left-ready' };
+    if (played.is === 'to-merge' && leftReady.has(url)) return { is: 'left-ready' };
     // Of number 39, where nothing was found.
     if (played.is === 'reviewed' && !played.comments && isOn && approve === 'by-itself' && (!isPaused() || approved.has(url))) return existsSync(NEWER) ? { is: 'changed-after' } : { is: 'approved', at: began };
     const isAtWork = ['works', 'reviews', 'turn', 'agent-limit'].includes(played.is);
     // Who is at work finishes first.
     if (played.is === 'turn' && isPaused()) return { is: 'paused' };
     if (isOn || reviewed.has(url)) return played;
-    if (isMine) return isAtWork || played.is === 'before' || played.is === 'left' || played.is === 'ready' ? { is: 'comments', comments: 2 } : played;
+    if (isMine) return isAtWork || number === 43 || played.is === 'left' || played.is === 'ready' ? { is: 'comments', comments: 2 } : played;
     return isAtWork || played.is === 'reviewed' || played.is === 'changed-often' ? { is: 'asks-review' } : played;
   };
   const value = () => {
@@ -102,12 +104,12 @@ export function fakePulls({ host, me, list, problem, watchOf, reviewOf, cardOf, 
         const card = cardOf(url);
         const begun = watch ? null : reviewOf(number);
         const stops = !one.isMine && statusOf(one, settings).is === 'reviewed' && settings.isOn && settings.approve !== 'never' ? trial.value({ repositoryId: id }).pulls.find((it) => it.source.number === number)?.stops : undefined;
-        const { source, author, isMine, isDraft, checks = 'passed', review = isMine ? 'none' : 'asked', asOf } = one;
+        const { source, author, isMine, isDraft, checks = 'passed', review = isMine ? 'none' : 'asked', asOf, before } = one;
         return {
           source, author, isMine, isDraft, checks, review, repositoryId: id, status: statusOf(one, settings), state: statusOf(one, settings).is === 'merged' ? 'merged' : 'open', branch: `work-${number}`, base: 'main', updatedAt: began - number * 60_000 + (existsSync(REPLIED) ? 1 : 0), head: isMine ? mergeOf(source).commit : headOf(number),
           openComments: ['to-merge', 'left-ready', 'merged'].includes(statusOf(one, settings).is) ? 0 : 1, lines: { added: number, removed: number % 7 }, files: 1 + (number % 4), asksYou: !isMine && one.status.is !== 'posted', since: began - number * 60_000, problem: watch?.problem ?? null,
           chat: watch ? { chatId: watch.chatId, turnId: card?.turnId ?? null, itemId: card?.id ?? null } : begun && { chatId: begun.chatId, turnId: begun.item?.turnId ?? null, itemId: begun.item?.id ?? null }, ...(begun && begun.commit !== headOf(number) && { isOfEarlier: true }), workId: watch?.workId ?? null, own: isMine ? { does: own.get(url)?.does ?? settings.own, isChosen: own.get(url)?.does !== undefined, agent: own.get(url)?.agent ?? null } : null, ...(stops && { stops }), ...(asOf && { asOf }),
-          ...(isMine && settings.isOn && settings.merge !== 'never' && ['to-merge', 'left-ready'].includes(statusOf(one, settings).is) && { merge: Merge.parse(mergeOf(one.source)) }), ...(statusOf(one, settings).is === 'to-merge' && settings.isOn && existsSync(PROTECTED) && { blocked: BLOCKED }),
+          ...(before && settings.isOn && !watch && !taken.has(url) && { before }), ...(isMine && ['to-merge', 'left-ready'].includes(statusOf(one, settings).is) && { merge: Merge.parse(mergeOf(one.source)) }), ...(statusOf(one, settings).is === 'to-merge' && settings.isOn && existsSync(PROTECTED) && { blocked: BLOCKED }),
         };
       })),
     };
@@ -162,7 +164,7 @@ export function fakePulls({ host, me, list, problem, watchOf, reviewOf, cardOf, 
     for (const { id } of host.repositories().slice(0, 1)) {
       const source = list().find(({ source: { url } }) => approved.has(url))?.source;
       const settings = settingsOf(id);
-      if (source && settings.approve === 'by-itself') host.store.write({ [`pulls:${id}`]: { ...settings, approve: 'try' }, [`back:${id}`]: { ...disagreement(), source, at: Date.now() } satisfies WentBack });
+      if (source && settings.approve === 'by-itself') host.store.write({ [`pulls:${id}`]: asKept(host.store.get(`pulls:${id}`), { approve: 'try' }), [`back:${id}`]: { ...disagreement(), source, at: Date.now() } satisfies WentBack });
     }
   };
   // A file in the data folder says what is wrong, and nobody tells when it comes.
@@ -181,14 +183,14 @@ export function fakePulls({ host, me, list, problem, watchOf, reviewOf, cardOf, 
   type Calls = 'mergePull' | 'leaveMerge' | 'setRules' | 'setPulls' | 'setPullsForAll' | 'setPull' | 'pausePulls' | 'takeBefore' | 'reviewPull' | 'reply' | 'solve';
   const calls: { [K in Calls]: (params: CallParams<typeof contract, K>) => K extends 'reply' ? Promise<{ url: string }> : Record<string, never> } = {
     setPulls: ({ repositoryId, ...change }) => {
-      host.store.write({ [`pulls:${repositoryId}`]: { ...settingsOf(repositoryId), ...change }, ...(change.approve && { [`back:${repositoryId}`]: undefined }) });
+      host.store.write({ [`pulls:${repositoryId}`]: asKept(host.store.get(`pulls:${repositoryId}`), change), ...(change.approve && { [`back:${repositoryId}`]: undefined }) });
       goByItself();
       return done();
     },
     setRules: ({ repositoryId, ...change }) => {
       trial.set(repositoryId, change);
       const settings = settingsOf(repositoryId);
-      if (settings.approve === 'by-itself') host.store.write({ [`pulls:${repositoryId}`]: { ...settings, approve: 'try' }, [`back:${repositoryId}`]: { is: 'rules', who: null, source: null, at: Date.now() } satisfies WentBack });
+      if (settings.approve === 'by-itself') host.store.write({ [`pulls:${repositoryId}`]: asKept(host.store.get(`pulls:${repositoryId}`), { approve: 'try' }), [`back:${repositoryId}`]: { is: 'rules', who: null, source: null, at: Date.now() } satisfies WentBack });
       tried.changed();
       return done();
     },
@@ -211,11 +213,11 @@ export function fakePulls({ host, me, list, problem, watchOf, reviewOf, cardOf, 
       goOnWith();
       return done();
     },
-    mergePull: ({ url, commit, base, way }) => {
+    mergePull: ({ url, commit, base, way, over = [] }) => {
       known(url);
       const pull = value().pulls.find(({ source }) => source.url === url);
       const there = pull?.merge;
-      if (!there || there.stops.length || there.commit !== commit || there.base !== base || there.way !== way) throw lookAgain();
+      if (!there || !there.stops.every((stop) => stop.isForUser && over.some(({ why }) => why === stop.why)) || there.commit !== commit || there.base !== base || there.way !== way) throw lookAgain();
       merged.set(url, { is: 'merged' });
       record('merge', pull.repositoryId, pull.source, 'yes', MERGED);
       return done();

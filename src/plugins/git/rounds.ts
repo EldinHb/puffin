@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Work } from '../../plugin-api/index.ts';
 import { ProblemError, visible, type FailedCheck, type OnCode, type Problem, type RoundItem, type Source, type WatchItem } from '../../protocol/index.ts';
-import type { Watch } from './contract.ts';
+import type { Before as BeforeOf, Watch } from './contract.ts';
 import type { Remote } from './address.ts';
 import { named, NotDone, type Address } from './github.ts';
 import type { Failed } from './checks.ts';
@@ -107,6 +107,8 @@ export interface OwnPull {
   since: number | null;
   /** What waits for it, as in `seen`. */
   before: Record<string, string>;
+  /** Who said that, for the user. Not in what an older version kept. */
+  beforeFrom?: BeforeOf['from'];
   /** What GitHub said last in the list of all, as one word. */
   facts: string;
   /** Threads that Puffin solved. When somebody writes in one after that, it is open again. */

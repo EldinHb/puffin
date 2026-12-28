@@ -20,9 +20,9 @@ test('before agents work on them the list says what they would do, and after one
   await expect(view).not.toContainText('Turn on');
   await expect(view.getByRole('region', { name: 'Pull requests' })).toBeFocused();
   await expect(row(garden, 'Read the forecast in parts')).toContainText('garden-planner 38 · of noor');
-  await expect(group(garden, 'Waits for you').locator('.prrow').filter({ hasText: 'Read the forecast in parts' })).toContainText('Reviewed. 2 comments');
-  await expect(group(garden, 'Waits for you').locator('.prrow b')).toHaveText([/Sort the plants/, /Faster plant names/, /Say thank you/, /Read the forecast/, /Another way/]);
-  await expect(group(garden, 'An agent is at it').locator('.prrow').filter({ hasText: 'Water the beds at night' })).toContainText('Waits for its turn');
+  await expect(group(garden, 'Waits for you').locator('.prrow').filter({ hasText: 'Read the forecast in parts' })).toContainText('The agent read it and has 2 comments');
+  await expect(group(garden, 'Waits for you').locator('.prrow b')).toHaveText([/Sort the plants/, /Say thank you/, /Read the forecast/, /Another way/]);
+  await expect(group(garden, 'An agent is at it').locator('.prrow').filter({ hasText: 'Water the beds at night' })).toContainText('Waits until an agent is free');
   await expect(group(garden, 'Waits for others').locator('.prrow').filter({ hasText: 'A colour for each bed' })).toContainText('Checks run now');
   const done = view.getByRole('button', { name: 'Done today, 1' });
   await expect(row(garden, 'Correct a word')).toHaveCount(0);
@@ -113,13 +113,47 @@ test('a thread is answered and solved here, and what was not sent stays', async 
   await expect(byAgent.getByRole('article', { name: 'Reply by you' })).toContainText('written by the agent');
 });
 
+const OLDER = 'Should the agent work on an older comment?';
+
+test('what was there before agents were on is asked on its card in the Inbox, with who wrote it and their words', async ({ garden }) => {
+  const { page, view } = garden;
+  await openAll(garden);
+  await turnOn(garden);
+  await garden.palette('inbox');
+  const one = garden.waiting.locator('.inrow').filter({ hasText: 'Faster plant names' });
+  await one.click();
+  const card = view.getByRole('region', { name: OLDER });
+  await expect(card).toContainText('It was written before you turned agents on here.');
+  await expect(card.locator('.sides > div')).toHaveText(['noorsrc/water/plan.ts“Can it also wait for the rain?”Open on GitHub']);
+  await expect(card).toContainText('Nothing is pushed or answered before your yes.');
+  for (const mode of ['dark', 'light']) {
+    await garden.palette(`${mode} mode`);
+    await garden.settled();
+    expect((await weakText(page)).weak).toEqual([]);
+    if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/older ${mode}.png` });
+  }
+  // A click that was meant for what stood there before is no answer.
+  await garden.waiting.locator('.inrow').first().click();
+  await one.click();
+  await card.getByRole('button', { name: 'Let the agent work on it' }).evaluate((button: HTMLElement) => button.click());
+  await garden.settled();
+  await expect(one).toBeVisible();
+  await garden.asked(card);
+  await card.getByRole('button', { name: 'Leave it' }).click();
+  await expect(one).toHaveCount(0);
+  await garden.openPull('Faster plant names');
+  await expect(view.getByRole('region', { name: 'What the agent does here' })).toContainText('Waits for a review of noor.');
+  await expect(card).toHaveCount(0);
+});
+
 test('one pull request has its own choice, and what was there before waits for a yes', async ({ garden }) => {
   const { page, view } = garden;
   await openAll(garden);
   await turnOn(garden);
   await garden.openPull('Faster plant names');
   const now = view.getByRole('region', { name: 'What the agent does here' });
-  await expect(now).toContainText('1 comment was there before.');
+  await expect(now).toContainText('Waits for a review of noor.'); // The question stands beside that.
+  await expect(view.getByRole('region', { name: OLDER })).toBeVisible();
   await now.getByRole('button', { name: 'On this pull request the agent works: Prepare, then ask me' }).press('Enter');
   await page.getByRole('menuitemradio', { name: 'Nothing' }).click();
   await expect(now).toContainText('No agent looks at this one.');
@@ -135,11 +169,13 @@ test('in a project with agents on, a round goes from the comment to the answer, 
   await turnOn(garden);
   await garden.openPull('Faster plant names');
   const now = view.getByRole('region', { name: 'What the agent does here' });
-  await now.getByRole('button', { name: 'Work on it' }).click();
-  const card = view.getByRole('region', { name: 'Ready to push and answer' });
+  const older = view.getByRole('region', { name: OLDER });
+  await garden.asked(older);
+  await older.getByRole('button', { name: 'Let the agent work on it' }).click();
+  const card = view.getByRole('region', { name: 'The agent is done, and waits for your yes' });
   await expect(card).toContainText('Nothing is sent before your yes.', { timeout: 20_000 });
-  await expect(now).toContainText('Ready to push and answer.');
-  await garden.waits('Ready to push and answer');
+  await expect(now).toContainText('The agent is done, and waits for your yes.');
+  await garden.waits('The agent is done, and waits for your yes');
   await garden.openPull('Faster plant names');
   if (process.env.PUFFIN_SHOTS) await garden.page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/pulls round ready.png` });
   await garden.asked(card);
@@ -190,7 +226,7 @@ test('one pull request gets an agent of its own, and one that cannot do it says 
 test('a round that is ready is changed and sent, or given back to the agent', async ({ garden }) => {
   const { view } = garden;
   await watch(garden, 'Close the windows when it rains');
-  const card = view.getByRole('region', { name: 'Ready to push and answer' });
+  const card = view.getByRole('region', { name: 'The agent is done, and waits for your yes' });
   await expect(card).toContainText('Nothing is sent before your yes.');
   const answer = card.getByRole('textbox', { name: /^Answer to / }).first();
   const send = card.getByRole('button', { name: /^Push and answer/ });
@@ -205,7 +241,7 @@ test('a round that is ready is changed and sent, or given back to the agent', as
   await say.fill('');
   await garden.asked();
   await send.click();
-  await expect(view).toContainText('Ready to push and answer. You answered this.');
+  await expect(view).toContainText('The agent is done, and waits for your yes. You answered this.');
   await view.getByRole('button', { name: 'Round 1: Pushed and answered 1 comment' }).press('Enter');
   await expect(view.getByRole('article', { name: 'Answer under your name' })).toContainText('Done, in my own words.');
 });
@@ -213,7 +249,7 @@ test('a round that is ready is changed and sent, or given back to the agent', as
 test('an answer that is left out does not go, and with nothing left there is nothing to send', async ({ garden }) => {
   const { page, view } = garden;
   await watch(garden, 'Close the windows when it rains');
-  const card = view.getByRole('region', { name: 'Ready to push and answer' });
+  const card = view.getByRole('region', { name: 'The agent is done, and waits for your yes' });
   const tick = card.getByRole('checkbox', { name: 'Send the answer to noor' });
   await garden.asked();
   await tick.press(' ');
@@ -223,7 +259,7 @@ test('an answer that is left out does not go, and with nothing left there is not
   if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/pulls answer left out.png` });
   await garden.asked();
   await card.getByRole('button', { name: 'Push', exact: true }).click();
-  await expect(view).toContainText('Ready to push and answer. You answered this.');
+  await expect(view).toContainText('The agent is done, and waits for your yes. You answered this.');
   await view.getByRole('button', { name: 'Round 1: Pushed', exact: true }).press('Enter');
   await expect(view).toContainText('src/frost/warning.ts');
   await expect(view.getByRole('article', { name: 'Answer under your name' })).toHaveCount(0);
@@ -255,14 +291,14 @@ test('what waits in the list and has no card in a chat is in the Inbox, and open
   await turnOn(garden);
   await garden.palette('inbox');
   const rows = garden.waiting.locator('.inrow');
-  await expect(rows).toHaveText([/^“Sort the plants by thirst”Ready to merge/, /^“Faster plant names”1 comment was there before/, /^“Another way to count the leaves.*”This changed 3 times since the first review/]);
+  await expect(rows).toHaveText([/^“Sort the plants by thirst”Ready to merge/, /^“Faster plant names”Should the agent work on an older comment/, /^“Another way to count the leaves.*”Changed 3 times, so the agent waits for you/]);
   await rows.first().click();
+  await expect(view.getByRole('region', { name: 'Approval' })).toContainText('Merge pull request 36 into main?');
   await expect(view.getByRole('heading', { name: 'Your pull request 36' })).toBeVisible();
   await expect(view.locator('.where-from .quoted')).toHaveText('“Sort the plants by thirst”');
-  await expect(view.locator('.card.ask')).toContainText('Ready to merge');
   if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/pulls in the inbox.png` });
-  await garden.asked(view.locator('.card.ask'));
-  await view.locator('.card.ask').getByRole('button', { name: 'Open the pull request' }).click();
+  await garden.asked();
+  await view.getByRole('button', { name: 'Open the pull request' }).click();
   await expect(garden.tab('Pull request 36')).toHaveAttribute('aria-selected', 'true');
   // What the agent leaves alone waits for nobody.
   await garden.openPull('Faster plant names');
@@ -289,12 +325,12 @@ test('the point that is left shows both sides as quotations, in the chat, the In
 test('a check that fails without the change says so, and can be left', async ({ garden }) => {
   const { view } = garden;
   await watch(garden, 'Shorter names in the log');
-  const card = view.getByRole('region', { name: 'This check fails without your change too' });
+  const card = view.getByRole('region', { name: 'A check fails without your change too' });
   await expect(card).toContainText('“integration”');
   await expect(card.getByRole('group', { name: 'What the check said' })).toContainText('the test garden did not answer');
   await garden.asked();
   await card.getByRole('button', { name: 'Leave it' }).click();
-  await expect(view).toContainText('This check fails without your change too. You answered this.');
+  await expect(view).toContainText('A check fails without your change too. You answered this.');
 });
 
 test('what goes out without asking is said first, and each needs one yes', async ({ garden }) => {
@@ -399,7 +435,7 @@ test('after a start no button sends before what it sends is in view', async ({ g
     }).observe(document, { childList: true, subtree: true });
   });
   for (const [title, name, button] of [
-    ['Close the windows when it rains', 'Ready to push and answer', 'Push and answer 1 comment'],
+    ['Close the windows when it rains', 'The agent is done, and waits for your yes', 'Push and answer 1 comment'],
     ['Water with the new sensor', 'Look at this before it is sent', 'Send it as it is'],
   ] as const) {
     await watch(garden, title);
@@ -605,9 +641,9 @@ test('what the agent has comments on is never said to be approved by the rules, 
   await turnOn(garden);
   const now = view.getByRole('region', { name: 'What the agent does here' });
   await garden.openPull('Say thank you in the footer');
-  await expect(now).toContainText('Reviewed. Nothing found.');
+  await expect(now).toContainText('The agent read it and has no comments.');
   await expect(now).toContainText('By your rules Puffin would have approved this');
   await garden.openPull('Read the forecast in parts');
-  await expect(now).toContainText('Reviewed. 2 comments.');
+  await expect(now).toContainText('The agent read it and has 2 comments.');
   await expect(now).not.toContainText('would have approved');
 });

@@ -222,6 +222,8 @@ export interface Host {
     addItem(chatId: string, item: NewItem, id?: string): string;
     changeItem(itemId: string, change: Partial<Item>): void;
     item(itemId: string): Item | undefined;
+    /** What the agent and its helpers did in this chat, the oldest first. */
+    steps(chatId: string): StepItem[];
   };
 }
 

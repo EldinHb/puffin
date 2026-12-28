@@ -234,12 +234,12 @@ test.each([[42, 'disagrees'], [43, 'stranger']])('pull request %i stops because 
   const work = await atWork();
   let { client } = work;
   const { chatId } = await work.watch(number);
-  await until(client, chatId, 'Stopped watching');
+  await until(client, chatId, 'Its pull request needs you');
   client.close();
   stop();
   await start();
   client = await online();
-  expect(client.status(chatId)).toBe('Stopped watching');
+  expect(client.status(chatId)).toBe('Its pull request needs you');
   expect(pluginOf(client, 'git').running).toEqual(['watching 1 pull request']);
   const item = client.chat(chatId).items.at(-1)!;
   expect(item).toMatchObject({ kind: 'watch', why, state: 'open', comments: [{}] });
