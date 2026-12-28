@@ -250,8 +250,8 @@ export interface TurnEvents {
    * worktree is a folder that the agent may work in from now on. Throws like `push`.
    */
   git(request: GitRequest, repositoryId?: string): Promise<{ text: string; worktree: string | null }>;
-  /** Proposes the commit message for what this turn changed in its copy. The user can still change it. A later one replaces it. */
-  commitMessage(message: string, repositoryId?: string): void;
+  /** Proposes the commit message for what this turn changed in its copy. The user can still change it. A later one replaces it. `branch` is a name for a new branch with all of the work, in every repository. */
+  commitMessage(message: string, repositoryId?: string, branch?: string): void;
   /** The process that does this turn. Call it before that process can do anything, so that it can always be ended. */
   process(pid: number): void;
   /** Looks what the agent started, so that all of it can be ended. Wait for it before the agent is interrupted, or may exit: afterwards nothing leads there. */

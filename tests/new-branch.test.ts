@@ -88,6 +88,23 @@ test('a name that one of them cannot have changes nothing in any, and the result
   });
 });
 
+test('one name is suggested for all, which none of them has', async () => {
+  await forAll(1, async (home) => {
+    reset(home);
+    const { store, results } = open(home);
+    store.putItem({ ...resultIn(store), branch: 'fix/frost' });
+    expect(await results.nameBranch(idOf(resultIn(store)))).toBe('fix/frost');
+    git(join(home, 'web'), 'branch', 'fix/frost');
+    git(join(home, 'api'), 'branch', 'fix/frost-2');
+    const name = await results.nameBranch(idOf(resultIn(store)));
+    expect(name).toBe('fix/frost-3');
+    await results.accept({ ...idOf(resultIn(store)), newBranch: name });
+    expect(resultIn(store)).toMatchObject({ state: 'accepted', repositories: NAMES.map(() => ({ accepted: { branch: name } })) });
+    store.close();
+    return '';
+  });
+});
+
 test('when somebody makes that branch in the second one at the same moment, the first one loses it again and theirs stays', async () => {
   await forAll(1, async (home) => {
     reset(home);
@@ -251,7 +268,7 @@ test('after the user moved a made branch back, the next new branch says what is 
     store.putTurn(turn);
     await copies.begin(chat, turn);
     writeFileSync(join(chat.repositories[0]!.worktree!.folder, 'later.txt'), 'later\n');
-    await results.show(turn, new Map(), (item) => store.putItem({ id: 'r2', chatId: 'c', turnId: 't2', number: 9, createdAt: 9, ...item }));
+    await results.show(turn, { messages: new Map(), branch: null }, (item) => store.putItem({ id: 'r2', chatId: 'c', turnId: 't2', number: 9, createdAt: 9, ...item }));
     const next = () => store.item('r2') as ReturnType<typeof resultIn>;
     await expect(results.accept({ ...idOf(next()), newBranch: 'second', buildsOn: [NAME] })).rejects.toMatchObject({ problem: { code: 'outdated', message: expect.stringContaining(`began on ${NAME}, and ${NAME} does not have all of those commits any more`) as string, fix: expect.stringContaining('accept into the new branch again') as string } });
     await results.update(idOf(next()));

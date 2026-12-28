@@ -284,6 +284,11 @@ export const requests = {
   /** One changed file of a result, whatever became of the result. */
   loadDiff: { params: z.strictObject({ ...ask, repositoryId: id, path: z.string().min(1) }), result: FileDiff },
   /**
+   * A name for a new branch with this result, to fill in before the user chooses: what the agent proposed, or else words of the
+   * commit message or the title. It is free in all its repositories, and at their remotes as far as they are known here.
+   */
+  suggestBranch: { params: z.strictObject(ask), result: z.object({ name: z.string() }) },
+  /**
    * Brings an open result into all its repositories, on this computer only, with a commit in each.
    * When one of them cannot take it, none changes and the message names that one. Files the user is
    * changing stay as they are; if one of them is in the result, it is refused with "cannot-accept".

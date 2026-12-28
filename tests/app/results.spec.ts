@@ -242,7 +242,7 @@ test('several repositories: one card, by repository, with one Accept that may st
   await garden.say('A job for both, that ends halfway');
   await expect(card(view)).toHaveCount(1);
   await expect(card(view).locator('.repository > h4')).toHaveText(['garden-planner', 'greenhouse-api']);
-  await expect(card(view).getByRole('button', { name: /^Accept/ })).toHaveCount(1);
+  await expect(card(view).getByRole('button', { name: /^Accept/ })).toHaveText(['Accept into main', 'Accept into a new branch']);
   // What is the same for both is said once.
   await expect(card(view).locator('.gaps li')).toHaveText([
     'The agent worked without your uncommitted changes: 2 in garden-planner and 2 in greenhouse-api.',

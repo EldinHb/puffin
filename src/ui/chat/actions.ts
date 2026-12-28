@@ -12,6 +12,7 @@ import { activeTab, close, findTab, isTabInView, openQuietly, openTab, putBack, 
 import { remember, removal, say, side, showSnack } from '../shell/state.ts';
 import { nameFrom, PREVIEW } from '../studio/names.ts';
 import { addRest } from './add-files.ts';
+import { whenMoved } from './branches.ts';
 import { coming, filesOf, leaving, returnFiles, setFiles, whyGone } from './files.ts';
 import { linksOf, returnLinks, setLinks } from './linked.ts';
 import { modesFor, type ModeChoice } from './modes.ts';
@@ -360,6 +361,7 @@ async function deliver(message: Sending) {
   const { key, text, start, pointed, files, sources, repliesTo } = message;
   const isFirst = engineState().chats.size === 0;
   try {
+    if (!start) await whenMoved(key);
     const chatId = await carryOut(message);
     if (start) began(key, chatId, message, isFirst);
   } catch (error) {

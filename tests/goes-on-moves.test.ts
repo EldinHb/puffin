@@ -217,8 +217,8 @@ test('offline after a merge: the chat goes on from the default branch as known h
   goOffline();
   expect(await choose(one, null)).toEqual([]);
   expect(copiesIn(one).map((copy) => subjectsOf(copy, 'HEAD'))).toEqual([['One (#7)', 'start'], ['One (#7)', 'start']]);
-  const steps = one.store.items('c').filter((item) => item.kind === 'step' && item.title.startsWith('Go on from main'));
-  expect(steps.map((item) => item.kind === 'step' && item.about)).toEqual([0, 1].map(() => expect.stringContaining('could not reach the remote, so it can have newer commits') as string));
+  const steps = one.store.items('c').filter((item) => item.kind === 'step' && item.title === 'Your next message starts from main');
+  expect(steps.map((item) => item.kind === 'step' && item.about)).toEqual([expect.stringContaining('could not reach the remote, so it can have newer commits')]);
   await one.results.accept({ ...idOf(lastResult(one)), newBranch: 'fix/two' });
   expect(git(join(home, 'api'), 'diff', '--name-only', 'origin/main', 'fix/two')).toBe('second.txt');
   one.store.close();

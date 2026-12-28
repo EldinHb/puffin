@@ -17,6 +17,7 @@ body.right.noside { grid-template-columns: var(--rail) minmax(0, 1fr) 0; }
   body, body.noside { grid-template-columns: var(--rail) 0 minmax(0, 1fr); }
   body #side {
     position: absolute;
+    grid-area: auto; /* Else its place is counted from its own part of the grid. */
     z-index: 20;
     inset: var(--bar) auto 0 var(--rail);
     width: var(--side-now);
@@ -25,7 +26,7 @@ body.right.noside { grid-template-columns: var(--rail) minmax(0, 1fr) 0; }
     box-shadow: 12px 0 18px -12px #0004;
   }
   body.right, body.right.noside { grid-template-columns: var(--rail) minmax(0, 1fr) 0; }
-  body.right #side { inset: var(--bar) 0 0 auto; border-radius: var(--r-pane) 0 0 0; box-shadow: -12px 0 18px -12px #0004; }
+  body.right #side { grid-area: auto; inset: var(--bar) 0 0 auto; border-radius: var(--r-pane) 0 0 0; box-shadow: -12px 0 18px -12px #0004; }
   body.noside #side { box-shadow: none; }
 }
 
@@ -146,10 +147,31 @@ body.right.noside { grid-template-columns: var(--rail) minmax(0, 1fr) 0; }
 
 /* A chat in the list. Its menu button takes the place of the status while you point at it. */
 .chatrow { position: relative; }
-.chatrow .icon { position: absolute; right: 4px; top: 50%; translate: 0 -50%; opacity: 0; }
-.chatrow .icon:is(:focus-visible, [aria-expanded=true]), .chatrow:hover .icon { opacity: 1; }
-.chatrow:has(.icon:is(:hover, :focus-visible, [aria-expanded=true])) .item, .chatrow:hover .item { padding-right: 36px; }
+.chatrow .icon { position: absolute; right: 4px; top: calc(var(--row) / 2); translate: 0 -50%; }
+.chatrow .dots { opacity: 0; }
+.chatrow .dots:is(:focus-visible, [aria-expanded=true]), .chatrow:hover .dots { opacity: 1; }
+.chatrow:has(.dots:is(:hover, :focus-visible, [aria-expanded=true])) .item, .chatrow:hover .item { padding-right: 36px; }
 .chatrow:is(:hover, :focus-within) small { display: none; }
+.item > .first { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+/* Its branches, in a line of their own. */
+.item.lined { display: block; padding-block: 5px; border-radius: var(--r-m); }
+.item .line { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: var(--t-small); font-weight: 400; line-height: 1.4; color: var(--on-surface-variant); }
+.item .line .ic { flex: none; width: 13px; height: 13px; }
+.item .many { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item .pl { display: inline-flex; align-items: center; gap: 3px; flex: none; }
+.lined > .line .pl { margin-left: auto; padding-left: 8px; }
+.chatrow .fold { width: 26px; height: 26px; }
+.chatrow.folds .item { padding-right: 34px; }
+.chatrow.folds .dots { right: 30px; }
+.chatrow.folds:has(.dots:is(:hover, :focus-visible, [aria-expanded=true])) .item, .chatrow.folds:hover .item { padding-right: 62px; }
+.branchesof { margin: 2px 0 8px 14px; padding-left: 6px; border-left: 2px solid var(--outline-variant); }
+.item.sub { align-items: flex-start; padding: 4px 8px; border-radius: var(--r-m); text-align: left; }
+.item.sub > .ic { flex: none; width: 16px; height: 16px; margin-top: 2px; }
+.item .nowmark { color: var(--primary); }
+.item .trouble { color: var(--error); }
+.sub.is-now .t > :first-child { font-weight: 640; }
+.sub em { flex: none; margin-right: 4px; font-style: normal; font-weight: 600; color: var(--primary); }
+.sub.rest { min-height: 26px; padding-left: 32px; font-size: var(--t-small); color: var(--on-surface-variant); }
 .rename { min-height: var(--row); padding: 3px 12px; background: var(--surface-container-lowest); }
 
 /* Pane keys */

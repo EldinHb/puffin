@@ -1,3 +1,4 @@
+import type { KnownNames } from './branch-names.ts';
 import type { BranchPlace } from './chat-branches.ts';
 import type { Left } from './from-before.ts';
 import type { Closed, Ran } from './run-command.ts';
@@ -83,6 +84,8 @@ export interface Copies {
   finish(chat: Chat, turn: Turn, by?: 'turn' | 'engine' | 'user'): Promise<Finished>;
   /** The file as it was in the repository and as it is in this result. */
   diff(chat: Chat, result: ResultItem, repositoryId: string, path: string): Promise<FileDiff>;
+  /** What the branches of the repositories of this result are called, for a new one in each. */
+  knownNames(result: ResultItem): Promise<KnownNames[]>;
   /** With the `message` of each as its commit message. Throws when one of them cannot take it, and a HalfDoneError when an earlier try is half done and was asked for in another way. With a problem it was done in part, and could not be undone. `newBranch` makes that one, and the branch and files of the user stay as they are. */
   accept(chat: Chat, result: ResultItem, newBranch?: string, buildsOn?: string[]): Promise<{ accepted: Accepted[]; problem: Problem | null }>;
   /** Where the work of this chat can go, in each of its copies. The chat comes from `withBranches`. Only with `looks` it asks the remotes. */

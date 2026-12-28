@@ -21,6 +21,17 @@ export function openChanges({ chatId, id }: Pick<ResultItem, 'chatId' | 'id'>, r
   wanted.set({ tabId: tab.id, file: repositoryId && path ? fileKey(repositoryId, path) : null });
 }
 
+/** All that a branch of a chat changes: "<chat>/<repository>/<branch>", and a name of a branch can have a slash too. */
+export const BRANCH_CHANGES = 'branch-changes';
+
+export function branchOf(about: string | null) {
+  const [chatId = '', repositoryId = '', ...branch] = (about ?? '').split('/');
+  return { chatId, repositoryId, branch: branch.join('/') };
+}
+
+/** In the pane of the tab with the branches. */
+export const openBranchChanges = (chatId: string, repositoryId: string, branch: string, beside: string) => openTab(BRANCH_CHANGES, `${chatId}/${repositoryId}/${branch}`, { beside });
+
 /** Puts a line in the reply box of the chat, for the user to say something about. */
 export function talkAbout(chatId: string, place: string) {
   const tab = openTab('chat', chatId, { isBeside: true });

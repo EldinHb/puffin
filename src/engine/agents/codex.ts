@@ -37,7 +37,7 @@ const NAME = 'Codex';
 const CONTINUE = 'Your last turn was broken off, and the commands that were still running were ended. The user wants you to finish that work now. Look at what is already done, run again what was cut off, and answer only when it is finished.';
 const RULES = 'You work inside Puffin, an app in which the user reads along. For your own edits, prefer the tool apply_patch over a script, because then the user sees the change itself. Other commands are fine, also when they write files. When you are given the path of a PDF, its text is in made/text.txt in the same folder.';
 const ASK_RULE = 'To ask the user something, use the tool ask_user of the MCP server puffin.';
-const MESSAGE_RULE = 'Before you end a turn in which you changed files, propose a commit message with the tool propose_commit_message of the MCP server puffin. That commits nothing: when the user asks for a commit, make it with git first.';
+const MESSAGE_RULE = 'Before you end a turn in which you changed files, propose a commit message with the tool propose_commit_message of the MCP server puffin. Give a name for a new branch with it. That commits nothing: when the user asks for a commit, make it with git first.';
 /** A small model sometimes writes its plan as ordinary text, and then the user gets nothing to agree with. */
 const PLAN_RULE = 'A plan only reaches the user in a <proposed_plan> block. So always end with the whole plan in one, also when it is very short.';
 const SANDBOX_RULES =

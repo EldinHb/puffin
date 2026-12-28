@@ -1,3 +1,4 @@
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import type { PullRequest, Watch } from '../../../plugins/git/contract.ts';
 import { Source } from '../../../protocol/index.ts';
 export { nameOf } from '../../chat/linked.ts';
@@ -38,6 +39,30 @@ const LINK = /^https:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/(issues|pull)\/\d+(?:[/?#]\S
 
 /** The address when this is the link of an issue or a pull request, and nothing else. */
 export const linkIn = (text: string) => (LINK.test(text.trim()) ? text.trim() : null);
+
+/** Whether these repositories are on GitHub, as far as it is known. */
+export function useOnGitHub(repositoryIds: string[]): ReadonlyMap<string, boolean> {
+  const all = repositoryIds.join(' ');
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const stops = canRead() ? all.split(' ').filter(Boolean).map((repositoryId) => accounts.subscribe({ repositoryId }, listener)) : [];
+      return () => stops.forEach((stop) => stop());
+    },
+    [all],
+  );
+  const known = useSyncExternalStore(subscribe, () =>
+    all.split(' ').filter((repositoryId) => repositoryId && accounts.seen({ repositoryId }).value).map((repositoryId) => `${repositoryId}=${accounts.seen({ repositoryId }).value!.isOnGitHub}`).join(' '),
+  );
+  return useMemo(() => new Map(known.split(' ').filter(Boolean).map((one) => [one.slice(0, one.lastIndexOf('=')), one.endsWith('=true')])), [known]);
+}
+
+/** In Puffin's own tab, beside the chat that it belongs to. */
+/** Beside the focused pane, or in the pane of this tab. */
+export function openPull({ url, number }: { url: string; number: number }, beside?: string) {
+  const repository = /^https:\/\/[^/]+\/([^/]+\/[^/]+)\//.exec(url)?.[1] ?? '';
+  if (!known.get()[url]) learn({ kind: 'pull-request', url, repository, number, title: `Pull request ${number}` });
+  return openTab(TABS['pull-request'], url, beside ? { beside } : { isBeside: true });
+}
 
 export const canRead = () => pluginsOn().some(({ id }) => id === 'git');
 

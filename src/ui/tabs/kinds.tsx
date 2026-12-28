@@ -2,10 +2,13 @@ import { useCallback, useSyncExternalStore, type ComponentType } from 'react';
 import type { TabType } from '../../plugin-api/index.ts';
 import { chatStatus, type ChatState, type ClientState } from '../../protocol/index.ts';
 import { ChangesTab } from '../changes/ChangesTab.tsx';
-import { partsOf } from '../changes/open.ts';
+import { BranchChangesTab } from '../changes/BranchChangesTab.tsx';
+import { BRANCH_CHANGES, branchOf, partsOf } from '../changes/open.ts';
 import { closeChat } from '../chat/actions.ts';
+import { BranchesTab } from '../chat/BranchesTab.tsx';
 import { ChatTab } from '../chat/ChatTab.tsx';
 import { choices } from '../chat/drafts.ts';
+import { BRANCHES } from '../chat/open-branches.ts';
 import { hasResultProblem, resultOf } from '../chat/results.ts';
 import { engineState, subscribe } from '../client.ts';
 import type { IconName } from '../icons/icons.ts';
@@ -73,6 +76,21 @@ const KINDS: Record<string, TabKind> = {
       return state.chats.get(chatId)?.loaded === false || (result !== undefined && result.state !== 'thrown-away');
     },
     View: ChangesTab,
+  },
+  [BRANCH_CHANGES]: {
+    icon: 'difference',
+    title: (about) => `Changes: ${branchOf(about).branch}`,
+    exists: (about, state) => {
+      const { chatId, repositoryId, branch } = branchOf(about);
+      return state.chats.get(chatId)?.chat.repositories.some((one) => one.repositoryId === repositoryId && one.branches?.some(({ name }) => name === branch)) ?? false;
+    },
+    View: BranchChangesTab,
+  },
+  [BRANCHES]: {
+    icon: 'account_tree',
+    title: () => 'Branches',
+    exists: (about, state) => state.chats.has(about ?? ''),
+    View: BranchesTab,
   },
   agents: {
     icon: 'groups',

@@ -141,7 +141,7 @@ const newIn = (says: Remark[], url: string): Pick<WatchItem, 'comments' | 'threa
 };
 
 /** Plays git and GitHub in memory. No program runs, and nothing is sent. */
-export const fakeGit = (pace = 15) => ({
+export const fakeGit = (pace = 15, onRefused: (chatId: string) => void = () => {}) => ({
   manifest,
   contract,
   start(host: Host): EngineHalf<typeof contract> {
@@ -560,7 +560,10 @@ export const fakeGit = (pace = 15) => ({
         pushToPull: async ({ chatId }) => {
           signedIn();
           await wait(60);
-          if (host.chats.get(chatId)?.title.toLowerCase().includes('push refused')) throw new ProblemError('diverged', 'Somebody pushed to this pull request since. Nothing was sent.', 'Pull that branch first, then accept again.');
+          if (host.chats.get(chatId)?.title.toLowerCase().includes('push refused')) {
+            onRefused(chatId);
+            throw new ProblemError('diverged', 'Somebody pushed to pull request 50 since. Nothing was sent.', 'Bring them together with `git pull` on this branch, then push again.');
+          }
           return {};
         },
         openPulls: async ({ chatId, itemId, drafts }) => {

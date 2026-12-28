@@ -287,8 +287,9 @@ function Tip() {
     const isInRail = target.closest('#rail') !== null;
     // Below a bar of the browser it would lie over the page, which then has to make way.
     const isLow = from.bottom + own.offsetHeight + 10 > innerHeight || target.closest('.webbar') !== null;
-    const left = isInRail ? from.right + 8 : from.left + from.width / 2 - own.offsetWidth / 2;
-    const top = isInRail ? from.top + from.height / 2 - own.offsetHeight / 2 : isLow ? from.top - own.offsetHeight - 6 : from.bottom + 6;
+    const besideOf = isInRail ? from : target.closest('.item') && target.closest('#side')?.getBoundingClientRect();
+    const left = besideOf ? besideOf.right + 8 : from.left + from.width / 2 - own.offsetWidth / 2;
+    const top = besideOf ? from.top + from.height / 2 - own.offsetHeight / 2 : isLow ? from.top - own.offsetHeight - 6 : from.bottom + 6;
     own.style.left = `${Math.max(8, Math.min(left, innerWidth - own.offsetWidth - 8))}px`;
     own.style.top = `${top}px`;
     own.animate([{ opacity: 0 }, {}], { id: 'tip', duration: 150 });

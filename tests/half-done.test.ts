@@ -27,7 +27,7 @@ const REFUSED: Record<string, (results: Results, store: Store) => Promise<unknow
   withCommand: (results) => results.withCommand('c', { plugin: 'p', text: 'true' }, () => Promise.resolve({ answer: null, changed: null })),
 };
 /** What only looks, belongs to an Accept or to a turn, or is a part of the others. */
-const OTHERS = ['constructor', 'isTesting', 'start', 'show', 'putKept', 'clashIn', 'isBehind', 'setSeen', 'tellUnseen', 'markUnseen', 'troubleOf', 'subjectFor', 'test', 'putTests', 'finishAccepts', 'endTests', 'goOn', 'diff', 'accept', 'checkWish', 'saveLate', 'settle', 'refresh', 'change', 'toShow', 'putCard', 'isPut', 'carryOut', 'showAgain', 'hasHidden', 'tellHidden', 'tellCommand', 'markSaid', 'leftIn', 'addStep', 'last', 'open', 'find', 'findOpen'];
+const OTHERS = ['constructor', 'nameBranch', 'isTesting', 'start', 'show', 'putKept', 'clashIn', 'isBehind', 'setSeen', 'tellUnseen', 'tellWhere', 'markUnseen', 'troubleOf', 'subjectFor', 'test', 'putTests', 'finishAccepts', 'endTests', 'goOn', 'diff', 'accept', 'checkWish', 'saveLate', 'settle', 'refresh', 'change', 'toShow', 'putCard', 'isPut', 'carryOut', 'showAgain', 'hasHidden', 'tellHidden', 'tellCommand', 'markSaid', 'leftIn', 'addStep', 'last', 'open', 'find', 'findOpen'];
 
 useHomes(undefined, 4);
 
@@ -88,7 +88,7 @@ test('a message finishes it first, and the card says so', { timeout: 600_000 }, 
     const { state } = resultIn(store);
     expect(placesIn(home), where).toEqual(state === 'accepted' ? [AFTER, AFTER] : [BEFORE, BEFORE]);
     // The turn after it changes nothing.
-    await results.show({ ...turnOf(store), id: 't2', number: 2 }, new Map(), (item) => store.putItem({ id: 'r2', chatId: 'c', turnId: 't', number: 2, createdAt: 2, ...item }));
+    await results.show({ ...turnOf(store), id: 't2', number: 2 }, { messages: new Map(), branch: null }, (item) => store.putItem({ id: 'r2', chatId: 'c', turnId: 't', number: 2, createdAt: 2, ...item }));
     expect([resultIn(store).state, store.item('r2')], where).toEqual([state, undefined]);
     store.close();
     return state;

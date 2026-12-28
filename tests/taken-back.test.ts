@@ -35,7 +35,7 @@ async function turn({ store, copies, results }: Engine, number: number, work: (c
   await copies.begin(store.chat('c')!, one);
   for (const { repositoryId, worktree } of store.chat('c')!.repositories) work(worktree!.folder, nameOf(store, repositoryId));
   beforeShow();
-  await results.show(one, new Map(), (item) => store.putItem({ id: `${item.kind}-${store.nextItemNumber('c')}`, chatId: 'c', turnId: one.id, number: store.nextItemNumber('c'), createdAt: number, ...item }));
+  await results.show(one, { messages: new Map(), branch: null }, (item) => store.putItem({ id: `${item.kind}-${store.nextItemNumber('c')}`, chatId: 'c', turnId: one.id, number: store.nextItemNumber('c'), createdAt: number, ...item }));
 }
 const takeBack = (copy: string) => {
   writeFileSync(join(copy, 'a.txt'), OLD);

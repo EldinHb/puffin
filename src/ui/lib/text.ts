@@ -53,6 +53,16 @@ export function when(time: number): string {
   return day(time);
 }
 
+/** "Today, 14:12", "Yesterday, 16:40", and else the day. */
+export function dayAndTime(time: number): string {
+  const at = new Date(time);
+  const before = new Date();
+  const clock = at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  if (at.toDateString() === before.toDateString()) return `Today, ${clock}`;
+  before.setDate(before.getDate() - 1);
+  return at.toDateString() === before.toDateString() ? `Yesterday, ${clock}` : day(time);
+}
+
 /** Something to come: "at 18:00" for today, "on Mon at 18:00" within a week, and else with the date. */
 export function moment(time: number, weekday: 'short' | 'long' = 'short'): string {
   const at = new Date(time);

@@ -39,8 +39,13 @@ let tellDone: (done: Done) => void = () => {};
 /** For the Inbox. What was done can be a long list, so it is not in the state. */
 export const onDone = (listener: typeof tellDone) => (tellDone = listener);
 
+let tellBranches: (chatId: string) => void = () => {};
+/** For chat/branches.ts. The branches of a chat are asked for by who shows them, so they are not in the state. */
+export const onBranches = (listener: typeof tellBranches) => (tellBranches = listener);
+
 window.puffin.listen((event) => {
   if (event.type === 'plugin' || event.type === 'plugin-ended') return tellPlugins(event);
+  if (event.type === 'branches') return tellBranches(event.chatId);
   const before = state;
   state = nextState(before, event);
   if (event.type === 'welcome' && event.snapshot) keepOpenChats(before);

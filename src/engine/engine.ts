@@ -274,6 +274,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
         chats.answerTeam(ask, answer, text);
         return {};
       },
+      suggestBranch: (result) => chats.suggestBranch(result),
       acceptResult: async (result) => {
         await studio.nameAuthor(store.chat(result.chatId)?.projectId ?? '');
         await chats.acceptResult(result);

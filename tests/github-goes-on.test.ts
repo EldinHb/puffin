@@ -83,10 +83,10 @@ test('it never takes anything away on the remote, also not when that moves at th
     gitIn(folder, 'push', '-q', 'origin', 'warm');
   });
   const theirs = onGitHub();
-  expect(await refusal(push())).toContain('The remote has commits on warm that this work does not have');
+  expect(await refusal(push())).toContain(`Somebody pushed to pull request ${repo.pulls[0]!.number} since. Nothing was sent.`);
   expect(onGitHub()).toBe(theirs);
   git('fetch', '-q', 'origin'); // Known here changes nothing.
-  expect(await refusal(push())).toContain('The remote has commits on warm');
+  expect(await refusal(push())).toContain('Somebody pushed to pull request');
   expect(onGitHub()).toBe(theirs);
   gitIn(repo.git, 'update-ref', '-d', 'refs/heads/warm');
   expect(await refusal(push())).toContain('has no branch warm any more');

@@ -82,6 +82,8 @@ interface Copy {
   shown: string;
   /** The first Accept did not work, for a chat that plays that. */
   wasRefused: boolean;
+  /** Of the last work that was accepted. */
+  accepted?: { turnId: string; itemId: string };
   /** An Accept that has to be finished first. */
   halfDone: { itemId: string; messages: Record<string, string>; accepted: Accepted[] } | null;
   /** How many times the files cannot be put in the copy. */
@@ -252,7 +254,11 @@ export class ScriptedCopies implements Copies {
     return Promise.resolve(linesOf(path));
   }
 
-  /** "merged pull", "closed pull", "merged locally" (without a pull request), "by hand" (somebody opened one on GitHub), "remote moved", "branch gone", "diverged" and "to push" in the title play that of a branch that the chat made. */
+  knownNames({ repositories }: ResultItem) {
+    return Promise.resolve(repositories.map(() => ({ taken: ['main', 'feature', 'fix/frost'], main: ['main'] })));
+  }
+
+  /** "merged pull", "closed pull", "merged locally" (without a pull request), "by hand" (somebody opened one on GitHub), "remote moved", "branch gone", "diverged" and "to push" in the title play that of a branch that the chat made, and "no connection" that no remote answers. */
   branches(chat: Chat, looks: boolean): Promise<BranchesOf[]> {
     const at = chat.updatedAt;
     const plain = { isOfChat: false, isOpen: false, isOnRemote: false, base: null, last: { title: 'Start the garden planner', at: chat.createdAt }, isDefault: false, isShared: false, state: 'here' as const };
@@ -261,12 +267,13 @@ export class ScriptedCopies implements Copies {
       const made = branches.toReversed().map((one) => ({ ...plain, name: one.name, isOfChat: true, isOnRemote: !!one.pull, base: one.base, last: one.last ?? { title: chat.title, at }, ...this.stateIn(chat, one, looks) }));
       const all = [...made, { ...plain, name: 'main', isOpen: true, isOnRemote: true, isDefault: true, isShared: true }];
       const { target } = worktree;
-      return [{ repositoryId, hasRemote: true, target, branches: all.sort((a, b) => Number(b.name === target) - Number(a.name === target)), problem: null }];
+      return [{ repositoryId, hasRemote: true, target, branches: all.sort((a, b) => Number(b.name === target) - Number(a.name === target)), problem: looks && chat.title.toLowerCase().includes('no connection') ? { code: 'github-unavailable', message: 'GitHub did not answer in time.', fix: null } : null }];
     }));
   }
 
   private stateIn(chat: Chat, one: ChatBranch, looks = true): StateOf {
-    const now = stateIn(chat, one, looks);
+    const now = stateIn(chat, one, looks, this.copy(chat.id).accepted);
+    if (now.toPush && this.apart.has(chat.id)) return { state: chat.title.toLowerCase().includes('remote moved') ? this.caughtUp.has(chat.id) ? 'here' : 'behind' : 'diverged', ...(now.pull && { pull: now.pull }) };
     return this.caughtUp.has(chat.id) && now.state === 'behind' ? { ...now, state: 'here' } : now;
   }
 
@@ -287,6 +294,12 @@ export class ScriptedCopies implements Copies {
     return linesOf(path);
   }
 
+  /** Somebody else pushed to the pull request of this chat, which it heard when its own push was refused. */
+  pushedByOthers(chatId: string) {
+    this.apart.add(chatId);
+  }
+
+  private readonly apart = new Set<string>();
   private readonly caughtUp = new Set<string>();
 
   getNewer(chat: Chat, _: string, branch: string): Promise<number> {
@@ -296,12 +309,14 @@ export class ScriptedCopies implements Copies {
   }
 
   /** "builds on" in the title plays that the work cannot be without the branch that it is on, and "offline" that the remote could not be reached. */
-  stand(chat: Chat, places: BranchPlace[], decide: (to: Stands[]) => void): Promise<string[]> {
+  async stand(chat: Chat, places: BranchPlace[], decide: (to: Stands[]) => void): Promise<string[]> {
     const from = (id: string) => chat.repositories.find(({ repositoryId }) => repositoryId === id)?.worktree?.target ?? 'main';
     const to = places.map(({ repositoryId, branch }) => ({ repositoryId, branch: branch ?? 'main', asKnown: chat.title.toLowerCase().includes('offline') })).filter(({ repositoryId, branch }) => branch !== from(repositoryId));
-    if (to.length && chat.title.toLowerCase().includes('builds on')) return Promise.resolve([...new Set(to.map(({ repositoryId }) => from(repositoryId)))]);
-    if (to.length) decide(to);
-    return Promise.resolve([]);
+    const title = chat.title.toLowerCase();
+    const needs = title.includes('builds on') ? [...new Set(to.map(({ repositoryId }) => from(repositoryId)))] : [];
+    if (to.length && !needs.length) decide(to);
+    if (title.includes('slow branch')) await sleep(1500);
+    return needs;
   }
 
   accept(chat: Chat, result: ResultItem, newBranch?: string, buildsOn?: string[]) {
@@ -361,6 +376,7 @@ export class ScriptedCopies implements Copies {
       return Promise.resolve({ accepted: accepted.slice(0, 1), problem: { code: 'cannot-accept' as const, message: `Puffin was cut off, and src/zones.ts changed since then. Only ${basename(chat.repositories[0]!.worktree!.folder)} has the work.`, fix: 'Commit or undo your change in that file, then accept the rest.' } });
     }
     copy.halfDone = null;
+    copy.accepted = { turnId: result.turnId, itemId: result.id };
     this.set(copy, copy.history.at(-1)?.turn ?? 1, {});
     return Promise.resolve({ accepted, problem: null });
   }
@@ -501,12 +517,13 @@ export class ScriptedCopies implements Copies {
 }
 
 /** How a branch that the chat made is now, by the words in its title. */
-function stateIn({ title }: Chat, { pull }: ChatBranch, looks: boolean): StateOf {
+function stateIn({ title }: Chat, { pull }: ChatBranch, looks: boolean, result: Copy['accepted']): StateOf {
   const has = (words: string) => title.toLowerCase().includes(words);
   const state = has('merged pull') ? 'merged' : has('closed pull') ? 'closed' : 'open';
   const now = pull && (looks ? { number: pull.number, url: pull.url, state, seenAt: Date.now() } as const : pullIn(pull));
   if (!now && has('merged locally')) return { state: 'here', isMerged: true };
   if (!now && has('by hand')) return { state: 'ahead', pull: { number: 50, url: 'https://example.com/garden/greenhouse/pull/50', state: 'open', seenAt: Date.now() }, toPush: { commit: COMMIT, count: 1, subjects: [title] } };
-  if (now?.state === 'open' && has('to push')) return { state: 'ahead', pull: now, toPush: { commit: COMMIT, count: 1, subjects: [title] } };
+  if (now?.state === 'open' && has('to push of others')) return { state: 'ahead', pull: now, toPush: { commit: 'b0bafe7'.repeat(6).slice(0, 40), count: 2, subjects: ['Water before nine', 'Name the beds'] } };
+  if (now?.state === 'open' && has('to push')) return { state: 'ahead', pull: now, toPush: { commit: COMMIT, count: 1, subjects: [title], ...(result && { result }) } };
   return { state: has('branch gone') ? 'gone' : has('diverged') ? 'diverged' : has('remote moved') ? 'behind' : 'here', ...(now && { pull: now }) };
 }

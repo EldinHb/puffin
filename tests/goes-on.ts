@@ -24,7 +24,7 @@ export async function nextTurn(one: Opened, work: (copy: string) => void) {
   one.store.putTurn(turn);
   await one.copies.begin(one.store.chat('c')!, turn);
   copiesIn(one).forEach(work);
-  await one.results.show(turn, new Map(), (item) => one.store.putItem({ id: `r-${id}`, chatId: 'c', turnId: id, number: one.store.nextItemNumber('c'), createdAt: turn.number, ...item }));
+  await one.results.show(turn, { messages: new Map(), branch: null }, (item) => one.store.putItem({ id: `r-${id}`, chatId: 'c', turnId: id, number: one.store.nextItemNumber('c'), createdAt: turn.number, ...item }));
   return turn;
 }
 

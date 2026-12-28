@@ -62,9 +62,10 @@ export const shellAgent = agentThat(async (input, events) => {
     await input.tools!.find(({ name }) => name === 'take_back_question')!.call({ id: taken, reason: 'You said it.' } as never);
     command = 'true';
   }
-  // "@message ..." proposes a commit message.
-  if (command.startsWith('@message ')) {
-    events.commitMessage(command.slice('@message '.length));
+  // "@message ..." proposes a commit message, and "@branch name: ..." a name for a new branch with it.
+  const [, branch, message] = /^@branch (.*?): (.*)$/s.exec(command) ?? [];
+  if (command.startsWith('@message ') || message !== undefined) {
+    events.commitMessage(message ?? command.slice('@message '.length), undefined, branch);
     command = 'echo more > more.txt';
   }
   const output = await new Promise<string>((done) => {

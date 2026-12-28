@@ -7,6 +7,8 @@ import { chooseLinks } from '../plugins/git/linking.ts';
 import { modeOf, newChat, openFolder, openNewChat, openPluginStart, removeChat, setLimit, specialistsIn, stopTurn } from '../chat/actions.ts';
 import { openAsks } from '../chat/Asks.tsx';
 import { askRows } from '../chat/asks.ts';
+import { openBranchList } from '../chat/BranchList.tsx';
+import { openBranches } from '../chat/open-branches.ts';
 import { limitChoices, limitName, whyNoLimit } from '../chat/limit.ts';
 import { MODE_ICONS } from '../chat/modes.ts';
 import { addRepositoryIn, placeOfTab } from '../chat/repositories.ts';
@@ -56,6 +58,8 @@ const MODE_COMMANDS: Record<Mode, { name: string; icon: IconName }> = {
   system: { name: 'Use the mode of the system', icon: 'contrast' },
 };
 
+const hasBranches = (chatId: string | null) => engineState().chats.get(chatId ?? '')?.chat.repositories.some(({ worktree, branches }) => worktree && branches?.length) ?? false;
+
 /** What can be done with one chat: its menu in the sidebar, and the palette for the chat in view. */
 export function chatCommands(chatId: string): Command[] {
   const chat = engineState().chats.get(chatId);
@@ -77,6 +81,7 @@ export function chatCommands(chatId: string): Command[] {
         renaming.set(chatId);
       },
     },
+    ...(hasBranches(chatId) ? [{ id: 'branches', name: 'Branches of this chat', also: 'pull request git', icon: 'account_tree', leaves: true, run: () => openBranches(chatId) } satisfies Command] : []),
     ...repositoryCommand({ id: '', kind: 'chat', about: chatId }),
     { id: 'remove', name: 'Remove this chat', also: 'delete', icon: 'delete', run: () => void removeChat(chatId) },
   ];
@@ -105,6 +110,12 @@ function asksCommand({ id, kind, about }: Tab): Command {
   const chat = kind === 'chat' && about ? engineState().chats.get(about) : undefined;
   const hasSome = chat?.loaded && !chat.chat.byItself && askRows(chat).length > 0;
   return { id: 'asks', cannot: !hasSome && 'This chat asks nothing.', name: 'Show what this chat asks', also: 'open questions answer approval kept in view', icon: 'help', key: 'Q', leaves: true, run: () => chat && openAsks(id, chat) };
+}
+
+/** For the chat in view, at its message box. */
+function branchCommand({ id, kind, about }: Tab): Command {
+  const has = kind === 'chat' && hasBranches(about) && !engineState().chats.get(about!)?.chat.byItself;
+  return { id: 'branch', cannot: !has && 'This chat has no branch of its own yet.', name: 'Choose the branch to go on with', also: 'switch git separate next message', icon: 'call_split', key: 'G', leaves: true, run: () => openBranchList(id) };
 }
 
 /** For a chat with a message box. */
@@ -206,6 +217,7 @@ export function allCommands(): Command[] {
     ...(last ? [{ id: 'undo', name: last.name, also: 'undo restore', icon: 'undo', leaves: true, run: () => undo(last) } satisfies Command] : []),
     { id: 'inbox', name: 'Inbox', also: 'needs you waiting questions approvals', icon: 'inbox', key: 'I', leaves: true, run: openInbox },
     asksCommand(tab),
+    branchCommand(tab),
     { id: 'chat', name: 'New chat', icon: 'add', key: 'C', leaves: true, run: newChat },
     { id: 'folder', name: 'Open a folder', also: 'project add', icon: 'folder_open', leaves: true, run: () => void openFolderInNewChat() },
     { id: 'add-plugin', name: 'Add a plugin', also: 'install extension theme', icon: 'extension', leaves: true, run: addPlugin },

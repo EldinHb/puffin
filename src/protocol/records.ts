@@ -877,6 +877,8 @@ export const ResultItem = z.object({
   problem: Problem.nullable(),
   /** It was thrown away and no message was sent since, so bringBackResult still works. */
   canBringBack: z.boolean(),
+  /** What the agent proposed as the name of a new branch, as it said it. Nobody checked it: `suggestBranch` gives a name that can be used. */
+  branch: z.string().optional(),
   /** Where the copies stood when it was thrown away, when they were put on another branch since. Only for the engine. */
   targets: z.array(z.object({ repositoryId: id, branch: z.string().nullable() })).optional(),
   /** Not there on what was accepted before Puffin wrote it down. */
