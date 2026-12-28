@@ -208,6 +208,43 @@ test('what is not pushed yet is there to read before one button sends it', async
   await expect(garden.page.getByText('Pushed to pull request 50', { exact: true })).toHaveCount(1);
 });
 
+test('commits that this chat did not make can go along too, and the card says so first', async ({ garden }) => {
+  await garden.say('A job');
+  await accept(garden, 'fix/one');
+  await openPull(garden);
+  await garden.palette('Branches of this chat');
+  await expect(card(garden, 'fix/one')).toContainText('Pull request 50 is open');
+  await retitle(garden, 'A job to push of others');
+  const push = card(garden, 'fix/one').getByRole('button', { name: 'Push them to pull request 50' });
+  // The button comes under the pointer, and is pressed in that same moment.
+  const pressed = garden.page.evaluate(
+    () =>
+      new Promise<boolean>((resolve) => {
+        const watcher = new MutationObserver(() => {
+          const button = [...document.querySelectorAll<HTMLElement>('.bcard button')].find((one) => one.textContent.startsWith('Push them'));
+          if (!button) return;
+          watcher.disconnect();
+          let isHeard = false;
+          button.addEventListener('click', () => (isHeard = true), { once: true });
+          button.click();
+          resolve(isHeard);
+        });
+        watcher.observe(document.body, { childList: true, subtree: true });
+      }),
+  );
+  await chip(garden).click(); // It looks again.
+  expect(await pressed).toBe(false);
+  await expect(card(garden, 'fix/one').getByRole('list', { name: 'Not pushed yet' }).getByRole('listitem')).toHaveText(['Water before nine', 'Name the beds']);
+  await expect(card(garden, 'fix/one')).toContainText('Not all of these commits were made in this chat.');
+  await expect(garden.page.getByText('does not have this.')).toHaveCount(0); // The result in the chat was not about these.
+  await garden.page.keyboard.press('Escape');
+  await shoot(garden, 'to push of others');
+  expect((await weakText(garden.page)).weak).toEqual([]);
+  await garden.page.waitForTimeout(450);
+  await push.click();
+  await expect(garden.page.getByText('Pushed to pull request 50', { exact: true })).toHaveCount(1);
+});
+
 test('while the agent works another branch cannot be chosen, and looking can', async ({ garden }) => {
   await withTwo(garden);
   garden.holdAfter('I will look');

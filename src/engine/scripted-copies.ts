@@ -83,6 +83,8 @@ interface Copy {
   /** The first Accept did not work, for a chat that plays that. */
   wasRefused: boolean;
   /** An Accept that has to be finished first. */
+  /** Of the last work that was accepted. */
+  accepted?: { turnId: string; itemId: string };
   halfDone: { itemId: string; messages: Record<string, string>; accepted: Accepted[] } | null;
   /** How many times the files cannot be put in the copy. */
   failsToPut: number;
@@ -270,7 +272,7 @@ export class ScriptedCopies implements Copies {
   }
 
   private stateIn(chat: Chat, one: ChatBranch, looks = true): StateOf {
-    const now = stateIn(chat, one, looks);
+    const now = stateIn(chat, one, looks, this.copy(chat.id).accepted);
     return this.caughtUp.has(chat.id) && now.state === 'behind' ? { ...now, state: 'here' } : now;
   }
 
@@ -365,6 +367,7 @@ export class ScriptedCopies implements Copies {
       return Promise.resolve({ accepted: accepted.slice(0, 1), problem: { code: 'cannot-accept' as const, message: `Puffin was cut off, and src/zones.ts changed since then. Only ${basename(chat.repositories[0]!.worktree!.folder)} has the work.`, fix: 'Commit or undo your change in that file, then accept the rest.' } });
     }
     copy.halfDone = null;
+    copy.accepted = { turnId: result.turnId, itemId: result.id };
     this.set(copy, copy.history.at(-1)?.turn ?? 1, {});
     return Promise.resolve({ accepted, problem: null });
   }
@@ -505,10 +508,11 @@ export class ScriptedCopies implements Copies {
 }
 
 /** How a branch that the chat made is now, by the words in its title. */
-function stateIn({ title }: Chat, { pull }: ChatBranch, looks: boolean): StateOf {
+function stateIn({ title }: Chat, { pull }: ChatBranch, looks: boolean, result: Copy['accepted']): StateOf {
   const has = (words: string) => title.toLowerCase().includes(words);
   const state = has('merged pull') ? 'merged' : has('closed pull') ? 'closed' : 'open';
   const now = pull && (looks ? { number: pull.number, url: pull.url, state, seenAt: Date.now() } as const : pullIn(pull));
-  if (now?.state === 'open' && has('to push')) return { state: 'ahead', pull: now, toPush: { commit: COMMIT, count: 1, subjects: [title] } };
+  if (now?.state === 'open' && has('to push of others')) return { state: 'ahead', pull: now, toPush: { commit: 'b0bafe7'.repeat(6).slice(0, 40), count: 2, subjects: ['Water before nine', 'Name the beds'] } };
+  if (now?.state === 'open' && has('to push')) return { state: 'ahead', pull: now, toPush: { commit: COMMIT, count: 1, subjects: [title], ...(result && { result }) } };
   return { state: has('branch gone') ? 'gone' : has('diverged') ? 'diverged' : has('remote moved') ? 'behind' : 'here', ...(now && { pull: now }) };
 }

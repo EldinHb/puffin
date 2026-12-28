@@ -23,6 +23,7 @@ const REFUSED: Record<string, (results: Results, store: Store) => Promise<unknow
     store.putChat({ ...store.chat('c')!, rewoundAt: 5 });
     return results.undoRewind('c', () => {});
   },
+  chooseBranch: (results, store) => results.chooseBranch('c', store.chat('c')!.repositories.map(({ repositoryId }) => ({ repositoryId, branch: null }))),
   withCommand: (results) => results.withCommand('c', { plugin: 'p', text: 'true' }, () => Promise.resolve({ answer: null, changed: null })),
 };
 /** What only looks, belongs to an Accept or to a turn, or is a part of the others. */

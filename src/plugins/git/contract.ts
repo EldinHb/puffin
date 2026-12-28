@@ -477,10 +477,11 @@ export const git = contract({
      */
     draftBranchPulls: { permission: null, params: z.strictObject({ chatId: id, places: z.array(z.strictObject({ repositoryId: id, branch: z.string().min(1) })).min(1) }), result: nothing },
     /**
-     * Sends the commit that this result was accepted as to the pull request that its branch belongs to, after a click of the user on that. `url` is
-     * the pull request as it was on screen, and `commit` that of `accepted`. Never with force. Refused when the pull request is another one or not open any more, or when somebody pushed there since, or when it would send another number of commits.
+     * Sends commits of a branch of the chat to the pull request that comes from it, after a click of the user on that. `commit` and `count` are those of `toPush` of
+     * `loadBranches`, and `url` is the pull request as it was on screen. With `turnId` and `itemId`, from `toPush.result`, it is the commit that this result was accepted as.
+     * Without them it is the last commit of `branch`, of whoever it is, and refused when that has another one by now. Never with force. Refused when the pull request is another one or not open any more, or when somebody pushed there since, or when it would send another number of commits.
      */
-    pushToPull: { permission: null, params: z.strictObject({ ...item, repositoryId: id, url: z.string().min(1), commit: z.string().min(1), /** How many commits the user saw that go along: `toPush` of `loadBranches`. */ count: z.number().int().positive(), /** As with `openPulls`, for the messages of the commits. */ isMeant: z.boolean().optional() }), result: nothing },
+    pushToPull: { permission: null, params: z.strictObject({ chatId: id, turnId: id.optional(), itemId: id.optional(), /** Needed without a result. */ branch: z.string().min(1).optional(), repositoryId: id, url: z.string().min(1), commit: z.string().min(1), /** How many commits the user saw that go along: `toPush` of `loadBranches`. */ count: z.number().int().positive(), /** As with `openPulls`, for the messages of the commits. */ isMeant: z.boolean().optional() }), result: nothing },
     /** With the texts as the user left them. Sending it again opens only what is not open yet. */
     openPulls: { permission: null, params: z.strictObject({ ...item, drafts: z.array(z.strictObject({ repositoryId: id, title: z.string().trim().min(1), text: z.string(), isDraft: z.boolean() })).min(1), /** The user saw that something in it looks like a key ("has-key"), and means it. */ isMeant: z.boolean().optional() }), result: nothing },
     /**

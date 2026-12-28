@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
-import { toProblem, type ChatState, type ResultItem } from '../../protocol/index.ts';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { toProblem, type ChatState } from '../../protocol/index.ts';
 import { openBranchChanges } from '../changes/open.ts';
 import { loadChat, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
+import { arrived } from '../lib/arrivals.ts';
 import { drawNow, focusInside } from '../lib/focus.ts';
 import { flash } from '../lib/motion.ts';
 import { useProblem } from '../lib/problems.ts';
@@ -172,16 +173,24 @@ interface CardProps {
   onGoOn: () => void;
 }
 
-function Card({ chat: { chat, items }, branch, isOff, hasProblem, goesWith, onGoOn }: CardProps) {
+function Card({ chat: { chat }, branch, isOff, hasProblem, goesWith, onGoOn }: CardProps) {
   const { repositoryId, name, isCurrent, last, pull, toPush, state, remote } = branch;
   const card = useRef<HTMLElement>(null);
+  const buttons = useRef<HTMLDivElement>(null);
   const isWrong = isTrouble(branch);
   const canGo = !isCurrent && !isFinished(branch);
   const said = [saidInFull(branch), branch.isOpen && 'Open in your folder', isWrong && isCurrent && meansFor(branch)].filter(Boolean).join('. ');
-  const result = toPush && items.find((item): item is ResultItem => item.kind === 'result' && item.repositories.some((one) => one.repositoryId === repositoryId && one.accepted?.commit === toPush.commit));
-  const pushing = usePush(result, repositoryId, `pull request ${pull?.number}`);
+  const pushing = usePush({ chatId: chat.id, repositoryId, branch: name }, toPush?.commit, `pull request ${pull?.number}`);
   const key = `branch:${chat.id}:${repositoryId}:${name}`;
   const { isBusy, problem } = useCall(key);
+
+  const commit = toPush?.commit;
+  // What goes out with one click is what stood there to read. So when that is new, a click that was meant for before does nothing.
+  useLayoutEffect(() => {
+    if (!commit) return;
+    buttons.current!.dataset.answers = '';
+    arrived(buttons.current!);
+  }, [commit]);
 
   /** The button can be gone after what it does. */
   const keepFocus = () => {
@@ -233,10 +242,11 @@ function Card({ chat: { chat, items }, branch, isOff, hasProblem, goesWith, onGo
             <Subjects toPush={toPush} />
           </ul>
         )}
+        {toPush && !toPush.result && <p>{toPush.count === 1 ? 'This commit was not made in this chat.' : 'Not all of these commits were made in this chat.'}</p>}
         {pushing.problem && <KeyNotice problem={pushing.problem} onMeant={() => void push(true)} />}
         {problem && <Notice problem={problem} />}
-        <div className="row">
-          {toPush && pull && result && !isFinished(branch) && (
+        <div ref={buttons} className="row">
+          {toPush && pull && !isFinished(branch) && (
             <button type="button" className="filled" aria-disabled={hasProblem || pushing.isBusy || undefined} onClick={() => void push()}>
               {pushing.isBusy ? 'Pushing…' : `Push ${toPush.count > 1 ? 'them' : 'it'} to pull request ${pull.number}`}
             </button>

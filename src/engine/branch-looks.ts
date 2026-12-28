@@ -59,7 +59,7 @@ export class BranchLooks {
       const before = this.seen.get(key);
       const [tip, pull] = await Promise.allSettled([this.tip(repository, place), this.pull(repositoryId, name, known?.url)]);
       for (const one of [tip, pull]) if (one.status === 'rejected') problem ??= toProblem(one.reason);
-      const seen = { tip: tip.status === 'fulfilled' ? tip.value : (before?.tip ?? tracking), tracking };
+      const seen = { tip: tip.status === 'fulfilled' ? tip.value : (before?.tracking === tracking ? before.tip : tracking), tracking }; // A fetch or a push since says more than an older look.
       this.seen.set(key, seen);
       if (pull.status === 'fulfilled' && pull.value) known = { ...this.note(chat.id, repositoryId, name, pull.value), seenAt: Date.now() };
     }
@@ -68,20 +68,22 @@ export class BranchLooks {
     const here = all.heads.get(name)?.commit ?? null;
     const state = await stateOf(repository, here, there, tracking);
     const pull = known && pullIn(known);
-    const toPush = pull && (pull.state === 'open' || pull.state === 'unknown') && there && state === 'ahead' ? await this.toPush(chat, repositoryId, repository, name, there) : null;
+    const toPush = pull && (pull.state === 'open' || pull.state === 'unknown') && here && there && state === 'ahead' ? await this.toPush(chat, repositoryId, repository, name, here, there) : null;
     return { state, there, problem, ...(pull && { pull }), ...(toPush && { toPush }) };
   }
 
-  /** The first lines of what goes along when the newest accepted work of the chat is pushed. */
-  private async toPush(chat: Chat, repositoryId: string, repository: string, name: string, there: string) {
-    const accepted = this.store.items(chat.id).flatMap((item) => (item.kind === 'result' ? item.repositories.filter((one) => one.repositoryId === repositoryId && one.accepted?.branch === name).map((one) => one.accepted!) : [])).at(-1);
-    if (!accepted) return null;
-    const range = [accepted.commit, `^${there}`];
-    // The user can have taken that commit out of the branch since.
-    const [count, isIn] = await Promise.all([git(repository, ['rev-list', '--count', ...range]), git(repository, ['rev-list', '--count', accepted.commit, `^refs/heads/${name}`])]).catch(() => ['0', '1']);
-    if (!Number(count) || Number(isIn)) return null;
-    const subjects = (await git(repository, ['log', '--format=%s', `--max-count=${MOST_SUBJECTS}`, ...range])).split('\n').filter(Boolean);
-    return { commit: accepted.commit, count: Number(count), subjects };
+  /** What is not on the remote yet: up to the newest accepted work of the chat, and when that is there, up to the last commit. */
+  private async toPush(chat: Chat, repositoryId: string, repository: string, name: string, tip: string, there: string) {
+    const accepted = this.store.items(chat.id).flatMap((item) => (item.kind === 'result' ? item.repositories.filter((one) => one.repositoryId === repositoryId && one.accepted?.branch === name).map((one) => ({ commit: one.accepted!.commit, result: { turnId: item.turnId, itemId: item.id } })) : [])).at(-1);
+    // The user, or another chat, can have commits there too. The user can also have taken the accepted one out of the branch.
+    for (const { commit, result } of [...(accepted ? [accepted] : []), { commit: tip, result: undefined }]) {
+      const range = [commit, `^${there}`];
+      const [count, isOut] = await Promise.all([git(repository, ['rev-list', '--count', ...range]), git(repository, ['rev-list', '--count', commit, `^${tip}`])]).catch(() => ['0', '1']);
+      if (!Number(count) || Number(isOut)) continue;
+      const subjects = (await git(repository, ['log', '--format=%s', `--max-count=${MOST_SUBJECTS}`, ...range])).split('\n').filter(Boolean);
+      return { commit, count: Number(count), subjects, ...(result && { result }) };
+    }
+    return null;
   }
 
   private tip = async (repository: string, place: RemoteBranch | null) => (place ? tipOf(repository, place, AbortSignal.timeout(LONGEST_LOOK)) : null);

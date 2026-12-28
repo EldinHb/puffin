@@ -8,21 +8,21 @@ import { Confirm } from '../../shell/Confirm.tsx';
 import { say } from '../../shell/state.ts';
 import { canRead } from './github.ts';
 import { KeyNotice } from './KeyNotice.tsx';
-import { act, naming, useCall } from './proposals.ts';
+import { act, useCall } from './proposals.ts';
 import { link } from './repository.ts';
 
 type Branch = BranchesOf['branches'][number];
 export type ToPush = Required<Pick<Branch, 'pull' | 'toPush'>>;
 
 /** Sends what the user saw, and nothing else. False when it did not work. */
-export function usePush(item: ResultItem | undefined, repositoryId: string, name: string) {
-  const key = `push:${item?.id}:${repositoryId}`;
+export function usePush(at: { chatId: string; repositoryId: string; branch: string }, commit: string | undefined, name: string) {
+  const { chatId, repositoryId, branch } = at;
+  const key = `push:${chatId}:${repositoryId}:${branch}:${commit}`;
   const { isBusy, problem } = useCall(key);
   const push = async ({ pull, toPush }: ToPush, isMeant = false) => {
-    if (!item) return false;
-    const works = await act(key, () => link.call('pushToPull', { ...naming(item), repositoryId, url: pull.url, commit: toPush.commit, count: toPush.count, isMeant }));
+    const works = await act(key, () => link.call('pushToPull', { chatId, repositoryId, ...(toPush.result ?? { branch }), url: pull.url, commit: toPush.commit, count: toPush.count, isMeant }));
     if (works) say(`Pushed to ${name}`);
-    void lookAtBranches(item.chatId);
+    void lookAtBranches(chatId);
     return works;
   };
   return { isBusy, problem, push };
@@ -47,14 +47,14 @@ export function PushToPull({ item }: { item: ResultItem }) {
   if (!canRead()) return null;
   return item.repositories.map(({ repositoryId, accepted }) => {
     const { pull, toPush } = places?.find((one) => one.repositoryId === repositoryId)?.branches.find(({ name }) => name === accepted?.branch) ?? {};
-    if (!pull || pull.state !== 'open' || !toPush || toPush.commit !== accepted?.commit) return null;
-    return <One key={repositoryId} item={item} repositoryId={repositoryId} of={item.repositories.length > 1 ? nameOf(repositoryId) : null} branch={{ pull, toPush }} />;
+    if (!pull || pull.state !== 'open' || !toPush || toPush.commit !== accepted?.commit || !toPush.result) return null;
+    return <One key={repositoryId} item={item} repositoryId={repositoryId} of={item.repositories.length > 1 ? nameOf(repositoryId) : null} name={accepted.branch} branch={{ pull, toPush }} />;
   });
 }
 
-function One({ item, repositoryId, of, branch: { pull, toPush } }: { item: ResultItem; repositoryId: string; of: string | null; branch: ToPush }) {
+function One({ item, repositoryId, of, name: branch, branch: { pull, toPush } }: { item: ResultItem; repositoryId: string; of: string | null; name: string; branch: ToPush }) {
   const name = `pull request ${pull.number}${of ? ` of ${of}` : ''}`;
-  const { isBusy, problem, push: send } = usePush(item, repositoryId, name);
+  const { isBusy, problem, push: send } = usePush({ chatId: item.chatId, repositoryId, branch }, toPush.commit, name);
   /** What the user is asked about, as it was when they clicked. */
   const [asked, setAsked] = useState<ToPush | null>(null);
   const [isPushed, setPushed] = useState(false);
