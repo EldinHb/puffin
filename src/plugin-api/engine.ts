@@ -174,6 +174,8 @@ export interface Host {
     get(chatId: string): Chat | undefined;
     /** The chat that `start` made for this message, also when a crash came before it could say so. */
     of(messageId: string): string | undefined;
+    /** What the messages of the user in it are about, each once, oldest first. */
+    linked(chatId: string): Source[];
     /** Whether an agent or its team works in it now, or all who are at it wait for the user in the middle of their turn. */
     now(chatId: string): 'still' | 'working' | 'asking';
     /** The same for all chats at once: those that are not in it are still. For who asks about many. */
