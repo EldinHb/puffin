@@ -152,7 +152,7 @@ test('one pull request has its own choice, and what was there before waits for a
   await turnOn(garden);
   await garden.openPull('Faster plant names');
   const now = view.getByRole('region', { name: 'What the agent does here' });
-  await expect(now).toContainText('Waits for a review of noor.'); // The question stands beside that.
+  await expect(view.getByText('Waits for a review of noor.')).toHaveCount(1); // The question stands beside that.
   await expect(view.getByRole('region', { name: OLDER })).toBeVisible();
   await now.getByRole('button', { name: 'On this pull request the agent works: Prepare, then ask me' }).press('Enter');
   await page.getByRole('menuitemradio', { name: 'Nothing' }).click();
@@ -174,14 +174,14 @@ test('in a project with agents on, a round goes from the comment to the answer, 
   await older.getByRole('button', { name: 'Let the agent work on it' }).click();
   const card = view.getByRole('region', { name: 'The agent is done, and waits for your yes' });
   await expect(card).toContainText('Nothing is sent before your yes.', { timeout: 20_000 });
-  await expect(now).toContainText('The agent is done, and waits for your yes.');
+  await expect(view.getByText('It cannot be merged yetThe agent is done, and waits for your yes.')).toHaveCount(1);
   await garden.waits('The agent is done, and waits for your yes');
   await garden.openPull('Faster plant names');
   if (process.env.PUFFIN_SHOTS) await garden.page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/pulls round ready.png` });
   await garden.asked(card);
   await card.getByRole('button', { name: 'Push and answer 1 comment' }).click();
   await expect(card).toHaveCount(0);
-  await expect(now).toContainText('Waits for a review of noor.');
+  await expect(view.getByText('Waits for a review of noor.')).toHaveCount(1);
   await now.getByRole('button', { name: 'Open its chat' }).click();
   await expect(view.getByRole('button', { name: 'Round 1: Pushed and answered 1 comment' })).toBeVisible();
 });

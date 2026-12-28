@@ -31,7 +31,7 @@ export function taskStatus(chat: ChatState, task: Task): TaskStatus {
     const review = tasks.find(({ isReview }) => isReview);
     if (!task.isReview && review && task.reviewedAt === null) {
       const isLooking = workers.find((one) => one.chat.id === review.workerId)?.turns.at(-1)?.state === 'working' && !isStopped;
-      return { column: 'check', state: isLooking ? 'working' : 'new', text: isLooking ? 'Being reviewed' : 'Waits for the review', icon: isLooking ? 'working' : 'new' };
+      return { column: 'check', state: isLooking ? 'working' : 'new', text: isLooking ? 'Being reviewed' : 'Done, will be reviewed at the end', icon: isLooking ? 'working' : 'new' };
     }
     return finished(chat, task);
   }
@@ -62,7 +62,7 @@ export function taskStatus(chat: ChatState, task: Task): TaskStatus {
   if (turn?.state === 'working') return { column, state: 'working', text: doing(task), icon: 'working' };
   if (turn?.state === 'failed') return { column, state: 'failed', text: 'Failed', icon: 'failed' };
   if (isStopped || turn?.state === 'stopped') return { column, state: 'stopped', text: 'Stopped', icon: 'stopped' };
-  if (task.question !== null) return { column, state: 'new', text: 'Waits for the lead', icon: 'new' };
+  if (task.question !== null) return { column, state: 'new', text: 'Waits for your agent', icon: 'new' };
   return { column, state: 'new', text: 'Waits for its turn', icon: 'new' };
 }
 
@@ -92,10 +92,13 @@ function finished(chat: ChatState, { isReview, findings }: Task): TaskStatus {
   return { ...DONE, text: isOver ? 'Done' : 'Waits for the others' };
 }
 
-/** How far a team is: how many of its tasks are finished. */
+/** Its work is in. A review can still send it back, and then it is not done any more. */
+export const isTaskDone = (chat: ChatState, task: Task) => task.takenInAt !== null || taskStatus(chat, task).column === 'finish';
+
+/** How far a team is: how many of its tasks are done. */
 export const progressOf = (chat: ChatState) => {
   const tasks = chat.team?.tasks ?? [];
-  return { done: tasks.filter((task) => taskStatus(chat, task).column === 'finish').length, all: tasks.length };
+  return { done: tasks.filter((task) => isTaskDone(chat, task)).length, all: tasks.length };
 };
 
 /**

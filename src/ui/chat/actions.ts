@@ -418,7 +418,7 @@ export function specialistsIn(tab: Tab): { now: WithSpecialists; pick: (one: Wit
   const pick = async (withSpecialists: WithSpecialists) => {
     if (!chat) choose(tab.id, { withSpecialists });
     else if (!(await attempt(chat.id, () => request('updateChat', { chatId: chat.id, withSpecialists })))) return;
-    say(`With specialists: ${WITH_SPECIALISTS.find(({ id }) => id === withSpecialists)!.name}`);
+    say(`When your agent may bring in specialists: ${WITH_SPECIALISTS.find(({ id }) => id === withSpecialists)!.name}`);
   };
   return { now: chat ? withSpecialistsOf(chat) : resolve(state, choices.get()[tab.id] ?? lastChoice.get()).withSpecialists ?? state.withSpecialists, pick: (one) => void pick(one) };
 }

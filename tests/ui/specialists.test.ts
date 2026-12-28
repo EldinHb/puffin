@@ -9,11 +9,11 @@ const AGENTS = [agent('a', 'Ada', [model('Big', 'strong'), model('Small', 'every
 const one = (change: Partial<Specialist> = {}): Specialist => ({ ...EMPTY, id: 'own', name: 'Maps', isOn: true, from: 'user', isChanged: false, ...change });
 
 test('a specialist says who does it, with which model, and whether it may change files', () => {
-  expect(aboutOf(AGENTS, one({ model: 'strong', effortId: 'high', mayChange: true }))).toBe('Agent like the chat, strong model, High · May change files');
-  expect(aboutOf(AGENTS, one({ agent: 'another', effortId: null }))).toBe('Another agent than who built it, everyday model, default effort · Only reads');
-  expect(aboutOf(AGENTS, one({ agent: 'a', model: 'Old', effortId: 'max' }))).toBe('Ada, Old, Max · Only reads');
+  expect(aboutOf(AGENTS, one({ model: 'strong', effortId: 'high', mayChange: true }))).toBe('Uses the same agent as your chat · strongest model, high effort · can change files');
+  expect(aboutOf(AGENTS, one({ agent: 'another', effortId: null }))).toBe('Uses a different agent than the one that wrote the code · everyday model, default effort · cannot change files');
+  expect(aboutOf(AGENTS, one({ agent: 'a', model: 'Old', effortId: 'max' }))).toBe('Uses Ada · Old, max effort · cannot change files');
   // The agent and its model are gone, and so is the name of the effort.
-  expect(aboutOf([], one({ agent: 'c', model: 'New', effortId: 'high' }))).toBe('An agent that is not there, New, High · Only reads');
+  expect(aboutOf([], one({ agent: 'c', model: 'New', effortId: 'high' }))).toBe('Uses an agent that is not there · New, high effort · cannot change files');
 });
 
 test('the efforts are those of the model it would get', () => {

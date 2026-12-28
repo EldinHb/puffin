@@ -54,7 +54,7 @@ export function namesOf(workers: Pick<ProposedWorker, 'name' | 'specialistId'>[]
   return names;
 }
 
-/** Reads what the same maker built. */
+/** The agent that reviews also built a part of it. */
 export function sameMaker(agents: Agent[], reviewer: Choice, builders: Choice[]): string | null {
-  return builders.some(({ agentId }) => agentId === reviewer.agentId) ? `${agentOf(agents, reviewer)?.name ?? 'This agent'} built a part of it too, so the same maker checks its own work.` : null;
+  return builders.some(({ agentId }) => agentId === reviewer.agentId) ? `${agentOf(agents, reviewer)?.name ?? 'This agent'} built a part of this too, and now also checks it.` : null;
 }

@@ -69,7 +69,7 @@ const Progress = ({ done, all, isMoving }: { done: number; all: number; isMoving
 
 const Tasks = ({ chatId, rows }: { chatId: string; rows: TaskRow[] }) => (
   <ul className="tasks">
-    {rows.map(({ id, title, worker, look, status, asks, limit }) => (
+    {rows.map(({ id, title, worker, look, status, isDone, asks, limit }) => (
       <li key={id}>
         <button type="button" className="task" data-task={id} onClick={() => openTask(chatId, id)}>
           <AgentMark {...look} isWorking={status.state === 'working'} />
@@ -79,7 +79,7 @@ const Tasks = ({ chatId, rows }: { chatId: string; rows: TaskRow[] }) => (
               {worker} · {asks || limit || status.state === 'failed' ? <b>{status.text}</b> : status.text}
             </small>
           </span>
-          {status.column === 'finish' && <Icon name="check" className="good" />}
+          {isDone && <Icon name="check" className="good" />}
         </button>
         {limit && <AtLimit chatId={chatId} taskId={id} limit={limit} />}
       </li>
@@ -94,7 +94,7 @@ export function FromTeam({ item }: { item: TextItem }) {
     <Entering as="div" kind="rise" className="msg" id={item.id}>
       <button type="button" className="fold" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
         <Icon name="chevron_right" />
-        <span>The lead heard from the team</span>
+        <span>Your agent heard from the team</span>
       </button>
       {isOpen && (
         <div className="fold-body heard">

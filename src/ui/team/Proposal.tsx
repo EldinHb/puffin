@@ -41,9 +41,8 @@ export function TeamProposal({ item, unanswered }: { item: TeamItem; unanswered:
   );
 }
 
-/** What the engine says of a reviewer when it has another maker. The user can choose otherwise. */
-const ANOTHER_MAKER = 'another maker than who built it';
-const READS = 'reads what others built';
+/** Why a reviewer is there, when the agent of the chat does not say it. */
+const whyReviewer = (agentId: string, builders: { agentId: string }[]) => (builders.some((one) => one.agentId === agentId) ? 'reads what others built' : 'a different agent than the ones that built it');
 
 function OpenProposal({ item }: { item: TeamItem }) {
   const { chatId, turnId, id: itemId, workers, tasks, isMore = false } = item;
@@ -146,13 +145,12 @@ function OpenProposal({ item }: { item: TeamItem }) {
 
   const facts = [
     isMore && `${listed(team.map(({ name }) => names[name]!))} ${team.length === 1 ? 'joins the team, in a copy of its own' : 'join the team, each in a copy of its own'}. The others go on as they are.`,
-    !isMore && team.length > 1 && `${team.length} agents each read the project, so expect about ${team.length} times the use of one.`,
+    !isMore && team.length > 1 && `${team.length} agents work on this, so it uses about ${team.length} times as much as one.`,
     pastWords(item.past),
     setups.length > 0 && `Each copy first runs ${listed(setups.map((one) => `“${one}”`))}.`,
     item.mode === 'auto' && 'This chat is in Auto, but agents in a team do not get that.',
     ...otherwise(agents, builders.map((one) => ({ ...one, name: names[one.name]! })), mode),
     unpriced(agents, team.map(choiceOf)),
-    ...nearlyFull(agents, team.map((one) => choiceOf(one).agentId), openedAt),
   ].filter(Boolean);
 
   const seen: string[] = [];
@@ -189,7 +187,7 @@ function OpenProposal({ item }: { item: TeamItem }) {
                 const worker = workers.find((one) => one.name === name)!;
                 const isLeft = left.includes(name);
                 const note = noteOf(worker, choiceOf(worker));
-                const reason = reasonOf(worker, !worker.why || (note && worker.why === ANOTHER_MAKER) ? READS : worker.why);
+                const reason = reasonOf(worker, worker.why ?? whyReviewer(choiceOf(worker).agentId, builders));
                 return (
                   <li key={name} className={cx('planrow', isLeft && 'off')}>
                     <div className="task still">
@@ -209,6 +207,9 @@ function OpenProposal({ item }: { item: TeamItem }) {
           </Fragment>
         ))}
       </div>
+      {nearlyFull(agents, team.map((one) => choiceOf(one).agentId), openedAt).map((one) => (
+        <NoteLine key={one} note={one} />
+      ))}
       {facts.length > 0 && <p className="dim">{facts.join(' ')}</p>}
       <form
         onSubmit={(event) => {
@@ -247,7 +248,8 @@ const REVIEW = 'Review the work';
 const NoteLine = ({ note }: { note: string | null }) =>
   note && (
     <p className="dim warn">
-      <Icon name="error" /> {note}
+      <Icon name="error" />
+      <span>{note}</span>
     </p>
   );
 
@@ -304,8 +306,8 @@ function Approved({ item }: { item: TeamItem }) {
           {item.tasks.map(({ title, text, worker, why, files }) => (
             <PlanTask key={title} title={title} text={text} files={files} {...row(worker, why)} />
           ))}
-          {reviewers.map(({ key }) => {
-            const { look, sub } = row(key, item.workers.find(({ name }) => name === key)?.why);
+          {reviewers.map(({ key, agentId }) => {
+            const { look, sub } = row(key, item.workers.find(({ name }) => name === key)?.why ?? whyReviewer(agentId, team.filter(({ isReviewer }) => !isReviewer)));
             return (
               <li key={key}>
                 <AgentMark {...look} />

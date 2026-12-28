@@ -60,17 +60,19 @@ export type SpecialistDraft = z.infer<typeof SpecialistDraft>;
 /** When the lead uses them. "Words win": what the user asks for in a message comes before this. */
 export const WithSpecialists = z.enum(['alone', 'ask', 'itself']);
 export type WithSpecialists = z.infer<typeof WithSpecialists>;
+/** The question above that choice, wherever it is. */
+export const WHEN_SPECIALISTS = 'When may your agent bring in specialists?';
 export const WITH_SPECIALISTS: { id: WithSpecialists; name: string; about: string }[] = [
-  { id: 'alone', name: 'Alone', about: 'One agent does everything, unless you ask for a specialist.' },
-  { id: 'ask', name: 'Ask me first', about: 'It asks one for a look by itself. When several should build, you see the plan first.' },
-  { id: 'itself', name: 'By itself', about: 'It also starts a team without asking. You see who works, and can stop it.' },
+  { id: 'alone', name: 'Alone', about: 'Your agent does everything itself. It only brings in a specialist when you ask.' },
+  { id: 'ask', name: 'Ask me first', about: 'A specialist may check something at any time, such as a designer who reads a screen. Before several agents start changing files, you see a plan and say yes or no.' },
+  { id: 'itself', name: 'By itself', about: 'The same, but they start without your yes. You can stop them. You still approve commands and accept the result.' },
 ];
 /** Of a chat from before there was a choice. */
 export const withSpecialistsOf = ({ withSpecialists }: Pick<Chat, 'withSpecialists'>): WithSpecialists => withSpecialists ?? 'ask';
 
 const isSame = (one: string, other: string) => one.trim().toLowerCase() === other.trim().toLowerCase();
 /** The lead and Puffin speak under these names. */
-const TAKEN = ['Lead', 'Puffin', 'Everyone'];
+const TAKEN = ['Lead', 'Your agent', 'Puffin', 'Everyone'];
 
 /** What is wrong with it, as a sentence for the form. Null when it can be saved. `id` is of the one that is changed. */
 export function specialistProblem(draft: SpecialistDraft, all: Specialist[], projects: Pick<Project, 'id' | 'name'>[], id: string | null): string | null {
@@ -79,14 +81,14 @@ export function specialistProblem(draft: SpecialistDraft, all: Specialist[], pro
   if (name.trim().length > SPECIALIST_SIZES.name) return `A name can have ${SPECIALIST_SIZES.name} characters.`;
   if (/[\n“”"]/.test(name)) return 'A name is one line, without quotes.';
   if (TAKEN.some((one) => isSame(one, name))) return `“${name.trim()}” is somebody else in a team. Choose another name.`;
-  if (!line.trim()) return 'Say what it is good at. The lead chooses by that.';
+  if (!line.trim()) return 'Say what it is good at. Your agent chooses by that.';
   if (line.trim().length > SPECIALIST_SIZES.line) return `What it is good at can have ${SPECIALIST_SIZES.line} characters.`;
   if (line.includes('\n')) return 'Say what it is good at in one line.';
   if (all.some((one) => one.id !== id && one.from !== 'plugin' && one.projectId === projectId && isSame(one.name, name))) {
     const where = projectId === null ? 'all projects' : (projects.find((one) => one.id === projectId)?.name ?? 'that project');
     return `There is a ${name.trim()} for ${where} already. Choose another name, or ${projectId === null ? 'one' : 'another'} project.`;
   }
-  if (mayChange && agent === ANOTHER) return 'Who builds cannot be “another than who built it”. Choose another agent.';
+  if (mayChange && agent === ANOTHER) return 'One that changes files cannot be “Different from who wrote the code”. Choose another agent.';
   if (!Strength.options.some((one) => one === model) && (agent === LIKE_CHAT || agent === ANOTHER)) return 'Choose an agent before you choose one of its models.';
   return null;
 }
@@ -111,7 +113,7 @@ export function insteadOf({ agent: wanted }: Pick<Specialist, 'agent'>, agents: 
   const agent = agents.find(({ id }) => id === wanted);
   const why = agent ? whyNot(agent) : null;
   if (agent && !why) return null;
-  return `${agent?.name ?? 'Its agent'} ${why ?? 'is not there'}. Until then: like the chat.`;
+  return `${agent?.name ?? 'Its agent'} ${why ?? 'is not there'}. Until then it uses the same agent as your chat.`;
 }
 
 export type Choice = Pick<Chat, 'agentId' | 'modelId' | 'effortId'>;
@@ -134,7 +136,7 @@ export function chosenFor(specialist: Pick<Specialist, 'agent' | 'model' | 'effo
   // When the one of the chat cannot either, any other that can is better than nobody.
   const agent = wanted && !why ? wanted : whyOf(own) ? (agents.find((one) => !whyOf(one)) ?? own) : own;
   const isSameMaker = !specialist.mayChange && makers.includes(agent.id);
-  const instead = isSameMaker ? 'so the same maker checks its own work' : `so ${agent.name} does it`;
+  const instead = isSameMaker ? 'so an agent that built it also checks it' : `so ${agent.name} does it`;
   const gone = !why ? null : wanted ? `${wanted.name} ${why}` : specialist.agent === ANOTHER ? 'There is no other agent' : 'Its agent is not there';
 
   const byStrength = (strength: string): AgentModel | undefined => agent.models.find((one) => one.strength === strength);
@@ -165,15 +167,15 @@ export function lookWords({ state, question, remarks, before, problem }: Pick<Lo
   const who = before === 'remembers' ? ', who worked here before, ' : ' ';
   switch (state) {
     case 'waiting':
-      return { says: `${who}looks: “${question}”`, status: 'Waits for its turn', isError: false };
+      return { says: `${who}is checking: “${question}”`, status: 'Waits for its turn', isError: false };
     case 'working':
-      return { says: `${who}looks: “${question}”`, status: before === 'fresh' ? 'Starts fresh, with its last summary' : 'Working', isError: false };
+      return { says: `${who}is checking: “${question}”`, status: before === 'fresh' ? 'Starts fresh, with its last summary' : 'Working', isError: false };
     case 'done':
-      return { says: `${who}looked${remarks.length ? `: ${remarks.length} ${remarks.length === 1 ? 'remark' : 'remarks'}` : ''}`, status: null, isError: false };
+      return { says: `${who}checked this: ${remarks.length ? `${remarks.length} ${remarks.length === 1 ? 'remark' : 'remarks'}` : 'read the answer'}`, status: null, isError: false };
     case 'stopped':
-      return { says: ' was stopped. The lead goes on without it.', status: null, isError: false };
+      return { says: ' was stopped. Your agent goes on without it.', status: null, isError: false };
     case 'failed':
-      return { says: ` could not finish: ${problem?.message ?? 'nobody knows why.'} The lead goes on without it.`, status: null, isError: true };
+      return { says: ` could not finish: ${problem?.message ?? 'nobody knows why.'} Your agent goes on without it.`, status: null, isError: true };
   }
 }
 
@@ -207,16 +209,16 @@ export function stagesOf({ tasks, workers }: { tasks: Pick<TeamItem['tasks'][num
   return reviewers.length ? [...stages, { name: stages.length ? 'At the end' : 'First', tasks: [], reviewers }] : stages;
 }
 
-/** “Your last three teams used $2.10 to $5.80.” Null when none has a known price. */
+/** “Your last three teams cost $2.10 to $5.80.” Null when none has a known price. */
 export function pastWords(past: TeamItem['past']): string | null {
   if (!past) return null;
   const dollars = (amount: number) => `$${amount.toFixed(2)}`;
-  if (past.count === 1) return `Your last team used ${dollars(past.most)}.`;
+  if (past.count === 1) return `Your last team cost ${dollars(past.most)}.`;
   const count = past.count === 2 ? 'two' : 'three';
-  return dollars(past.least) === dollars(past.most) ? `Your last ${count} teams used ${dollars(past.most)} each.` : `Your last ${count} teams used ${dollars(past.least)} to ${dollars(past.most)}.`;
+  return dollars(past.least) === dollars(past.most) ? `Your last ${count} teams cost ${dollars(past.most)} each.` : `Your last ${count} teams cost ${dollars(past.least)} to ${dollars(past.most)}.`;
 }
 
-/** Of the agents in a plan, those that are nearly at a limit: “Claude Code has used 84% of its 5 hours.” */
+/** Of the agents in a plan, those that are nearly at a limit: “Claude Code has used 84% of its 5 hours. This team may reach the limit.” */
 export const nearlyFull = (agents: Pick<Agent, 'id' | 'name' | 'subscription'>[], agentIds: string[], now: number): string[] =>
   agents.filter(({ id }) => agentIds.includes(id)).flatMap(({ name, subscription }) =>
-    (subscription?.windows ?? []).filter(({ usedPercent, resetsAt }) => usedPercent >= 80 && (resetsAt === null || resetsAt > now)).map((one) => `${name} has used ${Math.floor(one.usedPercent)}% of its ${one.name === 'Week' ? 'week' : one.name}.`));
+    (subscription?.windows ?? []).filter(({ usedPercent, resetsAt }) => usedPercent >= 80 && (resetsAt === null || resetsAt > now)).map((one) => `${name} has used ${Math.floor(one.usedPercent)}% of its ${one.name === 'Week' ? 'week' : one.name}. This team may reach the limit.`));

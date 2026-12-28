@@ -42,7 +42,7 @@ test('another specialist in the plan brings its name, and two of one kind are to
 });
 
 test('who reads what the same maker built says so', () => {
-  expect(sameMaker([one, two], given('R', one), [given('A', one), given('B', two)])).toBe('One built a part of it too, so the same maker checks its own work.');
+  expect(sameMaker([one, two], given('R', one), [given('A', one), given('B', two)])).toBe('One built a part of this too, and now also checks it.');
   expect(sameMaker([one, two], given('R', two), [given('A', one)])).toBeNull();
 });
 

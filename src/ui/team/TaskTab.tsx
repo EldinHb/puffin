@@ -60,7 +60,7 @@ export function TaskTab({ tab: { about } }: { tab: Tab }) {
         </section>
         {task.question && (
           <section>
-            <h3>{worker} asks the lead</h3>
+            <h3>{worker} asks your agent</h3>
             <Markdown text={withNames(task.question)} isStreaming={false} />
           </section>
         )}

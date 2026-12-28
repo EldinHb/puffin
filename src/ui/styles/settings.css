@@ -181,6 +181,8 @@
 .when { display: grid; gap: 10px; padding: 16px 18px; border-radius: var(--r-l); background: var(--card); }
 .when b { font-weight: 560; }
 .when .seg { justify-self: start; flex-wrap: wrap; }
+.choices { align-items: flex-end; gap: 10px; }
+.labelled { display: grid; gap: 4px; justify-items: start; min-width: 0; font-size: var(--t-small); }
 .person { flex-wrap: nowrap; }
 .prompt.person > div:nth-child(2) { flex: 1; min-width: 0; }
 .person small { white-space: normal; overflow-wrap: anywhere; }

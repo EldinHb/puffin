@@ -44,11 +44,11 @@ export const EMPTY: SpecialistDraft = { name: '', line: '', text: '', mayChange:
 export const draftOf = ({ name, line, text, mayChange, agent, model, effortId, projectId }: Specialist): SpecialistDraft => ({ name, line, text, mayChange, agent, model, effortId, projectId });
 
 type Wanted = Pick<SpecialistDraft, 'agent' | 'model' | 'effortId'>;
-const STRENGTHS: Record<Strength, string> = { strong: 'Strong model', everyday: 'Everyday model' };
+const STRENGTHS: Record<Strength, string> = { strong: 'Strongest model', everyday: 'Everyday model' };
 const isStrength = (model: string): model is Strength => model in STRENGTHS;
 const modelsOf = (agents: Agent[], id: string): AgentModel[] => agents.find((one) => one.id === id)?.models ?? [];
 
-export const agentName = (agents: Agent[], id: string) => (id === LIKE_CHAT ? 'Like the chat' : id === ANOTHER ? 'Another than who built it' : (agents.find((one) => one.id === id)?.name ?? 'An agent that is not there'));
+export const agentName = (agents: Agent[], id: string) => (id === LIKE_CHAT ? 'Same as your chat' : id === ANOTHER ? 'Different from who wrote the code' : (agents.find((one) => one.id === id)?.name ?? 'An agent that is not there'));
 export const modelName = (agents: Agent[], { agent, model }: Wanted) => (isStrength(model) ? STRENGTHS[model] : (modelsOf(agents, agent).find(({ id }) => id === model)?.name ?? model));
 
 /** Those that the model can have. When the agent is not chosen yet, those of any agent. */
@@ -67,10 +67,10 @@ export const effortName = (agents: Agent[], { effortId }: Pick<Wanted, 'effortId
 /** Another agent has other models. */
 export const withAgentOf = <T extends Wanted>(draft: T, agent: string): T => ({ ...draft, agent, model: isStrength(draft.model) || draft.agent === agent ? draft.model : 'strong' });
 
-/** “Agent like the chat, strong model, High · May change files”. */
+/** “Uses the same agent as your chat · strongest model, high effort · can change files”. */
 export function aboutOf(agents: Agent[], one: Specialist): string {
-  const agent = one.agent === LIKE_CHAT ? 'Agent like the chat' : one.agent === ANOTHER ? 'Another agent than who built it' : agentName(agents, one.agent);
+  const agent = one.agent === LIKE_CHAT ? 'the same agent as your chat' : one.agent === ANOTHER ? 'a different agent than the one that wrote the code' : (agents.find(({ id }) => id === one.agent)?.name ?? 'an agent that is not there');
   const model = isStrength(one.model) ? STRENGTHS[one.model].toLowerCase() : modelName(agents, one);
-  const effort = one.effortId === null ? DEFAULT_EFFORT.toLowerCase() : effortName(agents, one);
-  return `${agent}, ${model}, ${effort} · ${one.mayChange ? 'May change files' : 'Only reads'}`;
+  const effort = one.effortId === null ? DEFAULT_EFFORT.toLowerCase() : `${effortName(agents, one).toLowerCase()} effort`;
+  return `Uses ${agent} · ${model}, ${effort} · ${one.mayChange ? 'can change files' : 'cannot change files'}`;
 }

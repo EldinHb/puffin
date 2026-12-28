@@ -16,7 +16,7 @@ import { listed, plural, shortName, withNames } from '../lib/text.ts';
 import type { Tab } from '../panes/workspace.ts';
 import { useMade } from './follow.ts';
 import { Instructions } from './Instructions.tsx';
-import { LEAD, membersOf, ownUse, PUFFIN, workersOf, type Member } from './members.ts';
+import { inText, LEAD, membersOf, ownUse, PUFFIN, workersOf, type Member } from './members.ts';
 
 /** Brings what the agents of a team wrote, also again after a lost connection. */
 export function useMessages(chatId: string) {
@@ -52,7 +52,7 @@ export function AgentsTab({ tab }: { tab: Tab }) {
   return (
     <div className="scroll talk" ref={scroller} tabIndex={0} data-first role="region" aria-label="What the agents say">
       <div className="col" ref={content}>
-        <p className="dim">You can read along. To say something, write to the lead in the chat.</p>
+        <p className="dim">You can read along. To say something, write to your agent in the chat.</p>
         <div className="row" role="group" aria-label="Show">
           {[{ id: null, name: 'Everyone' }, ...members.map(({ chat, name }) => ({ id: chat.id, name }))].map(({ id, name }) => (
             <button key={name} type="button" className="chip" aria-pressed={who === id} onClick={() => setWho(id)}>
@@ -109,7 +109,7 @@ function Said({ message: { id, from, to, kind, isAnswer, text, taskId, createdAt
       <AgentMark {...(from === null ? PUFFIN : (writer?.look ?? LEAD))} />
       <div>
         <p className="from">
-          <b>{from === null ? 'Puffin' : nameOf(from)}</b> {what} {isToAll ? 'everyone' : listed(to.map(nameOf))} <time>{new Date(createdAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</time>
+          <b>{from === null ? 'Puffin' : nameOf(from)}</b> {what} {isToAll ? 'everyone' : listed(to.map((one) => inText(nameOf(one))))} <time>{new Date(createdAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</time>
         </p>
         <Markdown text={withNames(text)} isStreaming={false} />
       </div>

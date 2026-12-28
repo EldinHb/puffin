@@ -38,7 +38,7 @@ export function Look({ item }: { item: LookItem }) {
           <Facts item={item} />
           <div className="row">
             <button type="button" className="text" onClick={() => openLook(item.chatId, id)}>
-              Read along
+              {isQuoted ? 'Read along' : 'See what it did'}
             </button>
             <StopLook item={item} />
           </div>
@@ -81,7 +81,7 @@ function Facts({ item }: { item: LookItem }) {
   ].filter(Boolean);
   return (
     <div className="dim">
-      {why && <p>Why the lead asked: {why}</p>}
+      {why && <p>Why your agent asked: {why}</p>}
       <p>{facts.join(' · ')}</p>
       {note && <p>{note}</p>}
     </div>
@@ -112,7 +112,7 @@ export function LookTab({ tab: { about } }: { tab: Tab }) {
   const { says, status } = lookWords(item);
   const isOver = state !== 'working' && state !== 'waiting';
   return (
-    <div className="scroll" tabIndex={0} data-first role="region" aria-label={`What ${name} looks at`}>
+    <div className="scroll" tabIndex={0} data-first role="region" aria-label={`What ${name} checks`}>
       <div className="col taskpage">
         <h2>{question}</h2>
         <div className="row">

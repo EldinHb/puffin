@@ -1,8 +1,12 @@
-import { needsOf, taskStatus, teamAsks, usedBy, waitsForUser, workerOf, type Chat, type ChatState, type Item, type Task, type TaskStatus, type TeamItem } from '../../protocol/index.ts';
+import { isTaskDone, needsOf, taskStatus, teamAsks, usedBy, waitsForUser, workerOf, type Chat, type ChatState, type Item, type Task, type TaskStatus, type TeamItem } from '../../protocol/index.ts';
 import { lookOfSpecialist, tradeOf, type Look } from './specialists.ts';
 
 // Who is in a team and what each is at, for the card in the chat, the messages, a task and the board.
 
+/** What the user reads for the lead. Nobody explains “lead” on a screen. */
+const YOUR_AGENT = 'Your agent';
+/** A name in the middle of a sentence. */
+export const inText = (name: string) => (name === YOUR_AGENT ? 'your agent' : name);
 export const LEAD: Look = { shape: 'a', icon: 'star' };
 export const PUFFIN: Look = { shape: 'c', icon: 'settings' };
 
@@ -86,7 +90,7 @@ export function membersOf(lead: ChatState): Member[] {
     return { isWorking: state === 'working', isBusy: state === 'working' && !items.some(waitsForUser), isStopped: state === 'stopped' };
   };
   return [
-    { chat: lead.chat, name: 'Lead', look: LEAD, ...stateOf(lead) },
+    { chat: lead.chat, name: YOUR_AGENT, look: LEAD, ...stateOf(lead) },
     ...workersOf(lead).map((one, index) => ({ chat: one.chat, name: one.chat.title, look: lookOf({ ...one.chat.lead!, name: one.chat.title }, index), ...stateOf(one) })),
   ];
 }
@@ -97,6 +101,7 @@ export interface TaskRow {
   worker: string;
   look: Look;
   status: TaskStatus;
+  isDone: boolean;
   /** What the user has to answer for it to go on: an approval, or the result. */
   asks: string | null;
   /** Its agent is at the limit of the subscription. `isAlone` when nobody else is at work meanwhile. */
@@ -111,7 +116,7 @@ export function rowOf(lead: ChatState, task: Task): TaskRow {
   const isOver = lead.chat.team?.state === 'done' && status.column === 'finish' && !task.isReview;
   const result = isOver ? needsOf(lead).find(({ kind }) => kind === 'result') : undefined;
   const isAlone = !lead.team?.tasks.some((other) => other.id !== task.id && taskStatus(lead, other).state === 'working');
-  return { id: task.id, title: task.title, worker: worker?.name ?? '', look: worker?.look ?? lookOf({ name: '', isReviewer: task.isReview }, 0), status, asks: (approval ?? result)?.id ?? null, limit: status.icon === 'limit' ? { instead: task.waitsForAgent?.instead ?? null, isAlone } : null };
+  return { id: task.id, title: task.title, worker: worker?.name ?? '', look: worker?.look ?? lookOf({ name: '', isReviewer: task.isReview }, 0), status, isDone: isTaskDone(lead, task), asks: (approval ?? result)?.id ?? null, limit: status.icon === 'limit' ? { instead: task.waitsForAgent?.instead ?? null, isAlone } : null };
 }
 
 /** What one member used by itself. */

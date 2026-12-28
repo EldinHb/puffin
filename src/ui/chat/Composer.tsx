@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
-import { repositoriesOf, waitsForUser, WITH_SPECIALISTS, withSpecialistsOf, type Agent, type AgentModel, type ChatState, type ProjectRepository, type RoundItem, type WaitingMessage, type WithSpecialists } from '../../protocol/index.ts';
+import { repositoriesOf, waitsForUser, WHEN_SPECIALISTS, WITH_SPECIALISTS, withSpecialistsOf, type Agent, type AgentModel, type ChatState, type ProjectRepository, type RoundItem, type WaitingMessage, type WithSpecialists } from '../../protocol/index.ts';
 import { engineState, request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
@@ -382,8 +382,8 @@ function StartChips({ tabId }: { tabId: string }) {
         <Chip
           icon="groups"
           className="folder"
-          label={`With specialists: ${nameOfChoice(withSpecialists)}`}
-          onOpen={(anchor) => openMenu(anchor, 'With specialists', specialistItems(tabId))}
+          label={`When your agent may bring in specialists: ${nameOfChoice(withSpecialists)}`}
+          onOpen={(anchor) => openMenu(anchor, WHEN_SPECIALISTS, specialistItems(tabId))}
         >
           {CHOSEN[withSpecialists]}
         </Chip>
@@ -409,7 +409,7 @@ const nameOfChoice = (now: WithSpecialists) => WITH_SPECIALISTS.find(({ id }) =>
 function specialistItems(tabId: string): MenuItem[] {
   const choice = specialistsIn(tabById(tabId)!);
   if (!choice) return [];
-  return [{ head: 'With specialists' }, ...WITH_SPECIALISTS.map(({ id, name, about }): MenuItem => ({ text: name, sub: about, checked: id === choice.now, run: () => choice.pick(id) }))];
+  return [{ head: WHEN_SPECIALISTS }, ...WITH_SPECIALISTS.map(({ id, name, about }): MenuItem => ({ text: name, sub: about, checked: id === choice.now, run: () => choice.pick(id) }))];
 }
 
 /** Only there when a chat has more than one. */

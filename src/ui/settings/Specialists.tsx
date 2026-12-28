@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { ANOTHER, insteadOf, LIKE_CHAT, SPECIALIST_SIZES, specialistProblem, toProblem, uniqueName, WITH_SPECIALISTS, type Method, type Params, type Specialist, type SpecialistDraft } from '../../protocol/index.ts';
+import { ANOTHER, insteadOf, LIKE_CHAT, SPECIALIST_SIZES, specialistProblem, toProblem, uniqueName, WHEN_SPECIALISTS, WITH_SPECIALISTS, type Method, type Params, type Specialist, type SpecialistDraft } from '../../protocol/index.ts';
 import { Chip } from '../chat/Composer.tsx';
 import { Notice } from '../chat/Notice.tsx';
 import { request, useEngine } from '../client.ts';
@@ -74,11 +74,11 @@ export function Specialists() {
   return (
     <div ref={page} className="prompts" tabIndex={-1}>
       <h2>Specialists</h2>
-      <p className="dim">Agents that are good at one thing. The agent of your chat asks them when that helps, and stays the only one that speaks to you.</p>
+      <p className="dim">Agents that are good at one thing. Your agent brings them in when that helps, and stays the only one that speaks to you.</p>
       <When />
       {all.length > 0 && !all.some(({ isOn }) => isOn) && (
         <p className="dim">
-          <Icon name="error" /> The lead has nobody to ask, so it works alone.
+          <Icon name="error" /> Your agent has nobody to bring in, so it works alone.
         </p>
       )}
       <ul>
@@ -130,7 +130,7 @@ function When() {
   const title = useId();
   return (
     <section className="when" aria-labelledby={title}>
-      <b id={title}>With specialists, in new chats</b>
+      <b id={title}>{WHEN_SPECIALISTS}</b>
       <div className="seg" role="group" aria-labelledby={title}>
         {WITH_SPECIALISTS.map(({ id, name }) => (
           <button key={id} type="button" aria-pressed={id === now} onClick={() => void tell('setWithSpecialists', { withSpecialists: id })}>
@@ -140,7 +140,7 @@ function When() {
       </div>
       <p className="dim">
         {WITH_SPECIALISTS.find(({ id }) => id === now)!.about}
-        {now === 'itself' && ' Approvals and Accept stay yours. The limit is the one of the chat, if it has one.'}
+        {now === 'itself' && ' There is no spending limit unless you set one for the chat.'} This is how new chats start.
       </p>
     </section>
   );
@@ -186,6 +186,15 @@ function Row({ one, onEdit, onCopy }: { one: Specialist; onEdit?: () => void; on
   );
 }
 
+const Labelled = ({ label, now, onOpen }: { label: string; now: string; onOpen: (anchor: HTMLElement) => void }) => (
+  <div className="labelled">
+    <span aria-hidden>{label}</span>
+    <Chip label={`${label}: ${now}`} onOpen={onOpen}>
+      {now}
+    </Chip>
+  </div>
+);
+
 function Form({ form, all, onClose, onCopy, onReset, onRemove }: { form: Open; all: Specialist[]; onClose: () => void; onCopy?: (draft: SpecialistDraft) => void; onReset?: (() => void) | undefined; onRemove?: (() => void) | undefined }) {
   const { id, draft: first } = form;
   const agents = useEngine((state) => state.agents);
@@ -225,7 +234,7 @@ function Form({ form, all, onClose, onCopy, onReset, onRemove }: { form: Open; a
       text: agentName(agents, agent),
       sub: agents.find((one) => one.id === agent)?.problem?.message ?? null,
       checked: agent === draft.agent,
-      cannot: agent === ANOTHER && draft.mayChange ? 'Only for who reads what others built' : null,
+      cannot: agent === ANOTHER && draft.mayChange ? 'Only for one that does not change files' : null,
       run: () => setDraft((now) => withAgentOf(now, agent)),
     })));
   const pickModel = (anchor: HTMLElement) =>
@@ -235,7 +244,7 @@ function Form({ form, all, onClose, onCopy, onReset, onRemove }: { form: Open; a
   const everywhere = 'All projects';
   const place = draft.projectId === null ? everywhere : (projects.find((one) => one.id === draft.projectId)?.name ?? 'A project that is gone');
   const pickProject = (anchor: HTMLElement) =>
-    openMenu(anchor, 'Offered in', [{ id: null, name: everywhere }, ...projects].map((one): MenuItem => ({ text: one.name, checked: one.id === draft.projectId, run: () => set({ projectId: one.id }) })));
+    openMenu(anchor, 'Available in', [{ id: null, name: everywhere }, ...projects].map((one): MenuItem => ({ text: one.name, checked: one.id === draft.projectId, run: () => set({ projectId: one.id }) })));
 
   return (
     <form className="promptform specialist" aria-label={id ? `Edit ${first.name}` : 'New specialist'} onSubmit={(event) => void submit(event)} onKeyDown={onKeyDown}>
@@ -249,7 +258,7 @@ function Form({ form, all, onClose, onCopy, onReset, onRemove }: { form: Open; a
           <input className="input" maxLength={SPECIALIST_SIZES.line} aria-describedby={hint} value={draft.line} onChange={(event) => set({ line: event.target.value })} />
         </label>
         <small id={hint} className="dim">
-          The lead chooses by this line.
+          Your agent chooses by this line.
         </small>
       </div>
       <label>
@@ -263,23 +272,11 @@ function Form({ form, all, onClose, onCopy, onReset, onRemove }: { form: Open; a
         </span>
         <Switch isOn={draft.mayChange} label="May change files" onChange={(mayChange) => set({ mayChange })} />
       </div>
-      <div className="row">
-        <Chip label={`Agent: ${agentName(agents, draft.agent)}`} onOpen={pickAgent}>
-          {agentName(agents, draft.agent)}
-        </Chip>
-        <Chip label={`Model: ${modelName(agents, draft)}`} onOpen={pickModel}>
-          {modelName(agents, draft)}
-        </Chip>
-        {(efforts.length > 0 || draft.effortId !== null) && (
-          <Chip label={`Effort: ${effortName(agents, draft)}`} onOpen={pickEffort}>
-            {effortName(agents, draft)}
-          </Chip>
-        )}
-        {(projects.length > 0 || draft.projectId !== null) && (
-          <Chip label={`Offered in: ${place}`} onOpen={pickProject}>
-            {place}
-          </Chip>
-        )}
+      <div className="row choices">
+        <Labelled label="Agent" now={agentName(agents, draft.agent)} onOpen={pickAgent} />
+        <Labelled label="Model" now={modelName(agents, draft)} onOpen={pickModel} />
+        {(efforts.length > 0 || draft.effortId !== null) && <Labelled label="Effort" now={effortName(agents, draft)} onOpen={pickEffort} />}
+        {(projects.length > 0 || draft.projectId !== null) && <Labelled label="Available in" now={place} onOpen={pickProject} />}
       </div>
       {problem && <Notice problem={problem} />}
       <div className="row">
