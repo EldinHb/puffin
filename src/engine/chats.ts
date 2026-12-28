@@ -54,12 +54,12 @@ import { capture, changedFiles, deleteCheckpoint, GitError, repositoryOf, saveCh
 import { planGitChange, type GitRequest } from './git-tool.ts';
 import { makeQuiet, ProcessTree, type Command } from './leftovers.ts';
 import { logFault } from './log.ts';
-import { sentBy } from './guard.ts';
+import { isCertain, sendsSomething, sentBy } from './guard.ts';
 import { isInside, realPath } from './paths.ts';
 import { changedList, checkTogether } from './projects.ts';
 import { onlyServers, plain, Programs } from './programs.ts';
 import { describePush, planPush, push, tellOwner, type PushRequest } from './push.ts';
-import { allowAddress, allowAlways, findRepository, openRepository, settingsIfTrusted, repository, trustedSettings, trustRepository } from './repositories.ts';
+import { allowAddress, allowAlways, findRepository, forgetAllowedIn, openRepository, settingsIfTrusted, repository, trustedSettings, trustRepository } from './repositories.ts';
 import { Queue } from './queue.ts';
 import { factsFor, factsInWords, forgetFacts, keepFacts, keepSubject, subjectsOf } from './round-facts.ts';
 import { Results, titleFrom } from './results.ts';
@@ -101,7 +101,7 @@ const NOES = 3;
 /** A turn that fails on this before the agent did anything is tried again: so often in all, and after so many milliseconds. */
 const SIGN_IN = { tries: 3, pause: 3000 };
 
-const rulesFor = (allowed: Repository['allowed'], agentId: string) => allowed.filter((one) => one.agentId === agentId).flatMap((one) => one.rules);
+const rulesFor = (allowed: Repository['allowed'], agentId: string, chatId?: string) => allowed.filter((one) => one.agentId === agentId && one.chatId === chatId).flatMap((one) => one.rules);
 const isSignedOut = (problem: Problem | null | undefined) => problem?.code === 'agent-not-signed-in';
 
 interface RunningTurn {
@@ -114,6 +114,8 @@ interface RunningTurn {
   addresses: Set<string>;
   /** What the agent offered to allow for good, by open item. */
   always: Map<string, Always>;
+  /** The same for the answer "in this chat". */
+  forChat: Map<string, Always>;
   /** What the turn began with, until the agent has it. */
   first: string | null;
   /** The user wrote something in it, now or before an earlier turn. */
@@ -889,6 +891,7 @@ export class Chats {
     for (const id of [chatId, ...this.roundsOf(chatId)]) this.endAll(id, 'chat');
     // Its team stopped just now.
     for (const id of [chatId, ...this.roundsOf(chatId)]) this.store.removeChat({ ...this.store.chat(id)!, removedAt: Date.now(), wentWithProject: false, goesOn: undefined });
+    forgetAllowedIn(this.store, chatId);
   }
 
   /** The closed chats in which another agent worked for this one. They are in no list, so they go and come back with it. */
@@ -900,7 +903,10 @@ export class Chats {
   }
 
   removeWith(projectId: string, removedAt: number) {
-    for (const { id } of this.chatsIn(projectId)) this.store.removeChat({ ...this.store.chat(id)!, removedAt, wentWithProject: true, goesOn: undefined });
+    for (const { id } of this.chatsIn(projectId)) {
+      this.store.removeChat({ ...this.store.chat(id)!, removedAt, wentWithProject: true, goesOn: undefined });
+      forgetAllowedIn(this.store, id);
+    }
   }
 
   /** Those that are too old are going already. */
@@ -1382,19 +1388,24 @@ export class Chats {
     return chat.repositories.map(({ repositoryId }) => repository(this.store, repositoryId));
   }
 
-  answerApproval(ask: AskId, allowed: boolean, forProject: boolean) {
+  answerApproval(ask: AskId, allowed: boolean, lasts: 'project' | 'chat' | null) {
+    const forProject = lasts === 'project';
     const { item, resolve } = this.openItem(ask, 'approval');
     const always = this.running.get(item.chatId)?.always.get(item.id);
     if (forProject && (!allowed || (item.address === null && !always))) throw new ProblemError('invalid', 'This answer cannot be kept for the project.');
+    const inChat = lasts === 'chat' ? this.running.get(item.chatId)?.forChat.get(item.id) : undefined;
+    if (lasts === 'chat' && (!allowed || !inChat)) throw new ProblemError('invalid', 'This answer cannot be kept for the chat.');
     this.store.write(() => {
-      this.store.putItem({ ...item, state: 'answered', allowed, forProject });
-      if (!forProject) return;
-      const { repositories, agentId } = this.store.chat(item.chatId)!;
+      this.store.putItem({ ...item, state: 'answered', allowed, forProject, ...(inChat && { wasForChat: true }) });
+      if (!lasts) return;
+      const { id, title, repositories, agentId } = this.store.chat(item.chatId)!;
       const repositoryId = item.repositoryId ?? repositories[0]!.repositoryId;
+      if (inChat) return allowAlways(this.store, repositoryId, agentId, { ...inChat, rule: visible(`${inChat.rule}, only in the chat “${title}” while it is in Auto`) }, id);
       if (item.address !== null) allowAddress(this.store, repositoryId, item.address);
       else if (always?.rules.length) allowAlways(this.store, repositoryId, agentId, { ...always, rule: visible(always.rule) });
     });
     if (forProject) always?.onChosen();
+    inChat?.onChosen();
     resolve(allowed);
   }
 
@@ -1542,7 +1553,7 @@ export class Chats {
     });
     void this.files?.tidy(chat.id).catch((error: unknown) => logFault('deleting files that the user took out', error));
 
-    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, first: prompt, isFirstOfUser, isCarried, handed: [], addresses: new Set(), always: new Map(), messages: new Map(), subjects: new Map(), input: null, processes: [], isAtLimit: false, unseen: null, hasNews: false, hasShown: false, fault: null, isAwaited: false, aliveAt: Date.now(), doing: new Map(), commands: new Map() };
+    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, first: prompt, isFirstOfUser, isCarried, handed: [], addresses: new Set(), always: new Map(), forChat: new Map(), messages: new Map(), subjects: new Map(), input: null, processes: [], isAtLimit: false, unseen: null, hasNews: false, hasShown: false, fault: null, isAwaited: false, aliveAt: Date.now(), doing: new Map(), commands: new Map() };
     this.running.set(chat.id, running);
     const { signal } = running.stop;
     signal.addEventListener('abort', () => {
@@ -1753,7 +1764,7 @@ export class Chats {
     const now = repositories.map((one) => {
       const { sandbox, allowed } = repository(this.store, one.id);
       const access = listed.find(({ repositoryId }) => repositoryId === one.id)?.access ?? 'read'; // Taken out of the chat.
-      return { ...one, access, sandbox: sandbox || byItself !== undefined, allowRules: one.isOfOthers || byItself ? [] : rulesFor(allowed, agentId) };
+      return { ...one, access, sandbox: sandbox || byItself !== undefined, allowRules: one.isOfOthers || byItself ? [] : rulesFor(allowed, agentId), chatRules: one.isOfOthers || byItself ? [] : rulesFor(allowed, agentId, chat.id) };
     });
     return {
       repositories: now as [TurnRepository], ...this.around(turn, now, running), notes: this.notesFor(chat), modelId, effortId, modeId: this.modeOfTurn(turn, adapter), signal, isAlone: byItself !== undefined, opened: byItself?.open, nobodyAnswers: byItself !== undefined || lead !== undefined || this.isRun(turn), team, ...(!byItself && this.files && { files: this.files.forTurn(turn.chatId, adapter.seesVideo ?? false) }),
@@ -2016,12 +2027,13 @@ export class Chats {
   }
 
   /** Adds something the user has to answer. Rejects when the turn is stopped. */
-  private waitForUser<T extends AnyAnswer>(turn: Turn, running: RunningTurn, item: NewItem, always?: Always) {
+  private waitForUser<T extends AnyAnswer>(turn: Turn, running: RunningTurn, item: NewItem, always?: Always, forChat?: Always) {
     const { stop: { signal }, waiting, always: offers } = running;
     signal.throwIfAborted();
     return new Promise<T>((resolve, reject) => {
       const { id } = this.addItem(turn, item);
       if (always) offers.set(id, always);
+      if (forChat) running.forChat.set(id, forChat);
       const abort = () => reject(new Error('The turn was stopped.'));
       signal.addEventListener('abort', abort, { once: true });
       waiting.set(id, (answer) => {
@@ -2088,12 +2100,15 @@ export class Chats {
   private writeDownSending(turn: Turn, running: RunningTurn, itemId: string, command: string, isEndKnown: boolean) {
     const why = sentBy(command);
     if (!why) return;
-    const { projectId, repositories } = this.store.chat(turn.chatId)!;
+    const { projectId, repositories, modeId } = this.store.chat(turn.chatId)!;
     const wasAsked = this.store.itemsOfTurn(turn.id).some((item) => item.kind === 'approval' && item.allowed === true && visible(command).includes(item.detail));
     const [first] = repositories.map(({ repositoryId }) => this.store.repository(repositoryId));
     // In the sandbox it reaches only what the user opened.
     if (!wasAsked && first?.sandbox && !first.addresses.length && !running.addresses.size) return;
-    this.store.did({ id: `command:${itemId}`, what: 'command', by: wasAsked ? 'yes' : 'itself', projectId, chatId: turn.chatId, about: plain(command, '', []), facts: [why, wasAsked ? 'You allowed it in the chat.' : 'Nobody was asked about it.', isEndKnown ? 'It ended without an error. Puffin did not look at what others got.' : 'It went on in the background. Puffin does not know how it ended.'] });
+    // In Auto Puffin asks about a certain push or post, unless the user allowed that kind for this chat.
+    const wasChosen = modeId === 'auto' && isCertain(sendsSomething(command)) && repositories.some(({ repositoryId }) => this.store.repository(repositoryId)?.allowed.some((one) => one.chatId === turn.chatId));
+    const how = wasAsked ? 'You allowed it in the chat.' : wasChosen ? 'You allowed this kind of thing for the whole chat, so nobody asked again.' : 'Nobody was asked about it.';
+    this.store.did({ id: `command:${itemId}`, what: 'command', by: wasAsked ? 'yes' : 'itself', projectId, chatId: turn.chatId, about: plain(command, '', []), facts: [why, how, isEndKnown ? 'It ended without an error. Puffin did not look at what others got.' : 'It went on in the background. Puffin does not know how it ended.'] });
   }
 
   private eventsFor(turn: Turn, running: RunningTurn): TurnEvents & { flush(): void } {
@@ -2136,10 +2151,10 @@ export class Chats {
     };
     const isAlone = store.chat(turn.chatId)!.byItself !== undefined;
     const nobody = () => Promise.reject(new ProblemError('invalid', NOBODY));
-    const wait = <T extends AnyAnswer>(item: NewItem, always?: Always) => {
+    const wait = <T extends AnyAnswer>(item: NewItem, always?: Always, forChat?: Always) => {
       begun();
       flush();
-      return this.waitForUser<T>(turn, running, item, always);
+      return this.waitForUser<T>(turn, running, item, always, forChat);
     };
 
     const followCommand = (key: string, isWorking: boolean) => {
@@ -2193,7 +2208,7 @@ export class Chats {
         running.aliveAt = Date.now();
         showStep(key, given);
       },
-      approve: async ({ title, detail, reason, note, helper, address, always, repositoryId = store.chat(turn.chatId)!.repositories[0]!.repositoryId, inAuto = false, isTool = false }) => {
+      approve: async ({ title, detail, reason, note, helper, address, always, repositoryId = store.chat(turn.chatId)!.repositories[0]!.repositoryId, inAuto = false, isTool = false, byAgent = false, forChat }) => {
         if (isAlone) return false; // Also not an address that the user allowed the project.
         const isAllowed = () => running.addresses.has(address!) || store.repository(repositoryId)?.addresses.some((one) => one.address === address);
         if (address !== undefined && isAllowed()) return true;
@@ -2209,8 +2224,10 @@ export class Chats {
           repositoryId,
           always: always ? visible(always.rule) : null,
           ...(isTool && { isTool }),
+          ...(byAgent && { byAgent }),
+          ...(forChat && { forChat: visible(forChat.rule) }),
           ...(inAuto && this.autoFor(turn.chatId) && { canGoToAuto: true }),
-        }, always);
+        }, always, forChat);
         if (allowed && address !== undefined) running.addresses.add(address);
         return allowed;
       },

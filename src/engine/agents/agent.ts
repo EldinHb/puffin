@@ -81,6 +81,8 @@ export interface TurnRepository {
   servers: string[];
   /** What the user allowed this agent for good here. */
   allowRules: string[];
+  /** What the user allowed it only in this chat, while it is in Auto (`chat-choice.ts`). Not for the agent itself. */
+  chatRules?: string[];
 }
 
 export interface TurnInput {
@@ -195,7 +197,7 @@ export interface TurnEvents {
    * happens; without it, that is the first one. `inAuto` when this is known to be nothing that Auto would ask the user too, such as a push:
    * then the user can put the chat in Auto with the same yes.
    */
-  approve(ask: { title: string; detail: string; reason: string | null; note?: string | null; helper?: string | null; address?: string; always?: Always; repositoryId?: string; inAuto?: boolean; /** It is about a tool of a plugin, and `always` holds in every chat. */ isTool?: boolean }): Promise<boolean>;
+  approve(ask: { title: string; detail: string; reason: string | null; note?: string | null; helper?: string | null; address?: string; always?: Always; repositoryId?: string; inAuto?: boolean; /** It is about a tool of a plugin, and `always` holds in every chat. */ isTool?: boolean; /** Not Puffin but the agent asks. */ byAgent?: boolean; /** What the user can allow for the rest of this chat. */ forChat?: Always }): Promise<boolean>;
   /** Waits for the user. Rejects when the turn is stopped. */
   ask(question: Question): Promise<Answer>;
   /** Shows a finished plan and waits. With a mode in the answer, the agent goes on in that mode. */

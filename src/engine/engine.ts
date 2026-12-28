@@ -231,10 +231,11 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
         forgetAllowed(store, repositoryId, id);
         return {};
       },
-      answerApproval: async ({ allowed, forProject = false, toAuto = false, ...ask }) => {
+      answerApproval: async ({ allowed, forProject = false, toAuto = false, forChat = false, ...ask }) => {
+        if (forChat && (!allowed || forProject || toAuto)) throw new ProblemError('invalid', 'Only a yes for this one goes together with a yes for the chat.');
         if (toAuto && (!allowed || forProject)) throw new ProblemError('invalid', 'Only a yes for this one goes together with Auto.');
         if (toAuto) await chats.allowInAuto(ask);
-        else chats.answerApproval(ask, allowed, forProject);
+        else chats.answerApproval(ask, allowed, forChat ? 'chat' : forProject ? 'project' : null);
         return {};
       },
       answerRepository: async ({ answer, ...ask }) => {

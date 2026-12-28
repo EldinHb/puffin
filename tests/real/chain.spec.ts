@@ -75,6 +75,11 @@ test('from an issue to an answered review, and your own branch and files are as 
       return side.getByRole('region', { name, exact: true }).locator('.item');
     };
 
+    const openPull = async (title: string) => {
+      await side.getByRole('button', { name: 'Pull requests all projects' }).click();
+      await view.locator('.prrow').filter({ hasText: title }).click();
+    };
+
     // The issue, and a chat about it.
     await page.locator('#rail').getByRole('button', { name: 'Git', exact: true }).click();
     await (await openList('Issues')).filter({ hasText: 'Too cold' }).click();
@@ -105,23 +110,24 @@ test('from an issue to an answered review, and your own branch and files are as 
     expect(pull).toMatchObject({ title: 'Heat the plants', head: 'fix-cold', base: 'main', headOid: accepted });
 
     // A review by an agent of the work of someone else, that the user posts.
-    await (await openList('Pull requests')).filter({ hasText: 'Water the plants' }).click();
+    await openPull('Water the plants');
     await press(/^Review it with/);
-    await expect(view.locator('.proposal')).toContainText('Review to look at', { timeout: 30_000 });
+    await expect(view.locator('.proposal')).toContainText('The agent has 1 comment', { timeout: 30_000 });
     await view.locator('.proposal').getByRole('button', { name: 'Look at it' }).click();
     await look('review');
     await press(/^Post/);
-    await expect(view).toContainText('The review is posted', { timeout: 20_000 });
+    await expect(page.locator('.snack')).toContainText('The review is posted', { timeout: 20_000 }); // Its tab goes away with it.
     expect(theirs.reviews).toMatchObject([{ event: 'COMMENT', commit: theirs.headOid, comments: [{ path: 'water.js', line: 1, body: 'Why 5?' }] }]);
 
     // Somebody writes a comment, and Puffin has it solved, pushed and answered.
     const thread = { id: 'T1', resolved: false, path: 'heat.js', line: 1, comments: [{ id: 'r31', author: 'noor', body: 'Make it 21.' }] };
     pull.threads = [thread];
-    await (await openList('Pull requests')).filter({ hasText: 'Heat the plants' }).click();
+    await openPull('Heat the plants');
     await press('Look again');
     await expect(view).toContainText('Make it 21.');
     await press('Watch');
     await view.getByRole('form', { name: 'Watch this pull request' }).getByRole('checkbox', { name: /Make it 21/ }).click();
+    await view.getByRole('form', { name: 'Watch this pull request' }).getByRole('button', { name: 'By itself' }).click();
     await look('watch');
     await press('Start watching');
     await expect(view.getByRole('button', { name: 'Round 1: Pushed and answered 1 comment' })).toBeVisible({ timeout: 60_000 });

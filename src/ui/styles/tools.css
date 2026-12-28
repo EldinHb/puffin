@@ -352,6 +352,8 @@ button.place.copy:hover { box-shadow: inset 0 0 0 1px currentColor; }
 .mergepart { display: contents; }
 .looked { display: flex; flex-direction: column; gap: 8px; }
 .looked .notice { padding: 0; font-size: inherit; }
+/* Large enough to click, also with the smallest text. */
+.looked .link { padding-block: 4px; margin-block: -4px; }
 .looked ul { margin: 2px 0 0; padding-left: 18px; list-style: disc; }
 .sides code { font: 12px var(--font-code); overflow-wrap: anywhere; }
 .watchcard .check { display: flex; flex-direction: column; gap: 6px; min-width: 0; }

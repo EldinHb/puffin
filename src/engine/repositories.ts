@@ -101,10 +101,15 @@ export function allowAddress(store: Store, repositoryId: string, address: string
   store.putRepository({ ...now, addresses: [...now.addresses, { address, allowedAt: Date.now() }] });
 }
 
-export function allowAlways(store: Store, repositoryId: string, agentId: string, { rule, rules }: Pick<Always, 'rule' | 'rules'>) {
+export function allowAlways(store: Store, repositoryId: string, agentId: string, { rule, rules }: Pick<Always, 'rule' | 'rules'>, chatId?: string) {
   const now = repository(store, repositoryId);
-  if (now.allowed.some((one) => one.agentId === agentId && isDeepStrictEqual(one.rules, rules))) return;
-  store.putRepository({ ...now, allowed: [...now.allowed, { id: newId(), agentId, rule, rules, allowedAt: Date.now() }] });
+  if (now.allowed.some((one) => one.agentId === agentId && one.chatId === chatId && isDeepStrictEqual(one.rules, rules))) return;
+  store.putRepository({ ...now, allowed: [...now.allowed, { id: newId(), agentId, rule, rules, allowedAt: Date.now(), ...(chatId && { chatId }) }] });
+}
+
+/** What was only for a chat goes with it. When it comes back, Puffin asks again. */
+export function forgetAllowedIn(store: Store, chatId: string) {
+  for (const one of store.repositories()) if (one.allowed.some((rule) => rule.chatId === chatId)) store.putRepository({ ...one, allowed: one.allowed.filter((rule) => rule.chatId !== chatId) });
 }
 
 export function forgetAllowed(store: Store, repositoryId: string, id: string) {

@@ -1,9 +1,9 @@
 import { accessSync, constants, globSync, lstatSync, readlinkSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
-import { RESERVED, RUNNERS, SHELLS } from '../guard.ts';
+import { SHELLS } from '../guard.ts';
 import { isInside, realPath } from '../paths.ts';
-import { readScript, type Command, type Word } from '../shell.ts';
+import { readScript, RESERVED, RUNNERS, type Command, type Word } from '../shell.ts';
 import { shell } from '../../platform/index.ts';
 
 // Hooks in Claude settings run outside the sandbox. This finds the files in the project that they

@@ -1,10 +1,11 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { sendsSomething } from '../guard.ts';
+import { isCertain, sendsSomething } from '../guard.ts';
 import { logFault } from '../log.ts';
 import { isInside, realPath } from '../paths.ts';
-import { changesIn, changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool, worksIn } from '../risks.ts';
+import { changesIn, changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool, UNKNOWN_FILES, worksIn } from '../risks.ts';
 import { OTHERS_REASON, SENDS_REASON, THEIRS_REASON, type Always, type TurnEvents, type TurnRepository } from './agent.ts';
+import { choiceFor, isChosen } from './chat-choice.ts';
 import { placeOf } from './claude-rules.ts';
 import { approvalDetail, describeTool, type ToolInput } from './claude-tools.ts';
 import { namesKeptPlace } from '../kept.ts';
@@ -53,7 +54,7 @@ export interface Known {
   at?: GuardRepository;
 }
 
-export type GuardRepository = Pick<TurnRepository, 'id' | 'name' | 'folder' | 'origin' | 'repository' | 'access' | 'hasCheckpoint' | 'allowRules' | 'isOfOthers'>;
+export type GuardRepository = Pick<TurnRepository, 'id' | 'name' | 'folder' | 'origin' | 'repository' | 'access' | 'hasCheckpoint' | 'allowRules' | 'chatRules' | 'isOfOthers'>;
 
 export interface GuardTurn {
   /** The agent starts in the first. One that is added later comes in here too. */
@@ -108,6 +109,14 @@ export abstract class AgentGuard {
   /** The folders beside it. */
   protected get beside() {
     return this.turn.repositories.slice(1).map(({ folder }) => folder);
+  }
+
+  private get folders() {
+    return [this.folder, ...this.beside];
+  }
+
+  private get chatRules() {
+    return this.turn.repositories.flatMap(({ chatRules }) => chatRules ?? []);
   }
 
   private repositoryAt = (path: string) => this.turn.repositories.find(({ folder }) => isInside(folder, path));
@@ -175,11 +184,13 @@ export abstract class AgentGuard {
     }
 
     const sending = this.turn.sandbox ? null : sendsSomething(command);
-    const sends = sending !== null && sending.kind !== 'unclear';
+    const isAuto = this.modeId === 'auto';
+    // In Auto the agent's own check judges what nobody can tell from the words.
+    const sends = isCertain(sending) ? !(isAuto && (await isChosen(this.chatRules, command, call.cwd, this.folders))) : sending?.kind === 'maybe' && (!isAuto || this.skipsCheck(command, call.cwd));
     const isTheirs = !this.turn.sandbox && this.turn.repositories.some(({ folder, origin }) => folder !== origin && worksIn(command, call.cwd, origin));
-    const reason = sends ? `${sending.reason} ${SENDS_REASON}` : isTheirs ? THEIRS_REASON : changesOneOf(this.turn.hookScripts, command, call.cwd) ? HOOK_REASON : this.runsOthers(call, command) ? OTHERS_REASON : await this.losesWork(call, command);
+    const reason = sends ? (isCertain(sending) ? `${sending.reason} ${SENDS_REASON}` : sending!.reason) : isTheirs ? THEIRS_REASON : changesOneOf(this.turn.hookScripts, command, call.cwd) ? HOOK_REASON : this.runsOthers(call, command) ? OTHERS_REASON : this.unlessJudged(command, call.cwd, await this.losesWork(call, command));
     if (reason) {
-      await this.ask(call, command, reason);
+      await this.ask(call, command, reason, sends && isAuto);
       if (!(sends || isTheirs) || this.wall !== 'auto') return run;
       // Codex keeps commands in the copy and off the network here, and its reviewing model would judge what the user just decided.
       this.agreed.add(keyOf(call));
@@ -187,7 +198,9 @@ export abstract class AgentGuard {
       return { do: 'refuse', reason: AGAIN };
     }
     const does = this.does(command, call.cwd);
-    if (does === 'reads' || this.modeId === 'auto') return run;
+    // Then no rule of the user takes it out of the sandbox of Codex, so that its reviewing model sees it.
+    if (isAuto && this.wall === 'auto' && sending && sending.kind !== 'unclear') return { do: 'run', command: STAY + command };
+    if (does === 'reads' || isAuto) return run;
     if (this.modeId === 'plan') await this.ask(call, command, ONLY_PLANNING);
     // Within the sandbox Codex does not ask, so it is done here.
     else if (this.modeId === 'ask' && this.wall !== null) await this.ask(call, command, null);
@@ -209,6 +222,12 @@ export abstract class AgentGuard {
     const refused = sendsSomething(command)?.kind === 'push' ? NO_PUSH : needsGitTool(command);
     return refused && this.turn.isAlone ? NOT_ALONE : refused; // It has no tool for it either.
   }
+
+  /** In Auto: whether a rule of the user can let this command run before the agent's own check sees it. */
+  protected skipsCheck: (command: string, cwd: string) => boolean = () => false;
+
+  /** Where a model judges each command in Auto, that one also decides about files that are only known when it runs. In the sandbox of Codex nobody judges. */
+  private unlessJudged = (command: string, cwd: string, reason: string | null) => (reason === UNKNOWN_FILES && this.modeId === 'auto' && this.wall === null && !this.skipsCheck(command, cwd) ? null : reason);
 
   private runsOthers = ({ cwd }: Known, command: string) => this.turn.repositories.some(({ isOfOthers }) => isOfOthers) && whatItDoes(command, cwd, []) !== 'reads';
 
@@ -273,12 +292,12 @@ export abstract class AgentGuard {
     if (this.wall === 'sandbox') {
       // Also in Full access: the user turned the sandbox on to hold everything in.
       const sending = sendsSomething(command);
-      return this.approve({ title: 'Run a command outside the sandbox', detail: command, note, reason: [sending && `${sending.reason} ${SENDS_REASON}`, LEAVES].filter(Boolean).join(' '), helper: call.helper }, call.at);
+      return this.approve({ title: 'Run a command outside the sandbox', detail: command, note, reason: [sending && (isCertain(sending) ? `${sending.reason} ${SENDS_REASON}` : sending.reason), LEAVES].filter(Boolean).join(' '), helper: call.helper, byAgent: true }, call.at);
     }
     if (call.isAgreed || this.modeId === 'full') return true;
     const does = isOther ? 'other' : this.does(command, call.cwd);
     if (does === 'reads' || (does === 'edits' && this.modeId === 'edits')) return true;
-    return this.approve({ title: 'Run a command', detail: command, note, reason: this.modeId === 'plan' ? ONLY_PLANNING : null, helper: call.helper, always: this.always(command, call.cwd), inAuto: !sendsSomething(command) }, call.at);
+    return this.approve({ title: 'Run a command', detail: command, note, reason: this.modeId === 'plan' ? ONLY_PLANNING : null, helper: call.helper, byAgent: true, always: this.always(command, call.cwd), inAuto: !sendsSomething(command) }, call.at);
   }
 
   /** The agent asks before a tool of the user's MCP servers. */
@@ -290,7 +309,7 @@ export abstract class AgentGuard {
     if (!isPlanning && rules.includes(rule)) return true;
     const { title } = describeTool(this.folder, `mcp__${server}__${tool}`, input);
     const always: Always = { rule: `the tool ${tool} of ${server}, in ${this.nameOfPlace(at)}`, rules: [rule], onChosen: () => void rules.push(rule) };
-    return this.approve({ title, detail: approvalDetail(this.folder, input, null, this.beside), reason: isPlanning ? ONLY_PLANNING : null, helper, ...(!isPlanning && { always }) }, at);
+    return this.approve({ title, detail: approvalDetail(this.folder, input, null, this.beside), reason: isPlanning ? ONLY_PLANNING : null, helper, byAgent: true, ...(!isPlanning && { always }) }, at);
   }
 
   private nameOfPlace = ({ name }: GuardRepository) => (this.beside.length ? name : 'this project');
@@ -305,9 +324,11 @@ export abstract class AgentGuard {
   }
 
   /** Asks about a command, and notes the yes. Throws at a no. */
-  private async ask(call: Known, command: string, reason: string | null): Promise<void> {
+  private async ask(call: Known, command: string, reason: string | null, /** A push or a post in Auto. */ isSending = false): Promise<void> {
     call.wasAsked = true;
-    const allowed = await this.approve({ title: 'Run a command', detail: command, reason, helper: call.helper, ...(reason === null && { always: this.always(command, call.cwd), inAuto: !sendsSomething(command) }) }, call.at);
+    const { chatRules } = call.at ?? this.turn.repositories[0]!;
+    const choice = isSending && chatRules ? await choiceFor(command, call.cwd, this.folders).catch(() => null) : null;
+    const allowed = await this.approve({ title: 'Run a command', detail: command, reason, helper: call.helper, ...(choice && { forChat: { rule: choice.words, rules: choice.rules, onChosen: () => void chatRules!.push(...choice.rules) } }), ...(reason === null && { always: this.always(command, call.cwd), inAuto: !sendsSomething(command) }) }, call.at);
     if (!allowed) throw new NotAllowed(REFUSED);
     call.isAgreed = true;
   }

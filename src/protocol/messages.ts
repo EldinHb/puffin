@@ -209,8 +209,9 @@ export const requests = {
     /**
      * `forProject` keeps a yes for later turns too. Only when the item has an `address` or `always`. `toAuto` is a yes that also puts the
      * chat in Auto, only when the item says `canGoToAuto`. When the agent does not go to Auto, nothing is answered.
+     * `forChat` keeps a yes for this chat, only when the item has `forChat`. It is taken back as the others, with `forgetAllowed`.
      */
-    params: z.strictObject({ ...ask, allowed: z.boolean(), forProject: z.boolean().optional(), toAuto: z.boolean().optional() }),
+    params: z.strictObject({ ...ask, allowed: z.boolean(), forProject: z.boolean().optional(), toAuto: z.boolean().optional(), forChat: z.boolean().optional() }),
     result: nothing,
   },
   /**

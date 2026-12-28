@@ -283,9 +283,14 @@ export class FakeAgent implements AgentAdapter {
     }
 
     if (asks('push') && !sandbox) {
-      const detail = `git push${asks('force') ? ' --force' : ''} origin main`;
-      if (!(await approve({ title: 'Run a command', detail, reason: SENDS_REASON }, true))) return say('Then I do not push.');
-      await step({ action: 'command', title: 'Run a command', detail }, 'To example.com:garden.git\n   1a2b3c4..5d6e7f8  main -> main');
+      const branch = asks('own branch') ? 'frost' : 'main';
+      const detail = `git push${asks('force') ? ' --force' : ''} origin ${branch}`;
+      const chatRules = repositories[0].chatRules ?? [];
+      const rules = ['push https://example.com/acme/garden'];
+      const forChat = mode === 'auto' && branch !== 'main' && !asks('force') ? { rule: 'pushes to acme/garden', rules, onChosen: () => void chatRules.push(...rules) } : undefined;
+      const isChosen = forChat !== undefined && rules.every((rule) => chatRules.includes(rule));
+      if (!isChosen && !(await approve({ title: 'Run a command', detail, reason: `It pushes to a remote. ${SENDS_REASON}`, forChat }, true))) return say('Then I do not push.');
+      await step({ action: 'command', title: 'Run a command', detail }, `To example.com:garden.git\n   1a2b3c4..5d6e7f8  ${branch} -> ${branch}`);
       return say('Pushed.');
     }
     if (asks('push')) {
@@ -359,7 +364,7 @@ export class FakeAgent implements AgentAdapter {
       return say('Then I leave the file as it is.');
     }
     await step({ action: 'edit', title: 'Change a file', detail: 'src/frost/warning.ts' }, null);
-    if (mode === 'ask' && !(await approve({ title: 'Run a command', detail: 'npm test', reason: null }))) return say('Fixed, but not tested.');
+    if (mode === 'ask' && !(await approve({ title: 'Run a command', detail: 'npm test', reason: null, byAgent: true }))) return say('Fixed, but not tested.');
     await step({ action: 'command', title: 'Run the tests', detail: 'npm test' }, '43 tests passed');
     await say(
       `Fixed. The warning used the date of the server; it now uses the time zone of the garden.\n\nYou asked: “${prompt}”. This was ${modelId}${effortId ? `, effort ${effortId}` : ''}.`,

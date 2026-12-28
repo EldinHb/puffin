@@ -131,6 +131,50 @@ test('chats and repositories of before this version keep loading, with “Accept
   expect(firstOf(again)).toMatchObject({ sandbox: false, folder: known.folder });
 });
 
+test('a yes for the chat counts only there and in Auto, stands with the other choices, and goes with the chat', async () => {
+  let client = await online();
+  const projectId = await openTrusted(client, folder);
+  const inAuto = async () => (await client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: null, modeId: 'auto', text: 'push the own branch' })).chatId;
+  const asked = (chatId: string) => client.chat(chatId).items.filter((item) => item.kind === 'approval');
+  const chatId = await inAuto();
+  await until(client, chatId, 'Asks for approval');
+  expect(asked(chatId)[0]).toMatchObject({ forChat: 'pushes to acme/garden', always: null });
+  for (const wrong of [{ allowed: false, forChat: true }, { allowed: true, forProject: true }, { allowed: true, forChat: true, toAuto: true }]) expect(await client.request('answerApproval', { ...naming(asked(chatId)[0]!), ...wrong })).toMatchObject({ problem: { code: 'invalid' } });
+  await client.ask('answerApproval', { ...naming(asked(chatId)[0]!), allowed: true, forChat: true });
+  await until(client, chatId, 'Done');
+  expect(asked(chatId)[0]).toMatchObject({ allowed: true, wasForChat: true, forProject: false });
+  expect(firstOf(client).allowed).toMatchObject([{ chatId, rule: expect.stringMatching(/^pushes to acme\/garden, only in the chat “.+” while it is in Auto$/) as string }]);
+
+  stop();
+  await start();
+  client = await online();
+  await client.ask('loadChat', { chatId });
+  const again = async () => {
+    const { length } = client.chat(chatId).turns;
+    await client.ask('sendMessage', { chatId, text: 'push the own branch' });
+    await eventually(() => expect(client.chat(chatId).turns.length).toBeGreaterThan(length));
+  };
+  await again();
+  await until(client, chatId, 'Done');
+  expect(asked(chatId)).toHaveLength(1);
+  expect((await client.ask('listDone', {})).all.map(({ facts }) => facts[1])).toEqual(['You allowed this kind of thing for the whole chat, so nobody asked again.', 'You allowed it in the chat.']);
+  const other = await inAuto();
+  await until(client, other, 'Asks for approval');
+  await client.ask('answerApproval', { ...naming(asked(other)[0]!), allowed: false });
+  await until(client, other, 'Done');
+
+  // It never goes to the agent as a rule of its own.
+  const { allowed, id: repositoryId } = firstOf(client);
+  await client.ask('forgetAllowed', { repositoryId, id: allowed[0]!.id });
+  await again();
+  await until(client, chatId, 'Asks for approval');
+  await client.ask('answerApproval', { ...naming(asked(chatId).at(-1)!), allowed: true, forChat: true });
+  await until(client, chatId, 'Done');
+  expect(firstOf(client).allowed).toHaveLength(1);
+  await client.ask('removeChat', { chatId });
+  expect(firstOf(client).allowed).toEqual([]);
+});
+
 test('“always” is kept for the project, also after a restart, and can be taken back', async () => {
   let client = await online();
   const chatId = await startChat(client, 'approval');

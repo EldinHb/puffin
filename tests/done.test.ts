@@ -114,7 +114,7 @@ test('a command that sends something is there in Full access too, but not when i
   expect(all).toHaveLength(2);
   expect(all).toEqual(expect.arrayContaining([
     expect.objectContaining({ what: 'command', by: 'itself', chatId, about: 'git push https://•••@example.com/garden.git main', facts: [expect.stringContaining('push'), 'Nobody was asked about it.', 'It ended without an error. Puffin did not look at what others got.'] }),
-    expect.objectContaining({ about: expect.stringContaining('gh pr create --fill') as string, facts: ['It can change something on GitHub.', 'Nobody was asked about it.', 'It went on in the background. Puffin does not know how it ended.'] }),
+    expect.objectContaining({ about: expect.stringContaining('gh pr create --fill') as string, facts: ['It changes something on GitHub.', 'Nobody was asked about it.', 'It went on in the background. Puffin does not know how it ended.'] }),
   ]));
   expect(JSON.stringify(all)).not.toContain('hidden-word');
 });

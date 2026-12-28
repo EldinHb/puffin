@@ -24,20 +24,21 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { disk, shell } from '../../platform/index.ts';
 import { ProblemError, toProblem, type Agent, type AgentModel, type Usage } from '../../protocol/index.ts';
 import { settleBranches } from '../git-tool.ts';
-import { sendsSomething } from '../guard.ts';
+import { isCertain, sendsSomething } from '../guard.ts';
+import { choiceFor, isChosen } from './chat-choice.ts';
 import { spawnRecorded } from '../leftovers.ts';
 import { logFault } from '../log.ts';
 import { namesKeptPlace, otherKeptPlaces } from '../kept.ts';
 import { isInside, realPath } from '../paths.ts';
 import { inRoom, secretNames, type Alone } from '../private.ts';
 import { changesIn, changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool, worksIn } from '../risks.ts';
-import { ADDRESS_REASON, MODES, OTHERS_REASON, SENDS_REASON, THEIRS_REASON, type AgentAdapter, type TurnEvents, type TurnInput, type TurnRepository } from './agent.ts';
+import { ADDRESS_REASON, MODES, OTHERS_REASON, SENDS_REASON, THEIRS_REASON, type AgentAdapter, type Always, type TurnEvents, type TurnInput, type TurnRepository } from './agent.ts';
 import { NOT_ALONE } from './agent-guard.ts';
 import { whatItDoes } from './codex-commands.ts';
 import { gatherExtras, noExtras, removeOldExtras, type Extras } from './claude-extras.ts';
 import { checkVersion, findClaude, isSignedIn, notSignedIn, withoutPushKeys, type ClaudeProgram } from './claude-program.ts';
 import { hookScripts, hooksIn } from './claude-hooks.ts';
-import { isAllowed, placedRules, placeOf } from './claude-rules.ts';
+import { isAllowed, placedRules, placeOf, skipsCheck } from './claude-rules.ts';
 import { besideInstructions, checkedSettings, leftOutInstructions, modesTurnedOff, ownInstructions, ownServers, projectSettings, serversIn, settingsFolder } from './claude-settings.ts';
 import {
   ADD_TOOL, approvalDetail, asksItself, changedFile, describeTool, GIT_TOOL, helperName, hostOf, isProposal, leavesFolder, MESSAGE_TOOL, outputOf, pathOf, PUSH_TOOL, ruleInWords, ruleText, reaches, readsKeys, type ToolInput,
@@ -676,7 +677,7 @@ const WORKTREE_REASON = 'This is another worktree, and checkpoints do not hold w
  * asks what the sandbox cannot stop, and lets the rest run. Full access asks nothing. Rules that deny
  * always hold.
  */
-class Guard {
+export class Guard {
   /** Worktrees in which the user agreed to work without a checkpoint. */
   readonly agreed = new Set<string>();
   /** Why a call is asked and for which helper agent, by the id of the call. */
@@ -686,6 +687,8 @@ class Guard {
   private readonly folders: string[];
   /** What the user allowed for good in this turn, by folder. Only with several repositories. */
   private readonly allowed = new Map<string, string[]>();
+  /** With these `claude` does not judge a command in Auto. */
+  private readonly rulesInAuto: string[];
 
   constructor(
     private readonly turn: Pick<Work, 'repositories' | 'folder' | 'hasCheckpoint' | 'sandbox' | 'modeId' | 'isAlone' | 'files'>,
@@ -699,6 +702,7 @@ class Guard {
   ) {
     this.folders = turn.repositories.map(({ folder }) => folder);
     this.lastFolder = turn.folder;
+    this.rulesInAuto = [...checkedSettings(env, turn.repositories.flatMap(({ settings }) => settings)).permissions.allow, ...turn.repositories.flatMap(({ allowRules }) => allowRules)];
     if (this.folders.length > 1) for (const { folder, settings, allowRules } of turn.repositories) this.allowed.set(folder, [...projectSettings(env, settings).permissions.allow, ...allowRules]);
   }
 
@@ -747,7 +751,7 @@ class Guard {
   beforeSkillCommand: HookCallback = async (hook) => {
     if (hook.hook_event_name !== 'PreSkillShellCommand') return {};
     const input = hook.tool_input as ToolInput;
-    const reason = this.refusal('Bash', input, hook.cwd) ?? (this.mode.id === 'full' ? null : await this.mustAsk('Bash', input, hook.cwd));
+    const reason = this.refusal('Bash', input, hook.cwd) ?? (this.mode.id === 'full' ? null : await this.mustAsk('Bash', input, hook.cwd, this.mode.id, false));
     return reason ? { hookSpecificOutput: { hookEventName: 'PreSkillShellCommand', permissionDecision: 'deny', permissionDecisionReason: reason } } : {};
   };
 
@@ -777,7 +781,7 @@ class Guard {
       const isSure = !beside.length || (offer !== null && isAllowed(offer.rules, where.folder, this.folders, name, input, cwd));
       const onChosen = () => void (beside.length ? this.allowed.get(where.folder)!.push(...offer!.rules) : kept.push({ ...offer!.update, destination: 'session' }));
       const always = offer && isSure ? { rule: offer.words, rules: offer.rules, onChosen } : null;
-      const allowed = await events.approve({ title, detail: approvalDetail(folder, input, note, beside), note, reason: why, helper, address, always: always ?? undefined, repositoryId: where.id, inAuto: !address && (await this.isForAuto(name, input, cwd)) });
+      const allowed = await events.approve({ title, detail: approvalDetail(folder, input, note, beside), note, reason: why, helper, address, always: always ?? undefined, repositoryId: where.id, inAuto: !address && (await this.isForAuto(name, input, cwd)), byAgent: !reason && !address && !(isPlanning && name === 'Bash'), forChat: (await this.forChat(input, cwd, where)) ?? undefined });
       if (!allowed) return { behavior: 'deny', message: REFUSED };
       const worktree = this.worktreeOf(name, input);
       if (worktree) this.agreed.add(worktree);
@@ -834,7 +838,7 @@ class Guard {
   }
 
   /** Why a call has to be asked, whatever `claude` itself thinks of it. */
-  private async mustAsk(name: string, input: ToolInput, cwd: string, modeId = this.mode.id): Promise<string | null> {
+  private async mustAsk(name: string, input: ToolInput, cwd: string, modeId = this.mode.id, /** In Auto, `claude` looks at it when this does not ask. */ isJudged = modeId === 'auto'): Promise<string | null> {
     const { folder, repositories, hasCheckpoint, sandbox } = this.turn;
     const inAny = (check: (one: string) => string | null) => (this.folders.some((one) => check(one) === null) ? null : check(folder));
     const { hookScripts, closed } = this.places;
@@ -844,7 +848,9 @@ class Guard {
     const isOfOthers = command !== null && repositories.some((one) => one.isOfOthers) && whatItDoes(command, cwd, []) !== 'reads';
     if (!sandbox) {
       const sending = command === null ? null : sendsSomething(command);
-      if (sending && sending.kind !== 'unclear') return `${sending.reason} ${SENDS_REASON}`;
+      if (isCertain(sending) && !(isJudged && (await isChosen(this.chatRules, command!, cwd, this.folders)))) return `${sending.reason} ${SENDS_REASON}`;
+      // What nobody can tell from the words is for the check of `claude` itself, when it does check it.
+      if (sending?.kind === 'maybe' && (!isJudged || skipsCheck(this.rulesInAuto, command!))) return isJudged ? `${sending.reason} A rule in your settings lets it run without the check of Auto.` : sending.reason;
       if (command !== null && changesOneOf(hookScripts, command, cwd)) return HOOK_REASON;
       if (this.isTheirs(command, file, cwd)) return THEIRS_REASON;
       if (isOfOthers) return OTHERS_REASON;
@@ -860,6 +866,17 @@ class Guard {
     if (this.worktreeOf(name, input)) return WORKTREE_REASON;
     if (file && closed.some((path) => isInside(path, file))) return 'Git or another project reads its settings here, and those can run commands.';
     return file && hasCheckpoint ? firstOf(repositories, (repository) => destroysFiles(repository, [file], agreed)) : null;
+  }
+
+  /** What the user can allow for this chat, with a push or a post in Auto. */
+  private async forChat({ command }: ToolInput, cwd: string, { chatRules }: TurnRepository): Promise<Always | null> {
+    if (this.mode.id !== 'auto' || this.turn.sandbox || !chatRules || typeof command !== 'string') return null;
+    const choice = await choiceFor(command, cwd, this.folders).catch(() => null);
+    return choice && { rule: choice.words, rules: choice.rules, onChosen: () => void chatRules.push(...choice.rules) };
+  }
+
+  private get chatRules() {
+    return this.turn.repositories.flatMap(({ chatRules }) => chatRules ?? []);
   }
 
   /** Whether `claude` would judge this by itself in Auto. Of a tool of another server nobody knows whether it sends something. */

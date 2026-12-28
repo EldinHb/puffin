@@ -12,6 +12,7 @@ import { money, raised } from './limit.ts';
 import { Markdown } from './markdown/Markdown.tsx';
 import { MODE_ICONS, modeItems, modesAfterPlan } from './modes.ts';
 import { WhatItBrings } from './Trust.tsx';
+import { whoAndWhy } from './why.ts';
 import { isAtWork } from './turns.ts';
 
 const naming = ({ chatId, turnId, id }: AskItem | LimitItem) => ({ chatId, turnId, itemId: id });
@@ -27,12 +28,15 @@ export function Approval({ item, unanswered, from }: { item: ApprovalItem; unans
 
 function OpenApproval({ item, from }: { item: ApprovalItem; from: { chatId: string; name: string } | undefined }) {
   const { isInbox, hasKeys, give: carryOut } = useAnswering();
-  const give = (allowed: boolean, more: { forProject?: boolean; toAuto?: boolean } = {}) =>
-    carryOut(from?.chatId ?? item.chatId, () => request('answerApproval', { ...naming(item), allowed, ...more }), !allowed ? 'Not allowed' : more.forProject ? (item.isTool ? 'Agents do not ask for this tool any more' : 'Allowed for this project') : 'Allowed');
+  const agent = useEngine(({ chats, agents }) => agents.find(({ id }) => id === chats.get(item.chatId)?.chat.agentId)?.name) ?? 'The agent';
+  const who = item.byAgent ? agent : PRODUCT;
+  const inChat = !from && !isInbox ? item.forChat : undefined;
+  const give = (allowed: boolean, more: { forProject?: boolean; toAuto?: boolean; forChat?: boolean } = {}) =>
+    carryOut(from?.chatId ?? item.chatId, () => request('answerApproval', { ...naming(item), allowed, ...more }), !allowed ? 'Not allowed' : more.forProject ? (item.isTool ? 'Agents do not ask for this tool any more' : 'Allowed for this project') : more.forChat ? 'Allowed in this chat' : 'Allowed');
   return (
     <Entering as="section" kind="grow" className="approval" id={item.id} label="Approval">
       <p className="by">
-        <FixedIcon name="shield" /> {PRODUCT} asks for your approval
+        <FixedIcon name="shield" /> {who} asks for your approval
         {from && (
           <>
             , for <Exact text={from.name} />
@@ -52,11 +56,9 @@ function OpenApproval({ item, from }: { item: ApprovalItem; from: { chatId: stri
           <Exact text={item.detail} />
         </pre>
       </ReadAll>
-      {item.reason && (
-        <p className="why">
-          <Exact text={item.reason} />
-        </p>
-      )}
+      <p className="why">
+        <Exact text={whoAndWhy(who, item)} />
+      </p>
       {item.note && (
         <p className="why">
           The agent says: “<Exact text={item.note} />”
@@ -67,13 +69,18 @@ function OpenApproval({ item, from }: { item: ApprovalItem; from: { chatId: stri
           “Always allow” covers <Rule text={item.always} />.
         </p>
       )}
+      {inChat && (
+        <p className="why">
+          You can also allow <Exact text={inChat} /> for the rest of this chat. Then {PRODUCT} does not ask for those while the chat is in Auto, and {agent} still checks each one itself. {PRODUCT} keeps asking for the default branch, a push with force, deleting, merging, releases and publishing.
+        </p>
+      )}
       <div className="answers">
         <button type="button" {...letter(hasKeys, 'D')} onClick={() => void give(false)}>
           Don’t allow {hasKeys && <small aria-hidden="true">D</small>}
         </button>
         {/* Second, so that a quick Tab and Enter is never a yes for good. */}
         <button type="button" className="yes" {...letter(hasKeys, 'A')} onClick={() => void give(true)}>
-          {item.address || (item.always && !item.isTool) ? 'Allow once' : 'Allow'} {hasKeys && <small aria-hidden="true">A</small>}
+          {item.address || inChat || (item.always && !item.isTool) ? 'Allow once' : 'Allow'} {hasKeys && <small aria-hidden="true">A</small>}
         </button>
         {item.isTool && (
           <button type="button" aria-haspopup="menu" aria-label="More answers" onClick={(event) => openMenu(event.currentTarget, 'More answers', [{ text: 'Allow, and don’t ask again for this tool', sub: item.always!, run: () => void give(true, { forProject: true }) }], undefined, true)}>
@@ -83,6 +90,11 @@ function OpenApproval({ item, from }: { item: ApprovalItem; from: { chatId: stri
         {(item.address || (item.always && !item.isTool)) && (
           <button type="button" onClick={() => void give(true, { forProject: true })}>
             {item.address ? 'Allow for this project' : 'Always allow'}
+          </button>
+        )}
+        {inChat && (
+          <button type="button" className="forchat" onClick={() => void give(true, { forChat: true })}>
+            <Exact text={`Allow ${inChat} in this chat`} />
           </button>
         )}
         {/* At the left, and last for Tab: never the one that is hit by habit. */}
@@ -110,16 +122,16 @@ function AnsweredApproval({ item, unanswered }: { item: ApprovalItem; unanswered
 }
 
 /** Without `unanswered` it stands in a list of what was allowed. */
-function AnsweredLine({ item: { title, detail, always, allowed, forProject, isTool }, unanswered }: { item: ApprovalItem; unanswered?: string }) {
+function AnsweredLine({ item: { title, detail, always, allowed, forProject, isTool, forChat, wasForChat }, unanswered }: { item: ApprovalItem; unanswered?: string }) {
   const [isOpen, setOpen] = useState(false);
-  const said = allowed === null ? unanswered : forProject ? (isTool ? 'You allowed this tool from then on' : always ? 'You always allow this in the project' : 'You allowed this for the project') : allowed ? 'You allowed this' : 'You did not allow this';
+  const said = allowed === null ? unanswered : forProject ? (isTool ? 'You allowed this tool from then on' : always ? 'You always allow this in the project' : 'You allowed this for the project') : wasForChat ? `You allowed ${forChat} in this chat` : allowed ? 'You allowed this' : 'You did not allow this';
   const { folder, first, more } = gistOf(detail);
   return (
     <>
       <button type="button" className="fold line" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
         <Icon name="chevron_right" />
         <span>
-          <Icon name={allowed ? 'check' : 'close'} /> {(unanswered !== undefined || forProject) && `${said}: `}
+          <Icon name={allowed ? 'check' : 'close'} /> {(unanswered !== undefined || forProject || wasForChat) && `${said}: `}
           <Exact text={title} />
           {!isOpen && (
             <>

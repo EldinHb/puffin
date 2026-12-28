@@ -45,6 +45,8 @@ export const AllowedAction = z.object({
   /** As the agent itself writes them. */
   rules: z.array(z.string()),
   allowedAt: time,
+  /** It only counts in this chat, while that is in Auto (`forChat`). `rule` says so. */
+  chatId: id.optional(),
 });
 export type AllowedAction = z.infer<typeof AllowedAction>;
 
@@ -599,6 +601,16 @@ export const ApprovalItem = z.object({
   isTool: z.boolean().optional(),
   /** That was the answer. */
   wentToAuto: z.boolean().optional(),
+  /** The agent itself asks this, and `reason` is what it says about it. Without this, Puffin asks. */
+  byAgent: z.boolean().optional(),
+  /**
+   * What a yes for this chat would allow from now on, in words: "pushes to acme/web". Then there is one
+   * more answer: the same `forChat`. It counts while the chat is in Auto, where the agent still judges
+   * each by itself. Never for the default branch, a push with force, deleting, merging or publishing.
+   */
+  forChat: z.string().optional(),
+  /** That was the answer. */
+  wasForChat: z.boolean().optional(),
 });
 export type ApprovalItem = z.infer<typeof ApprovalItem>;
 

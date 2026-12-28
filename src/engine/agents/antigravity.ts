@@ -42,7 +42,7 @@ const DESCRIPTIONS: Record<string, string> = {
   ask: 'Asks before edits and commands, unless they only read or a rule allows them. The allow rules in your own Antigravity settings count too, but only for commands and MCP tools. Searching the web does not ask.',
   edits: 'Changes project files without asking if you can get them back, also with simple commands such as rm and cp. Other commands ask.',
   plan: 'Reads and makes a plan. Edits are refused, and commands that can change something ask. Searching the web does not ask.',
-  auto: 'Another model of Antigravity judges commands, and not you. Those with git run outside its sandbox. A push, a post and what no checkpoint has still ask you. Not every account has this.',
+  auto: 'Another model of Antigravity judges commands, and not you. Those with git or `gh` run outside its sandbox. What surely pushes or posts, and what no checkpoint has, still asks you. Not every account has this.',
   full: 'Asks nothing, also not before a push or a change to your own folder. Only the browser asks, once for each site where you signed in. Use it only where nothing can be lost.',
 };
 const AGY_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]!, onlyBetweenTurns: mode.id === 'auto', ...(mode.id === 'auto' && { notForWorkers: 'Nobody knows whether Antigravity would judge by what the lead says as if you said it.' }) }));

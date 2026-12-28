@@ -305,3 +305,43 @@ test('a question can be answered with a yes that also puts the chat in Auto, but
   await pick(garden, 'Ask');
   await expect(toAuto).toHaveCount(0);
 });
+
+test('in Auto a push says who asks and why, can be allowed for the chat, and that is taken back in the settings', async ({ garden }) => {
+  const { page, view } = garden;
+  const ask = view.getByRole('region', { name: 'Approval' });
+  await pick(garden, 'Auto');
+  await garden.send('push it');
+  await expect(ask).toContainText('Puffin asks this, because it pushes to a remote.');
+  const forChat = ask.getByRole('button', { name: 'Allow pushes to acme/garden in this chat' });
+  await expect(forChat).toHaveCount(0); // It goes to main.
+  await garden.asked();
+  await ask.getByRole('button', { name: 'Don’t allow' }).click();
+  await garden.finished();
+
+  await garden.send('push the own branch');
+  await expect(forChat).toBeVisible();
+  await expect(ask).toContainText('Puffin does not ask for those while the chat is in Auto, and Fake agent still checks each one itself.');
+  await expect(ask.getByRole('button')).toHaveText(['Don’t allow', 'Allow once', 'Allow pushes to acme/garden in this chat']);
+  for (const [mode, width] of [['light', 1200], ['dark', 1200], ['dark', 560]] as const) {
+    await garden.size(width, 800);
+    if (width > 600) await garden.palette(`Use ${mode} mode`);
+    await garden.settled();
+    expect.soft((await weakText(page)).weak, mode).toEqual([]);
+    expect(await ask.evaluate((card) => card.scrollWidth <= card.clientWidth)).toBe(true);
+    if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/for-chat-${mode}-${width}.png` });
+  }
+  await garden.size(1200, 800);
+  await garden.asked();
+  await forChat.press('Enter');
+  await expect(view).toContainText('You allowed pushes to acme/garden in this chat: Run a command');
+  await garden.finished();
+  await garden.send('push the own branch once more');
+  await expect(view.getByText('Pushed.')).toHaveCount(2);
+  await expect(ask).toHaveCount(0);
+
+  await garden.palette('settings projects');
+  const project = view.getByRole('region', { name: 'garden-planner' });
+  await expect(project).toContainText(/pushes to acme\/garden, only in the chat “.+” while it is in Auto/);
+  await project.getByRole('button', { name: /^Take back pushes to acme/ }).press('Enter');
+  await expect(project).not.toContainText('acme/garden');
+});

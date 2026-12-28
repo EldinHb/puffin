@@ -66,11 +66,10 @@ test.each([
   `printf 'push origin main' | /usr/bin/xargs git`,
   'env g\\\nit push',
   `sh -c 'git -c "user.name=x status" push'`,
-  'P=push; npm $P',
+  'P=publish; npm $P',
   'curl -K config https://example.com',
   // And its neighbours.
   'git -C "a b" push',
-  'git -C $X status',
   'P=push; git $P',
   'P=push; git "$P"',
   `git $'\\x70ush'`,
@@ -79,7 +78,7 @@ test.each([
   'sh <<EOF\ngit push\nEOF',
   'sh <<< "git push"',
   'cat <<EOF\n$(git push)\nEOF',
-  'cat <<EOF | sh\nls\nEOF',
+  'cat <<EOF | sh\n$X\nEOF',
   'sh < script.txt',
   'echo "$(git push)"',
   'echo "${X:-$(git push)}"',
@@ -129,6 +128,8 @@ test.each([
   `git commit -F - <<'EOF'\nWe git push later\nEOF`,
   'echo "then git push"',
   'git -C "$DIR" status',
+  'git -C $X status',
+  'cat <<EOF | sh\nls\nEOF',
   'grep -rn "git push" docs',
   'npm run release',
   'sh build.sh',
@@ -153,8 +154,8 @@ test('only what is certain is refused; the rest is for the user', () => {
   const kind = (command: string) => sendsSomething(command)?.kind;
   for (const command of ['git push', 'cd x && git push -f', `sh -c 'git push'`, 'ls $X; git push', 'git lfs push origin main']) expect(kind(command), command).toBe('push');
   for (const command of ['gh pr create', 'gh api -X POST x', 'glab mr create']) expect(kind(command), command).toBe('post');
-  for (const command of ['glab api -X POST x', 'cd x; glab mr merge 3', 'gh api graphql -f query=x', '$X; gh pr create']) expect(kind(command), command).toBe('post');
-  for (const command of ['git $X', 'curl -d x y', 'npm publish', 'curl -d x https://a.example http://localhost:3000']) expect(kind(command), command).toBe('maybe');
+  for (const command of ['glab api -X POST x', 'cd x; glab mr merge 3', `gh api graphql -f query='mutation { x }'`, '$X; gh pr create', 'npm publish', 'curl -d x https://a.example http://localhost:3000']) expect(kind(command), command).toBe('post');
+  for (const command of ['git $X', 'curl -d x y', 'curl -d x $URL', 'gh api graphql -f query=x', 'npm run publish']) expect(kind(command), command).toBe('maybe');
   // Without the sandbox these follow the mode of the chat.
   for (const command of ['ssh x', 'sh -c "$X"', 'curl -d x http://localhost:3000/a', 'curl -X POST http://127.0.0.1:1', `node -e "fetch('x')"`]) expect(kind(command), command).toBe('unclear');
 });

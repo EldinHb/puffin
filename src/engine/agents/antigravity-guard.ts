@@ -104,9 +104,9 @@ export class AntigravityGuard extends AgentGuard {
     });
     if (decision.do === 'refuse') return decision;
     if (this.modeId !== 'auto') return { do: this.allowRules === 'rewritten' && this.modeId !== 'full' ? 'force_ask' : 'ask' };
-    // A command is only agreed here when the user said yes. Its sandbox has no network, and git does not work in it.
+    // A command is only agreed here when the user said yes. Its sandbox has no network, so that `gh` cannot even read there, and git does not work in it.
     const isAgreed = command !== null && known.isAgreed;
-    return { do: isAgreed ? 'force_ask' : 'judge', outside: isAgreed || (command !== null && /\bgit\b/.test(command)) };
+    return { do: isAgreed ? 'force_ask' : 'judge', outside: isAgreed || (command !== null && /\b(git|gh|glab)\b/.test(command)) };
   }
 
   /** Antigravity asks. True when it may go on. */
@@ -122,6 +122,9 @@ export class AntigravityGuard extends AgentGuard {
   }
 
   private rulesAbout = (rules: string[], call: AgyCall) => ruleAbout(rules, { ...call, cwd: call.cwd || this.folder }, this.turn.repositories);
+
+  protected override skipsCheck = (command: string, cwd: string) =>
+    this.allowRules !== 'none' && ruleAbout(this.rulesOfUser.allow, { name: 'run_command', args: { CommandLine: command }, cwd }, this.turn.repositories) !== null;
 
   /** Why the user's own rules want a question, wherever our answer would take their place. */
   private whyAskByRule(call: AgyCall): string | null {
@@ -177,7 +180,7 @@ export class AntigravityGuard extends AgentGuard {
   private async askFor(call: AgyCall, known: Known, reason: string | null): Promise<boolean> {
     const { tool, input } = isUnreadable(call) ? { ...translated(call), input: call.args } : translated(call);
     known.wasAsked = true;
-    const allowed = await this.approve({ title: describeTool(this.folder, tool, input).title, detail: known.command ?? approvalDetail(this.folder, input, null, this.beside), reason, helper: known.helper, inAuto: reason === null && !isUnreadable(call) && !(known.command !== null && sendsSomething(known.command)) }, known.at);
+    const allowed = await this.approve({ title: describeTool(this.folder, tool, input).title, detail: known.command ?? approvalDetail(this.folder, input, null, this.beside), reason, helper: known.helper, byAgent: reason === null, inAuto: reason === null && !isUnreadable(call) && !(known.command !== null && sendsSomething(known.command)) }, known.at);
     known.isAgreed = allowed;
     return allowed;
   }
