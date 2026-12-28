@@ -1,10 +1,9 @@
 import { readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { RUNNERS } from '../guard.ts';
 import { isInside, realPath } from '../paths.ts';
 import { callsIn } from '../risks.ts';
-import { readScript, type Word } from '../shell.ts';
+import { readScript, RUNNERS, type Word } from '../shell.ts';
 import { readJson, userSettings } from './antigravity-files.ts';
 import type { AgyCall } from './antigravity-guard.ts';
 

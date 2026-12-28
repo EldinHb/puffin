@@ -58,7 +58,7 @@ export function moment(time: number, weekday: 'short' | 'long' = 'short'): strin
   const at = new Date(time);
   const clock = at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   if (at.toDateString() === new Date().toDateString()) return `at ${clock}`;
-  const isSoon = time - Date.now() < 6 * 24 * 60 * 60 * 1000;
+  const isSoon = Math.abs(time - Date.now()) < 6 * 24 * 60 * 60 * 1000;
   return `on ${isSoon ? at.toLocaleDateString('en-GB', { weekday }) : day(time)} at ${clock}`;
 }
 
@@ -87,3 +87,6 @@ const OWN_FOLDER = /(?<![^\s"'“‘`(])(?:\/[^\n/"“”`]*[^\s/"“”`])*?\/[
 
 /** Agents name a file that the user added by its whole path. For the user its name says enough. */
 export const withNames = (text: string) => text.replace(OWN_FOLDER, '');
+
+/** Of a model. "Default (recommended)" leaves no room for what stands beside it. Its menu has the whole name. */
+export const shortName = (name: string) => name.replace(/ \(.*\)$/, '');

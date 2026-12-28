@@ -1,17 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
-import { repositoriesOf, sourcesOf, waitsForUser, type Agent, type AgentModel, type ChatState, type ProjectRepository, type RoundItem, type WaitingMessage } from '../../protocol/index.ts';
+import { repositoriesOf, sourcesOf, waitsForUser, type Agent, type AgentModel, type ChatState, type ProjectRepository, type RoundItem, type WaitingMessage, WHEN_SPECIALISTS, WITH_SPECIALISTS, withSpecialistsOf, type WithSpecialists } from '../../protocol/index.ts';
 import { engineState, request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
 import { focusInside } from '../lib/focus.ts';
 import { usesOf } from './subscription.ts';
-import { cx, dollars, dollarsAtLeast, listed } from '../lib/text.ts';
+import { cx, dollars, dollarsAtLeast, listed, shortName } from '../lib/text.ts';
 import { useStore } from '../lib/store.ts';
 import { ownProjects, placed, placeOf } from '../lib/places.ts';
 import { tabById } from '../panes/workspace.ts';
 import { openMenu, type MenuItem } from '../shell/state.ts';
 import { askedIn, ofLastTurn } from './answers.ts';
-import { attempt, modeOf, openFolder, problems, sendDraft, setLimit, setProblem, startChat, stopTurn, takeBack } from './actions.ts';
+import { attempt, modeOf, openFolder, problems, sendDraft, setLimit, setProblem, specialistsIn, startChat, stopTurn, takeBack } from './actions.ts';
 import { choices, choose, draftFrom, drafts, lastChoice, newChatLimit, resolve, setDraft, type Start } from './drafts.ts';
 import { canRead, linkIn } from '../plugins/git/github.ts';
 import { takeAlong, undoPaste } from '../plugins/git/linking.ts';
@@ -311,7 +311,9 @@ function StartChips({ tabId }: { tabId: string }) {
   const repositories = useEngine((state) => state.repositories);
   const projects = placed(all, repositories);
   const agents = useEngine((state) => state.agents);
-  const { project, agent, model, effortId, limit, repositories: own } = useStart(tabId);
+  const { project, agent, model, effortId, limit, withSpecialists: chosen, repositories: own } = useStart(tabId);
+  const usual = useEngine((state) => state.withSpecialists);
+  const withSpecialists = chosen ?? usual;
   const noLimit = whyNoLimit(model);
 
   const name = project && [project.name, placeOf(project, projects)].filter(Boolean).join(', ');
@@ -360,6 +362,16 @@ function StartChips({ tabId }: { tabId: string }) {
           {effortName(agent, model.id, effortId)}
         </Chip>
       )}
+      {agent && model && (
+        <Chip
+          icon="groups"
+          className="folder"
+          label={`When your agent may bring in specialists: ${nameOfChoice(withSpecialists)}`}
+          onOpen={(anchor) => openMenu(anchor, WHEN_SPECIALISTS, specialistItems(tabId))}
+        >
+          {CHOSEN[withSpecialists]}
+        </Chip>
+      )}
       {agent && model && limit !== null && (
         <Chip
           label={`Spending limit: ${noLimit ? 'No limit' : limitName(limit)}`}
@@ -372,6 +384,16 @@ function StartChips({ tabId }: { tabId: string }) {
       <ModeChip tabId={tabId} />
     </>
   );
+}
+
+/** In the chip of a new chat. */
+const CHOSEN: Record<WithSpecialists, string> = { alone: 'Works alone', ask: 'Specialists', itself: 'Specialists: by itself' };
+const nameOfChoice = (now: WithSpecialists) => WITH_SPECIALISTS.find(({ id }) => id === now)!.name;
+
+function specialistItems(tabId: string): MenuItem[] {
+  const choice = specialistsIn(tabById(tabId)!);
+  if (!choice) return [];
+  return [{ head: WHEN_SPECIALISTS }, ...WITH_SPECIALISTS.map(({ id, name, about }): MenuItem => ({ text: name, sub: about, checked: id === choice.now, run: () => choice.pick(id) }))];
 }
 
 /** Only there when a chat has more than one. */
@@ -421,8 +443,12 @@ export function effortItems(agent: Agent, modelId: string, effortId: string | nu
   return [...(model.defaultEffortId ? [] : [item(null, DEFAULT_EFFORT)]), ...model.efforts.map(({ id, name }) => item(id, name))];
 }
 
-/** "Default (recommended)" leaves no room for the folder. The menu has the whole name. */
-export const shortName = (name: string) => name.replace(/ \(.*\)$/, '');
+/** Which agent, model and effort, in words. The agent is not named where it is `ofChat`. */
+export function withWhat(agents: Agent[], { agentId, modelId, effortId }: { agentId: string; modelId: string; effortId: string | null }, ofChat?: string): string {
+  const agent = agents.find(({ id }) => id === agentId);
+  const model = agent?.models.find(({ id }) => id === modelId);
+  return [agentId !== ofChat && (agent?.name ?? agentId), model && shortName(model.name), agent && effortId && effortName(agent, modelId, effortId)].filter(Boolean).join(', ');
+}
 
 const DEFAULT_EFFORT = 'Default effort';
 export const effortName = (agent: Agent, modelId: string, effortId: string | null) =>
@@ -441,7 +467,10 @@ function ChatChips({ tabId, chat: state }: { tabId: string; chat: ChatState }) {
   const limit = noLimit ? null : chat.limit;
   const spent = use && use.dollars !== null && use.dollars > 0 && (use.isPartial ? dollarsAtLeast(use.dollars) : dollars(use.dollars));
   const effort = agent && chat.effortId && effortName(agent, chat.modelId, chat.effortId);
-  const label = [model?.name, effort].filter(Boolean).join(', ');
+  const usual = useEngine((state) => state.withSpecialists);
+  const withSpecialists = withSpecialistsOf(chat);
+  const special = withSpecialists !== usual && !chat.byItself && nameOfChoice(withSpecialists).toLowerCase();
+  const label = [model?.name, effort, special].filter(Boolean).join(', ');
 
   const update = (change: { modelId?: string; effortId?: string | null }) =>
     void attempt(chat.id, () => request('updateChat', { chatId: chat.id, ...change }));
@@ -457,6 +486,7 @@ function ChatChips({ tabId, chat: state }: { tabId: string; chat: ChatState }) {
       { head: 'Model, from the next message on' },
       ...modelItems(anchor, agent, chat.modelId, (modelId) => update({ modelId })),
       ...(efforts.length ? [{ head: 'Effort' }, ...efforts] : []),
+      ...specialistItems(tabId),
       ...(back.length ? [{ head: 'Agent' }, ...back] : []),
       ...(place?.list.length === 1 ? [{ head: 'Repository' }, addItem(anchor, place)] : []),
     ]);
@@ -479,6 +509,7 @@ function ChatChips({ tabId, chat: state }: { tabId: string; chat: ChatState }) {
           <span>
             {name}
             {effort && <span className="effort">, {effort}</span>}
+            {special && <span className="effort">, {special}</span>}
           </span>
           <Icon name="keyboard_arrow_down" />
         </button>

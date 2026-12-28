@@ -1,5 +1,5 @@
 import { wanted } from './asks.ts';
-import { ProblemError, repositoriesOf, toProblem, type Agent, type Attachment, type Pointed, type Problem, type Source } from '../../protocol/index.ts';
+import { ProblemError, repositoriesOf, toProblem, type Agent, type Attachment, type Pointed, type Problem, type Source, WITH_SPECIALISTS, withSpecialistsOf, type WithSpecialists } from '../../protocol/index.ts';
 import { engineState, onBack, request, subscribe } from '../client.ts';
 import { drawNow, focusInside, panelElement } from '../lib/focus.ts';
 import { isTextList } from '../lib/check.ts';
@@ -261,7 +261,7 @@ async function start(tabId: string, asked?: Start) {
   const now = resolve(engineState(), choice);
   const gone = asked && goneSince(asked, choice, now);
   if (gone) return setProblem(tabId, gone);
-  const { project, agent, model, effortId, modeId, limit, repositories } = now;
+  const { project, agent, model, effortId, modeId, limit, withSpecialists, repositories } = now;
   if (project && agent?.problem) {
     // The reason is on screen for as long as it is true. The message waits in the box.
     setProblem(tabId, undefined);
@@ -275,7 +275,7 @@ async function start(tabId: string, asked?: Start) {
     if (!model) throw new ProblemError('agent-unavailable', `${agent.name} has no models to choose from.`, 'Choose another agent, or start Puffin again.');
     const projectId = project?.id ?? (await beginPlugin(tabId, text || files[0]!.name.replace(/\.[^.]*$/, ''), choice.studio!.from));
     if (!projectId) return;
-    await deliver(putOnItsWay(tabId, text, { projectId, agentId: agent.id, modelId: model.id, effortId, modeId, limit, repositories: !project || repositories === project.repositories ? null : repositories }, { pointed: points.get()[tabId], files, sources: linksOf(tabId) }));
+    await deliver(putOnItsWay(tabId, text, { projectId, agentId: agent.id, modelId: model.id, effortId, modeId, limit, withSpecialists, repositories: !project || repositories === project.repositories ? null : repositories }, { pointed: points.get()[tabId], files, sources: linksOf(tabId) }));
     readWarnings(agent);
   });
 }
@@ -428,6 +428,19 @@ export function modeOf(tab: Tab): { all: ModeChoice[]; nowId: string | null; has
   };
   const hasSandbox = repositoriesOf(state, chat ?? start).some(({ sandbox }) => sandbox);
   return { all: modesFor(agent, modelId, talk && isWorking(talk) ? talk.chat.modeId : null), hasSandbox, nowId: chat ? chat.modeId : start.modeId, pick: (mode) => void pick(mode) };
+}
+
+/** When the agent of the chat in this tab asks specialists, and how to change it. The chat may not have started. Null where the user does not choose it. */
+export function specialistsIn(tab: Tab): { now: WithSpecialists; pick: (one: WithSpecialists) => void } | null {
+  const state = engineState();
+  const chat = tab.about === null ? undefined : state.chats.get(tab.about)?.chat;
+  if (tab.kind !== 'chat' || (tab.about !== null && !chat) || chat?.byItself || chat?.lead) return null;
+  const pick = async (withSpecialists: WithSpecialists) => {
+    if (!chat) choose(tab.id, { withSpecialists });
+    else if (!(await attempt(chat.id, () => request('updateChat', { chatId: chat.id, withSpecialists })))) return;
+    say(`When your agent may bring in specialists: ${WITH_SPECIALISTS.find(({ id }) => id === withSpecialists)!.name}`);
+  };
+  return { now: chat ? withSpecialistsOf(chat) : resolve(state, choices.get()[tab.id] ?? lastChoice.get()).withSpecialists ?? state.withSpecialists, pick: (one) => void pick(one) };
 }
 
 export async function takeBack(chatId: string, messageId: string) {

@@ -42,17 +42,23 @@ export async function gitPlaces({ repository, folder, innerProjects }: Where): P
 export interface TurnPlaces extends Pick<GitPlaces, 'worktrees' | 'closed'> {
   /** The folders with commits and settings, of the repositories that the agent may change. */
   gitFolders: string[];
+  /** Those of the others. */
+  gitToRead: string[];
   /** By the top of each repository. */
   branches: Map<string, NonNullable<GitPlaces['branches']>>;
 }
+
+/** All that belongs to a repository. A project can be a part of it. */
+export const topOf = ({ folder, repository }: Pick<Where, 'folder' | 'repository'>) => repository ?? folder;
 
 /** What is only to read is closed as a whole. */
 export async function placesOf({ repositories, innerProjects }: Pick<TurnInput, 'repositories' | 'innerProjects'>): Promise<TurnPlaces> {
   const all = await Promise.all(repositories.map(async (one) => ({ ...one, ...(await gitPlaces({ ...one, innerProjects: innerProjects.filter(({ folder }) => isInside(one.folder, folder)) })) })));
   return {
     worktrees: all.flatMap(({ worktrees }) => worktrees),
-    closed: all.flatMap(({ closed, access, repository, folder }) => [...closed, ...(access === 'read' ? [repository ?? folder] : [])]),
+    closed: all.flatMap(({ closed, access, repository, folder }) => [...closed, ...(access === 'read' ? [topOf({ repository, folder })] : [])]),
     gitFolders: all.flatMap(({ gitFolder, access }) => (gitFolder && access === 'change' ? [gitFolder] : [])),
+    gitToRead: all.flatMap(({ gitFolder, access }) => (gitFolder && access === 'read' ? [gitFolder] : [])),
     branches: new Map(all.flatMap(({ repository, branches }) => (repository && branches ? [[repository, branches]] : []))),
   };
 }

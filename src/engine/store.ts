@@ -149,8 +149,11 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   `,
   // Nothing is different in the tables. A question can stay open after its turn, and an older app would let it expire, or show it as one that holds up the agent.
   '',
-  // Kept free for the specialists.
-  '',
+  // Specialists: what each run of one began with. And a chat can hold a look, which an older app does not know.
+  `
+  create table if not exists instructions (chatId text not null, at integer not null, text text not null) strict;
+  create index if not exists instructionsOfChat on instructions (chatId);
+  `,
   // Nothing is different in the tables. A message can be about several issues and pull requests, and an older app would forget all but the first.
   '',
 ];
@@ -206,7 +209,7 @@ const SAID = 'said ';
 /** By chat, what its agent still has to hear: see round-facts.ts. */
 export const OF_ROUNDS = 'round-facts ';
 /** For a mark without words. */
-const BROKEN: Problem = { code: 'agent-failed', message: 'The database was damaged, and a part of this team could not be read. So Puffin stopped it, and cannot tell what is not done. What was not handed in is still in the copies of its workers.', fix: 'This team cannot go on. Accept or throw away the result, or write to the lead what is still to do.' };
+const BROKEN: Problem = { code: 'agent-failed', message: 'The database was damaged, and a part of this team could not be read. So Puffin stopped it, and cannot tell what is not done. What was not handed in is still in the copies of its workers.', fix: 'This team cannot go on. Accept or throw away the result, or write to your agent what is still to do.' };
 const IS_WORKER = `body ->> '$.lead.chatId'`;
 
 /** The database. Every write also adds the numbered change that windows follow. */
@@ -508,7 +511,7 @@ export class Store {
     if (!old.length) return;
     this.write(() => {
       for (const { id } of old) {
-        for (const table of ['task', 'agentMessage', 'item', 'turn', 'session', 'sessionBefore', 'prompt', 'received', 'picture', 'file']) this.db.prepare(`delete from ${table} where chatId = ?`).run(id!);
+        for (const table of ['task', 'agentMessage', 'item', 'turn', 'session', 'sessionBefore', 'prompt', 'received', 'picture', 'file', 'instructions']) this.db.prepare(`delete from ${table} where chatId = ?`).run(id!);
         this.removeSetting(OF_ROUNDS + String(id));
         this.db.prepare('delete from chat where id = ?').run(id!);
       }
@@ -641,6 +644,17 @@ export class Store {
 
   removePluginVersion(pluginId: string, hash: string) {
     this.db.prepare('delete from pluginVersion where pluginId = ? and hash = ?').run(pluginId, hash);
+  }
+
+  /** The words with which a specialist in this chat began, when they differ from the last time. */
+  addInstructions(chatId: string, text: string, at = Date.now()) {
+    if (this.instructions(chatId).at(-1)?.text === text) return;
+    this.db.prepare('insert into instructions (chatId, at, text) values (?, ?, ?)').run(chatId, at, text);
+  }
+
+  /** The oldest first. */
+  instructions(chatId: string): { at: number; text: string }[] {
+    return this.db.prepare('select at, text from instructions where chatId = ? order by rowid').all(chatId).map(({ at, text }) => ({ at: Number(at), text: String(text) }));
   }
 
   prompts(): Prompt[] {
@@ -913,7 +927,7 @@ export class Store {
     return Number(row!.next);
   }
 
-  snapshot(): Omit<Snapshot, 'agents' | 'plugins' | 'lowRoom' | 'programs' | 'summary'> {
+  snapshot(): Omit<Snapshot, 'specialists' | 'withSpecialists' | 'agents' | 'plugins' | 'lowRoom' | 'programs' | 'summary'> {
     return {
       projects: this.projects(),
       repositories: this.repositories(),

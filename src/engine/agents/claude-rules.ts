@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs';
 import { basename, isAbsolute, join, matchesGlob, relative, resolve } from 'node:path';
-import { RESERVED } from '../guard.ts';
+import { sendingsIn } from '../guard.ts';
 import { isInside, realPath } from '../paths.ts';
-import { readScript } from '../shell.ts';
+import { readScript, RESERVED } from '../shell.ts';
 import { changedFile, hostOf, type ToolInput } from './claude-tools.ts';
 
 // `claude` has one set of rules for a session. With several repositories, what is allowed in one may
@@ -64,6 +64,17 @@ export function isAllowed(rules: string[], folder: string, folders: string[], na
   const [, server] = /^(mcp__.+?)__/.exec(name) ?? [];
   return server !== undefined && rules.some((rule) => rule === name || rule === server || rule === `${server}__*`);
 }
+
+/** Whether one of these can let a part of this command run by itself, although Puffin cannot tell what that part does. */
+export const skipsCheck = (rules: string[], source: string): boolean => {
+  const words = sendingsIn(source)?.map((one) => one.words);
+  // Without the words, any rule about a program that is named in it.
+  if (!words) return rules.some((rule) => rule === 'Bash' || source.includes(/^Bash\((\w+)/.exec(rule)?.[1] ?? '\n'));
+  return rules.some((rule) => {
+    const [, content] = /^Bash(?:\((.*)\))?$/s.exec(rule) ?? [undefined, null];
+    return content === undefined ? rule === 'Bash' : content !== null && words.some((some) => matches(content, some.map(({ text, known }) => (known ? text : '\u0000')).join(' ')));
+  });
+};
 
 /** As `claude` reads it: a star stands for anything, and at the end also for nothing. */
 function matches(rule: string, command: string): boolean {

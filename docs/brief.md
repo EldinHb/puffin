@@ -22,7 +22,7 @@ Like VS Code: a minimal icon rail on the far left, the chosen category's content
 ## Workflow
 Brief -> Plan -> Build -> Check -> Accept.
 1. The user chats with one lead agent. Small jobs it does alone, with no ceremony.
-2. For bigger work it proposes a plan and a team; the user approves both.
+2. For bigger work it proposes a plan and a team of specialists; the user approves both, or chose “By itself” for this chat. That is a yes to the start of a team and to nothing else.
 3. Agents build in separate git worktrees and message each other. The user can read along; only the lead talks to the user.
 4. A different agent reviews. The user gets the diff, test results and known gaps.
 5. A push, merge or post waits for the user's yes, unless they chose Full access for that chat.

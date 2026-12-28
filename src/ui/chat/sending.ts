@@ -1,4 +1,4 @@
-import { Attachment, Pointed, Source, toProblem, type ProjectRepository } from '../../protocol/index.ts';
+import { Attachment, Pointed, Source, toProblem, type ProjectRepository, type WithSpecialists } from '../../protocol/index.ts';
 import { engineState, request, subscribe } from '../client.ts';
 import { isRecord } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
@@ -16,6 +16,8 @@ export interface ChatStart {
   /** Null for what the project has. */
   repositories: ProjectRepository[] | null;
   limit: number | null;
+  /** Null, or not there in one of an earlier version, for what the settings say. */
+  withSpecialists?: WithSpecialists | null;
 }
 
 export interface Sending {
@@ -105,8 +107,8 @@ export async function carryOut({ id, key, text, start, pointed, files, sources, 
     for (;;) {
       try {
         if (start) {
-          const { modeId, repositories, ...rest } = start;
-          return (await request('startChat', { ...rest, ...(modeId && { modeId }), ...(repositories && { repositories }), ...words })).chatId;
+          const { modeId, repositories, withSpecialists, ...rest } = start;
+          return (await request('startChat', { ...rest, ...(modeId && { modeId }), ...(repositories && { repositories }), ...(withSpecialists && { withSpecialists }), ...words })).chatId;
         }
         await request('sendMessage', { chatId: key, ...words, ...(repliesTo && { repliesTo }) });
         return key;

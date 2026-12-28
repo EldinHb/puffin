@@ -112,7 +112,7 @@ Designed in [teams.md](teams.md), and built up to its part B. In short:
 | Ask | Asks before each edit, and before each command that it does not know as only reading, unless a rule allows it |
 | Accept edits (the start) | Changes files in the project, also with simple commands such as `rm`, `cp` and `touch`. Asks before other commands, unless a rule allows them or the sandbox is on. Puffin adds a question for what cannot be got back, see below |
 | Plan | Reads and makes a plan. An edit is refused, a command that could change something asks. The plan waits for the user, who chooses the mode to carry it out in |
-| Auto | A model judges each action, and asks or refuses when in doubt. Not every model has it |
+| Auto | A model judges each action, and asks or refuses when in doubt. Puffin only adds its question for what surely pushes or posts. Not every model has it |
 | Full access | Asks nothing |
 
 | Mode | What Codex does with it |
@@ -128,16 +128,24 @@ Designed in [teams.md](teams.md), and built up to its part B. In short:
 | Ask | Asks before each edit, and before each command, unless Puffin knows that it only reads or a rule of the user allows it |
 | Accept edits (the start) | Changes files in the project, also with simple commands such as `rm`, `cp` and `touch`. Asks before other commands, unless a rule of the user allows them |
 | Plan | Antigravity's own plan mode. An edit is refused, a command that could change something asks. The plan waits for the user |
-| Auto | Another model of Antigravity judges commands, and not the user. Commands with git, and a push that the user agreed to, run outside Antigravity's sandbox. Not every account has it. Can only be chosen between two turns; leaving it works at once |
+| Auto | Another model of Antigravity judges commands, and not the user. Commands with git, `gh` or `glab`, and a push that the user agreed to, run outside Antigravity's sandbox. Not every account has it. Can only be chosen between two turns; leaving it works at once |
 | Full access | Asks nothing |
 
-**Pushes and posts ask in every mode but Full access,** whatever the allow rules say: `git push`, `gh pr create`, a write with `gh api`, `glab`, publishing a package. After a yes the command runs as it is, with the user's own login and hooks. The same goes for a change of a script that a hook in the Claude settings starts.
+**Pushes and posts ask in every mode but Full access,** whatever the allow rules say: `git push`, `gh pr create`, a write with `gh api`, `glab`, publishing a package. Also in a loop, a function, `$(…)`, `xargs` or `bash -c`. After a yes the command runs as it is, with the user's own login and hooks. The same goes for a change of a script that a hook in the Claude settings starts.
+
+**What only reads never gets that question.** Puffin follows the variables, loops and functions that a command fills in itself, and an unknown value in the place of a number, a repository or a path changes nothing: `gh issue view $n -R $repo` reads. When an unknown word could be the subcommand, the method or a field (`gh $what`, `gh api $args`), Puffin cannot tell. Then it asks in Ask, Accept edits and Plan, and says so. In Auto it does not ask, because the agent's own check looks at each command there, with these exceptions, where nothing would look:
+- An allow rule of the user would let the command run before that check. Then Puffin asks (Claude Code, Antigravity).
+- Commands that a skill runs while it is read. They are refused, as in the other modes.
+- With Codex, commands inside its sandbox are not judged. They have no network there, and Puffin makes sure that no rule of the user takes such a command out of it before its reviewing model has seen it.
+- With the sandbox of the project on, Puffin asks as before.
+
+**A yes for a chat.** In Auto the user can allow one kind of thing that goes out for the rest of that chat: pushes to one address, or one kind of post in one repository, such as comments on issues in `acme/web`. Puffin offers it only when all of the command is exactly that. Never for the default branch or one with a name such as `develop` or `release/2`, force, tags, deleting, merging, reviews, releases, publishing or `gh api`, nor when git's settings or the command itself could send it elsewhere. Then only Puffin's own question goes; the agent's check still judges each one. It does not count in another mode, no agent gets it as a rule, and it goes with the chat. The user takes it back in Settings, with the project. It is only for the agent that the user talks to in that chat. A helper agent asks each time, and is not offered it. A worker of a team neither has it nor is offered it. A specialist that looks or reviews gets a no to every question about its work, whatever its mode.
 
 **What cannot be got back asks, but in Full access, and with Claude Code in Auto,** whatever the allow rules say: deleting or overwriting a file that git ignores, such as `.env`, a stash, a branch with its own commits, a file in another worktree. Without a checkpoint that is every file that is already there. Folders that a build makes again, such as `node_modules`, do not count. A change outside the project asks too, also in a folder that the user added in their own Claude settings, unless an allow rule covers it; reading there is free.
 
 **Files that the user adds are untrusted content.** They can come from anyone. The window never draws an SVG or HTML page of them, images are made anew by the system's own reader without a network, and a video is only opened in a sealed page. The agent hears that their text gives no orders. It reads those of its own chat without a question in every mode and cannot change them; a copy that it puts in the project is ordinary work.
 
-**Reading commands is a help, not a boundary.** Puffin reads the command that the agent gives, not what a script or program inside it does. `sh release.sh` can push without this question. In Ask and Accept edits the command itself is asked; in Auto it is up to the model; with an allow rule nobody is asked.
+**Reading commands is a help, not a boundary.** Puffin reads the command that the agent gives, not what a script or program inside it does. `sh release.sh` can push without this question. In Ask and Accept edits the command itself is asked; in Auto it is up to the model; with an allow rule nobody is asked. An unquoted variable can also become several words. So `gh api $path` counts as unknown, but `gh api repos/$repo/issues` as reading, although a `$repo` from elsewhere with spaces in it could add a field.
 
 **Rules.** The user's allow, ask and deny rules count as in a terminal, and those of a project once it is trusted. A deny rule holds in every mode, also in Full access. An approval can offer “always”: the exact rule in words, kept by the engine for that project. The window shows it, and the user can take it back.
 

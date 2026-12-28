@@ -105,6 +105,19 @@ test('commands that only read, simple changes in the project, and the rest', () 
   ]) expect(does(command), command).toBe('other');
 });
 
+test('a loop and a condition do what is in them, with the values that they fill in', () => {
+  const does = (command: string) => whatItDoes(command, folder, [folder]);
+  for (const command of [
+    'for f in a.txt b.txt; do echo "== $f"; head -5 "$f"; done', 'for f in src/*.ts; do wc -l "$f"; done', 'if git diff --quiet; then git log -1; else git diff; fi',
+    'n=5; tail -n $n a.txt', 'for d in api web; do git log --oneline -- $d | head -3; done',
+  ]) expect(does(command), command).toBe('reads');
+  expect(does('for f in a b; do touch $f.txt; done')).toBe('edits');
+  for (const command of [
+    'for f in a.txt ~/.ssh/id_rsa; do cat $f; done', 'for f in a ../../x; do touch $f; done', 'for f in $(node x.js); do cat $f; done', 'for d in a ..; do cd $d; touch x; done', 'for f in a b; do node $f; done',
+    'path=(.); ls', 'path=.; ls', 'for path in .; do ls; done', 'for PATH in .; do ls; done', 'for x in a; do ls; PATH=.; done', 'c=rm; c=node; $c x', 'x=cat; read x; $x a', 'ls() { node x.js; }; ls',
+  ]) expect(does(command), command).toBe('other');
+});
+
 test('a yes for good covers what it says and nothing more', () => {
   const words = (command: string) => ruleFor(command)?.words ?? null;
   expect(words('npm test')).toBe('any single `npm test …` command, in this project');

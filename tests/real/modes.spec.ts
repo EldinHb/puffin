@@ -437,6 +437,23 @@ test('a yes that also puts the chat in Auto runs this one, and from then on `cla
   expect(steps(real).filter(({ about }) => about)).toMatchObject([{ title: 'Auto’s check does not answer now', about: expect.stringContaining('Claude Code refused one action') as unknown }]);
 });
 
+test('in Auto what only reads asks nothing, what nobody can tell goes to the check of `claude`, and what goes out still asks', async ({ real }) => {
+  const reads = 'for n in 12 13; do gh issue view $n -R acme/web --json title; done';
+  const unclear = 'what=$(node -p "[\'is\',\'sue\'].join(\'\')"); gh $what list';
+  const sends = 'for n in 12 13; do gh issue comment $n -R acme/web -b Done; done';
+  const model = await real.openScripted([[bash(reads)], [bash(unclear)], [bash(sends)], [bash('git push origin HEAD:frost')]]);
+  real.modeId = 'auto';
+  await real.start('Go.');
+  const asked = await real.answerAll(false);
+  await real.until('Done');
+  expect(asked.map(({ detail }) => detail)).toEqual([sends, 'git push origin HEAD:frost']);
+  expect(asked[0]).toMatchObject({ forChat: 'comments on issues in acme/web' });
+  expect(asked.map(({ byAgent }) => byAgent)).toEqual([undefined, undefined]);
+  const judged = model.requests.filter((one) => one.includes('security monitor'));
+  expect(judged.some((one) => one.includes('gh $what list'))).toBe(true);
+  expect(real.pushed()).toBe('');
+});
+
 test('a service that fails after a command that Auto could not check is a failure of the turn', async ({ real }) => {
   await real.openScripted(({ results }) => (results ? { status: 400 } : [bash('node -p 41+2')]));
   real.modeId = 'auto';

@@ -26,11 +26,17 @@ const approval = (state: ApprovalItem['state'], number = 5): ApprovalItem => ({
   kind: 'approval', title: 'Run', detail: 'ls', note: null, reason: null, helper: null, address: null, repositoryId: null, always: null, forProject: false, state, allowed: null,
 });
 const snapshot = (extra: Partial<Snapshot> = {}): Snapshot => ({
-  projects: [], repositories: [], agents: [], chats: [chat('a'), chat('b')], turns: [], items: [], workers: [], tasks: [], plugins: [], prompts: [], lowRoom: null, programs: [], later: [], summary: null, ...extra,
+  projects: [], repositories: [], agents: [], chats: [chat('a'), chat('b')], turns: [], items: [], workers: [], tasks: [], plugins: [], prompts: [], specialists: [], withSpecialists: 'ask', lowRoom: null, programs: [], later: [], summary: null, ...extra,
 });
 const start = (extra?: Partial<Snapshot>) => nextState(emptyState, { type: 'welcome', seq: 0, snapshot: snapshot(extra) });
 const change = (state: ClientState, ...changes: Change[]) =>
   changes.reduce((now, one, index) => nextState(now, { type: 'change', seq: index + 1, change: one }), state);
+
+test('a chat has a status when its team is there and its workers are not yet', () => {
+  const working = change(start({ turns: [turn('done')] }), { type: 'chat', chat: { ...chat('a'), team: { itemId: 'plan', state: 'working', problem: null, messages: 0 } } });
+  expect(working.chats.get('a')!.team).toBeUndefined();
+  expect(chatStatus(working.chats.get('a')!)).toMatchObject({ state: 'working' });
+});
 
 test('streamed text is added to its item and leaves the rest as it was', () => {
   const before = change(start(), { type: 'item', item: text('one', 1, 'Hello') }, { type: 'item', item: text('two', 2) });

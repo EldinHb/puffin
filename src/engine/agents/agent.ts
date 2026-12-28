@@ -2,12 +2,16 @@ import type { GivenFiles } from './given-files.ts';
 import type { GitRequest } from '../git-tool.ts';
 import type { PushRequest } from '../push.ts';
 import type { AgentTool } from '../../plugin-api/index.ts';
-import type { Access, Agent, AgentMode, PlanItem, QuestionItem, ChangedFile, StepItem, Usage } from '../../protocol/index.ts';
+import type { Access, Agent, AgentMode, ChangedFile, PlanItem, QuestionItem, Specialist, StepItem, Usage } from '../../protocol/index.ts';
 
 /** What the engine asks of an agent. There is one of these per kind of agent. */
 export interface AgentAdapter {
   /** It can hold to `TurnInput.isAlone`. Without it no chat that Puffin runs by itself gets this agent. */
   worksAlone?: boolean;
+  /** It can hold to `TurnInput.isLook`. Without it no specialist looks with this agent. */
+  onlyLooks?: boolean;
+  /** Also then its connection stays open, because its model is there. Its commands are looked at instead. It says so to the user with `agent.staysOnline`. */
+  staysOnline?: boolean;
   /** It can watch a video itself. The others get pictures from it. */
   readonly seesVideo?: boolean;
   /** It has no tool that opens a PDF. It gets the text of one in a file. */
@@ -81,6 +85,8 @@ export interface TurnRepository {
   servers: string[];
   /** What the user allowed this agent for good here. */
   allowRules: string[];
+  /** What the user allowed it only in this chat, while it is in Auto (`chat-choice.ts`). Not for the agent itself. Without it nothing can be allowed so: a worker of a team, and a chat that Puffin runs. */
+  chatRules?: string[];
 }
 
 export interface TurnInput {
@@ -103,6 +109,12 @@ export interface TurnInput {
    * allow rules of the user, and no sight of their keys and own files (see `private.ts`). What would ask in any other turn is refused.
    */
   isAlone?: boolean;
+  /**
+   * With `isAlone`: it looks at the work of another agent, and nobody made a copy for it. So the folders are those in which
+   * the other one may be working. Who reviews in a team has this too, in a copy. Nothing in them can change, whatever the mode is. The system itself holds it to
+   * that, not only our check. When that is not possible the turn must fail. It does get `files`.
+   */
+  isLook?: boolean;
   /** Then: what the user opened for it, to read. Ports of this computer in it are not for the agent. */
   opened?: string[];
   /** The user may not be there to answer: a turn alone, one of a worker, and a run of a schedule. What asks waits all the same, but nothing asks that could also go another way. */
@@ -131,12 +143,15 @@ export interface TurnInput {
 export interface Plan {
   /** For the user: why more than one agent. */
   reason: string;
-  /** Without an agent it is the same as the lead. */
-  workers: { name: string; agent: string | null }[];
-  /** None at all means: only a review of the work that this chat has. */
-  tasks: { title: string; text: string; worker: string; after: string[] }[];
-  /** The user asked for a team in so many words, so that it is not refused because one agent is enough. */
-  userAsked: boolean;
+  /**
+   * None at all means: only a review of the work that this chat has. `worker` is the name of a specialist, or of one who is in the team
+   * already. “Frontend 2” is a second Frontend.
+   */
+  tasks: { title: string; text: string; /** For the user, in a few words: why this worker. */ why?: string | undefined; worker: string; after: string[] }[];
+  /** Who looks at all of it at the end. Without them it is the Reviewer, when that one is on. */
+  reviewers?: { specialist: string; why?: string | undefined }[] | undefined;
+  /** With which the user asked for a team, exactly as they wrote it. Then it is not refused because one agent is enough. */
+  userWords?: string | null | undefined;
 }
 
 /** What a lead changes in the plan while the team works. Tasks and workers go by their titles and names. */
@@ -154,6 +169,12 @@ export interface TaskChange {
  */
 export interface TeamCalls {
   role: 'none' | 'lead' | 'worker' | 'reviewer';
+  /** That can be in a plan. */
+  specialists: Pick<Specialist, 'name' | 'line' | 'mayChange'>[];
+  /** The agent proposes a team only when the user asked for one. */
+  onlyAsked: boolean;
+  /** A plan starts without a question, because the user chose that for this chat. */
+  startsItself: boolean;
   /** Waits for the user. */
   propose(plan: Plan): Promise<string>;
   message(message: { to: string[]; text: string; needsAnswer: boolean }): string;
@@ -195,7 +216,7 @@ export interface TurnEvents {
    * happens; without it, that is the first one. `inAuto` when this is known to be nothing that Auto would ask the user too, such as a push:
    * then the user can put the chat in Auto with the same yes.
    */
-  approve(ask: { title: string; detail: string; reason: string | null; note?: string | null; helper?: string | null; address?: string; always?: Always; repositoryId?: string; inAuto?: boolean; /** It is about a tool of a plugin, and `always` holds in every chat. */ isTool?: boolean }): Promise<boolean>;
+  approve(ask: { title: string; detail: string; reason: string | null; note?: string | null; helper?: string | null; address?: string; always?: Always; repositoryId?: string; inAuto?: boolean; /** It is about a tool of a plugin, and `always` holds in every chat. */ isTool?: boolean; /** Not Puffin but the agent asks. */ byAgent?: boolean; /** What the user can allow for the rest of this chat. */ forChat?: Always }): Promise<boolean>;
   /** Waits for the user. Rejects when the turn is stopped. */
   ask(question: Question): Promise<Answer>;
   /** Shows a finished plan and waits. With a mode in the answer, the agent goes on in that mode. */

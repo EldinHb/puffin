@@ -172,7 +172,7 @@ test('a push with force names what the remote loses', async ({ garden }) => {
   const card = garden.view.getByRole('region', { name: 'Approval' });
   await expect(card.getByRole('heading')).toHaveText('Overwrite a branch on the remote');
   await expect(card.locator('pre')).toContainText('Somebody else’s work');
-  await expect(card).toContainText('This is a push with force.');
+  await expect(card).toContainText('Puffin asks this, because this is a push with force.');
 });
 
 test('without a checkpoint the user decides whether the agent goes on', async ({ garden }) => {

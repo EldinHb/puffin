@@ -1,7 +1,8 @@
 import { join, relative, resolve, sep } from 'node:path';
-import { RUNNERS, SHELLS } from '../guard.ts';
+import { SHELLS } from '../guard.ts';
 import { isInside, realPath } from '../paths.ts';
-import { readScript, type Command, type Word } from '../shell.ts';
+import { readScript, RESERVED, RUNNERS, type Command, type Word } from '../shell.ts';
+import { filled } from '../values.ts';
 import { leavesFolder, readsKeys, ruleInWords } from './claude-tools.ts';
 
 // Codex does everything with commands, also reading and searching. These find the ones that only read,
@@ -55,11 +56,15 @@ export type Does = 'reads' | 'edits' | 'other';
 /** What a command does at most. "edits" is only for files of these projects that no program runs by itself. */
 export function whatItDoes(source: string, cwd: string, projects: string[], rules: string[] = [], /** With files that the user gave, to copy from. */ given?: string): Does {
   if (isNothing(source)) return 'reads';
-  const { commands, complete } = read(source);
+  const { commands, complete } = read(source, true);
   if (!complete || !commands.length) return 'other';
+  // In a loop or a function it is not certain where the next one starts.
+  const places = (some: Command[]) => some.filter(({ words }) => words.some(({ text }) => text === 'cd')).length;
+  if (places(commands) !== places(read(source).commands)) return 'other';
   let does: Does = 'reads';
   let at = cwd;
-  for (const command of commands) {
+  for (const found of commands) {
+    const command = { ...found, words: withoutSigns(found.words) };
     const [first, ...args] = command.words;
     const one = command.words.length ? ofCommand(command, at, projects, rules, given) : 'reads';
     const written = command.writes.filter(({ text, known }) => !(known && text === '/dev/null'));
@@ -70,6 +75,20 @@ export function whatItDoes(source: string, cwd: string, projects: string[], rule
     at = resolve(at, args[0]!.text);
   }
   return does;
+}
+
+/**
+ * Without the words of loops and conditions around it. Of a value for a variable of the script itself
+ * nothing is left either: where it is used, it is filled in. Another one can say which program runs.
+ */
+function withoutSigns(given: Word[]): Word[] {
+  let words = given;
+  while (words[0]?.known && RESERVED.has(words[0].text) && words[0].text !== 'function') words = words.slice(1);
+  const isOwn = ({ text, list }: Word) => !list && /^(?!(path|fpath|cdpath|manpath|module_path)=)[a-z_][a-z\d_]*=/.test(text);
+  if (words.length > 0 && words.every(isOwn)) return [];
+  const first = words[0]?.text;
+  if (first === 'for') return isOwn({ ...words[1]!, text: `${words[1]?.text}=` }) && words.slice(3).every(({ known, pattern }) => known || pattern) ? [] : words;
+  return words.length === 1 && ['done', 'fi', '}'].includes(first!) ? [] : words;
 }
 
 function ofCommand({ words, files }: Command, cwd: string, projects: string[], rules: string[], given?: string): Does {
@@ -119,9 +138,9 @@ export function closedPlace(project: string, path: string): string | null {
   return ['.codex', '.agents', '.agent', '.gemini'].some((name) => parts.includes(name)) ? 'Files for agents can run commands, or tell an agent what to do.' : null;
 }
 
-function read(source: string): { commands: Command[]; complete: boolean } {
+function read(source: string, isFilled = false): { commands: Command[]; complete: boolean } {
   try {
-    return readScript(source);
+    return isFilled ? filled(source) : readScript(source);
   } catch {
     return { commands: [], complete: false };
   }

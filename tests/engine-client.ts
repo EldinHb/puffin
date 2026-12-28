@@ -135,7 +135,7 @@ export class TestClient {
 export async function start(pace = 0, agent?: AgentAdapter | AgentAdapter[], idleTime?: number, real?: (store: Store, queue: Queue) => Copies, plugins: EnginePlugin[] = agent ? [] : fakePlugins(pace), fetchPlugin: FetchPlugin = fakeFetch(pace)) {
   const copies = new ScriptedCopies(pace);
   const agents = agent ? [agent].flat() : (['fake', 'codex', 'antigravity'] as const).map((id) => new FakeAgent(pace, id, copies));
-  engine = await startEngine({ folder, socketPath: join(folder, 'engine.sock'), key: KEY, build: 'test', agents, plugins, fetchPlugin, copies: real ?? copies, idleTime, onDone: replaced });
+  engine = await startEngine({ folder, socketPath: join(folder, 'engine.sock'), key: KEY, build: 'test', agents, hasStage: !agent, plugins, fetchPlugin, copies: real ?? copies, idleTime, onDone: replaced });
   isOn = true;
 }
 /** Whether one runs that nobody stopped. */
@@ -148,7 +148,7 @@ export const stop = () => {
 
 /** An agent of which a test writes the turn itself. */
 export function agentThat(run: AgentAdapter['run'], describe = () => new FakeAgent().describe()): AgentAdapter {
-  return { run, describe };
+  return { run, describe, onlyLooks: true };
 }
 
 /** For what has to happen but is not measured: only the time limit of the test itself ends the wait, with the reason. */
@@ -176,6 +176,14 @@ export async function startChat(client: TestClient, text: string) {
   const projectId = await openTrusted(client, folder);
   const { chatId } = await client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: 'high', text });
   return chatId;
+}
+
+/** Specialists with these names, for a team in which a test says what each does. */
+export async function hire(client: TestClient, names: string[]) {
+  for (const name of names) {
+    if (client.state.specialists.some((one) => one.name === name)) continue;
+    await client.ask('saveSpecialist', { specialist: { name, line: 'does what the test says', text: `You are ${name}.`, mayChange: true, agent: 'like-chat', model: 'strong', effortId: null, projectId: null } });
+  }
 }
 
 export const until = (client: TestClient, chatId: string, status: string) =>

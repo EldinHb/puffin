@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { PullSettings, type AnyPull, type PullPlace, type TriedPull } from '../src/plugins/git/contract.ts';
 import type { PullStatus } from '../src/plugins/git/pull-status.ts';
-import { approvedAtOnce, grouped, loginOf, mergedAtOnce, ownWay, saysOf, troubles, withoutAsking } from '../src/ui/plugins/git/pull-list.ts';
+import { approvedAtOnce, grouped, isSaidByMerge, loginOf, mergedAtOnce, ownWay, saysOf, troubles, withoutAsking } from '../src/ui/plugins/git/pull-list.ts';
 import { inTrial, ofKinds, startOf, startOfMerges, withTyped } from '../src/ui/plugins/git/rule-text.ts';
 import { withoutUnseen } from '../src/ui/lib/theirs.ts';
 
@@ -43,6 +43,16 @@ describe('the list of all pull requests', () => {
     expect(saysOf({ status: { is: 'paused' } }, true)).toBe('Paused until you go on');
     expect(saysOf({ status: { is: 'to-merge' } }, false)).toBe('Ready to merge');
     expect(saysOf({ status: { is: 'to-merge' }, blocked: 'No.' }, false)).toBe('Cannot be merged yet');
+  });
+
+  test('leaves a reason to the merge part above, and says itself what is not there', () => {
+    const isSaid = (status: PullStatus, more: Partial<AnyPull> = {}, isMine = true) => isSaidByMerge({ ...pull(1, isMine, status), ...more });
+    expect(isSaid({ is: 'checks' })).toBe(true);
+    expect(isSaid({ is: 'to-merge' }, { blocked: 'No.' })).toBe(true);
+    expect(isSaid({ is: 'to-merge' })).toBe(false);
+    expect(isSaid({ is: 'checks' }, { blocked: 'It is a draft.' })).toBe(false); // The merge part gives another reason.
+    expect(isSaid({ is: 'turn' })).toBe(false);
+    expect(isSaid({ is: 'checks' }, {}, false)).toBe(false);
   });
 
   test('names the account only when there is one', () => {

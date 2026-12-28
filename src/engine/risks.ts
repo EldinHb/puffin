@@ -1,9 +1,10 @@
 import { existsSync, globSync, lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { git } from './git.ts';
-import { GIT_OPTIONS_WITH_VALUE, RESERVED, RUNNERS, SHELLS } from './guard.ts';
+import { GIT_OPTIONS_WITH_VALUE, SHELLS } from './guard.ts';
 import { isInside, realPath } from './paths.ts';
-import { readScript, type Command, type Word } from './shell.ts';
+import { RESERVED, RUNNERS, type Command, type Word } from './shell.ts';
+import { filled, type Scope } from './values.ts';
 
 // Finds commands that change or destroy work which a checkpoint does not hold, so that the user is asked first:
 // ignored files, other branches, stashes, old commits, checkpoints themselves.
@@ -61,7 +62,7 @@ export function changesOneOf(files: string[], source: string, folder: string): b
   if (!files.length) return false;
   const { targets, folders } = changedBy(source, folder);
   try {
-    for (const { files: named } of readScript(source).commands) add(named, folders, targets);
+    for (const { files: named } of filled(source).commands) add(named, folders, targets);
   } catch {
     // Not a command that can be read.
   }
@@ -114,7 +115,8 @@ function changedBy(source: string, folder: string, makers = new Set<string>()) {
   return { targets, folders, isUnclear };
 }
 
-const UNKNOWN_FILES = 'It changes or deletes files that are only known when it runs.';
+/** Then nobody can tell from the words whether it loses anything. */
+export const UNKNOWN_FILES = 'It changes or deletes files that are only known when it runs.';
 
 /** Why these files or folders cannot be got back from a checkpoint once they are gone, or null. */
 export async function destroysFiles(repository: string, paths: string[], worktrees: string[] = []): Promise<string | null> {
@@ -153,34 +155,35 @@ function whereItIs(path: string): string | null {
 /** Every program that a command starts, as far as that can be read in it. */
 export const callsIn = (source: string): Call[] => [...readAll(source, 0)].filter((found): found is Call => 'program' in found);
 
-function* readAll(source: string, depth: number): Generator<Call | Pick<Command, 'writes'>> {
+function* readAll(source: string, depth: number, scope?: Scope, given?: Word[]): Generator<Call | Pick<Command, 'writes'>> {
   if (depth > 5) return; // The guard asks for these.
   let commands: Command[];
   try {
-    ({ commands } = readScript(source));
+    ({ commands, scope } = filled(source, scope, given));
   } catch {
     return;
   }
   for (const command of commands) {
     let { words } = command;
     while (words[0] && (RESERVED.has(words[0].text) || /^\w+\+?=/.test(words[0].text))) words = words.slice(1);
-    yield* ofWords(words, command, depth, false);
+    yield* ofWords(words, command, depth, false, scope);
     if (command.writes.length) yield { writes: command.writes };
   }
 }
 
-function* ofWords(words: Word[], command: Command, depth: number, hasMore: boolean): Generator<Call | Pick<Command, 'writes'>> {
+function* ofWords(words: Word[], command: Command, depth: number, hasMore: boolean, scope: Scope): Generator<Call | Pick<Command, 'writes'>> {
   const [first, ...args] = words;
   if (!first?.known) return;
   const program = nameOf(first);
   if (SHELLS.test(program)) {
     const code = args.findIndex(({ text }) => /^-[a-z]*c[a-z]*$/i.test(text));
-    const script = code >= 0 ? args.slice(code + 1).find(({ text }) => !/^[-+]/.test(text)) : command.input?.kind === 'text' ? command.input.text : undefined;
-    if (script?.known) yield* readAll(script.text, depth + 1);
+    const at = code < 0 ? -1 : args.findIndex(({ text }, index) => index > code && !/^[-+]/.test(text));
+    const script = at >= 0 ? args[at] : code < 0 && command.input?.kind === 'text' ? command.input.text : undefined;
+    if (script?.known) yield* readAll(script.text, depth + 1, scope, at >= 0 ? args.slice(at + 2) : undefined);
     return;
   }
   if (program === 'eval') {
-    yield* readAll(args.map(({ text }) => text).join(' '), depth + 1);
+    yield* readAll(args.map(({ text }) => text).join(' '), depth + 1, scope);
     return;
   }
   if (RUNNERS.has(program)) {
@@ -188,8 +191,8 @@ function* ofWords(words: Word[], command: Command, depth: number, hasMore: boole
     const more = hasMore || ['xargs', 'parallel', 'find'].includes(program);
     for (const [index, word] of args.entries()) {
       const name = nameOf(word);
-      if (REMOVERS.has(name) || WRITERS.has(name) || SHELLS.test(name) || name === 'git' || name === 'eval') yield* ofWords(args.slice(index), command, depth, more);
-      else if (word.known && /\s/.test(word.text)) yield* readAll(word.text, depth + 1);
+      if (REMOVERS.has(name) || WRITERS.has(name) || SHELLS.test(name) || name === 'git' || name === 'eval') yield* ofWords(args.slice(index), command, depth, more, scope);
+      else if (word.known && /\s/.test(word.text)) yield* readAll(word.text, depth + 1, scope);
     }
   }
   yield { program, args, hasMore };

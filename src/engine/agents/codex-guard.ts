@@ -15,7 +15,7 @@ export interface HookCall {
 }
 
 /** What an agent has while Puffin runs it by itself. */
-const ALONE_TOOL = /^(Bash|apply_patch|update_plan|mcp__puffin__propose_\w+)$/;
+const ALONE_TOOL = /^(Bash|apply_patch|update_plan|mcp__puffin__(propose|team)_\w+)$/;
 /**
  * Tools of Codex that start no program and change no file of a project, by the names that the hook gets: that of
  * the group and that of the tool, without anything between. What helper agents do comes by the hook too.

@@ -27,6 +27,7 @@ import { versionOf, type AgentProgram } from './program.ts';
 import { askTool, copyTools, gitTools, isMember, ONLY_MAIN } from './puffin-tools.ts';
 import { codexSubscription, freeAt, type CodexUse, type Subscription } from './subscription.ts';
 import { HOOK_KEY, hookCommand, LONG_WAIT, NOT_CHECKED, startTurnServer, type TurnServer } from './turn-server.ts';
+import { withStrength } from './strength.ts';
 
 // Codex through `codex app-server`, the one the user installed and signed in to. One turn is one
 // process, which resumes the thread. Codex runs a hook of ours before each tool; see codex-guard.ts.
@@ -53,11 +54,11 @@ const DESCRIPTIONS: Record<string, string> = {
   ask: 'Asks before edits and commands, unless they only read or a rule allows them. The allow rules in your own Codex settings count too. Searching the web does not ask.',
   edits: 'Changes project files without asking if you can get them back, also with simple commands such as rm and cp. Outside the sandbox, other commands ask.',
   plan: 'Reads and makes a plan. Edits are refused, and commands that can change something ask. Searching the web does not ask.',
-  auto: 'Commands work in the project, without network. When one needs more, another model of Codex judges it, and not you. A push, a post and what no checkpoint has still ask you.',
+  auto: 'Commands work in the project, without network. When one needs more, another model of Codex judges it, and not you. What surely pushes or posts, and what no checkpoint has, still asks you.',
   full: 'Asks nothing, also not before a push or a change to your own folder. With the sandbox on, leaving it still asks. So does a tool that Puffin cannot read, and the browser asks once for each site where you signed in. Use it only where nothing can be lost.',
 };
 /** What judges in Auto is told to trust all that comes as a message of the user, and so do the words of a lead come. */
-const CODEX_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]!, onlyBetweenTurns: mode.id === 'auto', ...(mode.id === 'auto' && { notForWorkers: 'Codex would judge by what the lead says as if you said it.' }) }));
+const CODEX_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]!, onlyBetweenTurns: mode.id === 'auto', ...(mode.id === 'auto' && { notForWorkers: 'Codex would judge by what your agent says as if you said it.' }) }));
 
 /** For Codex, 2 is a no. */
 const HOOK_COMMAND = hookCommand('$PUFFIN_HOOK', `echo "${NOT_CHECKED}" >&2; exit 2`);
@@ -108,6 +109,7 @@ const ENDS_WITH_COMMAND = 'Codex ends everything that a command puts in the back
 
 export class CodexAgent implements AgentAdapter {
   readonly worksAlone = true;
+  readonly onlyLooks = true;
   /** It ends everything in the group of a command when that returns. Only what is still going on in a session lives on. */
   readonly leavesRunning = 'Run it as an ordinary command, without `&` or `nohup`, and leave its session open: with `&` it is ended as soon as your command returns.';
   readonly needsPdfText = true;
@@ -123,7 +125,7 @@ export class CodexAgent implements AgentAdapter {
       agent.warnings = await checkCodex(program);
       const { models, config, isSignedIn, subscription } = await this.lookUp(program, process);
       agent.subscription = subscription;
-      agent.models = models;
+      agent.models = withStrength('codex', models);
       this.modelNames = new Map(models.map(({ id, name }) => [id, name]));
       agent.defaultModelId = models.find(({ id }) => id === config.model)?.id ?? models[0]?.id ?? null;
       if (!isSignedIn) throw notSignedIn('Puffin notices it by itself.');
@@ -342,7 +344,7 @@ class CodexTurn {
       await greet(this.peer);
       const { config } = await this.peer.call<{ config: UserConfig }>('config/read', { includeLayers: false });
       await this.open(Object.keys(config.mcp_servers ?? {}));
-      const rules = [isAlone ? ALONE_RULES : RULES, ...(isAlone || isMember(this.turn) ? [] : [ASK_RULE]), ...(this.hasCopy && !isMember(this.turn) ? [MESSAGE_RULE] : []), ...(sandbox && !isAlone ? [isMember(this.turn) ? MEMBER_RULES : SANDBOX_RULES] : [])].join(' ');
+      const rules = [isAlone ? ALONE_RULES : RULES, ...(isAlone || isMember(this.turn) ? [] : [ASK_RULE]), ...(this.hasCopy && !isMember(this.turn) && !this.turn.isLook ? [MESSAGE_RULE] : []), ...(sandbox && !isAlone ? [isMember(this.turn) ? MEMBER_RULES : SANDBOX_RULES] : [])].join(' ');
       await this.talk(ofUser, instructionsFor(this.turn, rules, { names: config.project_doc_fallback_filenames ?? [], most: config.project_doc_max_bytes ?? undefined }));
       await this.events.findStarted();
       if (!signal.aborted && (await this.events.staysFor())) {
@@ -466,7 +468,7 @@ class CodexTurn {
     const all = (paths: string[], access: 'read' | 'write' | 'deny') => paths.map((path) => [path, access] as const);
     return Object.fromEntries([
       // Alone, what nobody names is closed, but ":minimal" has more than we want. A "deny" also hides that a folder is there, so not for those around the copy: git stops then.
-      ...(this.alone ? [...all([':minimal', ...system, ...this.alone.sight.open], 'read'), ...all(this.alone.sight.closed.filter((one) => ![...folders, this.alone!.room.folder, ...this.alone!.sight.open].some((path) => isInside(one, path))), 'deny')] : all([':root'], 'read')),
+      ...(this.alone ? [...all([':minimal', ...system, ...this.alone.sight.open, ...this.places.gitToRead], 'read'), ...all(this.alone.sight.closed.filter((one) => ![...folders, this.alone!.room.folder, ...this.alone!.sight.open].some((path) => isInside(one, path))), 'deny')] : all([':root'], 'read')),
       ...all([...(this.alone ? [this.alone.room.folder] : [':tmpdir', ':slash_tmp']), ...writable, ...gitFolders, ...ofWorktrees], 'write'),
       ...all([...closed, ...this.scripts, ...folders.flatMap((folder) => ['.codex', '.agents', '.claude', '.mcp.json'].map((name) => join(folder, name)))], 'read'),
       // Of what is in another, the inner one counts.

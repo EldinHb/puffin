@@ -146,6 +146,11 @@ export interface Sandbox {
   around(command: Start, rules: Rules, file?: string): Promise<Start>;
   /** A program that sees nothing but itself, and only talks over its pipes. */
   sealed(program: string, args: string[]): Start;
+  /**
+   * For an agent that only looks. It and what it starts write only in these places, whatever tool it has for it, and read of
+   * what is closed only what is open. It keeps the network, because its model is there.
+   */
+  looking(command: Start, places: { writes: string[]; /** Never, also inside of those. */ guarded: string[]; closed: string[]; open: string[] }): Start;
   /** For the system's own readers of files of others: no network, and it writes only in this folder. */
   reading(command: Start, room: string): Start;
   reports: Reports;

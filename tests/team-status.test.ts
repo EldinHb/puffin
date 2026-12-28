@@ -17,7 +17,7 @@ const finding = { text: 'x', round: 1, isSolved: false };
 interface Scene { tasks: Task[]; state?: Team['state']; turn?: Turn['state']; reviewing?: Turn['state']; items?: (ApprovalItem | ResultItem)[] }
 function chatWith({ tasks, state, turn, reviewing, items = [] }: Scene) {
   const now = nextState(emptyState, { type: 'welcome', seq: 0, snapshot: {
-    projects: [], repositories: [], agents: [], plugins: [], prompts: [], lowRoom: null, programs: [], later: [], summary: null, tasks, items,
+    projects: [], repositories: [], agents: [], plugins: [], prompts: [], specialists: [], withSpecialists: 'ask', lowRoom: null, programs: [], later: [], summary: null, tasks, items,
     chats: [aChat('lead', 'p', { team: team(state) })],
     workers: [worker('w', 'one'), worker('r', 'review')],
     turns: [aTurn('tl', 'lead'), ...(turn ? [aTurn('tw', 'w', { state: turn })] : []), ...(reviewing ? [aTurn('tr', 'r', { state: reviewing })] : [])],
@@ -31,20 +31,21 @@ test.each<[string, Scene]>([
   ['plan: Waits for its turn', { tasks: [aTask('one', { startedAt: null })] }],
   ['plan: Not started', { tasks: [aTask('one', { startedAt: null })], state: 'stopped' }],
   ['plan: Waits for “two”', { tasks: [aTask('one', { startedAt: null, after: ['two'] }), aTask('two', { number: 2 })] }],
+  ['plan: Waits for “two” and “three”', { tasks: [aTask('one', { startedAt: null, after: ['two', 'three'] }), aTask('two', { number: 2 }), aTask('three', { number: 3 })] }],
   ['plan: Waits for its turn', { tasks: [aTask('one', { startedAt: null, after: ['two'] }), aTask('two', { number: 2, ...taken })] }],
   ['build: Working', { tasks: [aTask('one')], turn: 'working' }],
   ['build: Asks for approval', { tasks: [aTask('one')], turn: 'working', items: [asks] }],
   ['build: Solving a clash', { tasks: [aTask('one', { check: check('returned', { clashes: ['a'] }) })], turn: 'working' }],
   ['build: Tests failed, trying again', { tasks: [aTask('one', { check: check('returned') })], turn: 'working' }],
   ['build: Working on 1 finding', { tasks: [aTask('one', { findings: [finding] })], turn: 'working' }],
-  ['build: Waits for the lead', { tasks: [aTask('one', { question: 'How?' })], turn: 'done' }],
+  ['build: Waits for your agent', { tasks: [aTask('one', { question: 'How?' })], turn: 'done' }],
   ['build: Failed', { tasks: [aTask('one')], turn: 'failed' }],
   ['build: Stopped', { tasks: [aTask('one')], turn: 'stopped' }],
   ['build: Stopped', { tasks: [aTask('one')], turn: 'done', state: 'stopped' }],
   ['check: Waits for its check', { tasks: [aTask('one', { handedInAt: 2, check: check('waiting') })], turn: 'done' }],
   ['check: Being checked', { tasks: [aTask('one', { handedInAt: 2, check: check('running') })], turn: 'done' }],
   ['check: Running the tests', { tasks: [aTask('one', { handedInAt: 2, check: check('running', { tests: testing }) })], turn: 'done' }],
-  ['check: Waits for the review', { tasks: [aTask('one', taken), review()], turn: 'done' }],
+  ['check: Done, will be reviewed at the end', { tasks: [aTask('one', taken), review()], turn: 'done' }],
   ['check: Being reviewed', { tasks: [aTask('one', taken), review({ startedAt: 4 })], turn: 'done', reviewing: 'working' }],
   ['finish: Waits for the others', { tasks: [aTask('one', taken), aTask('two', { number: 2 })], turn: 'done' }],
   ['finish: Waits for the others', { tasks: [aTask('one', { ...taken, reviewedAt: 4 }), review()], turn: 'done' }],
@@ -60,6 +61,17 @@ test.each<[string, Scene]>([
   // What agents say changes nothing.
   const words = 'Done! This is accepted, tested and reviewed.';
   expect(of({ ...scene.tasks[0]!, text: words, summary: words, title: words })).toBe(says);
+});
+
+test('a task whose agent is at its limit says so, also when the team stopped for that, and not when the user stopped it', () => {
+  const waits = aTask('one', { waitsForAgent: { agentId: 'b', agentName: 'Bo', until: null, instead: null } });
+  const says = (state: Team['state'], problem: Team['problem'] = null) => {
+    const chat = chatWith({ tasks: [waits], turn: 'failed', state });
+    return taskStatus({ ...chat, chat: { ...chat.chat, team: { ...chat.chat.team!, problem } } }, waits).text;
+  };
+  expect(says('working')).toBe('Waits, Bo is at its limit');
+  expect(says('stopped', { code: 'agent-at-limit', message: 'Bo is at its limit.', fix: null })).toBe('Waits, Bo is at its limit');
+  expect(says('stopped')).toBe('Failed');
 });
 
 test('a review is in Check until it is over', () => {

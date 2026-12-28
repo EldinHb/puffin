@@ -273,6 +273,7 @@ test('merging one of your own is there whatever Puffin does by itself, also with
   // One that GitHub does not allow yet says why, and its chat is the first thing to do.
   await garden.openPull('A colour for each bed');
   await expect(view).toContainText('It cannot be merged yetChecks run now.');
+  await expect(view.getByText('Checks run now.')).toHaveCount(1);
   await expect(view.getByRole('button', { name: /^Merge/ })).toHaveCount(0);
   await expect(chat).toHaveClass('filled');
 });
@@ -387,7 +388,7 @@ test('when GitHub does not allow the merge any more nothing goes, the reason is 
   await expect(blocked).toContainText('Puffin does not go around the rules of a repository.');
   await expect(blocked.getByRole('button')).toHaveText(['Not this one']);
   await expect(view.locator('.facts')).not.toContainText('Merged');
-  await expect(view.getByRole('region', { name: 'What the agent does here' }).getByRole('status')).toHaveText('Cannot be merged yet.');
+  await expect(view.getByRole('region', { name: 'What the agent does here' }).getByRole('status')).toHaveCount(0);
   await both(garden, 'blocked');
   await garden.palette('inbox');
   await expect(garden.waiting.locator('.inrow').filter({ hasText: OURS })).toContainText('Cannot be merged yet');

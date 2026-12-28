@@ -24,7 +24,8 @@ import { PREVIEW } from '../studio/names.ts';
 import { PreviewTab } from '../studio/PreviewTab.tsx';
 import { studioOf, titles } from '../studio/studio.ts';
 import { AgentsTab } from '../team/AgentsTab.tsx';
-import { taskOf } from '../team/open.ts';
+import { LookTab } from '../team/Look.tsx';
+import { lookOf, taskOf } from '../team/open.ts';
 import { TaskTab } from '../team/TaskTab.tsx';
 
 /** A type of tab. Adding one here is all it takes: panes, palette and restarts know nothing about types. Those of plugins come from plugins/registry.ts. */
@@ -84,6 +85,16 @@ const KINDS: Record<string, TabKind> = {
     title: (about, state) => taskOf(about, state)?.task.title ?? '',
     exists: (about, state) => taskOf(about, state) !== undefined,
     View: TaskTab,
+  },
+  look: {
+    icon: 'visibility',
+    title: (about, state) => {
+      const look = lookOf(about, state);
+      return look ? `${look.name}: ${look.question}` : 'A look';
+    },
+    // Of a chat that is not here yet, nobody knows.
+    exists: (about, state) => state.chats.get(about?.split('/')[0] ?? '')?.loaded === false || lookOf(about, state) !== undefined,
+    View: LookTab,
   },
   [PREVIEW]: {
     icon: 'visibility',

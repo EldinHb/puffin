@@ -1,0 +1,40 @@
+<!doctype html>
+<!-- A throwaway sketch, to click through. Not production code. It uses the styles of the app as they are. -->
+<html lang="en" data-mode="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Prototype: specialists</title>
+<link rel="stylesheet" href="../prototype-inbox/tokens.css">
+<link rel="stylesheet" href="../../src/ui/styles/base.css">
+<link rel="stylesheet" href="../../src/ui/styles/controls.css">
+<link rel="stylesheet" href="../../src/ui/styles/shell.css">
+<link rel="stylesheet" href="../../src/ui/styles/panes.css">
+<link rel="stylesheet" href="../../src/ui/styles/chat.css">
+<link rel="stylesheet" href="../../src/ui/styles/approval.css">
+<link rel="stylesheet" href="../../src/ui/styles/changes.css">
+<link rel="stylesheet" href="../../src/ui/styles/settings.css">
+<link rel="stylesheet" href="../../src/ui/styles/tools.css">
+<link rel="stylesheet" href="../../src/ui/styles/team.css">
+<link rel="stylesheet" href="../prototype-inbox/styles.css">
+<link rel="stylesheet" href="../../src/ui/styles/palette.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="shell">
+  <header id="top"></header>
+  <nav id="rail" aria-label="Categories"></nav>
+  <aside id="side" aria-label="Sidebar"></aside>
+  <main id="work" aria-label="Working area"></main>
+</div>
+<button id="tour" type="button" aria-haspopup="menu">Prototype: go to a screen</button>
+<div id="float"></div>
+<div class="snack" role="status"></div>
+<div id="live" class="sr" aria-live="polite"></div>
+<script src="../prototype-inbox/icons.js"></script>
+<script>const ME = "sam", NORMAL = [];</script>
+<script src="../prototype-inbox/ui.js"></script>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

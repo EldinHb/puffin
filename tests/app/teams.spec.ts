@@ -37,26 +37,26 @@ test('the plan: who does what, how much they ask and the limit can be chosen, an
   await garden.waits('Proposes a team');
   // The chat has no limit, so none is chosen.
   await expect(plan(garden).getByRole('button', { name: 'Limit: No limit' })).toBeVisible();
-  await expect(plan(garden)).toContainText('3 agents work, each in a copy of its own.');
+  await expect(plan(garden)).toContainText('3 agents work on this, so it uses about 3 times as much as one.');
 
   await garden.asked();
   await plan(garden).getByRole('button', { name: /^Make the links/ }).click();
   await expect(plan(garden)).toContainText('Give every garden a link that shows it to others.');
   await pick(/^Backend:/, 'Fake Codex');
-  await expect(plan(garden).getByRole('button', { name: 'Backend: Fake Codex, Fake Codex Model' })).toBeVisible();
+  await expect(plan(garden).getByRole('button', { name: 'Backend: Fake Codex, Fake Codex Model, Medium. Change' })).toBeVisible();
   await pick(/^Limit/, '$10');
-  await expect(plan(garden)).toContainText('The limit does not count Backend and Frontend, because Puffin does not know what those models cost.');
+  await expect(plan(garden)).toContainText('The prices of Fake Codex Model and Fake Small are not known, so a limit does not count them.');
   await plan(garden).getByRole('button', { name: /^How much they ask/ }).click();
   await expect(page.getByRole('menuitemradio')).toHaveText([/^Ask/, /^Accept edits/]);
   await page.keyboard.press('Escape');
   await pick(/^How much they ask/, /^Ask/);
   await plan(garden).getByRole('switch', { name: 'Review the work' }).click();
-  await expect(plan(garden)).toContainText('2 agents work');
+  await expect(plan(garden)).toContainText('2 agents work on this');
   await expect(plan(garden).getByRole('button', { name: /^Reviewer:/ })).toHaveCount(0);
 
   await plan(garden).getByRole('button', { name: 'Approve and start' }).click();
   await page.getByRole('button', { name: 'You approved the plan: 3 tasks, 2 agents' }).click();
-  await expect(page.getByText('Backend: Fake Codex, Fake Codex Model')).toBeVisible();
+  await expect(page.getByText('Backend: links that nobody can guess · Fake Codex, Fake Codex Model, Medium')).toBeVisible();
   await expect(page.getByText('The team finished 3 tasks')).toBeVisible({ timeout: 40_000 });
   await expect(page.locator('.composer:visible .use')).toHaveText(/ of \$10$/);
 
@@ -85,13 +85,15 @@ test('a team to its end, by keyboard: what agents say, one task, one result, and
   await expect(talk.locator('.say', { hasText: 'A link of a garden that was removed still works.' })).toContainText('Reviewer found something in “Make the links”, to Backend');
   await talk.getByRole('button', { name: 'Reviewer', exact: true }).press('Enter');
   await expect(talk.locator('.say', { hasText: 'Backend to Frontend' })).toHaveCount(0);
+  const about = talk.getByRole('region', { name: 'About Reviewer' });
+  await expect(about).toContainText(/, Fake .* tokens read/);
   await talk.getByRole('button', { name: 'What each agent used' }).press('Enter');
   await expect(talk.locator('.tasks li')).toHaveCount(4);
-  await expect(talk.locator('.tasks li').first()).toContainText(/Lead.*tokens read/);
+  await expect(talk.locator('.tasks li').first()).toContainText(/Your agent.*tokens read/);
 
   // Words of the team are not words of the user.
   await expect(page.locator('.bubble')).toHaveCount(1);
-  await expect(page.getByRole('button', { name: 'The lead heard from the team' })).toHaveCount(2);
+  await expect(page.getByRole('button', { name: 'Your agent heard from the team' })).toHaveCount(2);
 
   await garden.palette('open the board');
   const board = page.getByRole('region', { name: 'Board' });
@@ -127,7 +129,7 @@ test('a team at work can get more workers: the card says so, has no review to ch
   const more = page.getByRole('region', { name: 'Plan for more workers' });
   await expect(more).toBeVisible({ timeout: 30_000 });
   await garden.waits('Asks for more workers');
-  await expect(more).toContainText('Writer joins the team, in a copy of its own. The others go on as they are.');
+  await expect(more).toContainText('Tester joins the team, in a copy of its own. The others go on as they are.');
   await expect(more.getByRole('switch')).toHaveCount(0);
   await expect(more).not.toContainText('Reviewer');
   if (process.env.PUFFIN_SHOTS) {
@@ -137,11 +139,11 @@ test('a team at work can get more workers: the card says so, has no review to ch
   await garden.asked();
   await more.getByRole('button', { name: 'Add to the team' }).press('Enter');
   await page.getByRole('button', { name: 'You added to the team: 1 task, 1 agent' }).press('Enter');
-  await expect(page.getByText('Writer: Fake agent, Fake Large')).toBeVisible();
+  await expect(page.getByText(/^Tester: five languages · Fake Small/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'You approved the plan: 4 tasks, 3 agents' })).toBeVisible();
   await page.getByRole('button', { name: 'The team finished 5 tasks' }).click({ timeout: 40_000 });
   await page.getByRole('button', { name: /^Read what the agents say/ }).click();
-  await expect(page.getByRole('region', { name: 'What the agents say' }).locator('.say', { hasText: 'Writer does the texts.' })).toContainText('Lead answers');
+  await expect(page.getByRole('region', { name: 'What the agents say' }).locator('.say', { hasText: 'Tester does the texts.' })).toContainText('Your agent answers');
 });
 
 test('no to more workers leaves the team at work', async ({ garden }) => {
@@ -159,6 +161,7 @@ test('what a worker may do is asked in the chat of the lead, by name, and the bo
   const asked = page.getByRole('region', { name: 'Approval' });
   await expect(asked).toContainText('Puffin asks for your approval, for Backend', { timeout: 20_000 });
   await expect(asked).toContainText('npm install nanoid');
+  await expect(asked).toContainText('Backend says: “For a link that nobody can guess.”');
   await expect(row(garden, 'Make the links')).toContainText('Asks for approval');
   await page.locator('#rail').getByRole('button', { name: 'Board' }).click();
   await page.locator('#side').getByRole('button', { name: /^Share it with a team/ }).click();
@@ -176,7 +179,7 @@ test('what a worker may do is asked in the chat of the lead, by name, and the bo
 test('Stop stops all of them, the result names what is missing, and Continue goes on', async ({ garden }) => {
   const { page } = garden;
   await begin(garden, 'Share it with a team, slow');
-  await expect(row(garden, 'Draw the button')).toContainText('Waits for the review', { timeout: 20_000 });
+  await expect(row(garden, 'Draw the button')).toContainText('Done, will be reviewed at the end', { timeout: 20_000 });
   await expect(page.locator('#side')).toContainText('The team is working');
   await expect(garden.box).toHaveAttribute('placeholder', 'Add something while they work');
   await expect(page.getByRole('button', { name: 'Rewind to before this message' })).toHaveCount(0);
@@ -196,7 +199,7 @@ test('removing a chat says what it stopped: a team, an agent, or nothing', async
   const snack = page.locator('.snack.on');
   const remove = (name: string) => page.locator('#side').getByRole('button', { name: new RegExp(`^${name}`) }).press('Delete');
   await begin(garden, 'Share it with a team, slow');
-  await expect(row(garden, 'Draw the button')).toContainText('Waits for the review', { timeout: 20_000 });
+  await expect(row(garden, 'Draw the button')).toContainText('Done, will be reviewed at the end', { timeout: 20_000 });
   await remove('Share it with a team');
   await expect(snack).toContainText('is removed. Its team was stopped. Your files stay as they are.');
   if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/team-removed.png` });
@@ -219,7 +222,7 @@ test('a stopped team goes back as a whole, and comes back stopped; what is accep
   const { page } = garden;
   await garden.say('A job, but first why it warns');
   await begin(garden, 'Share it with a team, slow');
-  await expect(row(garden, 'Draw the button')).toContainText('Waits for the review', { timeout: 20_000 });
+  await expect(row(garden, 'Draw the button')).toContainText('Done, will be reviewed at the end', { timeout: 20_000 });
   await row(garden, 'Draw the button').click();
   await garden.palette('open the board');
   await garden.palette('first why it warns');

@@ -6,17 +6,26 @@ Parts A, B and C are built: the protocol and `taskStatus` (`src/protocol/team.ts
 
 ## 1. How a team starts
 
-You write in an ordinary chat. Its agent has one more tool, `propose_team`: tasks, what each waits for, who does it, and a reason. The proposal is a card in the chat, and nothing starts before your answer.
+You write in an ordinary chat. Its agent has one more tool, `propose_team`: tasks, what each waits for, which specialist does it, and a reason for each. The proposal is a card in the chat, and nothing starts before your answer.
 
-**You approve** the tasks, the agent and model of each worker, how much the workers ask (section 5), and the limit. You can change all but the tasks on the card. For those you write to the lead, which proposes again. **Cost** is not predicted, because a guess would look like a promise: the card says how many agents work and where they stop.
+**Who is in it** are specialists (`design/specialists.md`): Puffin's own, yours, and those of plugins. Each has instructions, which come before those of the project, an agent and a model that it likes, and whether it may change files. The lead only knows the names and lines of those that are on, and an unknown name is refused with the list. It cannot write or change instructions, and says nothing about agents and models. Two of the same kind are “Frontend” and “Frontend 2”. Each keeps the words with which it began (`loadInstructions`).
 
-**When a team is not worth it.** Every worker reads the project anew, and the lead reads every outcome. So one agent stays the default, and the tool's description says so. The engine refuses a proposal, with the reason, when:
+**You approve** the tasks, the agent and model of each worker, how much the workers ask (section 5), and the limit. You can change all but the tasks on the card, also which specialist does a task, and leave out each reviewer. What you chose is then in the card itself: another specialist has its own name there and on the board, such as “Frontend 2”, and who you left out is gone. For those you write to the lead, which proposes again. **Cost** is not predicted, because a guess would look like a promise: the card says how many agents work, where they stop, and what your last three teams used (`past`), as far as all prices of a team are known.
 
-- no two building tasks could run at the same time: a chain is quicker in one session;
-- it has more than 8 tasks or 4 workers;
+**When a team is not worth it.** Every worker reads the project anew, and the lead reads every outcome. So one agent stays the default. The tool's description (`WHEN` in `puffin-tools.ts`) names what a plan is for: something new with a screen that also changes what is kept or who can reach it, or large parts side by side. With “Ask me first” a small project is no reason to leave the plan out, because you weigh the costs on the card; with “By itself” it is. The engine refuses a proposal, with the reason, when:
+
+- one specialist would do all of it, one task after the other. A line of different ones, such as design, build and test, is a plan;
+- it has more than 8 tasks, 4 who build or 2 who review;
+- someone who only reads has a task;
 - the chat works in the folder itself, or is one that Puffin runs (`byItself`).
 
-There are two exceptions. **You asked for a team** in the chat: then the agent says why it advises against one, and you decide on the card. **You asked for a review only:** that is a team of one task, on the work that the chat has. Several quick searches side by side need no team, because Claude Code's own helper agents do that within a turn.
+There are two exceptions. **You asked for a team** in the chat: then the agent says why it advises against one, and you decide on the card. It has to give your own words, and the engine looks whether you wrote them, and whether they name a specialist or a team (`whyNotAsked`). **You asked for a review only:** that is a team of one task, on the work that the chat has. Several quick searches side by side need no team, because Claude Code's own helper agents do that within a turn.
+
+**When the lead may do this** is a choice for each chat (`withSpecialists`): “Ask me first”, “Alone” and “By itself”.
+
+- **Alone:** only when you asked for it, in your own words, in your last message.
+- **By itself:** the plan begins without a card, exactly as it was proposed, and is stored as such (`isByItself`). It is a yes to that start and to nothing else: workers work in Ask or Accept edits as they would after a card, approvals, Accept, push and post stay as they are, and the limit of the chat counts. It is good for one team for each message of yours. More workers, a next team after that, and a plan in Plan mode are a card as always.
+- **Work that Puffin runs by itself,** such as a schedule or a pull request, never starts a team and never asks for a look, whatever was written. In the chat of a run it can do both again after you write there yourself.
 
 ## 2. Lead and workers
 
@@ -29,7 +38,7 @@ There are two exceptions. **You asked for a team** in the chat: then the agent s
 | `propose_team` | yes | | The card. During a team it can only add workers with tasks (`isMore` on the card), and asks again |
 | `change_tasks` | yes | | Adds, drops or gives away tasks, within the workers and the limit you approved |
 | `message` | yes | yes | To one or more by name. `needs_answer` wakes the receiver |
-| `hand_in` | | yes | “Check my work”, with a summary of at most 1,500 characters |
+| `hand_in` | | yes | “Check my work”, with a summary of at most 8,000 characters, so that a design goes along as a whole. A longer one is refused and never cut |
 | `ask_lead` | | yes | A question. The turn ends, and the answer starts the next one |
 | `review` | | reviewer | A list of findings, each for one task. An empty list is a pass |
 
@@ -53,6 +62,31 @@ There is no `update_task` and no `finish`: the engine knows both.
 | Antigravity | Cannot run when the project's sandbox is on, or when hooks or servers differ in the copy | Not offered there |
 | Codex, Antigravity | Go to or from Auto only between turns | A change of mode counts from the next turn |
 
+### An agent at its limit
+
+Its worker waits (`task.waitsForAgent`), and the others go on. The lead is not woken for it. When the agent said until when, the worker goes on by itself then; the team stays at work meanwhile, also when nobody else has something to do. When it did not say, the team stops once nobody else has work, with the limit as the reason. An agent can be wrong about the time: when it is still at its limit then, the worker tries again after 1, 5, 15 and 30 minutes, and only then the team stops.
+
+Puffin never takes another agent by itself, because that uses another subscription of yours. You can: `letOtherDo`, while the team works or when it stopped for this. After your own stop, choose Continue first. The other agent gets the same copy, what was said in the chat of that worker, the instructions of the specialist, and a mode that means the same or the next more careful one. It does not get the memory or the “always allow” rules of the one before.
+
+A reviewer of a team from an older version can have an agent that cannot be held to only reading. It waits in the same way (`cannotReview`), without an end, and the team says that another agent has to review.
+
+### Asked again
+
+A specialist remembers what it did in a chat for as long as that lives, also after Accept (`src/engine/memory.ts`). Each time it is a new hidden chat, which begins beside the last session of that specialist: a fork, so two at the same time do not disturb each other. It gets the instructions of now, in a new copy or for a look in the folders of the lead, and hears which files changed since then. “Frontend 2” goes on with what “Frontend 2” knew.
+
+All three agents can do that in another folder, also when the copy of then is gone (`tests/real/looks.spec.ts`). When an agent lost its session, or the specialist has another agent now, it starts fresh with its last summary, in the same turn. The chat says which of the two it was (`before`). What went away with a rewind it never did.
+
+### A look
+
+Before all that there is something smaller. The agent of a chat has the tool `ask_specialist`: one specialist, one question, and it waits for the answer (`src/engine/looks.ts`). Up to three in a turn, also at the same time. They count with the workers for the places: 3 in a chat, 6 in all.
+
+- **It is a hidden chat** with `lead`, like a worker, but without a copy, tasks or messages. It reads the folders of the lead as they are now, also what is not committed. You can read along and stop it alone; Stop of the lead stops all.
+- **It only reads,** whatever the mode of the chat is, and the engine holds it to that (`development.md`, “An adapter for another agent”). Where that is not certain, that agent does not look.
+- **The lead can hardly change something meanwhile,** because it waits. A program that it started can. So Puffin compares the files before and after, and names to the lead and in the chat what changed. It cannot do that for a folder without git.
+- **It gives its answer with `propose_answer`,** at most 8,000 characters. A longer one goes back to it. The lead decides what it takes over, and says so.
+- **With “Alone”, and in work that Puffin runs by itself,** the tool is there only for when you asked for it: the lead has to give your own words, and the engine looks whether you wrote them and whether they name that specialist, or a specialist at all.
+- **After a crash** a look is over. The lead can ask again.
+
 ## 3. The work comes together
 
 1. **A worker's copy starts from the lead's**, as a commit, so its `git diff` shows only its own work. A task that waits for others starts when their work is in there.
@@ -71,7 +105,7 @@ This replaces “merge into the chat's branch, then test”, where one bad task 
 
 **Tests that failed before the team began** hold nobody back. When a task fails its tests, they run once more without it, on what the lead has. When they fail there too, the task is not sent back, and the team says that they fail (`team.testsFailAlready`). What the two runs printed is compared, without times, places and what passed. When something is new, the worker hears it once, with the new lines; when it is still so after that, the task goes in, and the lead and the result say that the tests failed before, and maybe in a new way (`team.testsMayFailAnew`). So nothing is spent when they pass. Without a test command, clashes are the only check, and the result says that too.
 
-**The reviewer** did not write any of it: a new session, from another vendor than the builders when there is one, on a copy that it can only read. It gets the tasks, the whole difference and the outcome of the tests, not the reasoning of the builders. Findings go to the worker of that task, which hands in again. A review counts for exactly the files it saw: when they change, it is open again. After two rounds the lead tells you what is still open. The plan has a review unless you take it off.
+**The reviewer,** or two, did not write any of it: a new session, from another vendor than the builders when there is one, on a copy that it can only read. It gets the tasks, the whole difference and the outcome of the tests, not the reasoning of the builders. Findings go to the worker of that task, which hands in again. With two reviewers they go back once, when both are done, and then both look again. A review counts for exactly the files it saw: when they change, it is open again. After two rounds the lead tells you what is still open. The plan has a review unless you take it off.
 
 **You get one result** in the lead's chat: one card, one Accept, one commit with the lead's message. After a Stop it holds the tasks that are in, and names those that are not. An incomplete result must say so.
 
@@ -81,8 +115,8 @@ A plugin that only draws. It reads the same tasks and the same `taskStatus` in `
 
 | Column | A card is here when the engine sees that | It says, for example |
 | --- | --- | --- |
-| **Plan** | the task had no turn yet | Waits for your yes · Waits for “Make the links” · Waits for a free place |
-| **Build** | it had a turn, and its files are not handed in, or changed since | Working · Waits for the lead · Needs your yes · Solves a clash · Tests failed, tries again · Stopped |
+| **Plan** | the task had no turn yet | Waits for your yes · Waits for “Make the links” and “Draw the button” · Waits for a free place |
+| **Build** | it had a turn, and its files are not handed in, or changed since | Working · Waits for your agent · Needs your yes · Solves a clash · Tests failed, tries again · Stopped |
 | **Check** | it is handed in, and not yet both tested and reviewed | Waits its turn · Running the tests · Being reviewed · 2 findings |
 | **Finish** | it is in the lead's copy, tested, and reviewed as it is now | Waits for the others · Ready to accept · Accepted |
 
@@ -93,7 +127,7 @@ A plugin that only draws. It reads the same tasks and the same `taskStatus` in `
 
 ## 5. Control
 
-**How much workers ask** is one choice on the card: Ask or Accept edits. It starts as the chat's own; from Plan, Auto or Full access it starts as Accept edits. An agent without that mode gets the nearest more careful one, and the card says which. Workers have no Auto (section 7). A **reviewer** can only read. **Workers never have Full access, and never push or post**: the lead does that after the work is together, under today's rules. The project's sandbox and rules count for every worker.
+**How much workers ask** is one choice on the card: Ask or Accept edits. It starts as the chat's own; from Plan, Auto or Full access it starts as Accept edits. An agent without that mode gets the nearest more careful one, and the card says which. Workers have no Auto (section 7). A **reviewer** only reads, in the same closed sandbox as a look (section 2), also when the chat has Full access; an agent that cannot be held to that does not review. **Workers never have Full access, and never push or post**: the lead does that after the work is together, under today's rules. The project's sandbox and rules count for every worker.
 
 **One limit** for the chat and its team. It follows the chat: without a limit there the card has “No limit” chosen, with $10 to choose beside it; with one, that one is chosen. An amount on the card is for all that the chat and its team use, also before the team, so it is the number that you see from then on. One that the chat already used cannot be chosen. The engine adds up after every report of use. At the limit all turns stop and one card asks. A turn can go a little over it, because agents report late. When a model has no known price, the card says that the amount does not cover it. The rules against circles then still hold.
 
@@ -128,7 +162,7 @@ So every circle ends at the lead, and that of the lead ends at you.
 
 ## 6. What stays, and what costs without giving
 
-**Stays:** tasks, messages and the steps of every worker, with the chat, for as long as the chat. When the result is accepted or thrown away the workers end and their copies are put away; the hidden commits stay, so a copy can come back. The board forgets after a week, the chat does not. A later message goes to the lead alone, and a new team is a new proposal.
+**Stays:** tasks, messages and the steps of every worker, with the chat, for as long as the chat. When the result is accepted or thrown away the workers end and their copies are put away; the hidden commits stay, so a copy can come back, and so does what they remember (section 2, “Asked again”). The board forgets after a week, the chat does not. A later message goes to the lead alone, and a new team is a new proposal.
 
 **Costs, and what is done about it:**
 
@@ -176,7 +210,7 @@ D goes beside B and C after A.
 - **Two agents, one port.** Copies share the ports of the computer. Every worker is told that others run beside it; there is no more than that at first.
 - **A lead that plans badly.** No rule repairs that. The refusals of section 1 and your look at the card are the defence.
 
-**Left out:** dragging and adding cards, a team in a team, teams that you save or start by a schedule, roles from plugins (milestone 6; a role is a name here), talking to a worker directly, rewind in the middle, a prediction of the cost, choosing repositories per task, and a message to “everyone”, for which the sender names them.
+**Left out:** dragging and adding cards, a team in a team, teams that you save or start by a schedule, talking to a worker directly, rewind in the middle, a prediction of the cost, choosing repositories per task, and a message to “everyone”, for which the sender names them.
 
 **Decided** on what were open questions.
 

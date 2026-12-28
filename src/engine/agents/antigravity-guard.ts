@@ -27,6 +27,9 @@ export interface AgyCall {
 export type AgyAnswer = { do: 'ask' | 'force_ask' | 'judge'; outside?: boolean } | { do: 'refuse'; reason: string };
 
 const NO_INPUT = 'Puffin cannot check what goes into a command that runs. Stop it, and start it again with everything it needs.';
+const ONLY_LOOKS = 'You only look. Read files, and use commands that read files or git; everything else is refused, so do not try it another way.';
+/** What it has while it looks. */
+const LOOKS = new Set(['read_file', 'update_steps', 'list_resources', 'read_resource']);
 const WORKFLOW = 'This script can do everything that you can do on this computer, without another question.';
 /** They change nothing outside the conversation. */
 const HARMLESS = new Set(['ask_question', 'define_subagent', 'invoke_subagent', 'list_resources', 'manage_subagents', 'manage_task', 'read_resource', 'schedule', 'search_web', 'send_message', 'swarm', 'update_steps']);
@@ -104,9 +107,9 @@ export class AntigravityGuard extends AgentGuard {
     });
     if (decision.do === 'refuse') return decision;
     if (this.modeId !== 'auto') return { do: this.allowRules === 'rewritten' && this.modeId !== 'full' ? 'force_ask' : 'ask' };
-    // A command is only agreed here when the user said yes. Its sandbox has no network, and git does not work in it.
+    // A command is only agreed here when the user said yes. Its sandbox has no network, so that `gh` cannot even read there, and git does not work in it.
     const isAgreed = command !== null && known.isAgreed;
-    return { do: isAgreed ? 'force_ask' : 'judge', outside: isAgreed || (command !== null && /\bgit\b/.test(command)) };
+    return { do: isAgreed ? 'force_ask' : 'judge', outside: isAgreed || (command !== null && /\b(git|gh|glab)\b/.test(command)) };
   }
 
   /** Antigravity asks. True when it may go on. */
@@ -123,6 +126,9 @@ export class AntigravityGuard extends AgentGuard {
 
   private rulesAbout = (rules: string[], call: AgyCall) => ruleAbout(rules, { ...call, cwd: call.cwd || this.folder }, this.turn.repositories);
 
+  protected override skipsCheck = (command: string, cwd: string) =>
+    this.allowRules !== 'none' && ruleAbout(this.rulesOfUser.allow, { name: 'run_command', args: { CommandLine: command }, cwd }, this.turn.repositories) !== null;
+
   /** Why the user's own rules want a question, wherever our answer would take their place. */
   private whyAskByRule(call: AgyCall): string | null {
     if (this.modeId === 'full' || this.modeId === 'auto') return null; // There Antigravity still judges them itself.
@@ -136,6 +142,7 @@ export class AntigravityGuard extends AgentGuard {
 
   private async check(known: Known, call: AgyCall): Promise<Decision> {
     const { name, args } = call;
+    if (this.turn.isLook) return this.look(known, call);
     if (known.command !== null) return this.command(known, known.command);
     if (isUnreadable(call)) return (await this.askFor(call, known, UNREADABLE)) ? agreed(known) : { do: 'refuse', reason: REFUSED };
     if (this.isNote(call)) return agreed(known);
@@ -152,6 +159,19 @@ export class AntigravityGuard extends AgentGuard {
     if (name === 'manage_task' && args.Action === 'send_input') return { do: 'refuse', reason: NO_INPUT };
     if (name === 'run_workflow') return (await this.askFor(call, known, WORKFLOW)) ? agreed(known) : { do: 'refuse', reason: REFUSED };
     return HARMLESS.has(name) ? agreed(known) : PASS;
+  }
+
+  /** Nobody is there to answer, so what would ask is refused. The wall around it does not close the network. */
+  private async look(known: Known, call: AgyCall): Promise<Decision> {
+    const no: Decision = { do: 'refuse', reason: ONLY_LOOKS };
+    if (isUnreadable(call)) return no;
+    if (known.command !== null) {
+      if (this.does(known.command, known.cwd) !== 'reads') return no;
+      const decision = await this.command(known, known.command);
+      return decision.do === 'refuse' ? decision : agreed(known);
+    }
+    if (call.name === 'read_file') return this.read(known, call);
+    return LOOKS.has(call.name) || this.isNote(call) || isProposal(translated(call).tool) ? agreed(known) : no;
   }
 
   private async read(known: Known, call: AgyCall): Promise<Decision> {
@@ -177,7 +197,7 @@ export class AntigravityGuard extends AgentGuard {
   private async askFor(call: AgyCall, known: Known, reason: string | null): Promise<boolean> {
     const { tool, input } = isUnreadable(call) ? { ...translated(call), input: call.args } : translated(call);
     known.wasAsked = true;
-    const allowed = await this.approve({ title: describeTool(this.folder, tool, input).title, detail: known.command ?? approvalDetail(this.folder, input, null, this.beside), reason, helper: known.helper, inAuto: reason === null && !isUnreadable(call) && !(known.command !== null && sendsSomething(known.command)) }, known.at);
+    const allowed = await this.approve({ title: describeTool(this.folder, tool, input).title, detail: known.command ?? approvalDetail(this.folder, input, null, this.beside), reason, helper: known.helper, byAgent: reason === null, inAuto: reason === null && !isUnreadable(call) && !(known.command !== null && sendsSomething(known.command)) }, known.at);
     known.isAgreed = allowed;
     return allowed;
   }

@@ -193,6 +193,12 @@ test('screens, commands and settings say what they show, and all that they name 
   manifest(good);
   expect(await wrong()).toBe('');
 
+  const eye = { id: 'words', name: 'Copy editor', line: 'reads what people read', file: 'how.md' };
+  put({ 'long.md': 'x'.repeat(4001) });
+  manifest({ ...good, needs: '1.3', agent: { specialists: [eye] } });
+  expect(await wrong()).toBe('');
+  expect((await read()).manifest!.agent!.specialists).toEqual([{ ...eye, model: 'strong', text: 'Like this.' }]);
+
   const [side, tab, command] = [good.categories[0]!, good.tabs[0]!, good.commands[0]!];
   const bad: [object, string][] = [
     [{ tabs: [{ ...tab, panel: 'gone.html' }] }, 'error plugin.json: tabs.0: There is no file gone.html.'],
@@ -230,6 +236,14 @@ test('screens, commands and settings say what they show, and all that they name 
     [{ agent: { skills: [{ ...good.agent.skills[0], file: 'gone.md' }] } }, 'error plugin.json: agent.skills.0.file: There is no file gone.md.'],
     [{ agent: { skills: [{ ...good.agent.skills[0], text: 'Other words' }] } }, 'error plugin.json: agent.skills.0.text: Write this in how.md.'],
     [{ agent: { prompts: [{ id: 'p', name: 'P', text: ' ' }] } }, 'error plugin.json: agent.prompts.0.text'],
+    [{ needs: '1.3', permissions: ['agents:tools'], agent: { specialists: [eye] } }, 'error plugin.json: agent.specialists: Words for agents need the right “agents:words” in permissions.'],
+    [{ agent: { specialists: [eye] } }, 'warning plugin.json: needs: Say "needs": "1.3", because specialists came with that.'],
+    [{ agent: { specialists: [{ ...eye, file: 'gone.md' }] } }, 'error plugin.json: agent.specialists.0.file: There is no file gone.md.'],
+    [{ agent: { specialists: [{ ...eye, file: 'long.md' }] } }, 'error plugin.json: agent.specialists.0.file: This has to be a text of 4,000 characters'],
+    [{ agent: { specialists: [{ ...eye, name: 'x'.repeat(41) }] } }, 'error plugin.json: agent.specialists.0.name: This has to be one line of 40 characters'],
+    [{ agent: { specialists: [{ ...eye, line: 'a\nb' }] } }, 'error plugin.json: agent.specialists.0.line'],
+    [{ agent: { specialists: [{ ...eye, mayChange: true }] } }, 'error plugin.json: agent.specialists.0: Puffin does not know “mayChange” here.'],
+    [{ agent: { specialists: [{ ...eye, agent: 'codex' }] } }, 'error plugin.json: agent.specialists.0: Puffin does not know “agent” here.'],
     [{ layout: { hidden: ['chats'] } }, 'error plugin.json: layout.hidden.0: This has to be a category that can be missed, so not inbox, chats, plugins, settings.'],
     [{ description: 'x'.repeat(301) }, 'error plugin.json: description'],
   ];
