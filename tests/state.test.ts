@@ -32,6 +32,12 @@ const start = (extra?: Partial<Snapshot>) => nextState(emptyState, { type: 'welc
 const change = (state: ClientState, ...changes: Change[]) =>
   changes.reduce((now, one, index) => nextState(now, { type: 'change', seq: index + 1, change: one }), state);
 
+test('a chat has a status when its team is there and its workers are not yet', () => {
+  const working = change(start({ turns: [turn('done')] }), { type: 'chat', chat: { ...chat('a'), team: { itemId: 'plan', state: 'working', problem: null, messages: 0 } } });
+  expect(working.chats.get('a')!.team).toBeUndefined();
+  expect(chatStatus(working.chats.get('a')!)).toMatchObject({ state: 'working' });
+});
+
 test('streamed text is added to its item and leaves the rest as it was', () => {
   const before = change(start(), { type: 'item', item: text('one', 1, 'Hello') }, { type: 'item', item: text('two', 2) });
   const after = change(before, { type: 'text', chatId: 'a', itemId: 'two', text: 'wor' }, { type: 'text', chatId: 'a', itemId: 'two', text: 'ld' });

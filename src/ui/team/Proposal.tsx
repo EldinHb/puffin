@@ -14,7 +14,7 @@ import { cx, listed, plural, withNames } from '../lib/text.ts';
 import { openMenu, type MenuItem } from '../shell/state.ts';
 import { AtWork } from './AtWork.tsx';
 import { useMade } from './follow.ts';
-import { broughtBy, lookOf, peopleBefore } from './members.ts';
+import { broughtBy, lookOf, peopleBefore, workersOf } from './members.ts';
 import { ASKS, namesOf, otherwise, sameMaker, unpriced, whyNotMode, withAgent, withModel, type Choice, type TeamMode } from './plan.ts';
 import { lookOfSpecialist, type Look } from './specialists.ts';
 
@@ -62,6 +62,11 @@ function OpenProposal({ item }: { item: TeamItem }) {
     return (chat && totalUse(chat)?.dollars) ?? 0;
   });
   const there = useMade((state) => peopleBefore(state.chats.get(chatId), item));
+  /** Who builds in the team that these join. */
+  const atWork = useMade((state) => {
+    const lead = isMore ? state.chats.get(chatId) : undefined;
+    return lead ? workersOf(lead).flatMap(({ chat }) => (chat.lead!.isReviewer ? [] : [chat.title])) : [];
+  });
   const setups = useMade((state) => state.chats.get(chatId)?.chat.repositories.flatMap(({ repositoryId }) => state.repositories.find(({ id }) => id === repositoryId)?.setup ?? []) ?? []);
 
   const known = specialistsFor(specialists, chat.projectId);
@@ -69,7 +74,7 @@ function OpenProposal({ item }: { item: TeamItem }) {
     const now = chosen[name] ?? { specialistId, agentId, modelId, effortId };
     return { name, ...(now.specialistId && { specialistId: now.specialistId }), agentId: now.agentId, modelId: now.modelId, effortId: now.effortId };
   };
-  const names = namesOf(workers, chosen, specialists);
+  const names = namesOf(workers, chosen, specialists, atWork);
   const team = workers.filter(({ isReviewer, name }) => !isReviewer || !left.includes(name));
   const proposed = workers.filter(({ isReviewer }) => !isReviewer);
   const builders = proposed.map(choiceOf);

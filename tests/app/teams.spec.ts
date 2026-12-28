@@ -45,7 +45,7 @@ test('the plan: who does what, how much they ask and the limit can be chosen, an
   await pick(/^Backend:/, 'Fake Codex');
   await expect(plan(garden).getByRole('button', { name: 'Backend: Fake Codex, Fake Codex Model, Medium. Change' })).toBeVisible();
   await pick(/^Limit/, '$10');
-  await expect(plan(garden)).toContainText('The price of Fake Codex Model is not known, so a limit does not count it.');
+  await expect(plan(garden)).toContainText('The prices of Fake Codex Model and Fake Small are not known, so a limit does not count them.');
   await plan(garden).getByRole('button', { name: /^How much they ask/ }).click();
   await expect(page.getByRole('menuitemradio')).toHaveText([/^Ask/, /^Accept edits/]);
   await page.keyboard.press('Escape');
@@ -56,7 +56,7 @@ test('the plan: who does what, how much they ask and the limit can be chosen, an
 
   await plan(garden).getByRole('button', { name: 'Approve and start' }).click();
   await page.getByRole('button', { name: 'You approved the plan: 3 tasks, 2 agents' }).click();
-  await expect(page.getByText('Backend · Fake Codex, Fake Codex Model, Medium')).toBeVisible();
+  await expect(page.getByText('Backend: links that nobody can guess · Fake Codex, Fake Codex Model, Medium')).toBeVisible();
   await expect(page.getByText('The team finished 3 tasks')).toBeVisible({ timeout: 40_000 });
   await expect(page.locator('.composer:visible .use')).toHaveText(/ of \$10$/);
 

@@ -46,11 +46,11 @@ export function unpriced(agents: Agent[], all: Choice[]): string | null {
   return !names.length ? null : names.length === 1 ? `The price of ${names[0]} is not known, so a limit does not count it.` : `The prices of ${listed(names)} are not known, so a limit does not count them.`;
 }
 
-/** By the name in the plan, what each is called now. The user can have put another specialist in the place of one. */
-export function namesOf(workers: Pick<ProposedWorker, 'name' | 'specialistId'>[], chosen: Record<string, Choice>, specialists: Pick<Specialist, 'id' | 'name'>[]): Record<string, string> {
+/** By the name in the plan, what each is called now. The user can have put another specialist in the place of one. `there` are the names of who builds in the team already. The engine gives the same names (`begin` in `teams.ts`). */
+export function namesOf(workers: Pick<ProposedWorker, 'name' | 'specialistId'>[], chosen: Record<string, Choice>, specialists: Pick<Specialist, 'id' | 'name'>[], there: string[] = []): Record<string, string> {
   const other = ({ name, specialistId }: (typeof workers)[number]) => (chosen[name]?.specialistId === specialistId ? undefined : specialists.find(({ id }) => id === chosen[name]?.specialistId)?.name);
   const names: Record<string, string> = Object.fromEntries(workers.flatMap((one) => (other(one) === undefined ? [[one.name, one.name]] : [])));
-  for (const one of workers) names[one.name] ??= uniqueName(other(one)!, Object.values(names));
+  for (const one of workers) names[one.name] ??= uniqueName(other(one)!, [...there, ...Object.values(names)]);
   return names;
 }
 

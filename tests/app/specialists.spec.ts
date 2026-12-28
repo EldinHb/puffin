@@ -297,8 +297,10 @@ test('a team that began by itself is one line, and a task whose agent is at its 
   await expect(garden.view.getByRole('region', { name: 'Task' }).getByRole('button', { name: 'Let Fake agent do it' })).toBeVisible();
   await garden.tab('Show: team at a limit').click();
   await card.getByRole('button', { name: 'Let Fake agent do it' }).press('Enter');
-  await expect(card).toContainText('This task does not wait for its agent any more.');
-  await expect(card.getByRole('button', { name: 'Let Fake agent do it' })).toBeFocused();
+  await expect(card.getByRole('button', { name: 'Let Fake agent do it' })).toHaveCount(0);
+  await expect(card).not.toContainText('at its limit');
+  await expect(card.getByRole('button', { name: /^Build the dialog/ })).toBeFocused();
+  await expect(card).toContainText(/Frontend · (Working|Being|Waits for its turn|Done)/);
 
   // What the agents say has a block about the one that is chosen.
   await card.getByRole('button', { name: /^Read what the agents say/ }).click();

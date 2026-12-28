@@ -112,7 +112,10 @@ export function chatOf({ chats }: Pick<ClientState, 'chats'>, id: string): ChatS
 /** The status of a chat, for every place that shows it. */
 export function chatStatus(chat: ChatState): Status {
   const status = statusOf({ turn: chat.turns.at(-1), need: needsOf(chat)[0], result: chat.items.findLast((item) => item.kind === 'result'), team: chat.chat.team });
-  const waiting = chat.chat.team?.state === 'working' && status.state === 'working' && [chat, ...chat.team!.workers].every(({ turns }) => turns.at(-1)?.state !== 'working') ? chat.team!.tasks.find(({ waitsForAgent }) => waitsForAgent) : undefined;
+  // The chat hears of its team just before its workers and tasks come.
+  const { workers = [], tasks = [] } = chat.team ?? {};
+  const isWaiting = chat.chat.team?.state === 'working' && status.state === 'working' && [chat, ...workers].every(({ turns }) => turns.at(-1)?.state !== 'working');
+  const waiting = isWaiting ? tasks.find(({ waitsForAgent }) => waitsForAgent) : undefined;
   if (waiting) return { state: 'working', text: waitWords(waiting.waitsForAgent!), icon: 'limit' };
   const { goesOn } = chat.chat;
   // It stands still, and the user chose how it goes on. `goesOn` has when, or with which agent.

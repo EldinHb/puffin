@@ -227,6 +227,7 @@ test('an agent that does not say when: the team stops with why, and Continue tri
 test('and there another agent can do it too, which lets the team go on', async () => {
   const { client, chatId } = await teamAtLimit(0);
   await eventually(() => expect(client.chat(chatId).chat.team!.state).toBe('stopped'));
+  expect(statusOf(client, chatId, 'Frontend')).toBe('Waits, Fake Codex is at its limit');
   await client.ask('letOtherDo', { chatId, taskId: taskOf(client, chatId, 'Frontend').id, ...other });
   await isDone(client, chatId);
 });

@@ -80,7 +80,7 @@ interface Team extends Begun {
 
 /** Lets a team do this work, each named worker a command. */
 async function together(client: TestClient, projectId: string, work: Record<string, string> | string, { after, withReview = false, before, then }: { after?: Record<string, string[]>; withReview?: boolean; before?: string; then?: () => void } = {}): Promise<Team> {
-  await hire(client, ['One', 'Two', 'Three', 'Four']);
+  await hire(client, typeof work === 'string' ? ['One', 'Two', 'Three', 'Four'] : Object.keys(work));
   const { chatId } = await client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: 'high', text: before ?? planOf(work, after) });
   const ended = () => eventually(() => expect(client.chat(chatId).turns.at(-1)!.state).not.toBe('working'));
   const say = async (text: string) => {
@@ -164,7 +164,7 @@ test('what clashes comes back to the one who was later, with markers, and is not
   await isDone(team);
   // The last turns of the lead begin with what its workers say. That is not what the commit is called.
   expect(client.chat(team.chatId).turns.at(-1)!.startedBy).toBe('team');
-  expect(result(team).repositories[0]!.message).toBe('{"reason":"Side by');
+  expect(result(team).repositories[0]!.message).toBe('{"reason":"Side by side.","userWords":"Side by');
   const later = heard.filter((text) => text.includes('You are Later'));
   expect(later).toHaveLength(2);
   expect(later[1]).toContain('Others changed the same lines meanwhile');

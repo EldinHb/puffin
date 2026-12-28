@@ -39,6 +39,8 @@ test('another specialist in the plan brings its name, and two of one kind are to
   const all = [{ id: 'backend', name: 'Backend' }, { id: 'frontend', name: 'Frontend' }];
   expect(namesOf(workers, {}, all)).toEqual({ Backend: 'Backend', Frontend: 'Frontend' });
   expect(namesOf(workers, { Backend: { ...given('Backend', one), specialistId: 'frontend' } }, all)).toEqual({ Backend: 'Frontend 2', Frontend: 'Frontend' });
+  // For a team at work: also not the name of who builds there already.
+  expect(namesOf(workers.slice(0, 1), { Backend: { ...given('Backend', one), specialistId: 'frontend' } }, all, ['Frontend'])).toEqual({ Backend: 'Frontend 2' });
 });
 
 test('who reads what the same maker built says so', () => {

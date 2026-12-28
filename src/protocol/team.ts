@@ -45,7 +45,8 @@ export function taskStatus(chat: ChatState, task: Task): TaskStatus {
   // A reviewer builds nothing.
   const column = task.isReview ? 'check' : 'build';
   if (isAtIt && teamAsks(chat).some(({ chatId }) => chatId === task.workerId)) return { column, state: 'needs-you', text: 'Asks for approval', icon: 'approval' };
-  if (task.waitsForAgent && !isStopped) {
+  // Also when the team stopped for it, because nobody knows until when: another agent can still do it.
+  if (task.waitsForAgent && (!isStopped || chat.chat.team!.problem?.code === 'agent-at-limit')) {
     return { column, state: 'new', text: waitWords(task.waitsForAgent), icon: 'limit' };
   }
   if (task.waitsFor && !isStopped) {

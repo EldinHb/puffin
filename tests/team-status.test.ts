@@ -63,6 +63,17 @@ test.each<[string, Scene]>([
   expect(of({ ...scene.tasks[0]!, text: words, summary: words, title: words })).toBe(says);
 });
 
+test('a task whose agent is at its limit says so, also when the team stopped for that, and not when the user stopped it', () => {
+  const waits = aTask('one', { waitsForAgent: { agentId: 'b', agentName: 'Bo', until: null, instead: null } });
+  const says = (state: Team['state'], problem: Team['problem'] = null) => {
+    const chat = chatWith({ tasks: [waits], turn: 'failed', state });
+    return taskStatus({ ...chat, chat: { ...chat.chat, team: { ...chat.chat.team!, problem } } }, waits).text;
+  };
+  expect(says('working')).toBe('Waits, Bo is at its limit');
+  expect(says('stopped', { code: 'agent-at-limit', message: 'Bo is at its limit.', fix: null })).toBe('Waits, Bo is at its limit');
+  expect(says('stopped')).toBe('Failed');
+});
+
 test('a review is in Check until it is over', () => {
   const at = (more: Partial<Task>, reviewing?: Turn['state']) => {
     const chat = chatWith({ tasks: [aTask('one', taken), review(more)], ...(reviewing && { reviewing }) });
