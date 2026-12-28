@@ -1,0 +1,97 @@
+/* Only what the app does not have yet. */
+.lights { position: fixed; left: 14px; top: 11px; display: flex; gap: 8px; }
+.lights i { width: 12px; height: 12px; border-radius: 50%; background: var(--outline-variant); }
+#tour { position: fixed; right: 12px; top: 5px; display: flex; gap: 10px; font-size: 12px; }
+#tour a { color: var(--on-surface-variant); }
+#tour a[aria-current] { color: var(--primary); font-weight: 650; }
+.link { color: var(--primary); font-weight: 600; }
+.switched .ic { display: inline-block; width: 16px; height: 16px; vertical-align: -3px; }
+.switched b { color: var(--on-surface); font-weight: 600; }
+
+/* A */
+.composer .branchchip { gap: 6px; background: var(--secondary-container); color: var(--on-secondary-container); flex: 0 1 auto; }
+.branchchip .bname { font-weight: 620; }
+.branchchip .dim2 { font-weight: 450; flex: 0 1 auto; white-space: nowrap; }
+.foot { position: relative; }
+.branchpop { position: absolute; z-index: 5; bottom: calc(100% - 2px); left: 0; right: 0; width: calc(100% - 2 * max(var(--pad), 12px)); max-width: 640px !important; margin-inline: max(var(--pad), 12px, calc((100% - 720px) / 2)) auto !important; padding: 14px 10px 10px; border-radius: var(--r-l); background: var(--surface-container-high); box-shadow: 0 8px 28px #0003; }
+.branchpop h3 { padding: 0 10px 6px; font-size: var(--t-body); font-weight: 640; }
+.repohead { display: flex; align-items: center; gap: 6px; padding: 10px 10px 2px; font-weight: 600; }
+.repohead .ic, .reponame .ic, .trunk .ic { width: 16px; height: 16px; }
+.pickrow { display: flex; align-items: center; gap: 4px; padding-right: 6px; border-radius: var(--r-m); }
+.pickrow.is-now { background: var(--secondary-container); color: var(--on-secondary-container); }
+.pick, .separate { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 8px 10px; text-align: left; border-radius: var(--r-m); }
+.pick b, .separate b { display: block; font-weight: 600; overflow-wrap: anywhere; line-height: 1.35; }
+.pick small, .separate small { display: block; color: var(--on-surface-variant); }
+.is-now .pick small { color: inherit; }
+.pick[aria-disabled] { cursor: default; }
+.pick[aria-disabled] b { font-weight: 500; color: var(--on-surface-variant); }
+.radio { flex: none; width: 18px; height: 18px; border: 2px solid var(--on-surface-variant); border-radius: 50%; display: grid; place-items: center; }
+[aria-checked=true] > .radio { border-color: var(--primary); }
+[aria-checked=true] > .radio::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--primary); }
+[aria-disabled] > .radio { opacity: .4; }
+.pullbtn { flex: none; min-height: 30px; padding: 0 10px; gap: 6px; }
+.pullbtn .ic { width: 16px; height: 16px; }
+.nopull { flex: none; padding: 0 10px; font-size: var(--t-small); color: var(--on-surface-variant); }
+.pickrow > .icon { width: 32px; height: 32px; flex: none; }
+.separate { width: 100%; margin-top: 8px; border-top: 1px solid var(--outline-variant); border-radius: 0 0 var(--r-m) var(--r-m); padding-top: 12px; }
+.separate .ic { width: 18px; height: 18px; flex: none; }
+
+/* B */
+.item.two { padding-block: 6px; border-radius: var(--r-m); }
+.item.two .t { font-weight: inherit; }
+.item.two small, .branchrow small { display: flex !important; align-items: center; gap: 4px; line-height: 1.4; font-weight: 400; min-width: 0; }
+.item.two small .ic, .branchrow small .ic { width: 13px; height: 13px; flex: none; }
+.item .cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pl { display: inline-flex; align-items: center; gap: 3px; flex: none; }
+.item.two .pl { margin-left: auto; padding-left: 6px; }
+.branchesof { margin: 2px 0 8px 14px; padding-left: 6px; border-left: 2px solid var(--outline-variant); }
+.branchrow .item { padding: 5px 8px; border-radius: var(--r-m); align-items: flex-start; }
+.branchrow .item > .ic { width: 16px; height: 16px; margin-top: 2px; }
+.branchrow .t b { display: block; overflow: hidden; text-overflow: ellipsis; font-weight: 480; }
+.branchrow.is-now .t b { font-weight: 640; }
+.branchrow .nowmark { color: var(--primary); }
+.branchrow em { font-style: normal; font-weight: 600; color: var(--primary); margin-right: 4px; }
+.reponame { display: flex; align-items: center; gap: 6px; padding: 6px 8px 2px; font-size: var(--t-small); font-weight: 600; color: var(--on-surface-variant); }
+
+/* C */
+.strip .branchbtn { flex: none; margin-right: 4px; min-height: 28px; }
+.strip .branchbtn[aria-pressed=true] { background: var(--secondary-container); color: var(--on-secondary-container); }
+.map { gap: 14px; }
+.trunk { display: flex; align-items: center; gap: 8px; }
+.trunk .dim { margin-left: 2px; }
+.map ol { position: relative; margin-left: 7px; padding: 8px 0 0 22px; display: grid; gap: 10px; }
+.node::before { content: ""; position: absolute; left: -22px; top: -12px; height: 26px; width: 2px; background: var(--outline-variant); }
+.node:not(:last-child)::before { height: auto; bottom: 0; }
+.node { position: relative; }
+.dot { position: absolute; left: -29px; top: 14px; width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--outline); background: var(--pane); display: grid; place-items: center; }
+.dot::after { content: ''; position: absolute; left: 14px; top: 5px; width: 13px; height: 2px; background: var(--outline-variant); }
+.is-now > .dot { background: var(--primary); border-color: var(--primary); }
+.dot .ic { width: 11px; height: 11px; }
+.bcard { display: grid; gap: 4px; padding: 12px 16px 8px; border-radius: var(--r-l); background: var(--card); }
+.is-now > .bcard { background: var(--secondary-container); color: var(--on-secondary-container); }
+.is-now > .bcard .dim { color: inherit; }
+.btop { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; }
+.btop b { font-weight: 640; overflow-wrap: anywhere; }
+.is-merged .btop b { font-weight: 520; }
+.nowtag { display: inline-flex; align-items: center; gap: 5px; font-size: var(--t-small); font-weight: 600; }
+.nowtag .ic { width: 16px; height: 16px; }
+.bcard .row { gap: 2px; margin: 2px 0 0 -12px; }
+.bcard .row .tonal { margin: 0 4px 0 12px; min-height: 30px; }
+.bcard .row .text { min-height: 30px; padding: 0 12px; }
+.separatec { justify-self: start; align-self: flex-start; }
+
+/* What a click opens */
+.mdiff { border-radius: var(--r-m); overflow: hidden; background: var(--surface-container-high); font-size: 13px; }
+.mdiff h4 { padding: 8px 14px; font: 600 13px/1.5 var(--font-code); }
+.dl { display: flex; padding-right: 12px; }
+.dl i { flex: none; width: 34px; text-align: right; font-style: normal; font-family: var(--font-code); }
+.dl i + i { width: 22px; text-align: center; font-weight: 700; }
+.dl code { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-code); line-height: 1.6; }
+.dl.plus { background: var(--good-container); color: var(--on-good-container); }
+.dl.minus { background: var(--bad-container); color: var(--on-bad-container); }
+
+/* A chat beside something else: the chip keeps the name of the branch, the rest is in the list. */
+.foot { container-type: inline-size; }
+@container (max-width: 600px) { .branchchip .dim2 { display: none; } .composer .branchchip { flex-shrink: 0; } }
+.composer .branchchip, .composer .branchchip .bname { max-width: none; }
+@container (max-width: 600px) { .branchchip .bname { flex: none; } }
