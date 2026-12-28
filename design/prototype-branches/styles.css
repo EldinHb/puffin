@@ -108,5 +108,5 @@ body { position: static; }
 .dl.plus { background: var(--good-container); color: var(--on-good-container); }
 .dl.minus { background: var(--bad-container); color: var(--on-bad-container); }
 
-.bnote.card { display: flex; }
+.col .bnote.card { display: flex; flex-direction: row; align-items: flex-start; }
 .bcard .row .filled { margin: 0 4px 0 12px; min-height: 30px; }
