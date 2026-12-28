@@ -23,7 +23,7 @@ function page() {
   const row = (p) => S.edit === p.id ? `<li>${form(p)}</li>` : `<li class="prompt person ${p.isOn ? '' : 'off'}">${mark(p)}<div><b>${esc(p.name)}</b><small>${esc(p.line)}</small><small class="dim">${about(p)}${p.isChanged ? ' · Changed by you' : ''}${p.project ? ` · Only in ${p.project}` : ''}</small>${S.noCodex && p.agent === 'Codex' ? '<small>Codex is not signed in. Until then: like the chat.</small>' : ''}</div><div class="row"><button type="button" class="text" data-key="edit-${p.id}" aria-label="Edit ${esc(p.name)}" ${attrs('edit', p.id)}>Edit</button>${toggle(p.isOn, p.name, 'switch', p.id)}</div></li>`;
   const p = S.plugin;
   return col(`<div class="prompts"><h2>Specialists</h2><p class="dim">Agents that are good at one thing. The agent of your chat asks them when that helps, and stays the only one that speaks to you.</p>
-    <section class="when" aria-label="With specialists, in new chats"><b>With specialists, in new chats</b>${seg('With specialists, in new chats', 'when', S.when, Object.entries(WHEN).map(([id, [name]]) => [id, name]))}<p class="dim">${WHEN[S.when][1]}${S.when === 'self' ? ' A chat without a limit gets one of $10. Approvals and Accept stay yours.' : ''}</p></section>
+    <section class="when" aria-label="With specialists, in new chats"><b>With specialists, in new chats</b>${seg('With specialists, in new chats', 'when', S.when, Object.entries(WHEN).map(([id, [name]]) => [id, name]))}<p class="dim">${WHEN[S.when][1]}${S.when === 'self' ? ' Approvals and Accept stay yours. The limit is the one of the chat, if it has one.' : ''}</p></section>
     ${S.people.some(({ isOn }) => isOn) || p.isOn ? '' : `<p class="dim">${icon('error')} The lead has nobody to ask, so it works alone.</p>`}
     <ul>${S.people.map(row).join('')}</ul>
     ${S.edit === 'new' ? form() : `<button type="button" class="tonal" data-key="edit-new" ${attrs('edit', 'new')}>${icon('add')}New specialist</button>`}
@@ -83,7 +83,7 @@ function chat() {
 }
 const againView = () => `<p class="dim">${icon('check')} You accepted the work: 9 files.</p><div class="bubbles"><div class="bubble">The dialog is too wide on a phone.</div></div><div class="msg"><p>I ask the one who built it.</p></div><button type="button" class="look" ${attrs('none')}>${mark(of('frontend'), true)}<span><b>Frontend</b>, who worked here before, looks: “Why is it wider than the screen?”<small>Working</small></span></button>`;
 function newChat() {
-  return `<div class="chat new"><h1>What should we work on?</h1><div class="foot"><section class="composer"><textarea aria-label="Your message" placeholder="Say what you want to make or fix"></textarea><div class="row"><div class="chips">${['garden-planner', 'Claude Code'].map((t, i) => `<button type="button" class="chip" ${attrs('none')}>${i ? '' : icon('folder')}<span>${t}</span>${i ? icon('keyboard_arrow_down') : ''}</button>`).join('')}<button type="button" class="chip" aria-haspopup="menu" data-key="model" ${attrs('model')}><span>Opus 5.6${nameOfChoice()}</span>${icon('keyboard_arrow_down')}</button><button type="button" class="chip" ${attrs('none')}><span>High</span>${icon('keyboard_arrow_down')}</button></div><button type="button" class="send" aria-label="Send" ${attrs('none')}>${icon('arrow_upward')}</button></div></section></div></div>`;
+  return `<div class="chat new"><h1>What should we work on?</h1><div class="foot"><section class="composer"><textarea aria-label="Your message" placeholder="Say what you want to make or fix"></textarea><div class="row"><div class="chips">${['garden-planner', 'Claude Code'].map((t, i) => `<button type="button" class="chip" ${attrs('none')}>${i ? '' : icon('folder')}<span>${t}</span>${i ? icon('keyboard_arrow_down') : ''}</button>`).join('')}<button type="button" class="chip" aria-haspopup="menu" data-key="model" ${attrs('model')}><span>Opus 5.6</span>${icon('keyboard_arrow_down')}</button><button type="button" class="chip" ${attrs('none')}><span>High</span>${icon('keyboard_arrow_down')}</button><button type="button" class="chip" aria-haspopup="menu" aria-label="With specialists: ${WHEN[S.whenHere ?? S.when][0]}" data-key="when" ${attrs('when-here')}>${icon('groups')}<span>${{ alone: 'Works alone', ask: 'Specialists', self: 'Specialists: by itself' }[S.whenHere ?? S.when]}</span>${icon('keyboard_arrow_down')}</button></div><button type="button" class="send" aria-label="Send" ${attrs('none')}>${icon('arrow_upward')}</button></div></section></div></div>`;
 }
 function talk() {
   const say = (p, head, at, text) => `<div class="say">${mark(p)}<div><p class="from"><b>${p.name}</b> ${head}<time>${at}</time></p><p>${text}</p></div></div>`;
@@ -127,6 +127,7 @@ const field = (name) => (_, anchor) => { keep(); const all = { agent: [ALIKE, OT
 const keep = () => document.querySelectorAll('[data-field]').forEach((e) => { S.draft[e.dataset.field] = e.value; });
 const close = () => { S.focus = `[data-key="edit-${S.edit}"]`; S.edit = S.draft = S.problem = null; };
 const edit = (p, id) => { S.edit = id; S.draft = { ...p }; S.problem = null; S.focus = '[data-field=name]'; };
+const whenItems = () => [{ head: 'With specialists' }, ...Object.entries(WHEN).map(([id, [text, sub]]) => ({ text, sub, checked: id === (S.whenHere ?? S.when), run: () => { S.whenHere = id; } }))];
 const DO = {
   none: () => snack('Not in this prototype'),
   undo: () => { undoing?.(); undoing = null; document.querySelector('.snack').classList.remove('on'); },
@@ -154,7 +155,8 @@ const DO = {
   start: () => { S.view = 'work'; S.focus = '[data-key=card]'; }, without: () => { S.view = 'without'; }, over: () => { S.atLimit = false; Object.assign(S.plan.frontend, { agent: 'Claude Code', model: 'Sonnet 5.6' }); snack('Claude Code goes on with it'); },
   talk: () => { S.talk = !S.talk; }, stop: () => snack('All agents stopped'), look: () => { S.lookOpen = !S.lookOpen; },
   person: (id) => { S.person = ['everyone', 'lead'].includes(id) ? null : id; },
-  model: (_, a) => menu(a, [{ head: S.view === 'new' ? 'Model' : 'Model, from the next message on' }, ...MODELS['Claude Code'].map((text, i) => ({ text, checked: !i, run: () => {} })), ...(S.view === 'new' ? [] : [{ head: 'Effort' }, ...['Medium', 'High'].map((text) => ({ text, checked: text === 'High', run: () => {} }))]), { head: 'With specialists' }, ...Object.entries(WHEN).map(([id, [text, sub]]) => ({ text, sub, checked: id === (S.whenHere ?? S.when), run: () => { S.whenHere = id; } }))]),
+  model: (_, a) => menu(a, [{ head: S.view === 'new' ? 'Model' : 'Model, from the next message on' }, ...MODELS['Claude Code'].map((text, i) => ({ text, checked: !i, run: () => {} })), ...(S.view === 'new' ? [] : [{ head: 'Effort' }, ...['Medium', 'High'].map((text) => ({ text, checked: text === 'High', run: () => {} })), ...whenItems()])]),
+  'when-here': (_, a) => menu(a, whenItems()),
 };
 // A grey choice of a menu does nothing.
 document.addEventListener('click', (event) => { if (event.target.closest('.menu [aria-disabled]')) { event.stopImmediatePropagation(); event.preventDefault(); } }, true);
@@ -192,7 +194,8 @@ const SCREENS = [
   ['Started by itself, and one at a limit', (s) => { s.view = 'self'; s.when = 'self'; s.atLimit = true; Object.assign(s.plan.frontend, { agent: 'Codex', model: 'GPT-5.5' }); }],
   ['One specialist looks', (s) => { s.view = 'look'; s.lookOpen = true; }],
   ['Asked again after Accept', (s) => { s.view = 'again'; }],
-  ['New chat: the choice', (s) => { s.view = 'new'; s.after = () => document.querySelector('[data-key=model]').click(); }],
+  ['New chat: the choice', (s) => { s.view = 'new'; s.after = () => document.querySelector('[data-key=when]').click(); }],
+  ['Running chat: the choice', (s) => { s.view = 'look'; s.whenHere = 'alone'; s.after = () => document.querySelector('[data-key=model]').click(); }],
   ['Settings: specialists', (s) => { s.cat = 'settings'; }],
   ['Settings: change one', (s) => { s.cat = 'settings'; Object.assign(of('frontend'), { isChanged: true, first: { ...of('frontend') } }); DO.edit('frontend'); }],
   ['Settings: own, changed, off, and an agent that is not there', (s) => { s.cat = 'settings'; s.noCodex = true; s.when = 'self'; Object.assign(of('designer'), { isChanged: true, agent: 'Codex' }); of('tester').isOn = false; s.people.push({ ...of('frontend'), id: 'own-6', isOurs: false, project: 'garden-planner', line: 'Our screens: the map, the beds and the calendar' }); }],
@@ -202,4 +205,5 @@ const asked = new URLSearchParams(location.search);
 if (asked.get('mode')) S.mode = asked.get('mode');
 if (asked.has('screen')) { document.body.classList.add('picture'); show(SCREENS[Number(asked.get('screen'))][1]); }
 draw();
-if (S.after) { S.after(); S.after = null; }
+// With the font, else the menu opens where its button was before.
+if (S.after) document.fonts.ready.then(() => { S.after(); S.after = null; });

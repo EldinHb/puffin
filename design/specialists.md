@@ -52,8 +52,9 @@ Why so:
 
 - **The default asks,** because a team costs several times as much and a few plans show you what it does. A look costs little and changes nothing, so it never asks.
 - **No "Always",** because a team for a wrong comma is only dearer.
-- **"By itself" is a yes to the cost and to nothing else.** Approvals, Accept, pushing and posting stay as they are. A chat without a limit gets one of $10.
-- **For one chat** it is in the menu of the model, also before the first message. Only a choice that differs is in the chip: "Opus 5.6, High, alone". No new chip, and no third level per project.
+- **"By itself" is a yes to the cost and to nothing else.** Approvals, Accept, pushing and posting stay as they are. It sets no limit: a chat has the one that you chose, and without one the team runs until it is done or you stop it.
+- **In a new chat** it has a small chip of its own after the effort, so that you find it: "Specialists" with "Ask me first", otherwise "Specialists: by itself" or "Works alone". It never says only "Ask", because that is a mode. A screen reader hears the whole choice.
+- **In a running chat** it is in the menu of the model. Only a choice that differs from your default is in that chip: "Opus 5.6, High, alone". No third level per project.
 - **Words win:** "ask the designer", or "do this alone".
 - A scheduled run and a watched pull request never start a team: nobody is there to stop it.
 
