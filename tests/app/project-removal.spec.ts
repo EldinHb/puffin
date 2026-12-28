@@ -119,6 +119,7 @@ test('files in a draft stay for as long as the project can come back, also after
     dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [path] });
   }, path);
   await garden.page.getByRole('button', { name: 'Add files' }).click();
+  await garden.page.getByRole('menuitem', { name: 'Files…' }).click();
   await expect.poll(() => inDrafts(garden)).toBe(1);
   await removes(garden);
   await expect(project(garden)).toHaveCount(0);

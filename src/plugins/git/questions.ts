@@ -1,5 +1,5 @@
 import { ProblemError, visible, type Source } from '../../protocol/index.ts';
-import type { Issue, PullRequest, Said, Thread } from './contract.ts';
+import type { Findable, Issue, PullRequest, Said, Thread } from './contract.ts';
 import { named, type Address, type GitHub } from './github.ts';
 
 // What Puffin asks of GitHub, and what it makes of the answers. Nothing in here changes something there.
@@ -33,11 +33,16 @@ const PULL = `number url title isDraft state updatedAt headRefName baseRefName v
   reviewRequests { totalCount } reviewThreads(first: 100) { nodes { isResolved } }
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }`;
 
+const MOST_FOUND = 30;
+const FOUND = `number url title state updatedAt viewerDidAuthor ${PERSON} repository { nameWithOwner }`;
+
 export const QUESTIONS = {
   account: 'query Account($owner: String!, $name: String!) { viewer { login } repository(owner: $owner, name: $name) { nameWithOwner } }',
   issues: `query Issues($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { nameWithOwner
     issues(first: ${MOST}, states: OPEN, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ...One } } } } ${issue()}`,
   search: `query Search($text: String!) { search(first: ${MOST}, type: ISSUE, query: $text) { nodes { ...One } } } ${issue()}`,
+  find: `query Find($text: String!) { search(first: ${MOST_FOUND}, type: ISSUE, query: $text) { nodes { __typename ... on Issue { ${FOUND} } ... on PullRequest { ${FOUND} } } } }`,
+  one: `query One($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { issueOrPullRequest(number: $number) { __typename ... on Issue { ${FOUND} } ... on PullRequest { ${FOUND} } } } }`,
   pulls: `query Pulls($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { nameWithOwner
     pullRequests(first: ${MOST}, states: OPEN, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ${PULL} } } } }`,
   read: `query Read($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { nameWithOwner defaultBranchRef { name } issueOrPullRequest(number: $number) { __typename
@@ -95,6 +100,27 @@ export async function askIssues(github: GitHub, at: Address, text: string): Prom
     source: { kind: 'issue' as const, url: one.url, repository: one.repository.nameWithOwner, number: one.number, title: title(one.title) },
     author: person(one.author), isMine: one.viewerDidAuthor, updatedAt: Date.parse(one.updatedAt), labels: (one.labels?.nodes ?? []).map((label) => title(label.name)), comments: one.comments.totalCount,
   }] : []));
+}
+
+type FoundNode = Pick<IssueNode, 'number' | 'url' | 'title' | 'updatedAt' | 'viewerDidAuthor' | 'author' | 'repository'> & { __typename: 'Issue' | 'PullRequest'; state: string };
+
+const findable = ({ __typename, number, url, title: name, state, updatedAt, viewerDidAuthor, author, repository }: FoundNode): Findable => ({
+  source: { kind: __typename === 'Issue' ? 'issue' : 'pull-request', url, repository: repository.nameWithOwner, number, title: title(name) },
+  author: person(author), isMine: viewerDidAuthor, isOpen: state === 'OPEN', updatedAt: Date.parse(updatedAt),
+});
+
+/** Issues and pull requests of these together, which are on one computer. */
+export async function findIn(github: GitHub, all: Address[], text: string): Promise<Findable[]> {
+  // As with issues: quotes would end the words early, and what else they say stays within these repositories.
+  const words = text.replace(/["\\]/g, ' ').trim();
+  const { search } = await github.ask<{ search: { nodes: (Partial<FoundNode> | null)[] } }>(all[0]!, QUESTIONS.find, { text: [...all.map((at) => `repo:${named(at)}`), 'is:open', ...(words ? ['in:title,body', JSON.stringify(words)] : ['sort:updated-desc'])].join(' ') });
+  return search.nodes.flatMap((one) => (one?.number ? [findable(one as FoundNode)] : []));
+}
+
+/** The one with this number, or null. */
+export async function findOne(github: GitHub, at: Address, number: number): Promise<Findable | null> {
+  const { repository } = await github.ask<{ repository: { issueOrPullRequest: FoundNode | null } | null }>(at, QUESTIONS.one, { owner: at.owner, name: at.name, number });
+  return repository?.issueOrPullRequest ? findable(repository.issueOrPullRequest) : null;
 }
 
 interface PullNode {
@@ -189,15 +215,23 @@ export async function askOne(github: GitHub, at: Address, number: number): Promi
 }
 
 /** For an agent. When it is too much, the newest comments stay, because those say how things are now, each with the one that began its thread. */
-export function asText({ source, author, text, threads, notShown }: Pick<Read, 'source' | 'author' | 'text' | 'threads' | 'notShown'>): string {
-  const cut = (long: string) => (long.length > LONGEST_TEXT ? `${long.slice(0, LONGEST_TEXT)}\n(The rest is left out.)` : long);
+export function asText({ source, author, text, threads, notShown }: Pick<Read, 'source' | 'author' | 'text' | 'threads' | 'notShown'>, room = LONGEST_ALL): { text: string; isCut: boolean } {
+  let isCut = false;
+  // With little room one long text may not take the place of all the others.
+  const others = threads.reduce((sum, { said }) => sum + said.reduce((all, one) => all + one.text.length + 100, 0), 0);
+  const longest = Math.min(LONGEST_TEXT, Math.max(Math.floor(room / 4), room - others));
+  const cut = (long: string) => {
+    if (long.length <= longest) return long;
+    isCut = true;
+    return `${long.slice(0, longest)}\n(The rest is left out.)`;
+  };
   const first = `${source.title}\n\n${author.login} wrote:\n${cut(text) || '(no text)'}`;
   const parts = new Map(threads.flatMap(({ path, line, isSolved, said }) => said.map((one, index) => {
     const where = path ? ` about ${path}${line ? `:${line}` : ''}${isSolved ? ', solved' : ''}` : '';
     return [one, `${one.author.login}${one.author.isBot ? ' (a bot)' : ''} ${index ? 'replied' : `wrote${where}`}:\n${cut(one.text)}`] as const;
   })));
   const kept = new Set<Said>();
-  let left = LONGEST_ALL - first.length;
+  let left = room - first.length;
   for (const { one, start } of threads.flatMap(({ said }) => said.map((one) => ({ one, start: said[0]! }))).sort((a, b) => b.one.at - a.one.at)) {
     const wanted = [...new Set([start, one])].filter((it) => !kept.has(it));
     if ((left -= wanted.reduce((sum, it) => sum + parts.get(it)!.length, 0)) < 0) break;
@@ -209,7 +243,21 @@ export function asText({ source, author, text, threads, notShown }: Pick<Read, '
     const without = more + replies.length - here.length;
     return [parts.get(start!), ...(without ? [`(${without === 1 ? 'One reply is' : `${without} replies are`} left out.)`] : []), ...here.map((it) => parts.get(it))].join('\n\n');
   });
-  return [first, ...(older ? [`(${older === 1 ? 'One older comment is' : `${older} older comments are`} left out.)`] : []), ...talks].join('\n\n---\n\n');
+  return { isCut: isCut || older > 0 || threads.some(({ said, more }) => more > 0 || said.some((one) => !kept.has(one))), text: [first, ...(older ? [`(${older === 1 ? 'One older comment is' : `${older} older comments are`} left out.)`] : []), ...talks].join('\n\n---\n\n') };
+}
+
+/** Those of one message. What the short ones do not need is for the long ones, which get as much as each other. */
+export function allAsText(all: Pick<Read, 'source' | 'author' | 'text' | 'threads' | 'notShown'>[], room = LONGEST_ALL): { text: string; isCut: boolean }[] {
+  const whole = all.map((one) => asText(one, room));
+  const given = new Map<number, { text: string; isCut: boolean }>();
+  let left = room;
+  for (const [index, said] of [...whole.entries()].sort(([, a], [, b]) => a.text.length - b.text.length)) {
+    const share = Math.floor(left / (all.length - given.size));
+    const one = said.text.length > share ? asText(all[index]!, share) : said;
+    given.set(index, one);
+    left -= one.text.length;
+  }
+  return all.map((_, index) => given.get(index)!);
 }
 
 /** Such as `#12`, `12`, `garden/greenhouse#12`, or the address in a browser. */

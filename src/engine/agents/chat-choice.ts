@@ -3,7 +3,7 @@ import { git } from '../git.ts';
 import { isCertain, sendingsIn } from '../guard.ts';
 import { isInside, realPath } from '../paths.ts';
 import { withoutPassword } from '../push.ts';
-import type { Word } from '../shell.ts';
+import { isNowhere, type Word } from '../shell.ts';
 import { filled } from '../values.ts';
 
 // What the user can allow for one chat, while it is in Auto: pushes to one address, or one kind of post
@@ -44,7 +44,7 @@ export async function choiceFor(command: string, cwd: string, folders: string[])
   if (!sends.length || !sends.every(({ sending }) => isCertain(sending))) return null;
   const { commands, scope } = filled(command);
   // A file that is written first can be the settings of git.
-  if (commands.some(({ words, writes }) => writes.some(({ text, known }) => !known || text !== '/dev/null') || words.some(({ text }) => /^--?o(u|$)/.test(text)))) return null;
+  if (commands.some(({ words, writes }) => !writes.every(isNowhere) || words.some(({ text }) => /^--?o(u|$)/.test(text)))) return null;
   if (scope.functions.size || [...scope.variables.keys()].some((name) => SETS_PLACE.test(name))) return null;
   const at = placeIn(command, commands.map(({ words }) => words.map(({ text }) => text)), cwd, folders);
   const choices: { rule: string; words: string }[] = [];

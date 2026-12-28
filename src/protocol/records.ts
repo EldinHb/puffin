@@ -129,6 +129,17 @@ export const Source = z.object({
 });
 export type Source = z.infer<typeof Source>;
 
+/** With one message. */
+export const MOST_LINKS = 10;
+/** All that a message is about, when that is more than one: then `source` is the first of them. */
+const sources = z.array(Source).min(1).max(MOST_LINKS).optional();
+export const sourcesOf = ({ source, sources }: { source?: Source | undefined; sources?: Source[] | undefined }): Source[] => sources ?? (source ? [source] : []);
+/** As a message carries them: each once. */
+export function withSources(all: Source[]): { source?: Source; sources?: Source[] } {
+  const each = [...new Map(all.map((one) => [one.url, one])).values()];
+  return each.length ? { source: each[0]!, ...(each.length > 1 && { sources: each }) } : {};
+}
+
 /**
  * An element that the user pointed at in the browser. All of it but `source` is what the page says, so show it as
  * plain text; the agent gets it as words of others. What was typed in fields is never in it.
@@ -205,7 +216,7 @@ export type KeptInView = z.infer<typeof KeptInView>;
 export const MOST_IN_VIEW = 20;
 
 /** A message the user sent while the agent was working, and that the agent does not have yet. */
-export const WaitingMessage = z.object({ id, /** Can be empty when there are files. */ text: z.string(), createdAt: time, source: Source.optional(), pointed: Pointed.optional(), files, repliesTo: RepliesTo.optional() });
+export const WaitingMessage = z.object({ id, /** Can be empty when there are files. */ text: z.string(), createdAt: time, source: Source.optional(), sources, pointed: Pointed.optional(), files, repliesTo: RepliesTo.optional() });
 export type WaitingMessage = z.infer<typeof WaitingMessage>;
 
 export const Usage = z.object({
@@ -547,6 +558,7 @@ export const TextItem = z.object({
   text: z.string(),
   /** Puffin gave its text to the agent with this message, as something that others wrote. */
   source: Source.optional(),
+  sources,
   pointed: Pointed.optional(),
   files,
   repliesTo: RepliesTo.optional(),

@@ -182,3 +182,14 @@ test('an engine that ends right after the pull request is there writes it down o
   expect(await wentOut(next)).toEqual(['yes: push', 'yes: open']);
   expect((await doneOf(next))[1]).toMatchObject({ url: `https://github.com/${AT}/pull/${repo.pulls[0]!.number}`, source: { number: repo.pulls[0]!.number } });
 });
+
+test('a pull request names all issues that the chat is about: those that the agent left out too, but not as solved', async () => {
+  for (const number of [1, 7, 12]) repo.issues.push({ number, title: `Issue ${number}`, body: 'Heat it.', author: 'noor', comments: [] });
+  const link = (kind: 'issue' | 'pull-request', number: number) => ({ kind, url: `https://github.com/${AT}/${kind === 'issue' ? 'issues' : 'pull'}/${number}`, repository: AT, number, title: `Issue ${number}` });
+  const { client, chatId, result } = await accepted([project], { sources: [link('issue', 1), link('issue', 7), link('issue', 12)] });
+  works((input) => callTool(input, 'propose_pull_request', { title: 'Warm', text: 'It was cold.\n\nFixes #12' }));
+  await client.call(plugin, 'draftPulls', naming(result));
+  await eventually(() => expect(pullItems(client, chatId)).toHaveLength(1));
+  expect(inputs[1]!.tools![0]!.description).toContain(`This chat is about these issues: https://github.com/${AT}/issues/1, https://github.com/${AT}/issues/7, https://github.com/${AT}/issues/12.`);
+  expect(pullItems(client, chatId)[0]!.drafts[0]!.text).toBe(`It was cold.\n\nFixes #12\n\nAbout #1 and #7.\n\n${SIGNATURE}`);
+});

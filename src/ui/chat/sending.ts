@@ -1,4 +1,4 @@
-import { Attachment, Pointed, toProblem, type ProjectRepository, type Source, type WithSpecialists } from '../../protocol/index.ts';
+import { Attachment, Pointed, Source, toProblem, type ProjectRepository, type WithSpecialists } from '../../protocol/index.ts';
 import { engineState, request, subscribe } from '../client.ts';
 import { isRecord } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
@@ -18,7 +18,6 @@ export interface ChatStart {
   limit: number | null;
   /** Null, or not there in one of an earlier version, for what the settings say. */
   withSpecialists?: WithSpecialists | null;
-  source: Source | null;
 }
 
 export interface Sending {
@@ -32,6 +31,8 @@ export interface Sending {
   /** What it points at in the browser. */
   pointed: Pointed | null;
   files: Attachment[];
+  /** The issues and pull requests that it is about. */
+  sources: Source[];
   /** What it replies to: of what the user keeps in view, or the question that the box asked for. */
   repliesTo?: string | undefined;
 }
@@ -42,17 +43,25 @@ const isStart = (one: unknown): one is ChatStart =>
 const isSending = (one: unknown): one is Sending =>
   isRecord(one) && [one.id, one.key, one.text, one.repliesTo ?? ''].every((part) => typeof part === 'string') && (one.start === null || isStart(one.start));
 
+function linksIn({ start, sources }: Sending): Pick<Sending, 'start' | 'sources'> {
+  const all = Source.array().safeParse(sources).data;
+  if (!start) return { start, sources: all ?? [] };
+  const { source, ...rest } = start as ChatStart & { source?: unknown };
+  const { data } = Source.safeParse(source);
+  return { start: rest, sources: all ?? (data ? [data] : []) };
+}
+
 export const sending = savedStore<Sending[]>('sending', [], (saved) =>
-  // One of an older version points at nothing and has no files.
-  Array.isArray(saved) ? saved.filter(isSending).map((one) => ({ ...one, pointed: Pointed.safeParse(one.pointed).data ?? null, files: Attachment.array().safeParse(one.files).data ?? [] })) : null,
+  // One of an older version points at nothing and has no files. What it was about was one, with what the chat starts with.
+  Array.isArray(saved) ? saved.filter(isSending).map((one) => ({ ...one, ...linksIn(one), pointed: Pointed.safeParse(one.pointed).data ?? null, files: Attachment.array().safeParse(one.files).data ?? [] })) : null,
   // The agent does not get the picture, so without it nothing is lost when the app quits just then.
   (all) => all.map((one) => (one.pointed?.picture?.startsWith('data:') ? { ...one, pointed: { ...one.pointed, picture: null } } : one)),
 );
 
 export const isStarting = (tabId: string) => sending.get().some(({ key }) => key === tabId);
 
-export function putOnItsWay(key: string, text: string, start: ChatStart | null, { pointed = null, files = [], repliesTo }: { pointed?: Pointed | null | undefined; files?: Attachment[]; repliesTo?: string | undefined } = {}): Sending {
-  const message = { id: crypto.randomUUID(), key, text, start, pointed, files, repliesTo };
+export function putOnItsWay(key: string, text: string, start: ChatStart | null, { pointed = null, files = [], sources = [], repliesTo }: { pointed?: Pointed | null | undefined; files?: Attachment[]; sources?: Source[]; repliesTo?: string | undefined } = {}): Sending {
+  const message = { id: crypto.randomUUID(), key, text, start, pointed, files, sources, repliesTo };
   sending.set((now) => [...now, message]);
   return message;
 }
@@ -92,14 +101,14 @@ export async function askAgain<T>(ask: () => Promise<T>): Promise<T> {
  * After a lost connection nobody knows whether it arrived, so it goes again when the engine is back.
  * They wait in the order in which they were written, and so they go.
  */
-export async function carryOut({ id, key, text, start, pointed, files, repliesTo }: Sending): Promise<string> {
-  const words = { text, messageId: id, ...(pointed && { pointed }), ...(files.length && { files: files.map((file) => file.id) }) };
+export async function carryOut({ id, key, text, start, pointed, files, sources, repliesTo }: Sending): Promise<string> {
+  const words = { text, messageId: id, ...(pointed && { pointed }), ...(files.length && { files: files.map((file) => file.id) }), ...(sources.length && { sources }) };
   try {
     for (;;) {
       try {
         if (start) {
-          const { modeId, repositories, source, withSpecialists, ...rest } = start;
-          return (await request('startChat', { ...rest, ...(modeId && { modeId }), ...(repositories && { repositories }), ...(source && { source }), ...(withSpecialists && { withSpecialists }), ...words })).chatId;
+          const { modeId, repositories, withSpecialists, ...rest } = start;
+          return (await request('startChat', { ...rest, ...(modeId && { modeId }), ...(repositories && { repositories }), ...(withSpecialists && { withSpecialists }), ...words })).chatId;
         }
         await request('sendMessage', { chatId: key, ...words, ...(repliesTo && { repliesTo }) });
         return key;

@@ -159,8 +159,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
         return {};
       },
       startChat: async (params) => {
-        const { source } = params;
-        return { chatId: await chats.startChat(params, source && { read: () => plugins.read(source) }) };
+        return { chatId: await chats.startChat(params, { read: (sources) => plugins.read(sources) }) };
       },
       updateChat: async (params) => {
         await chats.updateChat(params);
@@ -175,8 +174,8 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
         send({ type: 'chat', chatId, turns: store.turns(chatId), items: store.items(chatId) });
         return {};
       },
-      sendMessage: (params) => {
-        chats.sendMessage(params);
+      sendMessage: async (params) => {
+        await chats.sendMessage(params, (sources, room) => plugins.read(sources, room));
         plugins.userActed();
         return {};
       },

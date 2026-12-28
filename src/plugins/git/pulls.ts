@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { AgentTool, Contract, EngineHalf } from '../../plugin-api/index.ts';
-import { ProblemError, toProblem, visible, type PullRequestItem } from '../../protocol/index.ts';
+import { ProblemError, toProblem, visible, type PullRequestItem, type Source } from '../../protocol/index.ts';
 import { placesOf } from './address.ts';
 import { SIGNATURE, WRITE_PULLS, writePullOf } from './contract.ts';
 import { isSame, named, NotDone, type Address } from './github.ts';
@@ -96,11 +96,13 @@ export class Pulls {
     const job = this.jobs().find((one) => one.chatId === chatId && !one.isShown);
     if (!job) return [];
     const names = job.parts.map(({ repository }) => repository);
+    const issues = this.issuesOf(chatId);
     const templates = job.parts.flatMap(({ repository, template }) => (template ? [`${repository} has a template for the text. Fill it in:\n${template}`] : []));
     return [{
       name: 'propose_pull_request',
       description: [
         'Proposes the title and text of a pull request with your work, for people who did not see this chat. The user sees it, can change it, and opens it. Nothing is sent now. Call it once for each repository. Say what changes and why, how you know that it works, and what a reviewer should look at. Do not say who or what wrote it: Puffin adds that. When this chat is about an issue of the same repository and your work solves it, end with “Fixes #” and its number.',
+        ...(issues.length > 1 ? [`This chat is about these issues: ${issues.map((one) => one.url).join(', ')}. Name each of them in the text: with “Fixes #” and its number, on a line of its own, when your work solves it and it is of the same repository, and otherwise as “owner/name#number” with what your work does for it.`] : []),
         ...templates,
       ].join('\n\n'),
       input: {
@@ -209,15 +211,18 @@ export class Pulls {
     return { repositoryId, own: own.address, remote: own.remote, at, repository: repository.nameWithOwner, branch, base, commit, title: oneLine(title || branch).slice(0, LONGEST_TITLE), text: rest.join('\n').trim(), template: await templateIn(git, commit) };
   }
 
+  private issuesOf = (chatId: string) => this.tools.host.chats.linked(chatId).filter(({ kind }) => kind === 'issue');
+
   /** After the agent wrote them, or did not. */
   private async show({ chatId, resultId, itemId }: Job) {
     const { host } = this.tools;
     await host.chats.afterTurn(chatId);
     const job = this.jobs().find((one) => one.resultId === resultId && one.itemId === itemId);
     if (!job) return;
+    const issues = this.issuesOf(chatId);
     host.chats.addItem(chatId, {
       kind: 'pull-request', problem: null, state: 'open',
-      drafts: job.parts.map(({ repositoryId, repository, branch, base, title, text, commits }) => ({ repositoryId, repository, branch, base, ...(commits && { commits }), title, text: signed(text, SIGNATURE), opened: null })),
+      drafts: job.parts.map(({ repositoryId, repository, branch, base, title, text, commits }) => ({ repositoryId, repository, branch, base, ...(commits && { commits }), title, text: signed(withIssues(text, repository, issues), SIGNATURE), opened: null })),
     }, itemId);
     this.put({ ...job, isShown: true });
   }
@@ -464,6 +469,18 @@ const oneLine = (text: string) => visible(text.replace(/\s+/g, ' ').trim());
 const pick = (one: { title: string; text: string } | undefined) => one && { title: one.title, text: one.text };
 
 /** The text that the repository wants to be filled in, where GitHub looks for it. */
+/** With the issues that the chat is about and that the agent did not name. Not as solved: nobody said so. */
+function withIssues(text: string, repository: string, issues: Source[]): string {
+  const left = issues.flatMap(({ repository: other, number, url }) => {
+    const isSame = other.toLowerCase() === repository.toLowerCase();
+    const name = `${isSame ? '' : other}#${number}`;
+    const after = (words: string) => new RegExp(`(^|[^\\w/])${words.replace(/[.]/g, '\\.')}(?!\\d)`, 'i');
+    const isNamed = after(name).test(text) || after(`${other}#${number}`).test(text) || after(url).test(text);
+    return isNamed ? [] : [name];
+  });
+  return left.length ? [text, `About ${new Intl.ListFormat('en-GB').format(left)}.`].filter(Boolean).join('\n\n') : text;
+}
+
 async function templateIn(git: Git, commit: string): Promise<string | null> {
   const names = (await ask(git, 'ls-tree', '-z', '--name-only', commit, './', '.github/', 'docs/'))?.split('\0') ?? [];
   const found = names.find((name) => /^(\.github\/|docs\/)?pull_request_template\.(md|txt)$/i.test(name));

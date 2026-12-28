@@ -15,6 +15,8 @@ const SIGNED_OUT = 'github-signed-out';
 /** The same for `gh` that is not there, and for a repository that is not on GitHub. */
 /** While this one is there, a great many of others are open too, more than Puffin reads each time. */
 const MANY = 'github-many';
+/** Reading what a message is about takes a while. */
+const SLOW = 'github-slow';
 const NO_GH = 'github-no-gh';
 const ELSEWHERE = 'not-on-github';
 const HOUR = 60 * 60 * 1000;
@@ -392,9 +394,10 @@ export const fakeGit = (pace = 15) => ({
     };
 
     return {
-      read: ({ number }) => {
+      read: async (sources) => {
         signedIn();
-        return Promise.resolve(ISSUES.find((one) => one.source.number === number)?.text ?? 'The warning used the date of the server.');
+        if (existsSync(SLOW)) await sleep(1500, undefined, { signal: stopping.signal });
+        return sources.map(({ number }) => ({ text: ISSUES.find((one) => one.source.number === number)?.text ?? 'The warning used the date of the server.', isCut: false }));
       },
       calls: {
         diff: ({ path }) => ({ before: path === 'notes.txt' ? null : 'const today = now.toISOString();\n', after: 'const today = dayIn(garden.timeZone, now);\n', omitted: null }),
@@ -500,9 +503,21 @@ export const fakeGit = (pace = 15) => ({
           return change(repositoryId, { unpushed: [], upstream: { name: `origin/${one.state.branch}`, ahead: 0, behind: 0, fetchedAt: Date.now() } });
         },
 
+        find: ({ text }) => {
+          const wrong = problem();
+          if (wrong) return { found: [], problem: wrong };
+          const words = text.trim().toLowerCase();
+          const number = Number(/^(?:.*\/|#)?(\d+)$/.exec(words)?.[1]);
+          const all = [
+            ...ISSUES.map(({ source, author }) => ({ source, author, isMine: false, isOpen: true, updatedAt: Date.now() - source.number * HOUR })),
+            ...ALL.map(({ number: one, title, by }) => ({ source: sourceOf('pull-request', one, title), author: { login: by, isBot: false }, isMine: by === ME.login, isOpen: true, updatedAt: Date.now() - one * HOUR })),
+          ];
+          return { found: all.filter(({ source }) => (number ? source.number === number : source.title.toLowerCase().includes(words))), problem: null };
+        },
         read: ({ repositoryId: given, link }) => {
           signedIn();
-          const repositoryId = given ?? host.repositories()[0]?.id ?? null;
+          if (link.includes('/') && !/^https:\/\/example\.com\/garden\/greenhouse(-api)?\//.test(link)) throw new ProblemError('invalid', 'This is not of a repository of your projects, so Puffin did not look there.', 'Add its folder to a project first, or open the address in your browser.');
+          const repositoryId = given ?? (link.includes('/garden/greenhouse/') ? (host.repositories()[0]?.id ?? null) : null);
           const number = Number(/(\d+)\D*$/.exec(link)?.[1]);
           const issue = ISSUES.find((one) => one.source.number === number);
           if (issue) return { source: issue.source, repositoryId, author: issue.author, isMine: false, at: Date.now() - 30 * HOUR, text: issue.text, threads: [], notShown: { comments: 0, reviews: 0, threads: 0 } };

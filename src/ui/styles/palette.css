@@ -63,3 +63,20 @@
 }
 .pal-row[aria-selected=true], .pal-row[aria-selected=true] :is(small, .end, .ic, mark) { color: var(--on-secondary-container); }
 .pal-none { padding: 4px 12px 10px; color: var(--on-surface-variant); }
+
+/* Issues and pull requests to choose for a message. */
+.linkpicker .pal-box { border-bottom: 1px solid var(--outline-variant); }
+.linkpicker .pal-list { min-height: 180px; padding-top: 8px; }
+.linkpicker .pal-list.older { opacity: .6; }
+.linkpicker .pal-list > :is(.dim, .notice) { margin-inline: 12px; }
+.linkrow { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 4px 12px; border-radius: var(--r-l); cursor: pointer; }
+.linkrow:hover { background: var(--surface-container-highest); }
+.linkrow.on { background: var(--secondary-container); color: var(--on-secondary-container); }
+.linkrow.on :is(small, .ic) { color: inherit; }
+.linkrow:has(:disabled) { cursor: default; }
+.linkrow input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--primary); }
+.linkrow .ic { flex: none; width: 18px; height: 18px; color: var(--on-surface-variant); }
+.linkrow .two { flex: 1; min-width: 0; }
+.linkrow .two > * { display: block; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.4; }
+.linkfoot { display: flex; align-items: center; gap: 8px; padding: 10px 16px 12px 20px; border-top: 1px solid var(--outline-variant); }
+.linkfoot p { flex: 1; min-width: 0; font-size: var(--t-small); }

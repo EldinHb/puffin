@@ -53,6 +53,16 @@ async function openPull(garden: Puffin) {
   await side(garden).locator('[data-chat]').first().click();
 }
 
+/** What sticks out of the message box, or is cut where it may not be. */
+const wrongIn = (garden: Puffin) =>
+  garden.view.locator('.composer').evaluate((box) => {
+    const { left, right } = box.getBoundingClientRect();
+    const out = [...box.querySelectorAll<HTMLElement>('.chips > *, .send, .about li, .about button')].filter((one) => one.offsetWidth > 0 && (one.getBoundingClientRect().left < left || one.getBoundingClientRect().right > right)).map((one) => one.textContent);
+    const name = box.querySelector<HTMLElement>('.branchchip .bname')!;
+    const isCut = name.offsetWidth > 0 && name.querySelector('.mid > :last-child')!.getBoundingClientRect().right > name.getBoundingClientRect().right + 1;
+    return [...out, ...(isCut ? ['the end of the name'] : [])];
+  });
+
 test('the message box says where the next message goes, and its list changes that, by keyboard, with Undo', async ({ garden }) => {
   const { page } = garden;
   await garden.say('A job: warn for frost');
@@ -343,19 +353,11 @@ test('the message box shows at least the end of the branch in a pane of any widt
   await accept(garden, 'fix/frost-warning-time');
   const tab = garden.tab('A job for both');
   const seen: number[] = [];
-  const wrong = () =>
-    garden.view.locator('.composer').evaluate((box) => {
-      const { left, right } = box.getBoundingClientRect();
-      const out = [...box.querySelectorAll<HTMLElement>('.chips > *, .send')].filter((one) => one.offsetWidth > 0 && (one.getBoundingClientRect().left < left || one.getBoundingClientRect().right > right)).map((one) => one.textContent);
-      const name = box.querySelector<HTMLElement>('.branchchip .bname')!;
-      const isCut = name.offsetWidth > 0 && name.querySelector('.mid > :last-child')!.getBoundingClientRect().right > name.getBoundingClientRect().right + 1;
-      return [...out, ...(isCut ? ['the end of the name'] : [])];
-    });
   const sweep = async () => {
     for (const size of [1440, 1200, 1100, 1000, 900, 850, 720]) {
       await garden.size(size, 700);
       await garden.settled();
-      await expect.poll(wrong, String(size)).toEqual([]);
+      await expect.poll(() => wrongIn(garden), String(size)).toEqual([]);
       seen.push(await garden.view.evaluate((one) => one.clientWidth));
     }
   };
@@ -365,4 +367,30 @@ test('the message box shows at least the end of the branch in a pane of any widt
   await tab.click();
   await sweep();
   expect(Math.min(...seen)).toBeLessThan(300);
+});
+
+test('four links and a long branch name fit in the message box together, wide and narrow', async ({ garden }) => {
+  const { page } = garden;
+  await garden.say('A job: warn for frost');
+  await accept(garden, 'fix/frost-warning-shows-the-wrong-day-after-midnight');
+  await garden.view.getByRole('button', { name: 'Add files or links' }).click();
+  await page.getByRole('menuitem', { name: 'Issue or pull request…' }).click();
+  const all = page.getByRole('dialog', { name: 'Add issues or pull requests' }).getByRole('checkbox');
+  await expect(all.nth(3)).toBeVisible();
+  for (let at = 0; at < 4; at += 1) await all.nth(at).check();
+  await page.keyboard.press('Enter');
+  await expect(garden.view.getByRole('list', { name: 'What this message is about' }).getByRole('listitem')).toHaveCount(4);
+  await garden.view.getByRole('textbox', { name: 'Message' }).fill('Look at all of these');
+  for (const width of [1440, 1100, 720]) {
+    await garden.size(width, 800);
+    await garden.settled();
+    await expect.poll(() => wrongIn(garden), String(width)).toEqual([]);
+    await shoot(garden, `with links ${width}`);
+  }
+  await garden.view.getByRole('button', { name: 'Add files or links' }).click();
+  await garden.settled();
+  const menu = (await page.getByRole('menu', { name: 'Add to your message' }).boundingBox())!;
+  expect(menu.x).toBeGreaterThanOrEqual(0);
+  expect(menu.x + menu.width).toBeLessThanOrEqual(720);
+  if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/branches with links menu light.png` });
 });

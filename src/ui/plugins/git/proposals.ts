@@ -13,7 +13,7 @@ import { savedStore } from '../../lib/saved.ts';
 import { createStore, useStore } from '../../lib/store.ts';
 import { activeTab, close, findTab, openTab, workspace } from '../../panes/workspace.ts';
 import { say, showSnack } from '../../shell/state.ts';
-import { projectWith } from './github.ts';
+import { projectWith } from './linking.ts';
 import { link } from './repository.ts';
 
 // What an agent wrote for GitHub: pull requests to open and reviews to post. The user changes it as they
