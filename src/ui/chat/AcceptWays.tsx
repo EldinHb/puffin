@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { visible, type BranchesOf, type Chat, type ResultItem } from '../../protocol/index.ts';
-import { request } from '../client.ts';
+import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { arrived } from '../lib/arrivals.ts';
 import { drawNow } from '../lib/focus.ts';
@@ -16,25 +16,33 @@ const IN_COPY = 'These changes are in a copy. Your project only changes when you
 const BESIDE = 'Your own branch and files stay as they are. From there it can become a pull request.';
 const LOOK_FIRST = 'Nothing is accepted yet: you see the result there first.';
 
-/** A name that is free now. Undefined until the engine said it, and empty when it cannot. */
-function useSuggestion({ id, chatId, turnId, branch, repositories }: ResultItem, places: BranchesOf[] | null | undefined): string | undefined {
+/** A name that is free now. Undefined until the engine said it, and empty when it cannot. While Accept is on its way with a name, that one stays. */
+function useSuggestion({ id, chatId, turnId, branch, repositories }: ResultItem, places: BranchesOf[] | null | undefined, isWaiting: boolean): string | undefined {
   const [name, setName] = useState<string>();
+  // Another chat can take the name.
+  const made = useEngine(({ chats }) =>
+    [...chats.values()].flatMap(({ chat }) => chat.repositories.flatMap((one) => (repositories.some(({ repositoryId }) => repositoryId === one.repositoryId) ? (one.branches ?? []).map((branch) => branch.name) : []))).join('\n'),
+  );
   const messages = repositories.map(({ message }) => message).join('\n');
   useEffect(() => {
+    if (isWaiting) return;
     let isOver = false;
     const tell = (one: string) => !isOver && setName(one);
-    request('suggestBranch', { chatId, turnId, itemId: id }).then(({ name }) => tell(name), () => tell(''));
+    const ask = () => void request('suggestBranch', { chatId, turnId, itemId: id }).then(({ name }) => tell(name), () => tell(''));
+    ask();
+    window.addEventListener('focus', ask); // And so can the user, in another program.
     return () => {
       isOver = true;
+      window.removeEventListener('focus', ask);
     };
-  }, [id, chatId, turnId, branch, messages, places]);
+  }, [id, chatId, turnId, branch, messages, places, made, isWaiting]);
   return name;
 }
 
 /** Why this asks something, and the ways to accept, with the one first that fits where the work stands. */
 export function AcceptWays({ item, chat, isReady, isWaiting }: { item: ResultItem; chat: Chat | undefined; /** Nothing goes on, and nothing is wrong. */ isReady: boolean; isWaiting: boolean }) {
   const places = useBranches(item.chatId, true, true);
-  const suggested = useSuggestion(item, places);
+  const suggested = useSuggestion(item, places, isWaiting);
   const typed = useStore(typedBranches, (all) => all[item.chatId]);
   const [text, setText] = useState<string | null>(null);
   /** The user chose a new branch where another way is the first one. */
@@ -202,10 +210,15 @@ function Name({ name, isAsked, isWaiting, onName }: { name: string; isAsked: boo
   useEffect(() => {
     if (isAsked) input.current?.select(); // So that typing replaces it.
   }, [isAsked]);
+  const typed = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    // Another suggestion came while the user is in here. As when they came in, typing replaces it.
+    if (typed.current !== name && document.activeElement === input.current) input.current!.select();
+  }, [name]);
   return (
     <label>
       <span>New branch</span>
-      <input ref={input} className="input" autoFocus={isAsked} spellCheck={false} autoComplete="off" readOnly={isWaiting} value={name} onFocus={(event) => event.target.select()} onChange={(event) => onName(event.target.value)} />
+      <input ref={input} className="input" autoFocus={isAsked} spellCheck={false} autoComplete="off" readOnly={isWaiting} value={name} onFocus={(event) => event.target.select()} onChange={(event) => onName((typed.current = event.target.value))} />
     </label>
   );
 }

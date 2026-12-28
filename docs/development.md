@@ -637,7 +637,7 @@ A word in the message chooses what it does:
 | `low room` in the first message | The disk is nearly full (`state.lowRoom`), until you delete something of `listKept` |
 | `unnamed`, `own message` | The agent proposes no commit message, so it is made from yours; the other repositories get a message of their own |
 | `to push of others`, `push refused`, `no connection` in the title | What can be pushed is not of this chat (`toPush` without `result`); somebody else pushed since, so a push is refused and the branch is `diverged` after it (with `remote moved` too: `behind`); no remote answers. All of these count for the title as it is now, so rename the chat to play another one |
-| `call the branch fix/frost` | The agent proposes that name for a new branch. In the played repositories `main`, `feature` and `fix/frost` are taken |
+| `call the branch fix/frost` | The agent proposes that name for a new branch. In the played repositories `main`, `feature`, `fix/frost` and what Accept made in any chat are taken |
 | `repository` | Asks for the folder `greenhouse-api` beside yours. With `only read` too: to read it |
 | `team`, best in the first message | Proposes a team; see below |
 | `ask Designer: Is it clear?`, on a line of its own | Asks that specialist for a look; several lines ask at the same time. In the question: `slow`, `fails` (at its limit), `without the tool`, `all is well`. With “Alone” chosen, a line `in your words: …` is what it says that you wrote |

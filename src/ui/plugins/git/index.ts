@@ -11,7 +11,7 @@ import { AllPulls } from './AllPulls.tsx';
 import { DiffTab } from './DiffTab.tsx';
 import { GitList } from './GitList.tsx';
 import { known, linkIn, nameOf, openSource, read } from './github.ts';
-import { DraftTab, isProposalThere, ReviewTab } from './ProposalTabs.tsx';
+import { DraftTab, isProposalThere, ReviewTab, titleOfDraft, titleOfReview } from './ProposalTabs.tsx';
 import { SourceTab } from './SourceTab.tsx';
 import { RulesTab } from './RulesTab.tsx';
 import { askPush, branchesOf, focusMessage, link, lookForNew, pull, stateSoon, states, switchTo } from './repository.ts';
@@ -59,8 +59,8 @@ export const gitWindow: WindowPlugin = {
     trial: { title: () => 'What Puffin may approve', exists: (about) => engineState().repositories.some(({ id }) => id === about), View: RulesTab },
     issue: sourceTab(),
     'pull-request': sourceTab(),
-    draft: { title: () => 'Pull request to open', exists: isProposalThere, View: DraftTab },
-    review: { title: () => 'Review to look at', exists: isProposalThere, View: ReviewTab },
+    draft: { title: titleOfDraft, exists: isProposalThere, View: DraftTab },
+    review: { title: titleOfReview, exists: isProposalThere, View: ReviewTab },
   },
   commands: () => {
     const cannot = repositoriesNow().length ? null : 'Open a folder first.';

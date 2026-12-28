@@ -272,6 +272,39 @@ test('the plan names specialists in stages, another can take a task, and the rev
   await expect(garden.view.locator('.fold-body')).toContainText('Designer: the flow is new');
 });
 
+test('a new plan takes the focus on the card itself, and never from who is typing', async ({ garden }) => {
+  test.setTimeout(90_000);
+  const { page } = garden;
+  await garden.send('Show: team plan');
+  await expect(plan(garden)).toBeFocused({ timeout: 20_000 });
+  await garden.settled();
+  if (shots) await page.screenshot({ path: `${shots}/plan-focus.png` });
+  await garden.asked(plan(garden));
+  await page.keyboard.press('Enter');
+  await expect(plan(garden).getByRole('button', { name: 'Approve and start' })).toBeVisible();
+  // A letter after it is meant for the message box.
+  await page.keyboard.type('And quick');
+  await expect(garden.box).toBeFocused();
+  await expect(garden.box).toHaveValue('And quick');
+  await garden.box.fill('');
+  await plan(garden).getByRole('button', { name: 'Without a team' }).press('Enter');
+  await expect(garden.box).toBeFocused();
+  await garden.finished();
+
+  await garden.send('Show: team plan');
+  await page.keyboard.type('Also');
+  await expect(plan(garden)).toBeVisible({ timeout: 20_000 });
+  await garden.asked(plan(garden));
+  await expect(garden.box).toBeFocused();
+  await expect(garden.box).toHaveValue('Also');
+  // Nor when the chat is opened again.
+  await garden.box.fill('');
+  await page.reload();
+  await expect(plan(garden)).toBeVisible();
+  await garden.asked(plan(garden));
+  await expect(plan(garden)).not.toBeFocused();
+});
+
 test('in a plan without one of the agents, another maker does its part and the menu says why', async ({ garden }) => {
   await begin(garden, 'team plan without codex');
   await expect(plan(garden).getByRole('button', { name: /^Reviewer: Fake Antigravity/ })).toBeVisible();

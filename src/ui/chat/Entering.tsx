@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { arrived, left } from '../lib/arrivals.ts';
 import { useEntrance } from '../lib/motion.ts';
+import { useFocusOnArrival } from './take-focus.ts';
 
 /** A part of a chat that enters once, when it is new. ChatTab marks what was already there as seen. */
 export function Entering({
@@ -9,6 +10,7 @@ export function Entering({
   className,
   id,
   label,
+  takesFocus = false,
   children,
 }: {
   as: 'div' | 'section';
@@ -17,9 +19,12 @@ export function Entering({
   /** The item it draws. */
   id: string;
   label?: string;
+  /** When it comes while the user is here and does nothing else. */
+  takesFocus?: boolean;
   children: ReactNode;
 }) {
   const element = useRef<HTMLDivElement>(null);
+  const onKeyDown = useFocusOnArrival(element, id, takesFocus);
   useEntrance(element, kind, id);
   const isCard = Tag === 'section';
   useLayoutEffect(() => {
@@ -28,7 +33,7 @@ export function Entering({
     return left;
   }, [isCard]);
   return (
-    <Tag ref={element} className={className} data-item={id} aria-label={label}>
+    <Tag ref={element} className={className} data-item={id} aria-label={label} {...(takesFocus && { tabIndex: -1, onKeyDown })}>
       {children}
     </Tag>
   );

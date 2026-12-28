@@ -4,12 +4,13 @@ import { choices, choose, drafts, lastChoice, resolve, setDraft } from '../../ch
 import { linksOf, nameOf, namesOf, setLinks, together } from '../../chat/linked.ts';
 import { writeOn } from '../../chat/prompts.ts';
 import { engineState, useEngine } from '../../client.ts';
-import { focusInside } from '../../lib/focus.ts';
+import { drawNow, focusInside, panelElement } from '../../lib/focus.ts';
 import { createStore, useStore } from '../../lib/store.ts';
 import { isTabInView, tabById, workspace, type Tab } from '../../panes/workspace.ts';
 import { memory, say, showSnack, undo, undos, type Undo } from '../../shell/state.ts';
 import { whereNow } from '../where.ts';
 import { learn, read } from './github.ts';
+import { takeOut } from './take-out.ts';
 
 // Issues and pull requests that go with a message. The user says what should happen with them.
 
@@ -117,8 +118,8 @@ export function undoPaste(key: string): boolean {
   return true;
 }
 
-/** A pasted address becomes the issue itself, when it is of this project and can be read. Until then, and otherwise, it stays the text that it is. */
-export async function takeAlong(tabId: string, address: string) {
+/** A pasted address becomes the issue itself, when it is of this project and can be read. Until then, and otherwise, it stays the text that it is. `at` is where in the text it was pasted. */
+export async function takeAlong(tabId: string, address: string, at: number) {
   const before = tabById(tabId);
   const found = before && (await read(address, repositoriesAt(before)).catch(() => null));
   const tab = tabById(tabId);
@@ -132,15 +133,20 @@ export async function takeAlong(tabId: string, address: string) {
   if (!isThere && isFull(key)) return showSnack(`This address stays text, because a message can have ${MOST_LINKS} links.`);
   learn(found.source);
   changeLinks(key, together([...links, found.source]));
-  const left = draft.replace(address, '').trim();
+  // Who types on, also somewhere else, is not disturbed: the focus stays, and the cursor too.
+  const box = panelElement(tabId)?.querySelector<HTMLTextAreaElement>('textarea[data-first]');
+  const selected = [box?.selectionStart ?? draft.length, box?.selectionEnd ?? draft.length] as const;
+  const { text: left, selection } = takeOut(draft, address, at, selected);
   setDraft(key, left);
-  focusInside(tabId);
+  drawNow();
+  box?.setSelectionRange(...selection);
   const giveBack = () => {
     if (!linksOf(key).some(({ url }) => url === found.source.url)) return showSnack('That link is not in your message any more.');
     if (!isThere) setLinks(key, linksOf(key).filter(({ url }) => url !== found.source.url));
     const now = drafts.get()[key] ?? '';
     setDraft(key, now === left ? draft : [now, address].filter(Boolean).join(' '));
     focusInside(tabById(tabId)?.id ?? tabId);
+    if (now === left && box?.isConnected) box.setSelectionRange(...selected);
   };
   const way = { name: 'Give the text back', run: giveBack };
   pasted = { key, draft: left, way };

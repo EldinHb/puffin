@@ -2,13 +2,14 @@ import { useEffect, type ReactNode } from 'react';
 import type { TabProps } from '../../../plugin-api/index.ts';
 import { toProblem, visible, type Item, type PullRequestItem, type ReviewItem } from '../../../protocol/index.ts';
 import { partsOf } from '../../changes/open.ts';
+import { namesOf } from '../../chat/linked.ts';
 import { Notice } from '../../chat/Notice.tsx';
 import { SourceLink } from '../../chat/SourceLink.tsx';
 import { engineState, loadChat, useEngine } from '../../client.ts';
 import { Switch } from '../../components/Switch.tsx';
 import { useProblem } from '../../lib/problems.ts';
 import { useStore } from '../../lib/store.ts';
-import { plural } from '../../lib/text.ts';
+import { listed, plural } from '../../lib/text.ts';
 import { linkProps } from '../../shell/links.ts';
 import { accounts } from './github.ts';
 import { KeyNotice } from './KeyNotice.tsx';
@@ -28,6 +29,21 @@ export function isProposalThere(about: string): boolean {
   const item = itemOf(about);
   if (!item) return chat?.loaded === false;
   return (item.kind === 'pull-request' || item.kind === 'review') && item.state !== 'dropped';
+}
+
+/** Of a chat that is not here as a whole yet, nobody knows whether it is open already. */
+export function titleOfDraft(about: string): string {
+  const item = itemOf(about);
+  if (item?.kind !== 'pull-request') return 'Pull request';
+  const waiting = waitingDrafts(item).length;
+  if (waiting) return waiting > 1 ? `${waiting} pull requests to open` : 'Pull request to open';
+  const numbers = item.drafts.flatMap(({ opened }) => opened?.number ?? []);
+  return `${numbers.length > 1 ? 'Pull requests' : 'Pull request'} ${listed(numbers.map(String))}`;
+}
+
+export function titleOfReview(about: string): string {
+  const item = itemOf(about);
+  return item?.kind === 'review' && item.posted ? `Review of ${namesOf([item.source])}` : 'Review to look at';
 }
 
 /** The whole chat has to be here before an item in it can be shown. */
@@ -73,7 +89,7 @@ function Sender({ repositoryId, to }: { repositoryId: string; to: string }) {
 export function DraftTab({ about }: TabProps) {
   const { item, problem } = useItem(about);
   return (
-    <Page label="Pull request to open">
+    <Page label={titleOfDraft(about)}>
       {problem && <Notice problem={problem} />}
       {item?.kind === 'pull-request' && <Drafts item={item} />}
     </Page>
@@ -170,7 +186,7 @@ function Draft({ itemId, draft: { repositoryId, repository, branch, base, title,
 export function ReviewTab({ about, isInView }: TabProps) {
   const { item, problem } = useItem(about);
   return (
-    <Page label="Review to look at">
+    <Page label={titleOfReview(about)}>
       {problem && <Notice problem={problem} />}
       {item?.kind === 'review' && <Review item={item} isInView={isInView} />}
     </Page>

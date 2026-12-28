@@ -84,7 +84,7 @@ test('a pasted address becomes a link in a running chat, and one undo gives the 
   await box(garden).fill('Fix ');
   await paste(page, address);
   await expect(about(garden)).toContainText('Issue 9: Show the lowest temperature');
-  await expect(box(garden)).toHaveValue('Fix');
+  await expect(box(garden)).toHaveValue('Fix ');
   await page.keyboard.press('Meta+z');
   await expect(about(garden)).toHaveCount(0);
   await expect(box(garden)).toHaveValue(`Fix ${address}`);
@@ -104,6 +104,47 @@ test('a pasted address becomes a link in a running chat, and one undo gives the 
   await page.waitForTimeout(500);
   await expect(about(garden)).toHaveCount(0);
   await expect(box(garden)).toHaveValue('https://example.com/other/house/issues/9');
+});
+
+const cursor = (garden: Puffin) => box(garden).evaluate((one: HTMLTextAreaElement) => [one.selectionStart, one.selectionEnd]);
+
+test('a pasted address neither glues words together nor moves the cursor, also when the user types on meanwhile', async ({ garden }) => {
+  const { page } = garden;
+  const address = 'https://example.com/garden/greenhouse/issues/9';
+  await garden.newChat();
+  await page.keyboard.type('Fix ');
+  await paste(page, address);
+  await expect(about(garden)).toHaveCount(1);
+  await page.keyboard.type('today please');
+  await expect(box(garden)).toHaveValue('Fix today please');
+  await expect(box(garden)).toBeFocused();
+  if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/pasted link light.png` });
+
+  // In the middle of a sentence.
+  await about(garden).getByRole('button', { name: /^Leave out/ }).click();
+  await box(garden).fill('Fix today please');
+  await box(garden).evaluate((one: HTMLTextAreaElement) => one.setSelectionRange(4, 4));
+  await paste(page, address);
+  await expect(about(garden)).toHaveCount(1);
+  await expect(box(garden)).toHaveValue('Fix today please');
+  expect(await cursor(garden)).toEqual([4, 4]);
+  await page.keyboard.press('Meta+z');
+  await expect(box(garden)).toHaveValue(`Fix ${address}today please`);
+  expect(await cursor(garden)).toEqual([4 + address.length, 4 + address.length]);
+
+  // Typed before Puffin knows what it is: both in one go, so that the answer can only come after it.
+  await box(garden).fill('Fix ');
+  await page.evaluate((text) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', text);
+    document.activeElement!.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    document.execCommand('insertText', false, text);
+    document.execCommand('insertText', false, ' today please');
+    (document.activeElement as HTMLTextAreaElement).setSelectionRange(4 + text.length + 6, 4 + text.length + 6);
+  }, address);
+  await expect(about(garden)).toHaveCount(1);
+  await expect(box(garden)).toHaveValue('Fix today please');
+  expect(await cursor(garden)).toEqual([9, 9]);
 });
 
 test('an issue is added to the chat that is open, and a new chat about another one says what it left out', async ({ garden }) => {

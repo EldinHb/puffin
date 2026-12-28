@@ -100,7 +100,7 @@ One list instead of "Plan" and "Team", so that who, why and which model are in o
 - At once three in a chat and six in all, fewer while the Mac is busy, as now; looks count. A plan has at most four who build, two who review, eight tasks.
 - **A subscription at its limit:** "Frontend · Waits until 21:22, Codex is at its limit", with **Let Claude Code do it**. The others go on. Puffin never changes the agent by itself, because that uses up your other subscription.
 - **Permissions:** never wider than the lead's, at most Accept edits, never push or post. Who reviews or looks can only read, whatever its setting says.
-- **Keyboard and screen reader:** rows, chips and switches in reading order; stages are headings; a chip says "Backend: Claude Code, Sonnet 5.6, High. Change". The card of the plan takes the focus itself, so a second Enter starts nothing. Below 520 px the chip goes under its row.
+- **Keyboard and screen reader:** rows, chips and switches in reading order; stages are headings; a chip says "Backend: Claude Code, Sonnet 5.6, High. Change". The card of the plan takes the focus itself, so a second Enter starts nothing: from an empty message box, never from someone who is typing. Letters typed after it go to the message box. Below 520 px the chip goes under its row.
 
 ## 8. What changes, and what the engine gives
 
