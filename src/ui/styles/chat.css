@@ -595,6 +595,7 @@ ul.about { flex-wrap: wrap; gap: 4px; min-width: 0; padding: 0; list-style: none
 .bcard:focus { outline: 2px solid var(--primary); outline-offset: 2px; }
 .is-now > .bcard { background: var(--secondary-container); color: var(--on-secondary-container); }
 .is-now > .bcard .dim { color: inherit; }
+.bcard .notice { padding: 0; }
 .btop { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; }
 .btop b { font-weight: 640; overflow-wrap: anywhere; }
 .is-over .btop b { font-weight: 520; }

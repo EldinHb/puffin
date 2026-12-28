@@ -248,7 +248,7 @@ test('work goes to a new branch and becomes a pull request, in the words of the 
   await expect(garden.view.getByRole('button', { name: 'Pull request 50: The day of the garden' })).toBeVisible();
 });
 
-const main = (garden: Puffin) => garden.view.locator('.result .row.end > .filled');
+const main = (garden: Puffin) => garden.view.locator('.result .row.end .filled');
 const shoot = async (garden: Puffin, name: string) => {
   if (!process.env.PUFFIN_SHOTS) return;
   await garden.settled();
