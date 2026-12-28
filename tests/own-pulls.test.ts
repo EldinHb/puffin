@@ -1314,7 +1314,7 @@ describe('the chat that Puffin makes for one from outside it', () => {
     const main = git('rev-parse', 'main');
     await writes(on, chatId);
     const accept = () => on.client.ask('acceptResult', naming(resultIn(on, chatId)));
-    expect(await refusal(accept())).toContain('Your branch warm does not have the newest commits');
+    expect(await refusal(accept())).toContain('The remote has newer commits on warm');
     expect(commits()).toBe(2);
     git('fetch', '-q', 'origin', 'warm:warm');
     await accept();
