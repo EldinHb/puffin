@@ -55,6 +55,21 @@
 .found .good { color: var(--good); }
 .found .bad { color: var(--error); }
 
+/* One specialist looks at something. */
+.look { width: calc(100% + 16px); display: flex; gap: 11px; align-items: center; text-align: left; padding: 4px 8px; margin: 0 -8px; border-radius: var(--r-m); }
+.look:hover { background: var(--surface-container-high); }
+.look > span:not(.mark) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.look b { font-weight: 600; }
+.look span > .ic { display: inline-block; width: 16px; height: 16px; margin-left: 6px; vertical-align: -3px; color: var(--error); }
+.look small { display: block; color: var(--on-surface-variant); }
+.look > .ic { width: 18px; height: 18px; flex: none; color: var(--on-surface-variant); transition: transform var(--fast) var(--spring); }
+.look[aria-expanded=true] > .ic { transform: rotate(90deg); }
+.lookbody { padding: 12px 16px; border-radius: var(--r-l); background: var(--card); display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.look + .lookbody { margin: 6px 0 0 35px; align-self: stretch; }
+.lookbody ol { padding-left: 20px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; list-style: decimal; }
+.lookbody .row .text:first-child { margin-left: -12px; }
+.instructions .words { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--on-surface-variant); }
+
 /* The board. */
 .board { display: grid; grid-template-columns: repeat(4, minmax(126px, 1fr)); gap: 8px; padding: 8px 14px 14px; align-content: start; }
 @container (max-width: 560px) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 14px; } }

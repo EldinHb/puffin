@@ -9,6 +9,7 @@ import { useStore } from '../lib/store.ts';
 import { PullRequestCard, ReviewCard } from '../plugins/git/Cards.tsx';
 import { CameIn, Round, WatchCard } from '../plugins/git/WatchCards.tsx';
 import { FromTeam, TeamStopped } from '../team/AtWork.tsx';
+import { Look } from '../team/Look.tsx';
 import { TeamProposal } from '../team/Proposal.tsx';
 import { attempt, problems } from './actions.ts';
 import { Allowed, Approval, AskedRepository, Limit, Plan, Question } from './Ask.tsx';
@@ -204,6 +205,8 @@ const Said = memo(function Said({ item, isStreaming, unanswered, canRewind, isKe
       return <AskedRepository item={item} unanswered={unanswered} />;
     case 'team':
       return <TeamProposal item={item} unanswered={unanswered} />;
+    case 'look':
+      return <Look item={item} />;
     case 'limit':
       return <Limit item={item} />;
     case 'result':

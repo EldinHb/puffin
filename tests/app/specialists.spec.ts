@@ -146,3 +146,77 @@ test('all of the page can be read, and nothing is cut off: light, dark and Ledge
     }
   }
 });
+
+/** Everything that can be read there is strong enough, and nothing sticks out. In three themes, wide and narrow. */
+async function readable(garden: Puffin, what: string, look = () => Promise.resolve()) {
+  const { page } = garden;
+  for (const theme of ['light mode', 'dark mode', 'ledger']) {
+    await garden.palette(theme);
+    for (const [width, height] of [[1440, 900], [1100, 700], [560, 700]] as const) {
+      await garden.size(width, height);
+      await look();
+      await garden.settled();
+      const name = `${what} ${theme} ${width}`;
+      expect.soft((await weakText(page)).weak, name).toEqual([]);
+      expect.soft(await page.evaluate(() => [...document.querySelectorAll('.content[data-focus] .scroll, .look, .lookbody, .card, .planrow')].filter((one) => one.scrollWidth > one.clientWidth + 1).map((one) => one.className)), name).toEqual([]);
+      if (shots) await page.screenshot({ path: `${shots}/${name}.png` });
+    }
+  }
+}
+
+const begin = async (garden: Puffin, scene: string) => {
+  await garden.newChat();
+  await garden.send(`Show: ${scene}`);
+};
+const lookLine = (garden: Puffin, name: string) => garden.view.locator('.look').filter({ has: garden.page.getByText(name, { exact: true }) });
+
+test('a look is one line that opens to the answer, and another tab has every step', async ({ garden }) => {
+  test.setTimeout(90_000);
+  const { page } = garden;
+  await begin(garden, 'look');
+  const designer = lookLine(garden, 'Designer');
+  await expect(designer).toContainText('Designer looked: 3 remarks');
+  await expect(designer).toContainText('“Is it clear who can see the shared garden?”');
+  await expect(lookLine(garden, 'Security')).toContainText('Security looks: “Can somebody guess a link?”');
+
+  await designer.focus();
+  await page.keyboard.press('Enter');
+  const body = garden.view.locator('.lookbody');
+  await expect(body.locator('ol > li')).toHaveCount(3);
+  await expect(body).toContainText('Why the lead asked: The words are for people who do not know the app.');
+  await expect(body).toContainText(/Worked for 48 s · Fake agent, Fake Large, High · about \$0\.21/);
+  await readable(garden, 'look');
+  await garden.size(1440, 900);
+
+  await body.getByRole('button', { name: 'Read along' }).click();
+  await expect(garden.tab('Designer: Is it clear who can see the shared garden?')).toHaveAttribute('aria-selected', 'true');
+  await expect(garden.view).toContainText('What Designer did');
+  await expect(garden.view).toContainText('I look at the code first.');
+  await garden.view.getByRole('button', { name: 'See its instructions' }).click();
+  await expect(garden.view).toContainText('You design for the person who uses this');
+  await readable(garden, 'look tab');
+});
+
+test('each way that a look can go says so in words', async ({ garden }) => {
+  const { page } = garden;
+  await begin(garden, 'looks');
+  await expect(lookLine(garden, 'Tester')).toContainText('Tester could not finish: Fake agent is at its limit. The lead goes on without it.');
+  await expect(lookLine(garden, 'Backend')).toContainText('Backend was stopped. The lead goes on without it.');
+  await expect(lookLine(garden, 'Security')).toContainText('Working');
+  await expect(lookLine(garden, 'Frontend')).toContainText('Waits for its turn');
+  await lookLine(garden, 'Designer').click();
+  await expect(garden.view.getByRole('heading', { name: 'One button' })).toBeVisible();
+  await lookLine(garden, 'Reviewer').click();
+  const reviewer = garden.view.locator('.lookbody').last();
+  await expect(reviewer).toContainText('src/share.ts and src/ui/Share.tsx changed while it looked, so what it says about those files may be old.');
+  await expect(reviewer).toContainText('Fake Codex is not signed in, so the same maker checks its own work.');
+  await expect(garden.view.getByRole('button', { name: /^Stop / })).toHaveCount(0);
+  await lookLine(garden, 'Security').click();
+  await expect(garden.view.getByRole('button', { name: 'Stop Security' })).toBeVisible();
+  await garden.settled();
+  if (shots) await page.screenshot({ path: `${shots}/looks.png` });
+
+  await begin(garden, 'asked again');
+  await expect(lookLine(garden, 'Frontend')).toContainText('Frontend, who worked here before, looks: “Why is it wider than the screen?”');
+  await expect(lookLine(garden, 'Backend')).toContainText('Starts fresh, with its last summary');
+});
