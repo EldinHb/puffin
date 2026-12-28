@@ -112,6 +112,8 @@ export class GitHubStandIn {
   readonly faults: Fault[] = [];
   /** What came in, such as `POST repos/garden/greenhouse/pulls`, or the name of a question. */
   readonly calls: string[] = [];
+  /** How often `gh` was started at all, also for a computer that this one does not play. */
+  starts = 0;
   me = 'sam';
   /** Runs when it did what was asked, and before anybody hears it. */
   after: (name: string) => void = () => {};
@@ -172,6 +174,7 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
   }
 
   private answer(args: string[], input: string): { code: number; output: string; said: string } {
+    this.starts++;
     const body = JSON.parse(input || '{}') as Record<string, unknown>;
     const option = (name: string) => args[args.indexOf(name) + 1];
     if (args.includes('rate_limit')) return done({ resources: { graphql: { limit: 5000, remaining: 0, reset: Math.floor(Date.now() / 1000) } } });

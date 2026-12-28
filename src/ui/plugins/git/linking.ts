@@ -119,18 +119,19 @@ export function undoPaste(key: string): boolean {
 
 /** A pasted address becomes the issue itself, when it is of this project and can be read. Until then, and otherwise, it stays the text that it is. */
 export async function takeAlong(tabId: string, address: string) {
-  const found = await read(address).catch(() => null);
+  const before = tabById(tabId);
+  const found = before && (await read(address, repositoriesAt(before)).catch(() => null));
   const tab = tabById(tabId);
   if (!found || !tab) return;
   const key = keyOf(tab);
   const draft = drafts.get()[key];
-  const before = linksOf(key);
-  const isThere = before.some(({ url }) => url === found.source.url);
+  const links = linksOf(key);
+  const isThere = links.some(({ url }) => url === found.source.url);
   const ids = found.repositoryIds ?? (found.repositoryId ? [found.repositoryId] : []);
   if (!draft?.includes(address) || !repositoriesAt(tab).some((id) => ids.includes(id))) return;
   if (!isThere && isFull(key)) return showSnack(`This address stays text, because a message can have ${MOST_LINKS} links.`);
   learn(found.source);
-  changeLinks(key, together([...before, found.source]));
+  changeLinks(key, together([...links, found.source]));
   const left = draft.replace(address, '').trim();
   setDraft(key, left);
   focusInside(tabId);

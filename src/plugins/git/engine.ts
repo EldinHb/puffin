@@ -1,7 +1,7 @@
 import { lstat, readFile, readlink } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { EngineHalf, Host, TopicValue } from '../../plugin-api/index.ts';
-import { ProblemError, toProblem, type FileDiff, type Problem } from '../../protocol/index.ts';
+import { ProblemError, toProblem, visible, type FileDiff, type Problem } from '../../protocol/index.ts';
 import { decode, withPlainEnds } from '../files/text.ts';
 import { Glance } from '../glance.ts';
 import { looking, type Looking } from '../looking.ts';
@@ -10,7 +10,7 @@ import { statusOf } from '../status.ts';
 import { watched } from '../watched.ts';
 import { git as contract, manifest, type Findable, type GitState } from './contract.ts';
 import { OwnGit } from './own.ts';
-import { isSame, GitHub, type Address } from './github.ts';
+import { isSame, GitHub, named, type Address } from './github.ts';
 import { isOfGitHub, placesOf } from './address.ts';
 import { AllPulls, LIST_PACES, type ListPaces } from './all-pulls.ts';
 import { Approvals } from './approvals.ts';
@@ -99,16 +99,24 @@ export const gitWith = (paces: Paces) => ({
     const merges: Merges = new Merges(tools, () => pulls);
 
     const pulls: AllPulls = new AllPulls(tools, paces.list ?? LIST_PACES, [watching, others, trial, approvals, merges], (url) => pullRequests.madeBy(url), { stopsOf: trial.stopsOf, mergeOf: merges.mergeOf, blockedOf: merges.blockedOf, mergedAt: merges.mergedAt });
-    const byHand = new ByHand(tools, (url) => {
+    const byHand = new ByHand(tools, async (url) => {
       const known = pulls.find(url);
-      return known ? { at: known.place.at, number: known.facts.number, repositoryId: known.place.repositoryId } : { ...readLink(url, null), repositoryId: null };
+      if (known) return { at: known.place.at, number: known.facts.number, repositoryId: known.place.repositoryId };
+      const wanted = readLink(url, null);
+      return { ...wanted, repositoryId: (await oursAt(wanted.at))[0] };
     });
 
     const baseOf = async (repositoryId: string) => (await placesOf(host, await topOf(repositoryId))).base.address;
-    /** The user's own folders with this repository. */
-    async function knownAt(at: Address): Promise<string[]> {
-      const all = await Promise.all(host.repositories().map(async ({ id }) => (await baseOf(id).then((one) => isSame(one, at), () => false) ? [id] : [])));
-      return all.flat();
+    /**
+     * The user's own folders with this repository, of these or of all. Before anything is asked there: whoever
+     * wrote an address can name any computer in it, and `gh` would contact that one.
+     */
+    async function oursAt(at: Address, among?: string[]): Promise<[string, ...string[]]> {
+      const some = host.repositories().filter(({ id }) => !among || among.includes(id));
+      const all = await Promise.all(some.map(async ({ id }) => (await baseOf(id).then((one) => isSame(one, at), () => false) ? [id] : [])));
+      const [first, ...others] = all.flat();
+      if (first) return [first, ...others];
+      throw new ProblemError('invalid', `${visible(`${at.host}/${named(at)}`.slice(0, 200))} is not a repository of ${among ? 'this project' : 'your projects'}, so Puffin did not look there.`, 'Add its folder to a project first, or open the address in your browser.');
     }
 
     async function find(repositoryIds: string[], text: string): Promise<{ found: Findable[]; problem: Problem | null }> {
@@ -221,10 +229,12 @@ export const gitWith = (paces: Paces) => ({
     }
 
     return {
-      read: async (sources, room) => allAsText(await Promise.all(sources.map(({ url }) => {
-        const { at, number } = readLink(url, null);
-        return askOne(github, at, number);
-      })), room),
+      read: async (sources, room) => {
+        const all = sources.map(({ url }) => readLink(url, null));
+        // All of them first, so that none is asked for when one is of elsewhere.
+        await Promise.all(all.map(({ at }) => at).filter((at, index, every) => every.findIndex((one) => isSame(one, at)) === index).map((at) => oursAt(at)));
+        return allAsText(await Promise.all(all.map(({ at, number }) => askOne(github, at, number))), room);
+      },
       tools: (chatId) => [...pullRequests.toolsFor(chatId), ...reviews.toolsFor(chatId), ...watching.toolsFor(chatId)],
       calls: {
         diff: async ({ repositoryId, path, part }) => {
@@ -379,11 +389,11 @@ export const gitWith = (paces: Paces) => ({
           return {};
         }),
         find: ({ repositoryIds, text }) => find(repositoryIds, text),
-        read: async ({ repositoryId, link }) => {
+        read: async ({ repositoryId, link, among }) => {
           const { at, number } = readLink(link, repositoryId === null ? null : await baseOf(repositoryId));
+          const repositoryIds = await oursAt(at, among);
           const { source, author, isMine, at: openedAt, text, threads, notShown } = await askOne(github, at, number);
-          const repositoryIds = await knownAt(at);
-          return { source, repositoryId: repositoryIds[0] ?? null, repositoryIds, author, isMine, at: openedAt, text, threads, notShown };
+          return { source, repositoryId: repositoryIds[0], repositoryIds, author, isMine, at: openedAt, text, threads, notShown };
         },
         draftPulls: (id) => pullRequests.draft(id),
         openPulls: (given) => pullRequests.open(given),

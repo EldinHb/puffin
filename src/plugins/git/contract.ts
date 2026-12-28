@@ -462,10 +462,13 @@ export const git = contract({
      * finds that one too, also when it is closed. `problem` is of a repository that could not be asked; the others are there.
      */
     find: { permission: 'github:read', params: z.strictObject({ repositoryIds: z.array(id).min(1).max(20), text: z.string().max(300) }), result: z.object({ found: z.array(Findable), problem: Problem.nullable() }) },
-    /** From a link, or a number in this repository. */
-    read: { permission: 'github:read', params: z.strictObject({ repositoryId: id.nullable(), link: z.string().min(1) }), result: z.object({
+    /**
+     * From a link, or a number in this repository. A link of a repository that the user has no folder of is refused, and
+     * nobody is asked. `among`: only of these repositories, such as those of the project.
+     */
+    read: { permission: 'github:read', params: z.strictObject({ repositoryId: id.nullable(), link: z.string().min(1), among: z.array(id).max(100).optional() }), result: z.object({
       source: Source,
-      /** Null when Puffin does not know a folder with this repository. */
+      /** Null only from before Puffin refused what it knows no folder of. */
       repositoryId: id.nullable(),
       /** All that Puffin knows with this repository: it can be in more than one folder. */
       repositoryIds: z.array(id).optional(),

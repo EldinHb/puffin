@@ -41,7 +41,8 @@ export const linkIn = (text: string) => (LINK.test(text.trim()) ? text.trim() : 
 
 export const canRead = () => pluginsOn().some(({ id }) => id === 'git');
 
-export const read = (address: string) => link.call('read', { repositoryId: null, link: address });
+/** Only of the user's repositories, or of these: the engine asks nobody about another one. */
+export const read = (address: string, among?: string[]) => link.call('read', { repositoryId: null, link: address, ...(among && { among }) });
 
 export const isOnWatch = (watch: Watch | undefined): watch is Watch => watch !== undefined && watch.state !== 'ended';
 export const watchOf = (all: Watch[] | undefined, url: string) => all?.findLast(({ source }) => source.url === url);

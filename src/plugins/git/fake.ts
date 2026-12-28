@@ -516,6 +516,7 @@ export const fakeGit = (pace = 15) => ({
         },
         read: ({ repositoryId: given, link }) => {
           signedIn();
+          if (link.includes('/') && !/^https:\/\/example\.com\/garden\/greenhouse(-api)?\//.test(link)) throw new ProblemError('invalid', 'This is not of a repository of your projects, so Puffin did not look there.', 'Add its folder to a project first, or open the address in your browser.');
           const repositoryId = given ?? (link.includes('/garden/greenhouse/') ? (host.repositories()[0]?.id ?? null) : null);
           const number = Number(/(\d+)\D*$/.exec(link)?.[1]);
           const issue = ISSUES.find((one) => one.source.number === number);
