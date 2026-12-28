@@ -52,7 +52,7 @@ export interface PluginCommand {
 /** What the engine is changing. Written down first, so that the next engine can finish it. */
 export type Job =
   /** An Accept. Its id is that of the result. First all takes, then all puts. */
-  | { kind: 'accept'; id: string; chatId: string; takes: (Take & { newer: number })[]; puts: Put[]; /** By repository, as they are in the commits. */ messages?: Record<string, string>; /** What an earlier try finished. */ done?: Accepted[] }
+  | { kind: 'accept'; id: string; chatId: string; takes: (Take & { newer: number; /** For a new branch: the one that it began on. */ base?: string | null; /** What the card says with it. */ about?: string })[]; puts: Put[]; /** By repository, as they are in the commits. */ messages?: Record<string, string>; /** What an earlier try finished. */ done?: Accepted[] }
   | { kind: 'put'; id: string; chatId: string; puts: Put[] }
   /**
    * Work goes between the copies of a team. From the moment that this is stored it only goes forward, and

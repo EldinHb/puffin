@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { ProblemError, toProblem, type Attachment, type ChangedRepository, type Chat, type FileDiff, type Item, type Params, type Problem, type ResultItem, type TestRun, type Turn, testsOf, visible } from '../protocol/index.ts';
 import { reopenWith, settleAll } from './asks.ts';
 import { nameInCopy, namesOf, stillClashing } from './clashes.ts';
-import { afterNewBranch, onTargets, standsOn, targetsOf, withBranches, type BranchPlace } from './chat-branches.ts';
+import { afterNewBranch, onTargets, standsOn, targetsOf, withBranches, withLast, type BranchPlace } from './chat-branches.ts';
 import { HalfDoneError, type Accepted, type Copies, type Finished, type TellSaved } from './copies.ts';
 import type { PluginCommand } from './jobs.ts';
 import { logFault } from './log.ts';
@@ -348,7 +348,8 @@ export class Results {
     const clashing = accepted.flatMap((one) => (now.repositories.some(({ repositoryId, accepted: isKnown }) => repositoryId === one.repositoryId && !isKnown) ? (one.clashing ?? []) : []));
     this.store.write(() => {
       const chat = this.store.chat(now.chatId)!;
-      const next = afterNewBranch(chat, accepted);
+      const messageOf = (id: string) => now.repositories.find(({ repositoryId }) => repositoryId === id)?.message || chat.title;
+      const next = withLast(afterNewBranch(chat, accepted), accepted.map(({ repositoryId, branch }) => ({ repositoryId, branch, title: visible(messageOf(repositoryId).split('\n')[0]!) })));
       if (!isDeepStrictEqual(next, chat)) this.store.putChat(next);
       // Nothing else says so before the next result.
       if (clashing.length) this.addStep(now.chatId, 'Go on from what was accepted', `What changed in the copy after this result clashes with what is on your branch now, in ${namesOf(clashing)}. Your branch and your folder are in order. Ask the agent to solve it when you go on.`);

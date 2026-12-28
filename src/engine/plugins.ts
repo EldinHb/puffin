@@ -18,6 +18,8 @@ import { PluginChoices } from './plugin-choices.ts';
 import { bindingOf, PluginKeys } from './plugin-keys.ts';
 import { Gate } from './plugin-gate.ts';
 import { isInside, realPath } from './paths.ts';
+import type { PullSeen } from './branch-records.ts';
+import type { PullOf } from './copies.ts';
 import { fetchTip, pushCommit, tipOf } from './push.ts';
 import { shellEnv } from './shell-env.ts';
 import type { Store } from './store.ts';
@@ -222,6 +224,17 @@ export class Plugins {
     const half = [...this.halves.values()].find((one) => 'read' in one);
     if (!half) throw new ProblemError('plugin-off', 'Git is turned off, so Puffin cannot read this.', 'Turn it on in Settings, or paste the text yourself.');
     return half.read!(source);
+  }
+
+  /** The pull request that belongs to this branch now, from the plugin that knows it. */
+  pullOf: PullOf = (repositoryId, branch, url) => [...this.halves.values()].find((one) => 'pullOf' in one)?.pullOf?.(repositoryId, branch, url) ?? Promise.resolve(null);
+
+  /** What a plugin saw of the pull requests of a repository, while it asked for its own list. */
+  onPulls: (repositoryId: string, pulls: PullSeen[]) => void = () => {};
+
+  /** Not of a plugin: the engine itself wants to hear when something can be different. */
+  whenActed(tell: () => void) {
+    this.onActed.add(tell);
   }
 
   inProject = (projectId: string) => [...this.halves.values()].flatMap((half) => half.inProject?.(projectId) ?? []);
@@ -620,6 +633,7 @@ export class Plugins {
         // One that is on its way is not cut off: the next look says whether it arrived.
         push: (id, at, commit, base) => this.moves.inTurn(id, async () => pushCommit(await topOf(id), at, commit, base, new AbortController().signal)),
       },
+      pullsSeen: (repositoryId, pulls) => this.onPulls(repositoryId, pulls),
       env: shellEnv,
       fault: logFault,
       acted: this.acted,

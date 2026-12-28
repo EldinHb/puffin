@@ -312,8 +312,15 @@ export const ChatBranch = z.object({
   name: z.string(),
   /** The branch that it began on, and that its pull request goes into. Null when that is not known. */
   base: z.string().nullable(),
-  /** The pull request that was opened from it. `endedAt` is when Puffin first saw that it was merged or closed. */
-  pull: z.object({ number: z.number().int(), url: z.string(), endedAt: time.optional(), wasMerged: z.boolean().optional() }).optional(),
+  /** Its last commit, as Puffin saw it last: the first line, and when it was made. It stays when the branch is gone. */
+  last: z.object({ title: z.string(), at: time }).optional(),
+  /** It is not on this computer any more. */
+  isGone: z.boolean().optional(),
+  /**
+   * The pull request that was opened from it, as Puffin saw it last, at `seenAt`: open without `endedAt`, and else merged with `wasMerged`, or closed. `endedAt` is
+   * when Puffin first saw that. Without `seenAt` nobody looked since it was opened. What was merged stays so. While nothing changes, `seenAt` can be five minutes behind.
+   */
+  pull: z.object({ number: z.number().int(), url: z.string(), seenAt: time.optional(), endedAt: time.optional(), wasMerged: z.boolean().optional() }).optional(),
 });
 export type ChatBranch = z.infer<typeof ChatBranch>;
 
@@ -338,7 +345,7 @@ export const ChatRepository = ProjectRepository.extend({
   worktree: Worktree.nullable(),
   /** Only for the engine. The copy was put on this commit of the remote, which the branch of the user did not have then. Others can have pushed it, so the same stays off as with `onPull`, for as long as the chat is there. */
   onRemote: z.string().optional(),
-  /** The branches that belong to this chat, the oldest first: those that Accept made, and that of the pull request that it began on. One that is merged or gone stays here. The chat stands on one branch at a time: `worktree.target`. `loadBranches` says how they are now. */
+  /** The branches that belong to this chat, the oldest first: those that Accept made, and that of the pull request that it began on. One that is merged or gone stays here. The engine keeps them up to date while a window is open, so a list of chats needs nothing else. The chat stands on one branch at a time: `worktree.target`. `loadBranches` says how they are now. */
   branches: z.array(ChatBranch).optional(),
 });
 export type ChatRepository = z.infer<typeof ChatRepository>;
@@ -893,6 +900,8 @@ export const PullRequestItem = z.object({
       base: z.string(),
       title: z.string(),
       text: z.string(),
+      /** What goes in: the first lines of the newest 20 of its commits. Only with `draftBranchPulls`. */
+      commits: z.object({ count: z.number().int(), subjects: z.array(z.string()) }).optional(),
       /** Null until it is open. In an item that is "open" some can be there already, when it was cut off halfway. */
       opened: Source.nullable(),
     }),

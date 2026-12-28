@@ -55,6 +55,12 @@ export const BranchesOf = z.object({
     name: z.string(),
     /** It belongs to this chat: an Accept made it, or the chat began on its pull request. */
     isOfChat: z.boolean(),
+    /** The branch that it began on, when Puffin knows it. */
+    base: z.string().nullable(),
+    /** Its last commit: the first line, and when it was made. For one that is gone, as Puffin saw it last. */
+    last: z.object({ title: z.string(), at: z.number() }).optional(),
+    /** False when it is only on this computer, as far as Puffin knows. */
+    isOnRemote: z.boolean(),
     /** Open in the user's folder. */
     isOpen: z.boolean(),
     isDefault: z.boolean(),
@@ -65,8 +71,8 @@ export const BranchesOf = z.object({
      * "ahead": it has commits that its remote does not have; `git.pushToPull` sends those to its pull request. "diverged": both.
      */
     state: z.enum(['here', 'gone', 'behind', 'ahead', 'diverged']),
-    /** "unknown" when Puffin did not look, or could not. Accept into one that is merged or closed is refused. */
-    pull: z.object({ number: z.number().int(), url: z.string(), state: z.enum(['open', 'merged', 'closed', 'unknown']) }).optional(),
+    /** As Puffin saw it last, at `seenAt`. "unknown" only when it never did. Accept into one that is merged or closed is refused. */
+    pull: z.object({ number: z.number().int(), url: z.string(), state: z.enum(['open', 'merged', 'closed', 'unknown']), seenAt: z.number().optional() }).optional(),
     /** With an open pull request: what `git.pushToPull` would send. `commit` is that of the newest `accepted` on this branch, and `subjects` the first lines of the newest 20 of its `count` commits: the user can have made some themselves. */
     toPush: z.object({ commit: z.string(), count: z.number().int(), subjects: z.array(z.string()) }).optional(),
   })),
@@ -305,6 +311,11 @@ export const requests = {
    * opens the card, the menu or the list. When something becomes different, a message "branches" says that it is time to ask again.
    */
   loadBranches: { params: z.strictObject({ chatId: id, looks: z.boolean().optional() }), result: z.object({ repositories: z.array(BranchesOf) }) },
+  /**
+   * Gets the newer commits of the remote into a branch of the chat that is "behind" and is not open in any folder of the user. It only goes forward: refused with "diverged" when both
+   * have commits, and for the branch that is open: that is for `git.pull`. No file, stash or open branch of the user changes, and the copy of the chat does not either.
+   */
+  getNewerCommits: { params: z.strictObject({ chatId: id, repositoryId: id, branch: z.string().min(1) }), result: z.object({ count: z.number().int() }) },
   /**
    * Puts the copies, with the work that is not accepted yet, on another branch. An open result then shows what Accept adds
    * there, and its tests run again. `branch` is one of `loadBranches`; null is the default branch, as it is on the remote when a pull request of this

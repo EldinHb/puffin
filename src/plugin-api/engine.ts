@@ -24,6 +24,8 @@ export interface EngineHalf<C extends Contract> {
   onProject?(projectId: string, change: 'removed' | 'restored'): void;
   /** The user lets another agent do the work of this chat, which `open` made with `alone`, because its agent is at its limit. True when that happens now. Throws a ProblemError when that agent cannot. */
   withOther?(chatId: string, to: { agentId: string; modelId: string; effortId: string | null }): boolean;
+  /** The pull request that this branch of the user belongs to now: the open one, or else the one with this `url`, or that has its work. Null when there is none, and also when its remote is not on GitHub. */
+  pullOf?(repositoryId: string, branch: string, url: string | undefined): Promise<{ number: number; url: string; state: 'open' | 'merged' | 'closed' } | null>;
   /** The text of something on GitHub, for a chat that is about it. The agent gets it as what others wrote. */
   read?(source: Source): Promise<string>;
   /**
@@ -124,6 +126,11 @@ export interface Host {
     /** Exactly this commit, and only when the branch is still at `base`. Never with force. When it throws, it can have arrived all the same. */
     push(repositoryId: string, at: RemoteBranch, commit: string, base: string): Promise<void>;
   };
+  /**
+   * What the plugin saw of pull requests that come from branches of the user in this repository, when it asked for them anyway. Puffin keeps it with
+   * the chats that those branches belong to. `head` is the commit that it has there.
+   */
+  pullsSeen(repositoryId: string, pulls: { branch: string; number: number; url: string; state: 'open' | 'merged' | 'closed'; head: string }[]): void;
   /** The environment of the user's terminal. */
   env(): Promise<Record<string, string | undefined>>;
   /** Its own data, in the database of the engine. All of `write` is stored, or nothing. */

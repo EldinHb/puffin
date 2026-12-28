@@ -96,6 +96,11 @@ export class EngineServer {
     for (const socket of this.followers) send(socket, { type: 'change', seq, change });
   }
 
+  /** To all windows, not numbered and not kept. */
+  tell(message: Extract<EngineMessage, { type: 'branches' }>) {
+    for (const socket of this.followers) send(socket, message);
+  }
+
   private accept(socket: Socket) {
     const watches: Watches = new Map();
     this.sockets.set(socket, { send: (message) => send(socket, message), watches });

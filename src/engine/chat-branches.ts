@@ -66,6 +66,15 @@ export function standsOn(chat: Chat, to: Stands[]): Chat {
   return { ...chat, repositories };
 }
 
+/** An Accept made these commits just now. */
+export function withLast(chat: Chat, made: { repositoryId: string; branch: string; title: string }[]): Chat {
+  const repositories = chat.repositories.map((one) => {
+    const it = made.find(({ repositoryId }) => repositoryId === one.repositoryId);
+    return it && one.branches ? { ...one, branches: one.branches.map((branch) => (branch.name === it.branch ? { ...branch, last: { title: it.title, at: Date.now() } } : branch)) } : one;
+  });
+  return { ...chat, repositories };
+}
+
 export const targetsOf = (chat: Chat): Targets => chat.repositories.flatMap(({ repositoryId, worktree }) => (worktree ? [{ repositoryId, branch: worktree.target }] : []));
 
 /** Undefined, as in turns from before Puffin wrote it down, changes nothing. */

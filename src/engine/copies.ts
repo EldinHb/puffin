@@ -75,6 +75,8 @@ export interface Copies {
   accept(chat: Chat, result: ResultItem, newBranch?: string, buildsOn?: string[]): Promise<{ accepted: Accepted[]; problem: Problem | null }>;
   /** Where the work of this chat can go, in each of its copies. The chat comes from `withBranches`. Only with `looks` it asks the remotes. */
   branches(chat: Chat, looks: boolean): Promise<BranchesOf[]>;
+  /** Moves a branch of the chat that is open nowhere forward to the newest commit of its remote. Returns how many commits came. No file changes. */
+  getNewer(chat: Chat, repositoryId: string, branch: string): Promise<number>;
   /**
    * Puts the copies, with their work, on other branches, of which `decide` gets the names. Returns the branches without which the work
    * cannot be there: then nothing changed. The chat comes from `withBranches`.

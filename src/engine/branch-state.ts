@@ -1,0 +1,74 @@
+import { visible, type BranchesOf } from '../protocol/index.ts';
+import { isAncestor, commitAt } from './commits.ts';
+import { git, orElse } from './git.ts';
+import type { RemoteBranch } from './push.ts';
+
+// How the branches of a repository are now, without asking a remote. One look at all of them is one command.
+
+interface Head {
+  commit: string;
+  /** Where git says that it goes. */
+  upstream: RemoteBranch | null;
+  isOpen: boolean;
+  /** The first line of its last commit, and when that was made. */
+  title: string;
+  at: number;
+}
+
+export interface Branches {
+  heads: Map<string, Head>;
+  /** As they were at the last fetch or push, by `origin/main`. */
+  tracking: Map<string, string>;
+  remotes: string[];
+  /** The default branch, as far as it is known here. */
+  trunk: string | null;
+}
+
+const HEADS = 'refs/heads/';
+const LONGEST_TITLE = 200;
+const REMOTES = 'refs/remotes/';
+const FORMAT = ['refname', 'objectname', 'symref', 'HEAD', 'upstream:remotename', 'upstream:remoteref', 'committerdate:unix', 'contents:subject'].map((one) => `%(${one})`).join('%09'); // No branch has a tab in its name. The subject can, so it is last.
+
+export async function branchesIn(repository: string): Promise<Branches> {
+  const [lines, names] = await Promise.all([git(repository, ['for-each-ref', `--format=${FORMAT}`, HEADS, REMOTES]), git(repository, ['remote'])]);
+  const remotes = names.split('\n').filter(Boolean);
+  const heads = new Map<string, Head>();
+  const tracking = new Map<string, string>();
+  const trunks = new Map<string, string>();
+  for (const line of lines.split('\n').filter(Boolean)) {
+    const [ref = '', commit = '', symref = '', head, remote = '', remoteRef = '', at, ...subject] = line.split('\t');
+    if (ref.startsWith(HEADS)) heads.set(ref.slice(HEADS.length), { commit, isOpen: head === '*', title: visible(subject.join(' ')).slice(0, LONGEST_TITLE), at: Number(at) * 1000, upstream: remotes.includes(remote) && remoteRef.startsWith(HEADS) ? { remote, branch: remoteRef.slice(HEADS.length) } : null });
+    else if (symref) for (const one of remotes) {
+      if (ref === `${REMOTES}${one}/HEAD` && symref.startsWith(`${REMOTES}${one}/`)) trunks.set(one, symref.slice(`${REMOTES}${one}/`.length));
+    }
+    else tracking.set(ref.slice(REMOTES.length), commit);
+  }
+  const first = inOrder(remotes).map((one) => trunks.get(one)).find(Boolean);
+  const own = first ?? ['main', 'master'].find((name) => heads.has(name)) ?? (heads.size === 1 ? [...heads.keys()][0]! : null);
+  return { heads, tracking, remotes, trunk: own };
+}
+
+const inOrder = (remotes: string[]) => [...remotes].sort((a, b) => Number(b === 'origin') - Number(a === 'origin'));
+
+/** Where this branch is on a remote, as far as git knows here. */
+export function placeOf({ heads, tracking, remotes }: Branches, name: string): RemoteBranch | null {
+  const upstream = heads.get(name)?.upstream;
+  if (upstream) return upstream;
+  const remote = inOrder(remotes).find((one) => tracking.has(`${one}/${name}`));
+  return remote === undefined ? null : { remote, branch: name };
+}
+
+export const trackingOf = (all: Branches, place: RemoteBranch | null) => (place && all.tracking.get(`${place.remote}/${place.branch}`)) ?? null;
+
+/** `there` is what the remote has, or had when somebody looked last. */
+export async function stateOf(repository: string, here: string | null, there: string | null, known: string | null): Promise<BranchesOf['branches'][number]['state']> {
+  if (!here) return 'gone';
+  if (!there || there === here) return 'here';
+  if (await commitAt(repository, there)) {
+    if (await isAncestor(repository, there, here)) return 'ahead';
+    return (await isAncestor(repository, here, there)) ? 'behind' : 'diverged';
+  }
+  // Somebody pushed commits that are not on this computer.
+  const isIn = !known || known === here || (await isAncestor(repository, here, known).catch(orElse(false)));
+  return isIn ? 'behind' : 'diverged';
+}

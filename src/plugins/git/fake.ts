@@ -524,6 +524,17 @@ export const fakeGit = (pace = 15) => ({
           });
           return {};
         },
+        draftBranchPulls: ({ chatId, places }) => {
+          signedIn();
+          goOn(async () => {
+            await wait(60);
+            host.chats.addItem(chatId, { kind: 'pull-request', problem: null, state: 'open', drafts: places.map(({ repositoryId, branch }, index) => ({
+              repositoryId, repository: index ? 'garden/greenhouse-api' : 'garden/greenhouse', branch, base: 'main', title: 'Use the time zone of the garden', text: 'The frost warning used the date of the server.\n\n' + SIGNATURE,
+              commits: { count: 2, subjects: ['Use the time zone of the garden', 'Test a garden in Tokyo'] }, opened: null,
+            })) });
+          });
+          return {};
+        },
         pushToPull: async ({ chatId }) => {
           signedIn();
           await wait(60);
