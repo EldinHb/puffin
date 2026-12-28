@@ -205,4 +205,5 @@ const asked = new URLSearchParams(location.search);
 if (asked.get('mode')) S.mode = asked.get('mode');
 if (asked.has('screen')) { document.body.classList.add('picture'); show(SCREENS[Number(asked.get('screen'))][1]); }
 draw();
-if (S.after) { S.after(); S.after = null; }
+// With the font, else the menu opens where its button was before.
+if (S.after) document.fonts.ready.then(() => { S.after(); S.after = null; });
