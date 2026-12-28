@@ -129,6 +129,12 @@ export function pullsShort(pulls: (Pull | undefined)[]): string {
   return known.every(({ state }) => state === 'merged') ? 'all merged' : '';
 }
 
+/** For a chat in the list: of its pull requests, and without one whether the user merged all themselves. */
+export function endsShort(rows: BranchRow[]): string {
+  const all = rows.flatMap((row) => row.all);
+  return pullsShort(all.map(({ pull }) => pull)) || (all.length > 0 && all.every(hasMerged) ? (rows.length > 1 ? 'all merged' : 'merged') : '');
+}
+
 /** Of the branches in one row, the one that needs a look first. */
 export const mainOf = ({ all }: BranchRow) => all.find(isTrouble) ?? all.find(isOver) ?? all.find(({ toPush }) => toPush) ?? all.find((one) => !isFinished(one)) ?? all[0]!;
 

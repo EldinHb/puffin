@@ -21,6 +21,8 @@ import { openPreview, studioOf } from '../studio/studio.ts';
 import { useMade } from '../team/follow.ts';
 import { notDone, redBefore, teamNotes } from '../team/notes.ts';
 import { AcceptWays } from './AcceptWays.tsx';
+import { hasMerged } from './branch-words.ts';
+import { knownBranches } from './branches.ts';
 import { Entering } from './Entering.tsx';
 import { messageGroups } from './messages.ts';
 import { notesOn, withoutTests } from './notes.ts';
@@ -498,11 +500,13 @@ function ToPullRequest({ item, children }: { item: ResultItem; children: ReactNo
   const branches = useEngine((state) => state.chats.get(item.chatId)?.chat.repositories);
   const places = item.repositories.flatMap(({ repositoryId, accepted }) => (accepted ? [{ repositoryId, branch: accepted.branch }] : []));
   const { taken, isUnsure } = useTaken(item.chatId, places, problem, isRefused);
+  const known = useStore(knownBranches, (all) => all[item.chatId]);
   const ofChat = ({ repositoryId, branch }: (typeof places)[number]) => branches?.find((one) => one.repositoryId === repositoryId)?.branches?.find(({ name }) => name === branch);
   /** With a pull request, also one that somebody made elsewhere, or merged without one. */
   const isDone = (place: (typeof places)[number]) => {
     const { isMerged, pull } = ofChat(place) ?? {};
-    return isMerged || (pull && (pull.wasMerged || pull.endedAt === undefined)) || taken.some(({ repositoryId }) => repositoryId === place.repositoryId);
+    const now = known?.find(({ repositoryId }) => repositoryId === place.repositoryId)?.branches.find(({ name }) => name === place.branch);
+    return isMerged || (now && hasMerged(now)) || (pull && (pull.wasMerged || pull.endedAt === undefined)) || taken.some(({ repositoryId }) => repositoryId === place.repositoryId);
   };
   const free = places.some(isDone) ? places.filter((place) => ofChat(place) && !isDone(place)) : places;
   const isThere = useEngine((state) => {

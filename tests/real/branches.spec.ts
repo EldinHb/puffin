@@ -382,6 +382,62 @@ test('accepted commits go to the pull request, also those that the user made, an
   });
 });
 
+test('a pull request that somebody opened by hand gets the work, and what the user merged themselves takes nothing more', async ({ real }) => {
+  await inGarden(real, undefined, async (garden) => {
+    const { project, repo } = garden;
+    await garden.make('heat.js 20 fix/heat', 'Accept into a new branch');
+    await garden.press('Accept into a new branch');
+    await garden.accepted('fix/heat');
+    await garden.make('heat.js 21 x/y', 'Accept into fix/heat');
+    await garden.press('Accept into fix/heat');
+    await garden.accepted('Accepted into fix/heat');
+    garden.same('two results', ['fix/heat']);
+
+    // The agent writes one, and before the click there is one, with the first commit.
+    await garden.openPanel();
+    await garden.press('Make a pull request', garden.card('fix/heat'));
+    await garden.press('Look at it', garden.view.locator('.proposal'));
+    const title = garden.view.getByRole('textbox', { name: 'Title' });
+    await title.fill('My own title');
+    git(project, 'push', '-q', repo.git, 'fix/heat~1:refs/heads/fix/heat');
+    const byHand: Pull = { number: 50, title: 'By hand', body: '', state: 'OPEN', head: 'fix/heat', headOid: garden.tip('fix/heat~1'), base: 'main', from: 'garden/greenhouse', draft: false, author: 'noor' };
+    repo.pulls.push(byHand);
+    await garden.press('Open pull request');
+    await expect(garden.view).toContainText('Pull request 50 of fix/heat is open already. Nothing was sent', { timeout: 20_000 });
+    expect(garden.there('fix/heat')).toBe(garden.tip('fix/heat~1'));
+    expect(repo.pulls).toHaveLength(1);
+    await expect(garden.view.getByRole('button', { name: 'Open pull request' })).toHaveCount(0);
+    await expect(title).toHaveValue('My own title');
+    await garden.look('opened by hand');
+    await garden.press('Push it to pull request 50');
+    const asks = garden.page.getByRole('dialog', { name: 'Push 1 commit to pull request 50?' });
+    await expect(asks).toContainText('Set heat.js to 21');
+    await garden.press('Push', asks);
+    await expect.poll(() => garden.there('fix/heat')).toBe(garden.tip('fix/heat'));
+    await expect(garden.view).toContainText('It has this work now.');
+    expect(repo.pulls[0]!.title).toBe('By hand');
+    await garden.press('Put away');
+
+    // Something separate, that the user merges themselves.
+    await garden.toChat();
+    await garden.choose('Start something separate');
+    await garden.make('map.js 1 try/map', 'Accept into a new branch');
+    await garden.press('Accept into a new branch');
+    await garden.accepted('try/map');
+    garden.mine(() => git(project, 'merge', '-q', '--ff-only', 'try/map'));
+    await garden.openPanel();
+    await expect(garden.card('try/map')).toContainText('Merged. Start something separate for new work', { timeout: 20_000 });
+    await expect(garden.card('try/map').getByRole('button', { name: 'Make a pull request' })).toHaveCount(0);
+    await garden.look('merged by the user');
+    await garden.toChat();
+    await garden.make('roof.js 1 fix/roof', 'Go on from main');
+    await expect(garden.view.locator('.result').last()).toContainText('try/map is merged into the default branch already, so this work needs a new branch.');
+    await garden.press('Go on from main');
+    await expect(garden.name).toHaveValue('fix/roof', { timeout: 30_000 });
+    garden.same('merged by the user');
+  });
+});
+
 test('newer commits come in where the branch is open and where it is not, and branches that went apart are left alone', async ({ real }) => {
   await inGarden(real, undefined, async (garden) => {
     const { project } = garden;

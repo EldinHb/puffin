@@ -6,7 +6,7 @@ import { newChat, openChat, removeChat } from '../chat/actions.ts';
 import { howMany, programCount } from '../chat/programs.ts';
 import { withoutOldRuns } from '../chat/runs.ts';
 import { BranchName } from '../chat/BranchName.tsx';
-import { branchesNow, isTrouble, mainOf, mostAbout, pullsShort, shownInList, type BranchesNow, type BranchRow, type Pull } from '../chat/branch-words.ts';
+import { branchesNow, endsShort, isTrouble, mainOf, mostAbout, pullsShort, shownInList, type BranchesNow, type BranchRow } from '../chat/branch-words.ts';
 import { knownBranches } from '../chat/branches.ts';
 import { BRANCHES, openBranches } from '../chat/open-branches.ts';
 import { request, useEngine } from '../client.ts';
@@ -192,24 +192,20 @@ export const ChatRow = memo(function ChatRow({ chatId }: { chatId: string }) {
 
 const NO_BRANCHES: BranchesNow = { rows: [], separateFrom: null };
 
-const Pulls = ({ pulls }: { pulls: (Pull | undefined)[] }) => {
-  const text = pullsShort(pulls);
-  return (
-    text && (
-      <span className="pl">
-        <Icon name="merge" />
-        {text}
-      </span>
-    )
+const Pulls = ({ text }: { text: string }) =>
+  text && (
+    <span className="pl">
+      <Icon name="merge" />
+      {text}
+    </span>
   );
-};
 
 /** All that a chat has, in one line. */
 const BranchLine = ({ rows }: { rows: BranchRow[] }) => (
   <span className="line">
     {rows.some((row) => isTrouble(mainOf(row))) ? <Icon name="error" className="trouble" /> : <Icon name="call_split" />}
     {rows.length > 1 ? <span className="many">{rows.length} branches</span> : <BranchName name={rows[0]!.name} />}
-    <Pulls pulls={rows.flatMap(({ all }) => all.map(({ pull }) => pull))} />
+    <Pulls text={endsShort(rows)} />
   </span>
 );
 
@@ -244,17 +240,17 @@ function BranchesBelow({ chatId, title, branches: { rows, separateFrom } }: { ch
 function BranchItem({ row: { name, all, isCurrent, isFinished }, row, onOpen }: { row: BranchRow; onOpen: () => void }) {
   const main = mainOf(row);
   const isWrong = isTrouble(main);
-  const pulls = all.map(({ pull }) => pull);
+  const pulls = pullsShort(all.map(({ pull }) => pull));
   // What its pull request became says enough, and is shorter.
   const said = isFinished && main.pull ? null : mostAbout(main);
   return (
-    <button type="button" className={cx('item sub', isCurrent && 'is-now')} aria-label={[visible(name), isCurrent && 'goes on here', said ?? pullsShort(pulls)].filter(Boolean).join(', ')} onClick={onOpen}>
+    <button type="button" className={cx('item sub', isCurrent && 'is-now')} aria-label={[visible(name), isCurrent && 'goes on here', said ?? pulls].filter(Boolean).join(', ')} onClick={onOpen}>
       <Icon name={isWrong ? 'error' : isCurrent ? 'check_circle' : 'call_split'} filled={isCurrent && !isWrong} className={isWrong ? 'trouble' : isCurrent ? 'nowmark' : undefined} />
       <span className="t">
         <BranchName name={name} />
         <span className="line">
           {isCurrent && !said && <em>Goes on here</em>}
-          {said ? <span className="many">{said}</span> : <Pulls pulls={pulls} />}
+          {said ? <span className="many">{said}</span> : <Pulls text={pulls} />}
         </span>
       </span>
     </button>

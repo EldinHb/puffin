@@ -612,7 +612,9 @@ test('a branch that the user merged without a pull request takes nothing more, a
   await expect(card(garden, 'fix/one').getByRole('button', { name: 'Make a pull request' })).toHaveCount(0);
   await expect(card(garden, 'fix/one').getByRole('button', { name: 'What changed' })).toBeVisible();
   await expect(side(garden).locator('.trouble')).toHaveCount(0);
+  await expect(side(garden).locator('.line .pl')).toHaveText(/merged$/);
   await goHome(garden);
+  await expect(garden.view.getByRole('button', { name: 'Make a pull request' })).toHaveCount(0);
   await garden.say('More');
   await expect(garden.view.locator('.result')).toContainText('fix/one is merged into the default branch already, so this work needs a new branch.');
   await expect(garden.view.getByRole('button', { name: 'Go on from main' })).toBeVisible();

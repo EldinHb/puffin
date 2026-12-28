@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { BranchesOf, Chat } from '../../src/protocol/index.ts';
-import { branchesNow, isFinished, isOver, isTrouble, mostAbout, pullsShort, saidInFull, shownInList, usable, type BranchNow, type Pull } from '../../src/ui/chat/branch-words.ts';
+import { branchesNow, endsShort, isFinished, isOver, isTrouble, mostAbout, pullsShort, saidInFull, shownInList, usable, type BranchNow, type Pull } from '../../src/ui/chat/branch-words.ts';
 
 type Repository = Chat['repositories'][number];
 const repository = (id: string, target: string | null, branches: Repository['branches']) => ({ repositoryId: id, access: 'write', worktree: { target }, branches }) as unknown as Repository;
@@ -51,6 +51,8 @@ test('one that the user merged without a pull request takes nothing more, as one
   const place = (more: object) => ({ repositoryId: 'a', hasRemote: true, target: 'fix/one', problem: null, branches: [{ name: 'fix/one', isOfChat: true, base: 'main', state: 'here', ...more }] }) as unknown as BranchesOf;
   expect(branchesNow(chat({}), [place({ isMerged: true })]).rows[0]!.isFinished).toBe(true);
   expect(branchesNow(chat({ isMerged: true }), [place({})]).rows[0]!.isFinished).toBe(false); // New commits since then.
+  expect(endsShort(branchesNow(chat({ isMerged: true }), null).rows)).toBe('merged');
+  expect(endsShort(branchesNow(chat({}), null).rows)).toBe('');
 });
 
 test('pull requests in a few letters', () => {
