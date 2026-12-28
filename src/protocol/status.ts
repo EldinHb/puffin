@@ -1,5 +1,5 @@
 import type { NeedsYouItem } from './state.ts';
-import type { ResultItem, Team, TestRun, Turn } from './records.ts';
+import type { ResultItem, Task, Team, TestRun, Turn } from './records.ts';
 
 /** What a chat or a task is doing. */
 export type WorkState = 'new' | 'working' | 'needs-you' | 'done' | 'stopped' | 'failed' | 'accepted' | 'thrown-away';
@@ -73,3 +73,11 @@ export function statusOf({ turn, need, result, team }: Work): Status {
       return { state: 'done', text: 'Done', icon: 'done' };
   }
 }
+
+const clock = (time: number) => {
+  const at = new Date(time);
+  const isToday = at.toDateString() === new Date().toDateString();
+  return at.toLocaleString('en-GB', { ...(!isToday && { weekday: 'long' }), hour: '2-digit', minute: '2-digit' });
+};
+
+export const waitWords = ({ agentName, until }: NonNullable<Task['waitsForAgent']>) => `Waits${until === null ? '' : ` until ${clock(until)}`}, ${agentName} is at its limit`;

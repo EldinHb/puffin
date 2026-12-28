@@ -100,7 +100,7 @@ test('a team starts after a yes, and its work becomes one result', async () => {
   const { id, card } = await propose(client, 'Share a garden, with a team');
   expect(client.chat(id).team).toBeUndefined();
   expect(card.workers).toMatchObject([
-    { name: 'Backend', specialistId: 'backend', agentId: 'fake', effortId: 'high', isReviewer: false },
+    { name: 'Backend', specialistId: 'backend', agentId: 'fake', modelId: 'fake-small', isReviewer: false },
     { name: 'Frontend', specialistId: 'frontend', agentId: 'fake', isReviewer: false },
     { name: 'Reviewer', specialistId: 'reviewer', agentId: 'codex', isReviewer: true }, // Of a vendor that made none of it.
   ]);
@@ -236,12 +236,12 @@ test('when the turn of a worker fails, the lead lets it try again', async () => 
   expect((await messagesOf(client, id)).some(({ text }) => text.startsWith('The turn of Backend failed'))).toBe(true);
 });
 
-test('a team that stands still because an agent is at its limit says so, and until when', async () => {
+test('a team that waits because an agent is at its limit says so, and until when', async () => {
   const client = await online();
   const id = await begin(client, 'Share a garden, with a team: uses up the limit');
-  await until(client, id, 'The team got stuck');
-  expect(client.chat(id).chat.team!.problem).toMatchObject({ code: 'agent-at-limit', message: 'Your Fake agent limit is reached.', fix: 'Choose Continue when it is over.', until: expect.any(Number) as number });
-  expect((await messagesOf(client, id)).find(({ text }) => text.startsWith('The turn of Backend failed'))!.text).toContain('does not help until that is over');
+  await eventually(() => expect(client.status(id)).toMatch(/^Waits until .*\d\d:\d\d, Fake agent is at its limit$/));
+  expect(teamOf(client, id)).toMatchObject({ state: 'working', problem: null });
+  expect((await messagesOf(client, id)).find(({ text }) => text.startsWith('Backend waits'))!).toMatchObject({ needsAnswer: false, text: expect.stringContaining('goes on by itself when that is over') as string });
 });
 
 test('Stop stops everyone, Continue goes on, and the chat can do nothing else meanwhile', async () => {
@@ -308,7 +308,10 @@ test('one limit counts for everyone, and more of it lets the team go on', async 
   expect(used).toBeGreaterThan(0);
   expect(await client.request('answerTeam', yes(card, { limit: used / 2 }))).toMatchObject({ ok: false, problem: { fix: 'Choose a higher limit.' } });
   const limit = used + 0.02;
-  await client.ask('answerTeam', yes(card, { limit }));
+  // With models that have a price.
+  const answer = yes(card, { limit });
+  answer.answer.workers = answer.answer.workers.map((one) => ({ ...one, agentId: 'fake', modelId: 'fake-large', effortId: null }));
+  await client.ask('answerTeam', answer);
   expect(client.chat(id).chat.limit).toBe(limit);
   await until(client, id, 'Stopped at its limit');
   expect(teamOf(client, id)?.state).toBe('stopped');

@@ -50,7 +50,7 @@ import { IN_BACKGROUND, type AgentAdapter, type Always, type Answer, type Plan, 
 import type { Copies } from './copies.ts';
 import { inWords, told, type Files } from './files.ts';
 import { checkFolder, type ProjectSettings } from './folder.ts';
-import { newestSubjects, pathsBetween } from './commits.ts';
+import { newestSubjects, pathsBetween, treeOf } from './commits.ts';
 import { capture, changedFiles, deleteCheckpoint, GitError, repositoryOf, saveCheckpoint } from './git.ts';
 import { planGitChange, type GitRequest } from './git-tool.ts';
 import { makeQuiet, ProcessTree, type Command } from './leftovers.ts';
@@ -68,6 +68,7 @@ import { isTooOld, newId, type Store } from './store.ts';
 import { aboutBefore } from './take-over.ts';
 import type { play, StageTurn } from './stage.ts';
 import type { Specialists } from './specialists.ts';
+import { memoryInWords, memoryOf } from './memory.ts';
 import { aboutLook, howItWorks, isSaidIn, Looks, type LookTurn } from './looks.ts';
 import { fromAgents, Teams, TIMES } from './teams.ts';
 import { explained } from '../system/problems.ts';
@@ -230,7 +231,23 @@ export class Chats {
       specialists: () => this.specialists!.list(),
       filesIn: (leadId, text) => (this.files?.namedOf(leadId, text) ?? []).slice(0, MOST_FILES),
       start: (chat, text, prompt) => this.startTurn(chat, [newMessage(text)], { startedBy: 'team', prompt }),
-      resume: (chat) => this.startTurn(chat, null, { startedBy: 'team' }),
+      resume: (chat) => {
+        this.teams!.goesAgain(chat);
+        const { number } = this.store.lastTurn(chat.id)!;
+        const isNew = chat.tookOver?.turn === number && this.store.session(chat.id) === null;
+        return this.startTurn(chat, null, { startedBy: 'team', ...(isNew && { said: this.askedLast(chat) }) });
+      },
+      handOver: (chat, { agentId, modelId, effortId }) => {
+        const next = this.handedOver(chat, this.agent(agentId).agent, { modelId, effortId }, this.store.lastTurn(chat.id)!, 0);
+        const unsent = this.store.prompt(chat.id);
+        if (unsent) this.store.setPrompt(chat.id, withoutKeys(unsent), this.store.isPromptOfUser(chat.id));
+        this.store.handOver(chat.id, chat.agentId, null);
+        this.store.putChat(next);
+      },
+      limitOf: (agentId) => {
+        const all = [...this.store.chats(), ...this.store.allWorkers()].map((chat) => ({ chat, turns: [this.store.lastTurn(chat.id)].flatMap((turn) => turn ?? []) }));
+        return limitOf({ agents: this.agentList(), chats: all }, agentId, Date.now())?.until;
+      },
       stop: (chatId) => this.stopTurn(chatId),
       forget: (chatId) => this.forget(chatId),
       isRunning: (chatId) => this.running.has(chatId) || this.changing.has(chatId),
@@ -1003,6 +1020,7 @@ export class Chats {
     const last = this.store.lastTurn(chatId)?.state;
     if (last === 'done') throw new ProblemError('nothing-to-continue', 'The agent already finished.', 'Send a message instead.');
     if (last === undefined && !chat.waiting.length) throw new ProblemError('nothing-to-continue', 'There is nothing to go on with.', 'Send a message instead.'); // All of it was rewound.
+    if (chat.lead) this.teams?.goesAgain(chat);
     this.startTurn(chat, null, { startedBy: chat.lead && 'team' });
     if (!chat.lead) this.teams?.resume(chatId);
   }
@@ -1301,6 +1319,15 @@ export class Chats {
     } finally {
       resolve(said);
     }
+  }
+
+  async letOtherDo(params: Params<'letOtherDo'>) {
+    this.chat(params.chatId);
+    // Asked now, because the user is there: a task that went over and then fails is worse.
+    const signedOut = await this.signedOut(params.agentId);
+    if (signedOut) throw new ProblemError(signedOut.code, signedOut.message, signedOut.fix);
+    if (!this.teams) throw new ProblemError('too-late', 'This task does not wait for its agent any more.');
+    this.teams.letOtherDo(params);
   }
 
   loadTaskDiff(params: Params<'loadTaskDiff'>) {
@@ -1669,13 +1696,13 @@ export class Chats {
       }, running);
       if (!isKept) for (const one of repositories) one.hasCheckpoint = false; // Then the agent asks more.
     }
-    const given = await this.arrived(prompt, chat, running);
+    const given = await this.arrived(await this.withMemory(turn, prompt), chat, running);
     await this.programs.lookNow();
     const over = new AbortController();
     const givenNow = () => this.givenNow(turn, adapter, repositories, running, events, over.signal);
     try {
       if (given && (await this.play?.(this.onStage(turn, running, events), given))) return this.forget(turn.chatId);
-      await this.letWork(turn, given, adapter, running, events, givenNow);
+      await this.letWork(turn, prompt, given, adapter, running, events, givenNow);
     } finally {
       over.abort();
       // What stays can still change files. Those are in the next result.
@@ -1702,19 +1729,46 @@ export class Chats {
     }
   }
 
+  /** For a specialist that was in this chat before, at its first turn. */
+  private async withMemory({ chatId, number }: Turn, prompt: string | null): Promise<string | null> {
+    const chat = this.store.chat(chatId)!;
+    const memory = number === 1 && prompt !== null && chat.lead ? memoryOf(this.store, chat.lead.chatId, chat.lead.specialistId, chat.agentId, chat.title, chatId) : null;
+    if (!memory) return prompt;
+    const before = this.store.session(chatId) === null ? 'fresh' : 'remembers';
+    const changed = before === 'remembers' ? await this.changedSince(chat.lead!.chatId, memory.at) : null;
+    return joined([fromAgents(memoryInWords({ ...memory, before }, changed)), prompt]);
+  }
+
+  /** Files in the work of this chat that changed since the turn that went on at this time began. Null when that is not known. */
+  private async changedSince(chatId: string, at: number): Promise<string[] | null> {
+    const chat = this.store.chat(chatId)!;
+    const turn = this.store.turns(chatId).findLast(({ startedAt }) => startedAt <= at);
+    if (!turn?.checkpointId) return null;
+    const all = await Promise.all(chat.repositories.map(async ({ repositoryId, worktree }) => {
+      const kept = this.store.checkpointIn(repositoryId, chatId, turn.checkpointId!);
+      const { name, folder } = this.store.repository(repositoryId)!;
+      if (!kept || (!worktree?.isReady && !chat.worksInFolder)) return null;
+      const top = worktree?.top ?? kept.repository; // Which knows the checkpoint too, and its new files are only there.
+      const { tree } = await capture(top);
+      const files = await changedFiles(top, worktree?.folder ?? folder, await treeOf(top, kept.commit), tree);
+      return files.map(({ path }) => (chat.repositories.length > 1 ? `${name}/${path}` : path));
+    })).catch((error: unknown) => (logFault('looking what changed since a specialist was here', error), [null]));
+    return all.some((one) => one === null) ? null : all.flatMap((one) => one!);
+  }
+
   /** With the files that it names. */
   private async arrived(prompt: string | null, chat: Chat, running: RunningTurn): Promise<string | null> {
     const { signal } = running.stop;
     const given = prompt && this.files ? await this.files.arrive(prompt, chat, signal) : prompt;
     signal.throwIfAborted();
-    if (given !== prompt && this.store.isOpen) {
+    if (given !== running.first && this.store.isOpen) {
       running.first = given; // This is what the agent gets, and says to have.
       this.keepPrompt(chat.id, running);
     }
     return given;
   }
 
-  private async letWork(turn: Turn, given: string | null, adapter: AgentAdapter, running: RunningTurn, events: TurnEvents, givenNow: () => Omit<TurnInput, 'prompt' | 'session' | 'isRewound'>) {
+  private async letWork(turn: Turn, prompt: string | null, given: string | null, adapter: AgentAdapter, running: RunningTurn, events: TurnEvents, givenNow: () => Omit<TurnInput, 'prompt' | 'session' | 'isRewound'>) {
     const { signal } = running.stop;
     for (let tries = 1, unsent = given; ; tries++) {
       const input: TurnInput = { ...givenNow(), prompt: unsent, session: this.store.session(turn.chatId), isRewound: this.store.isEarlierSession(turn.chatId) };
@@ -1725,6 +1779,13 @@ export class Chats {
         if (!signal.aborted) this.forget(turn.chatId); // It is done with all of it.
         return;
       } catch (error) {
+        // Its agent does not have the memory of the last time any more, so it begins without.
+        if (error instanceof ProblemError && turn.number === 1 && input.isRewound && input.session !== null && this.store.session(turn.chatId) === null && !running.hasShown && !signal.aborted) {
+          this.teams!.forgot(this.store.chat(turn.chatId)!);
+          this.looks!.forgot(turn.chatId);
+          unsent = await this.arrived(await this.withMemory(turn, prompt), this.store.chat(turn.chatId)!, running);
+          continue;
+        }
         if (!(error instanceof ProblemError) || !isSignedOut(error.problem) || running.hasShown) throw error;
         if (tries === SIGN_IN.tries) {
           this.empty.add(turn.id);
@@ -1756,7 +1817,7 @@ export class Chats {
       }))];
     }));
     if (!repositories.length) throw new ProblemError('not-found', 'There is no copy to look at yet.');
-    const given = await this.arrived(prompt, chat, running);
+    const given = await this.arrived(await this.withMemory(turn, prompt), chat, running);
     // Not of a folder without git. Then nobody hears whether something changed.
     const now = () => Promise.all(repositories.map(async ({ repository }) => repository && (await capture(repository).catch(() => null))?.tree));
     const before = await now();
@@ -1767,7 +1828,7 @@ export class Chats {
       signal, isAlone: true, isLook: true, nobodyAnswers: true, team: null, ...(this.files && { files: this.files.forTurn(chat.id, adapter.seesVideo ?? false) }), tools: [this.looks!.answerTool(look)],
     };
     try {
-      await this.letWork(turn, given, adapter, running, events, () => input);
+      await this.letWork(turn, prompt, given, adapter, running, events, () => input);
     } finally {
       await Promise.all(running.processes.map((one) => one.end()));
       const after = await now();

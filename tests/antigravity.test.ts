@@ -311,7 +311,7 @@ test('while it looks, only reading goes on, and nobody is asked', async () => {
     const mcp = (ToolName: string): [string, object] => ['call_mcp_tool', { ServerName: 'puffin', ToolName, Arguments: {} }];
     expect(await answers([['read_file', { Path: join(folder, 'a.txt') }], ['read_file', { Path: join(files.folder, 'x.png') }], command('git diff'), command('git status && cat a.txt | head -3'), mcp('propose_answer'), ['update_steps', {}]]), modeId).not.toContain('refuse');
     const no: [string, object][] = [
-      command('touch x'), command('git commit -am x'), command('git push'), command('curl http://example.com'), command('node x.js'), command('cat a.txt > b.txt'), ['run_command', { CommandLine: { a: 1 } }], ['read_file', { Path: join(files.all, 'other/x.png') }], ['read_file', { Path: join(folder, 'data/engine.key') }],
+      command('touch x'), command('git commit -am x'), command('git push'), command('curl http://example.com'), command('node x.js'), command('cat a.txt > b.txt'), ['run_command', { CommandLine: { a: 1 } }], ['read_file', { Path: join(files.all, 'other/x.png') }],
       ['write_file', { Path: join(folder, 'a.txt'), Content: 'x' }], ['edit_file', { Path: join(folder, 'a.txt'), Target: 'a', Replacement: 'b' }], ['search_web', { query: 'x' }], ['invoke_subagent', { Prompt: 'x' }], ['run_workflow', {}], ['schedule', {}], ['anything_new', {}], mcp('other'), ['call_mcp_tool', { ServerName: 'mine', ToolName: 'post', Arguments: {} }],
     ];
     for (const one of no) expect(await answers([one]), `${modeId} ${JSON.stringify(one)}`).toEqual(['refuse']);

@@ -28,7 +28,8 @@ const agents = kinds.map((kind) =>
     events.session('talk');
     const [, plan] = /PLAN (\{.*\})/s.exec(text) ?? [];
     if (team?.role === 'none' && plan) {
-      const answer = await team.propose(JSON.parse(plan) as Plan).catch((error: Error) => (refused.push(error.message), error.message));
+      const { userWords, ...rest } = JSON.parse(plan) as Plan;
+      const answer = await team.propose({ ...rest, ...(userWords && { userWords: turned(userWords) }) }).catch((error: Error) => (refused.push(error.message), error.message));
       return events.text('answer', answer);
     }
     const name = !team || team.role === 'none' || team.role === 'lead' ? 'Lead' : /You are (.+?) in a team/.exec(text)![1]!;
@@ -46,12 +47,15 @@ beforeEach(async () => {
   await start(0, agents, undefined, () => new ScriptedCopies(0));
 });
 
+/** Else the user would have written them, because the plan is in the message. */
+const turned = (words: string) => [...words].reverse().join('');
 const task = (worker: string, title = worker, after: string[] = [], why = `it is for ${worker}`) => ({ title, text: `Do ${title}.`, worker, after, why });
 const cards = (client: TestClient, id: string) => client.chat(id).items.filter((item): item is TeamItem => item.kind === 'team');
 
+/** The scripted copies are only for chats with that word. */
 async function say(client: TestClient, plan: Partial<Plan>, words = '', more: Partial<Params<'startChat'>> = {}) {
   const projectId = await openTrusted(client, folder);
-  const { chatId } = await client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: 'high', text: `${words} PLAN ${JSON.stringify({ reason: 'Why.', tasks: [], ...plan })}`, ...more });
+  const { chatId } = await client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: 'high', text: `For a team. ${words} PLAN ${JSON.stringify({ reason: 'Why.', tasks: [], ...plan, ...(plan.userWords && { userWords: turned(plan.userWords) }) })}`, ...more });
   return chatId;
 }
 async function propose(client: TestClient, plan: Partial<Plan>, words?: string, more?: Partial<Params<'startChat'>>) {
@@ -78,7 +82,7 @@ test('a line of different specialists is a plan, with who, why and which model',
   const { card } = await propose(client, { tasks: [task('Designer'), task('frontend', 'Screen', ['Designer']), task('Tester', 'Test', ['Screen'])], reviewers: [{ specialist: 'Reviewer' }, { specialist: 'Security', why: 'others get a link' }] });
   expect(card.workers).toMatchObject([
     { name: 'Designer', specialistId: 'designer', agentId: 'fake', modelId: 'fake-large', isReviewer: false },
-    { name: 'Frontend', specialistId: 'frontend', agentId: 'fake', effortId: expect.anything() as unknown, isReviewer: false },
+    { name: 'Frontend', specialistId: 'frontend', agentId: 'fake', modelId: 'fake-small', isReviewer: false },
     { name: 'Tester', specialistId: 'tester', isReviewer: false },
     { name: 'Reviewer', specialistId: 'reviewer', agentId: 'codex', isReviewer: true },
     { name: 'Security', specialistId: 'security', agentId: 'codex', isReviewer: true, why: 'others get a link' },
@@ -99,8 +103,8 @@ test('what makes no sense is refused, with what to do', async () => {
   expect(await no(client, { tasks: [task('Poet')] })).toBe('There is no specialist “Poet”. There are: Designer, Frontend, Backend, Tester, Reviewer, Security.');
   expect(await no(client, { tasks: [task('Security')] })).toContain('Security only reads, so it cannot do a task.');
   expect(await no(client, { tasks: [task('Backend', 'A'), task('Backend', 'B', ['A'])] })).toContain('Backend would do all of this');
-  expect(await no(client, { tasks: [task('Designer')], reviewers: ['Reviewer', 'Security', 'Tester'].map((specialist) => ({ specialist })) })).toContain('3 reviewers, and 2 is the most');
-  expect(await no(client, { tasks: [task('Designer')], reviewers: ['Security', 'security'].map((specialist) => ({ specialist })) })).toBe('Name each reviewer once.');
+  expect(await no(client, { tasks: [task('Designer'), task('Frontend')], reviewers: ['Reviewer', 'Security', 'Tester'].map((specialist) => ({ specialist })) })).toContain('3 reviewers, and 2 is the most');
+  expect(await no(client, { tasks: [task('Designer'), task('Frontend')], reviewers: ['Security', 'security'].map((specialist) => ({ specialist })) })).toBe('Name each reviewer once.');
   await client.ask('switchSpecialist', { id: 'reviewer', isOn: false });
   expect(await no(client, {})).toContain('There is nobody to review it.');
   const { card } = await propose(client, { tasks: [task('Designer'), task('Frontend')] });
@@ -211,7 +215,7 @@ test('what two reviewers find goes back once, and then both look again', async (
   letGo();
   await isDone(client, id);
   expect(heardBy('Backend')).toHaveLength(2);
-  expect(heardBy('Backend')[1]!.text).toContain('- It fails for nobody.\n- Anyone can read it.');
+  for (const found of ['Reviewer says about “Backend”: - It fails for nobody.', 'Security says about “Backend”: - Anyone can read it.']) expect(heardBy('Backend')[1]!.text).toContain(found);
   expect(rounds.sort()).toEqual(['Reviewer 1', 'Reviewer 2', 'Security 1', 'Security 2']);
   expect(heardBy('Frontend')).toHaveLength(1);
   expect(tasks().filter(({ isReview }) => !isReview).every(({ reviewedAt, findings }) => reviewedAt !== null && findings.every(({ isSolved }) => isSolved))).toBe(true);

@@ -207,6 +207,7 @@ export const requests = {
   },
   /**
    * For a task with `waitsForAgent`: another agent does it from here on, as `instead` or as the user chose. Who had it hands over what it has so far.
+   * When the team stopped because its agent does not say until when (`until` null), this lets it go on: offer it there too.
    * Refused with "too-late" when it does not wait any more.
    */
   letOtherDo: { params: z.strictObject({ chatId: id, taskId: id, agentId: id, modelId: id, effortId: id.nullable() }), result: nothing },

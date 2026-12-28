@@ -344,8 +344,9 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
         return {};
       },
       loadInstructions: ({ chatId }) => ({ all: store.instructions(chatId) }),
-      letOtherDo: () => {
-        throw new ProblemError('too-late', 'This task does not wait for its agent any more.');
+      letOtherDo: async (params) => {
+        await chats.letOtherDo(params);
+        return {};
       },
       agentCommands: async ({ agentId, projectId }) => ({ commands: await chats.agentCommands(agentId, projectId) }),
       setPlugin: async ({ pluginId, isOn }) => {

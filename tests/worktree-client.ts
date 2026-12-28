@@ -120,7 +120,7 @@ export async function settled(client: TestClient, chatId: string, turns: number)
 
 export async function begin(text: string, settings: Partial<Params<'updateRepository'>> = {}, at = project, files: string[] = []): Promise<Begun> {
   const client = await online();
-  await eventually(() => expect(client.state.agents).toHaveLength(1));
+  await eventually(() => expect(client.state.agents).not.toHaveLength(0));
   const projectId = await openTrusted(client, at);
   if (Object.keys(settings).length) await client.ask('updateRepository', { repositoryId: firstOf(client, projectId).id, ...settings });
   const chatId = await changesNothing(async () => {

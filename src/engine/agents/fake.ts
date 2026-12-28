@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,6 +14,8 @@ import { ADDRESS_REASON, MODES, SENDS_REASON, type AgentAdapter, type Step, type
 
 /** While a file with this name is in the data folder, where the engine runs, nobody is signed in. */
 const SIGNED_OUT = 'signed-out';
+/** While a file with this name is there, it lost the memory of every specialist. */
+const FORGETS = 'forgets';
 /** With this one it only says so, and its turns work. */
 const SAYS_SIGNED_OUT = 'says-signed-out';
 const notSignedIn = () => new ProblemError('agent-not-signed-in', 'Nobody is signed in to the fake agent.', 'Sign in in a terminal. Then choose Continue.');
@@ -135,7 +138,15 @@ export class FakeAgent implements AgentAdapter {
     await say('That was all.');
   }
 
-  async run({ prompt: given, repositories, tools = [], modelId, effortId, modeId, team, signal, isLook }: TurnInput, events: TurnEvents) {
+  async run({ prompt: given, repositories, tools = [], modelId, effortId, modeId, team, signal, isLook, session }: TurnInput, events: TurnEvents) {
+    // Only who works for a lead: the others go on without a memory, as before.
+    if (isLook || team?.role === 'worker' || team?.role === 'reviewer') {
+      if (session !== null && existsSync(FORGETS)) {
+        events.session(null);
+        throw new ProblemError('agent-failed', `${KINDS[this.id].name} no longer has the memory of this chat.`, 'Choose Continue to go on without it.');
+      }
+      events.session(randomUUID());
+    }
     const [{ folder, sandbox, allowRules }] = repositories;
     const { models, modes, takesMessages } = KINDS[this.id];
     let prompt = given;

@@ -445,6 +445,7 @@ test('what the user writes while the card for more workers waits goes to the lea
 
 test('what the user writes while the first plan waits goes to the agent at once', async () => {
   const client = await online();
+  await hire(client, names);
   const id = await startChat(client, planOf({ One: ['A'], Two: ['B'] }));
   await eventually(() => expect(cards(client, id)).toHaveLength(1));
   await client.ask('sendMessage', { chatId: id, text: 'Why two?' });

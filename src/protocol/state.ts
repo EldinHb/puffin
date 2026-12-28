@@ -4,7 +4,7 @@ import type { Problem } from './problem.ts';
 import type { Plugin } from './plugins.ts';
 import type { Agent, AgentMessage, ApprovalItem, AskItem, Chat, Item, Later, LimitItem, LowRoom, Program, Project, Prompt, PullRequestItem, QuestionItem, Repository, ResultItem, ReviewItem, Summary, Task, Turn, Usage, WatchItem } from './records.ts';
 import type { Specialist, WithSpecialists } from './specialists.ts';
-import { isSeenLater, statusOf, testsOf, type Status } from './status.ts';
+import { isSeenLater, statusOf, testsOf, waitWords, type Status } from './status.ts';
 
 /** A chat as the window knows it. */
 export interface ChatState {
@@ -112,6 +112,8 @@ export function chatOf({ chats }: Pick<ClientState, 'chats'>, id: string): ChatS
 /** The status of a chat, for every place that shows it. */
 export function chatStatus(chat: ChatState): Status {
   const status = statusOf({ turn: chat.turns.at(-1), need: needsOf(chat)[0], result: chat.items.findLast((item) => item.kind === 'result'), team: chat.chat.team });
+  const waiting = chat.chat.team?.state === 'working' && status.state === 'working' && [chat, ...chat.team!.workers].every(({ turns }) => turns.at(-1)?.state !== 'working') ? chat.team!.tasks.find(({ waitsForAgent }) => waitsForAgent) : undefined;
+  if (waiting) return { state: 'working', text: waitWords(waiting.waitsForAgent!), icon: 'limit' };
   const { goesOn } = chat.chat;
   // It stands still, and the user chose how it goes on. `goesOn` has when, or with which agent.
   return goesOn && status.state === 'failed' && goesOn.turnId === chat.turns.at(-1)?.id ? { state: 'stopped', text: goesOn.with ? 'Waits for another agent' : 'Goes on by itself', icon: 'limit' } : status;

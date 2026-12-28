@@ -1,6 +1,6 @@
 import type { Agent, AgentMode, ResultItem, Task, WorkerMode } from './records.ts';
 import { teamAsks, type ChatState } from './state.ts';
-import { resultStatus, type Status } from './status.ts';
+import { resultStatus, waitWords, type Status } from './status.ts';
 
 /** The columns of the board, in order. */
 export type Column = 'plan' | 'build' | 'check' | 'finish';
@@ -46,8 +46,7 @@ export function taskStatus(chat: ChatState, task: Task): TaskStatus {
   const column = task.isReview ? 'check' : 'build';
   if (isAtIt && teamAsks(chat).some(({ chatId }) => chatId === task.workerId)) return { column, state: 'needs-you', text: 'Asks for approval', icon: 'approval' };
   if (task.waitsForAgent && !isStopped) {
-    const { agentName, until } = task.waitsForAgent;
-    return { column, state: 'new', text: `Waits${until === null ? '' : ` until ${clock(until)}`}, ${agentName} is at its limit`, icon: 'limit' };
+    return { column, state: 'new', text: waitWords(task.waitsForAgent), icon: 'limit' };
   }
   if (task.waitsFor && !isStopped) {
     const { chatId, title, what } = task.waitsFor;
@@ -65,12 +64,6 @@ export function taskStatus(chat: ChatState, task: Task): TaskStatus {
   if (task.question !== null) return { column, state: 'new', text: 'Waits for the lead', icon: 'new' };
   return { column, state: 'new', text: 'Waits for its turn', icon: 'new' };
 }
-
-const clock = (time: number) => {
-  const at = new Date(time);
-  const isToday = at.toDateString() === new Date().toDateString();
-  return at.toLocaleString('en-GB', { ...(!isToday && { weekday: 'long' }), hour: '2-digit', minute: '2-digit' });
-};
 
 /** What its worker is at, from why it has the task. */
 function doing({ isReview, check, findings }: Task): string {

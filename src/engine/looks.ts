@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { AgentTool } from '../plugin-api/index.ts';
 import { chosenFor, ProblemError, SPECIALIST_SIZES, specialistsFor, toProblem, visible, workerMode, type Agent, type Chat, type Item, type LookItem, type Specialist, type Turn } from '../protocol/index.ts';
+import { memoryOf } from './memory.ts';
 import { newId, type Store } from './store.ts';
 import { fromAgents } from './teams.ts';
 
@@ -129,9 +130,10 @@ export class Looks {
 
     const now = Date.now();
     const workerId = newId();
+    const memory = memoryOf(this.store, lead.id, specialist.id, choice.agentId);
     const { item, chat } = this.store.write(() => {
       const added = add({
-        kind: 'look', specialistId: specialist.id, name: specialist.name, question: visible(question), why: visible(why), workerId, workTurnId: null, ...choice, note, before: null,
+        kind: 'look', specialistId: specialist.id, name: specialist.name, question: visible(question), why: visible(why), workerId, workTurnId: null, ...choice, note, before: memory?.before ?? null,
         state: 'waiting', answer: null, remarks: [], changed: [], problem: null, usage: null, startedAt: null, endedAt: null,
       }) as LookItem;
       const hidden: Chat = {
@@ -141,6 +143,7 @@ export class Looks {
       };
       this.store.putChat(hidden);
       this.store.addInstructions(workerId, specialist.text);
+      if (memory?.session) this.store.setSession(workerId, memory.session, true);
       return { item: added, chat: hidden };
     });
     const ended = await new Promise<LookItem>((done) => {
@@ -169,6 +172,14 @@ export class Looks {
         this.finish(chatId, { state: 'failed', problem: toProblem(error) });
       }
     }
+  }
+
+  /** The agent does not have the memory any more that it had. */
+  forgot(chatId: string) {
+    const one = this.open.get(chatId);
+    if (!one) return;
+    one.item = { ...one.item, before: 'fresh' };
+    this.store.putItem(one.item);
   }
 
   /** The turn of a specialist is over. */
