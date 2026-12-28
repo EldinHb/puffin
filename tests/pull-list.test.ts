@@ -38,9 +38,9 @@ describe('the list of all pull requests', () => {
   });
 
   test('says of who is at work that it finishes before a pause', () => {
-    expect(saysOf({ status: { is: 'reviews' } }, true)).toBe('Reviews it now, then waits');
-    expect(saysOf({ status: { is: 'reviews' } }, false)).toBe('Reviews it now');
-    expect(saysOf({ status: { is: 'paused' } }, true)).toBe('Paused');
+    expect(saysOf({ status: { is: 'reviews' } }, true)).toBe('The agent reviews it now, then waits');
+    expect(saysOf({ status: { is: 'reviews' } }, false)).toBe('The agent reviews it now');
+    expect(saysOf({ status: { is: 'paused' } }, true)).toBe('Paused until you go on');
     expect(saysOf({ status: { is: 'to-merge' } }, false)).toBe('Ready to merge');
     expect(saysOf({ status: { is: 'to-merge' }, blocked: 'No.' }, false)).toBe('Cannot be merged yet');
   });

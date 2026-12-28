@@ -90,21 +90,22 @@ function clock(time: number): string {
   return `${day}${at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
 }
 
+/** Read by somebody who sees it for the first time: what happened, or what they can do. */
 const STOPPED: Record<WatchItem['why'], string> = {
-  ready: 'Ready to push and answer',
-  left: 'One point is left',
+  ready: 'The agent is done, and waits for your yes',
+  left: 'One point still needs you',
   check: 'A check fails without your change too',
-  disagrees: 'The agent does not agree',
-  unclear: 'The agent does not know how to go on',
-  'too-much': 'A comment asks for more than this',
-  stranger: 'Somebody new wrote a comment',
-  'tests-fail': 'The tests fail',
-  clash: 'The branch changed meanwhile',
+  disagrees: 'The agent does not agree with a comment',
+  unclear: 'The agent stopped, and needs you to go on',
+  'too-much': 'A comment asks for more than this pull request is about',
+  stranger: 'A comment from outside the team waits for your yes',
+  'tests-fail': 'The tests fail, and the agent could not solve it',
+  clash: 'The agent stopped, because something changed on GitHub',
   sensitive: 'Look at this before it is sent',
-  rounds: 'There are new comments',
-  limit: 'Stopped at the limit',
+  rounds: 'New comments came after the last round you allowed',
+  limit: 'The agent stopped at your spending limit',
   'signed-out': 'Nobody is signed in to the agent',
-  'unknown-send': 'It is not sure that this was sent',
+  'unknown-send': 'Puffin is not sure that an answer reached GitHub',
 };
 
 export function inWords(status: PullStatus): string {
@@ -112,13 +113,13 @@ export function inWords(status: PullStatus): string {
     case 'left': return status.who.length ? `${listed(status.who)} and the agent do not agree` : STOPPED.left;
     case 'ready': return STOPPED.ready;
     case 'to-merge': return 'Ready to merge';
-    case 'reviewed': return `Reviewed. ${status.comments ? plural(status.comments, 'comment') : status.hasRemark ? 'It has a remark' : 'Nothing found'}`;
-    case 'changed-often': return 'This changed 3 times since the first review';
-    case 'changed-after': return 'Changed after the approval';
+    case 'reviewed': return `The agent read it and has ${status.comments ? plural(status.comments, 'comment') : status.hasRemark ? 'a remark' : 'no comments'}`;
+    case 'changed-often': return 'Changed 3 times, so the agent waits for you';
+    case 'changed-after': return 'Changed after Puffin approved it';
     case 'stopped': return STOPPED[status.why];
     case 'before': {
       const { comments, checks } = status;
-      return comments ? `${plural(comments, 'comment')} ${comments === 1 ? 'was' : 'were'} there before` : checks === 1 ? 'A check had failed before' : `${checks} checks had failed before`;
+      return comments ? `${plural(comments, 'older comment')}, which no agent looked at` : checks === 1 ? 'A check failed before agents worked here' : `${checks} checks failed before agents worked here`;
     }
     case 'comments': return plural(status.comments, 'open comment');
     case 'changes-asked': return status.who.length ? `${listed(status.who)} ${status.who.length === 1 ? 'asks' : 'ask'} for changes` : 'Somebody asks for changes';
@@ -130,20 +131,20 @@ export function inWords(status: PullStatus): string {
       const what = comments ? `Works on ${plural(comments, 'comment')}${who.length ? ` of ${listed(who)}` : ''}${checks ? ` and ${fixes}` : ''}` : `Fixes ${fixes}`;
       return `${what}, round ${round} of ${of}`;
     }
-    case 'sends': return 'Pushes and answers';
-    case 'reviews': return 'Reviews it now';
-    case 'turn': return 'Waits for its turn';
-    case 'paused': return 'Paused';
+    case 'sends': return 'The agent pushes and answers now';
+    case 'reviews': return 'The agent reviews it now';
+    case 'turn': return 'Waits until an agent is free';
+    case 'paused': return 'Paused until you go on';
     case 'agent-limit': return status.until === null ? `Waits for ${status.agent}, and tries again later` : `Waits for ${status.agent} until ${clock(status.until)}`;
-    case 'trouble': return 'Tries again by itself';
+    case 'trouble': return 'Something went wrong, and Puffin tries again by itself';
     case 'waits-review': return status.who.length ? `Waits for a review of ${listed(status.who)}` : 'Waits for a review';
     case 'checks': return 'Checks run now';
     case 'draft': return 'Still a draft';
     case 'others': return 'Waits for others';
     case 'posted': return 'You reviewed it';
-    case 'left-ready': return 'Ready, and left by you';
-    case 'approved': return `Approved by itself, ${clock(status.at)}`;
-    case 'merged': return status.at === undefined ? 'Merged' : `Merged by itself, ${clock(status.at)}`;
+    case 'left-ready': return 'Ready to merge, but you left it';
+    case 'approved': return `Approved by Puffin, ${clock(status.at)}`;
+    case 'merged': return status.at === undefined ? 'Merged' : `Merged by Puffin, ${clock(status.at)}`;
     case 'closed': return 'Closed';
   }
 }

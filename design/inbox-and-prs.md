@@ -52,7 +52,7 @@ Picture: `inbox-flood-light-1440.png`. The number says **3**.
 - Three or more of one kind from one project are **one row and count as one**: "14 reviews to look at". It opens as a list with the agent's finding for each, and "Start with the first" goes through them. A line you have begun stays one line until one is left.
 - **There is no "Approve all".**
 - Reviews make no chats in the list of chats. You reach what the agent read and did from the pull request.
-- Two agents review at a time; your own pull requests go first. The rest says "Waits for its turn".
+- Two agents review at a time; your own pull requests go first. The rest says "Waits until an agent is free".
 
 ## Notifications and summaries
 - **The number at the Inbox** changes at once and silently: no movement, no colour that shouts.
@@ -128,10 +128,10 @@ The fold "Pull requests" in Git becomes **one row at the top, "Pull requests, al
 
 | Status | Words |
 | --- | --- |
-| Waits for you | "noor and the agent do not agree", "Ready to push and answer", "Ready to merge", "Reviewed. 2 comments", "Reviewed. Nothing found" |
-| An agent is at it | "Works on 2 comments of tom, round 1 of 3", "Fixes a failed check, round 2 of 3", "Reviews it now", "Waits for its turn", "Paused" |
+| Waits for you | "noor and the agent do not agree", "The agent is done, and waits for your yes", "Ready to merge", "The agent read it and has 2 comments", "The agent read it and has no comments" |
+| An agent is at it | "Works on 2 comments of tom, round 1 of 3", "Fixes a failed check, round 2 of 3", "The agent reviews it now", "Waits until an agent is free", "Paused until you go on" |
 | Waits for others | "Waits for a review of ravi", "Checks run now" |
-| Done today | "Approved by itself, 13:12", "Merged by itself, 12:15" |
+| Done today | "Approved by Puffin, 13:12", "Merged by Puffin, 12:15" |
 
 **States of the list.** First time: what agents would do and "Turn on" per project. None open: "No pull request is open." Signed out: "Nobody is signed in to GitHub. Run `gh auth login` in a terminal. Puffin goes on by itself after that, with what came in meanwhile." Offline: "No connection. This is how it was at 13:20. Puffin looks again by itself." GitHub's limit: "GitHub takes no more questions until 14:32. Nothing is lost: what waits goes on then." The last two never come to the Inbox.
 
@@ -145,10 +145,10 @@ The fold "Pull requests" in Git becomes **one row at the top, "Pull requests, al
 
 - **You can write in this chat**, unlike in a watch today. During a round your message waits until it is done. That agent gets facts only (section 5), and a line above the box says so: "Watches pull request 41. The agent of this chat knows what was done there, not what others wrote." To say something about a comment, use the card or the thread.
 - **Words of others are quotations:** with their author, between quotation marks, without invisible characters or ones that change direction, and cut after 1,000 characters with "Show all". They are never a title, label or button of Puffin. So a card is called "Pull request 38 of mila", with the title below it, and a tab "Pull request 38".
-- **Existing comments** from before you turned it on are not touched by themselves: "3 comments were there before. Work on these too?"
+- **Existing comments** from before you turned it on are not touched by themselves: "Should the agent look at 3 older comments?", with "Let the agent look at them" and "Leave them"
 - **Made outside Puffin?** Then the first round makes a chat for it.
 - **Antigravity** cannot work closed off from the network. The chat then says "Antigravity cannot do this safely, so Claude Code goes on with it."
-- **A check that also fails on `main`** is not chased: it comes to you as "This check fails without your change too."
+- **A check that also fails on `main`** is not chased: it comes to you as "A check fails without your change too."
 
 ## Of others
 1. A pull request asks for your review, or is assigned to you. Or any, if you chose "All of them". Drafts wait until they are ready.
@@ -157,8 +157,8 @@ The fold "Pull requests" in Git becomes **one row at the top, "Pull requests, al
    - **All rules hold:** Puffin approves, or in the trial only notes that it would have.
    - **It has comments:** they wait for you, or are posted if you chose that. Puffin itself only ever *comments*. "Ask for changes" holds a colleague up, so that stays yours.
    - **Nothing found, but a rule does not hold:** it waits for you, with the rule that did not hold.
-4. New commits: it looks again, at most three times. After that it says "This changed 3 times since the first review" and waits for you.
-5. **Changed after an approval by Puffin,** and no longer safe: at the front of its kind, "Changed after the approval".
+4. New commits: it looks again, at most three times. After that it says "Changed 3 times, so the agent waits for you" and waits for you.
+5. **Changed after an approval by Puffin,** and no longer safe: at the front of its kind, "Changed after Puffin approved it".
 
 ## What is safe
 A tab, "What Puffin may approve", per project. **All rules have to hold:**

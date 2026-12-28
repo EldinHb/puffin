@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { YES, type AnyPull, type Own, type PullPlace, type Stop } from '../../../plugins/git/contract.ts';
+import { YES, type AnyPull, type Own, type PullPlace, type PullStatus, type Stop } from '../../../plugins/git/contract.ts';
 import type { ChatState, RoundItem } from '../../../protocol/index.ts';
 import { AnsweringContext } from '../../chat/answering.ts';
 import { openChat } from '../../chat/actions.ts';
@@ -10,6 +10,7 @@ import { Icon } from '../../components/Icon.tsx';
 import { Theirs } from '../../components/Theirs.tsx';
 import { Words } from '../../components/Words.tsx';
 import { drawNow, focusInside } from '../../lib/focus.ts';
+import { plural } from '../../lib/text.ts';
 import { openMenu } from '../../shell/state.ts';
 import { AgentChips } from './AgentChips.tsx';
 import { allPulls, FOR_ALL, pause, reviewPull, setOwn, takeBefore } from './all-pulls.ts';
@@ -65,19 +66,7 @@ export function PullPart({ pull, isPaused, place: { login, settings } }: { pull:
         )}
       </div>
       {pull.blocked && !pull.merge && <p>{pull.blocked}</p>}
-      {status.is === 'before' && (
-        <div className="setting">
-          <span>Work on {status.comments + status.checks === 1 ? 'this' : 'these'} too?</span>
-          <span className="row">
-            <button type="button" className="text" aria-disabled={isBusy || undefined} onClick={() => void takeBefore(source.url, false)}>
-              Leave {status.comments + status.checks === 1 ? 'it' : 'them'}
-            </button>
-            <button type="button" className="tonal" aria-disabled={isBusy || undefined} onClick={() => void takeBefore(source.url, true)}>
-              Work on {status.comments + status.checks === 1 ? 'it' : 'them'}
-            </button>
-          </span>
-        </div>
-      )}
+      {status.is === 'before' && <Older status={status} url={source.url} isBusy={isBusy} />}
       {isMine && own && (
         <div className="setting owns">
           <span>
@@ -118,6 +107,29 @@ export function PullPart({ pull, isPaused, place: { login, settings } }: { pull:
       {pull.stops && (pull.stops.length > 0 || !hasComments) && <ByTheRules stops={pull.stops} repositoryId={pull.repositoryId} isOwn={settings.approve === 'by-itself'} isPaused={isPaused} />}
       {wrong && <Notice problem={wrong} />}
     </section>
+  );
+}
+
+/** What was there before agents were turned on goes to them only after a yes. */
+function Older({ status: { comments, checks }, url, isBusy }: { status: Extract<PullStatus, { is: 'before' }>; url: string; isBusy: boolean }) {
+  const isOne = comments + checks === 1;
+  const what = [comments && plural(comments, 'older comment'), checks && plural(checks, 'failed check')].filter(Boolean).join(' and ');
+  const them = isOne ? 'it' : 'them';
+  return (
+    <div className="setting" role="group" aria-label="Older comments and checks">
+      <span>
+        Should the agent look at {what}?
+        <small className="dim">{isOne ? 'It is' : 'They are'} from before you turned agents on here.</small>
+      </span>
+      <span className="row">
+        <button type="button" className="text" aria-disabled={isBusy || undefined} onClick={() => void takeBefore(url, false)}>
+          Leave {them}
+        </button>
+        <button type="button" className="tonal" aria-disabled={isBusy || undefined} onClick={() => void takeBefore(url, true)}>
+          Let the agent look at {them}
+        </button>
+      </span>
+    </div>
   );
 }
 

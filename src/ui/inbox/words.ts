@@ -25,7 +25,7 @@ export function nameOfItem(item: NeedsYouItem): string {
     case 'limit':
       return 'Stopped at its limit';
     case 'watch':
-      return item.why === 'stranger' ? 'A comment to look at' : ['ready', 'left', 'check', 'sensitive', 'unknown-send'].includes(item.why) ? watchTitle(item) : 'Stopped watching';
+      return watchTitle(item);
     case 'result':
       return wordsFor(item.chatId, resultStatus(item).text);
     case 'pull-request':
@@ -56,13 +56,13 @@ const MANY: Record<Exclude<WaitingKind, 'agent-limit'>, string> = {
   result: 'results to look at',
   answer: 'answers',
   'pull-request': 'pull requests to open',
-  ready: 'answers to push',
+  ready: 'pull requests that wait for your yes',
   'went-back': 'projects where Puffin stopped approving',
   'changed-after': 'pull requests that changed after the approval',
   review: 'reviews to look at',
   stopped: 'pull requests that need you',
   'to-merge': 'pull requests to merge',
-  before: 'pull requests from before',
+  before: 'pull requests with something older',
   comments: 'pull requests with open comments',
   'changes-asked': 'pull requests to change',
   'check-failed': 'pull requests with a failed check',

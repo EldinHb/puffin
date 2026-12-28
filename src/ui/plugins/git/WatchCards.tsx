@@ -132,22 +132,6 @@ export function Round({ item, result }: { item: RoundItem; result: ResultItem | 
   );
 }
 
-const TITLES: Record<WatchItem['why'], string> = {
-  disagrees: 'The agent does not agree',
-  unclear: 'It is not clear how to go on',
-  'too-much': 'A comment asks for more than this',
-  stranger: 'A comment of someone else',
-  'tests-fail': 'The tests fail',
-  clash: 'The branch changed meanwhile',
-  sensitive: 'Look at this before it is sent',
-  rounds: 'There are new comments',
-  limit: 'Stopped at the limit',
-  'signed-out': 'Nobody is signed in to the agent',
-  'unknown-send': 'It is not sure that this was sent',
-  ready: 'Ready to push and answer',
-  left: 'One point is left',
-  check: 'This check fails without your change too',
-};
 /** On these words for the agent would go nowhere, or solve nothing. */
 const WITHOUT_WORDS: WatchItem['why'][] = ['stranger', 'unknown-send', 'signed-out'];
 
@@ -167,7 +151,7 @@ export function WatchCard({ item }: { item: WatchItem }) {
   return <Stopped item={item} title={title} />;
 }
 
-export const titleOf = ({ why, comments }: WatchItem) => (why === 'left' ? inWords({ is: 'left', who: authorsOf(comments) }) : TITLES[why]);
+export const titleOf = ({ why, comments }: WatchItem) => inWords(why === 'left' ? { is: 'left', who: authorsOf(comments) } : { is: 'stopped', why });
 const authorsOf = (comments: FromOthers[]) => [...new Set(comments.map(({ author }) => author))];
 const OFF = <p className="dim">The plugin Git is off. Turn it on under Plugins to go on with this.</p>;
 

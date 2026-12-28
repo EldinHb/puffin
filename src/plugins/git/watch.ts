@@ -918,8 +918,8 @@ export class Watching {
     // In the list of all a no goes to who asked, with its reason. After the last round the user hears of it.
     const against = round.answers.filter(({ number, kind }) => (one.own && unitOf(round, number).kind !== 'check' ? kind !== 'disagree' : true) && (WHY[kind] || (kind === 'answer' && unitOf(round, number).kind === 'check')));
     if (against.length) {
-      const why = WHY[against[0]!.kind] ?? 'unclear';
       const isAboutCheck = unitOf(round, against[0]!.number).kind === 'check';
+      const why = (!isAboutCheck && WHY[against[0]!.kind]) || 'unclear';
       const text = isAboutCheck ? 'The agent could not solve why a check fails.' : { disagrees: 'The agent does not agree with a comment.', unclear: 'The agent does not understand a comment well enough.', 'too-much': 'A comment asks for more than this pull request is about.' }[why];
       return this.ask(one, why, text, against.map((answer) => answer.text).join('\n\n'), against.map(({ number }) => unitOf(round, number)));
     }

@@ -90,7 +90,7 @@ test('approving by itself is off until a yes that says as whom, by which rules, 
   await expect(without).toContainText('Approve pull requests of others that meet your rules, in garden-planner');
   await openAll(garden);
   await view.getByRole('button', { name: /^Done today/ }).click();
-  await expect(row(garden, CLEAN)).toContainText(/Approved by itself, \d\d:\d\d/);
+  await expect(row(garden, CLEAN)).toContainText(/Approved by Puffin, \d\d:\d\d/);
 
   const page_ = await done(garden);
   await expect(page_).toContainText('Approved 1 pull request');
@@ -116,7 +116,7 @@ test('while paused nothing is approved or merged by itself, and after "Go on" it
   await yes(garden, 'Merge without asking?', 'Merge by itself');
   await expect(garden.view.getByRole('region', { name: 'Without asking' })).toContainText('Merge your own pull requests, once they are approved and all checks passed, in garden-planner');
   await openAll(garden);
-  await expect(row(garden, CLEAN)).toContainText('Reviewed. Nothing found');
+  await expect(row(garden, CLEAN)).toContainText('The agent read it and has no comments');
   await expect(row(garden, OURS)).toContainText('Ready to merge');
   await row(garden, CLEAN).click();
   await expect(garden.view).toContainText('By your rules Puffin approves this');
@@ -124,8 +124,8 @@ test('while paused nothing is approved or merged by itself, and after "Go on" it
   await openAll(garden);
   await garden.view.getByRole('button', { name: 'Go on with pull requests' }).click();
   await garden.view.getByRole('button', { name: /^Done today/ }).click();
-  await expect(row(garden, OURS)).toContainText(/Merged by itself, \d\d:\d\d/);
-  await expect(row(garden, CLEAN)).toContainText(/Approved by itself, \d\d:\d\d/);
+  await expect(row(garden, OURS)).toContainText(/Merged by Puffin, \d\d:\d\d/);
+  await expect(row(garden, CLEAN)).toContainText(/Approved by Puffin, \d\d:\d\d/);
   await expect(await done(garden)).toContainText('Merged 1 pull request');
 
   // Off and on again is the same yes, so it says what goes out.
@@ -241,7 +241,7 @@ test('what changed after an approval comes first of its kind', async ({ garden }
   await approveByItself(garden);
   writeFileSync(file(garden, 'github-newer'), '');
   await openAll(garden);
-  await expect(row(garden, CLEAN)).toContainText('Changed after the approval');
+  await expect(row(garden, CLEAN)).toContainText('Changed after Puffin approved it');
   await expect(garden.view.getByRole('region', { name: 'Waits for you' }).locator('.prrow b').nth(2)).toContainText(CLEAN);
   await row(garden, CLEAN).click();
   await expect(garden.view.getByRole('button', { name: 'Review it again' })).toBeVisible();
