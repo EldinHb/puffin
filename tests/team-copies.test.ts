@@ -236,6 +236,7 @@ test('a rewind to before the plan gives the lead the files of that moment, and i
   await client.ask('rewind', { chatId: team.chatId, turnId: turnWithPlan(team).id });
 
   // Another team begins with what is there now, and not with what was taken away.
+  await hire(client, ['Three', 'Four']);
   await client.ask('sendMessage', { chatId: team.chatId, text: planOf({ Three: 'ls > seen.txt', Four: 'echo four > four.txt' }) });
   const card = () => client.chat(team.chatId).items.findLast((item): item is TeamItem => item.kind === 'team' && item.state === 'open')!;
   await eventually(() => expect(card()).toBeDefined());

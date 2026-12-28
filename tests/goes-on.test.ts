@@ -234,10 +234,21 @@ test('a rewind and its undo bring the branch along', LIMIT, () => alone(async (h
   const one = await acceptedOnce(home);
   const turn = await nextTurn(one, second);
   await choose(one, null);
-  await one.results.rewind('c', turn, () => {});
+  // What changes in the chat while Puffin puts the files stays.
+  const renamedDuring = async (title: string, work: () => Promise<unknown>) => {
+    let isRenamed = false;
+    const onStep = () => {
+      if (isRenamed) return;
+      isRenamed = true;
+      one.store.putChat({ ...one.store.chat('c')!, title });
+    };
+    await withFaults({ onStep }, work);
+    expect([isRenamed, one.store.chat('c')!.title]).toEqual([true, title]);
+  };
+  await renamedDuring('During the rewind', () => one.results.rewind('c', turn, () => {}));
   expect(targetsIn(one)).toEqual([FIRST, FIRST]);
   expect(copiesIn(one).map((copy) => [readFileSync(join(copy, 'a.txt'), 'utf8'), existsSync(join(copy, 'second.txt'))])).toEqual([[NEW, false], [NEW, false]]);
-  await one.results.undoRewind('c', () => {});
+  await renamedDuring('During its undo', () => one.results.undoRewind('c', () => {}));
   expect(targetsIn(one)).toEqual(['main', 'main']);
   expect(copiesIn(one).map((copy) => [readFileSync(join(copy, 'a.txt'), 'utf8'), existsSync(join(copy, 'second.txt'))])).toEqual([[OLD, true], [OLD, true]]);
   await one.results.accept({ ...idOf(lastResult(one)), newBranch: 'fix/two' });
