@@ -266,7 +266,10 @@ export class ScriptedCopies implements Copies {
     const plain = { isOfChat: false, isOpen: false, isOnRemote: false, base: null, last: { title: 'Start the garden planner', at: chat.createdAt }, isDefault: false, isShared: false, state: 'here' as const };
     return Promise.resolve(chat.repositories.flatMap(({ repositoryId, worktree, branches = [] }) => {
       if (!worktree) return [];
-      const made = branches.toReversed().map((one) => ({ ...plain, name: one.name, isOfChat: true, isOnRemote: !!one.pull, base: one.base, last: one.last ?? { title: chat.title, at }, ...this.stateIn(chat, one, looks) }));
+      const made = branches.toReversed().map((one) => {
+        const now = this.stateIn(chat, one, looks);
+        return { ...plain, name: one.name, isOfChat: true, isOnRemote: !!now.pull, base: one.base, last: one.last ?? { title: chat.title, at }, ...now };
+      });
       const all = [...made, { ...plain, name: 'main', isOpen: true, isOnRemote: true, isDefault: true, isShared: true }];
       const { target } = worktree;
       return [{ repositoryId, hasRemote: true, target, branches: all.sort((a, b) => Number(b.name === target) - Number(a.name === target)), problem: looks && chat.title.toLowerCase().includes('no connection') ? { code: 'github-unavailable', message: 'GitHub did not answer in time.', fix: null } : null }];

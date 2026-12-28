@@ -78,20 +78,23 @@ export function useTaken(chatId: string, places: Place[], problem: Problem | nul
   return { taken, isUnsure: isRefused && !taken.length && (isLooking || all === undefined) };
 }
 
+/** Only for a branch without `toPush`. As long as this computer does not know the branch on the remote, nobody knows what is in the pull request. */
+export function whyNothing({ name, state, isOnRemote }: Pick<Branch, 'name' | 'state' | 'isOnRemote'>, isPushed = false): string {
+  if (isApart(state)) return `Somebody pushed there since. Bring the two together with \`git pull\` on ${visible(name)}, then push.`;
+  if (!isOnRemote && !isPushed) return `Puffin cannot see here what is in it. To be sure, run \`git push\` on ${visible(name)}.`;
+  return `It has this work ${isPushed ? 'now' : 'already'}.`;
+}
+
 /** In place of opening one: what the user can do with the pull request that is there. `isWritten`: they have a title and a text for it here. */
 export function PushInstead({ chatId, taken, problem, isWritten = false }: { chatId: string; taken: Taken[]; problem: Problem | null; isWritten?: boolean }) {
   const [pushed, setPushed] = useState<string[]>([]);
   const isLooking = useStore(looking, (chats) => chats.includes(chatId));
   const wrong = isTaken(problem) ? problem! : { code: 'already-answered' as const, message: taken.map(({ now, branch }) => `Pull request ${now.pull.number} of ${visible(branch)} is open already.`).join(' '), fix: null };
   const waiting = taken.filter(({ now, repositoryId }) => now.toPush && !pushed.includes(repositoryId));
-  const apart = taken.find(({ now }) => isApart(now.state));
-  const fix = waiting.length
-    ? `Push this work to ${taken.length > 1 ? 'those' : 'that one'}.`
-    : isLooking && wrong.fix
-      ? wrong.fix
-      : apart
-        ? `Somebody pushed there since. Bring the two together with \`git pull\` on ${visible(apart.branch)}, then push.`
-        : `It has this work ${pushed.length ? 'now' : 'already'}.${isWritten ? ' Change its title and text on GitHub.' : ''}`;
+  // With several, the one that needs something speaks for all.
+  const said = taken.map(({ now, repositoryId }) => whyNothing(now, pushed.includes(repositoryId)));
+  const least = said.find((one) => !one.startsWith('It has')) ?? `${said[0]}${isWritten ? ' Change its title and text on GitHub.' : ''}`;
+  const fix = waiting.length ? `Push this work to ${taken.length > 1 ? 'those' : 'that one'}.` : isLooking && wrong.fix ? wrong.fix : least;
   return (
     <>
       <Notice problem={{ ...wrong, fix }} />

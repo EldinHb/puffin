@@ -13,7 +13,7 @@ import type { Tab } from '../panes/workspace.ts';
 import { canRead, openPull } from '../plugins/git/github.ts';
 import { KeyNotice } from '../plugins/git/KeyNotice.tsx';
 import { act, useCall } from '../plugins/git/proposals.ts';
-import { isApart, NotAllMine, refusalOf, Subjects, usePush } from '../plugins/git/PushToPull.tsx';
+import { isApart, NotAllMine, refusalOf, Subjects, usePush, whyNothing } from '../plugins/git/PushToPull.tsx';
 import { link } from '../plugins/git/repository.ts';
 import { say, showSnack } from '../shell/state.ts';
 import { openChat } from './actions.ts';
@@ -178,7 +178,7 @@ interface CardProps {
 }
 
 function Card({ tabId, chat: { chat }, branch, isOff, hasProblem, goesWith, onGoOn }: CardProps) {
-  const { repositoryId, name, isCurrent, last, pull, toPush, state, remote } = branch;
+  const { repositoryId, name, isCurrent, last, pull, toPush, state, remote, isOnRemote } = branch;
   const card = useRef<HTMLElement>(null);
   const buttons = useRef<HTMLDivElement>(null);
   const isWrong = isTrouble(branch) || isOver(branch);
@@ -260,7 +260,7 @@ function Card({ tabId, chat: { chat }, branch, isOff, hasProblem, goesWith, onGo
         {toPush && <NotAllMine toPush={toPush} />}
         {refused && <KeyNotice problem={refusalOf(refused, state)} onMeant={() => void push(true)} />}
         {problem && !(problem.code === 'already-answered' && pushed) && (
-          <Notice problem={problem.code === 'already-answered' && pull && !toPush ? { ...problem, fix: isApart(state) ? null : 'It has this work already.' } : problem} />
+          <Notice problem={problem.code === 'already-answered' && pull && !toPush ? { ...problem, fix: isApart(state) ? null : whyNothing({ name, state, isOnRemote }) } : problem} />
         )}
         <div ref={buttons} className="row">
           {toPush && pull && !isFinished(branch) && refused?.code !== 'diverged' && (

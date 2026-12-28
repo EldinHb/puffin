@@ -21,6 +21,8 @@ export interface BranchNow {
   /** As far as it is known: the chat itself only knows that one is gone. */
   state: BranchesOf['branches'][number]['state'];
   isOpen: boolean;
+  /** Known here to be on the remote. */
+  isOnRemote: boolean;
   pull?: Pull | undefined;
   /** By the user, without a pull request. */
   isMerged?: boolean | undefined;
@@ -66,6 +68,7 @@ export function branchesNow({ repositories }: Of, places: BranchesOf[] | null | 
         last: now?.last ?? one.last,
         state: now?.state ?? (one.isGone ? 'gone' : 'here'),
         isOpen: now?.isOpen ?? false,
+        isOnRemote: now?.isOnRemote ?? false,
         pull: now?.pull ?? (one.pull && pullOf(one.pull)),
         isMerged: now ? now.isMerged : one.isMerged,
         toPush: now?.toPush,

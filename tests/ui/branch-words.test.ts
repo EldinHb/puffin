@@ -4,7 +4,7 @@ import { branchesNow, endsShort, isFinished, isOver, isTrouble, mostAbout, pulls
 
 type Repository = Chat['repositories'][number];
 const repository = (id: string, target: string | null, branches: Repository['branches']) => ({ repositoryId: id, access: 'write', worktree: { target }, branches }) as unknown as Repository;
-const branch = (more: Partial<BranchNow> = {}): BranchNow => ({ repositoryId: 'r', name: 'fix/one', isCurrent: false, base: 'main', state: 'here', isOpen: false, remote: 'GitHub', ...more });
+const branch = (more: Partial<BranchNow> = {}): BranchNow => ({ repositoryId: 'r', name: 'fix/one', isCurrent: false, base: 'main', state: 'here', isOpen: false, isOnRemote: false, remote: 'GitHub', ...more });
 const pull = (state: Pull['state'], number = 44): Pull => ({ number, url: 'u', state });
 
 test('a branch says one thing, the first that is true', () => {
