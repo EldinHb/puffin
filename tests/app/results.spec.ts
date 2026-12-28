@@ -12,7 +12,7 @@ test('a result says what changed and what is not covered, and Accept makes one l
   await expect(card(view).getByRole('button', { name: /warning\.ts/ })).toContainText('+2 −1');
   await expect(card(view).locator('.gaps li')).toHaveText([
     'The agent worked without your 2 uncommitted changes.',
-    'No tests ran, because this project has no test command.',
+    'Puffin ran no tests, because this project has no test command.',
     'Accept leaves out changes inside submodules.',
     'Left out, because only the setup changed it: package-lock.json.',
     'Accept does not run your pre-commit hook. A test command can do that check.',
@@ -42,7 +42,7 @@ test('the tests of the project are told: running, passed, and failed with what t
   await expect(card(view).getByText('Running the tests')).toHaveCount(1); // Said once, not twice.
   await card(view).getByRole('button', { name: 'Tests passed' }).click();
   await expect(card(view).getByRole('group', { name: 'What the tests said' })).toHaveText('$ npm test\n43 passed in 1.8 s');
-  await expect(card(view).locator('.gaps')).not.toContainText('No tests ran');
+  await expect(card(view).locator('.gaps')).not.toContainText('Puffin ran no tests');
 
   await garden.ask('updateRepository', { repositoryId: await garden.repository(), test: 'npm run fail' });
   await garden.say('More');
@@ -246,7 +246,7 @@ test('several repositories: one card, by repository, with one Accept that may st
   // What is the same for both is said once.
   await expect(card(view).locator('.gaps li')).toHaveText([
     'The agent worked without your uncommitted changes: 2 in garden-planner and 2 in greenhouse-api.',
-    'No tests ran in garden-planner and greenhouse-api, because there is no test command.',
+    'Puffin ran no tests in garden-planner and greenhouse-api, because there is no test command.',
     'The agent worked without .env and node_modules/, because git leaves them out of a copy.',
   ]);
   await card(view).getByRole('button', { name: 'Accept into main' }).click();
@@ -566,7 +566,7 @@ test('a chat with work on another branch asks before it goes, and can make a bra
 
 test('the missing test command is said once for a project, not in every chat', async ({ garden }) => {
   await garden.say('A job');
-  await expect(card(garden.view)).toContainText('No tests ran');
+  await expect(card(garden.view)).toContainText('Puffin ran no tests');
   await garden.newChat();
   await garden.say('Another job, with newer commits');
   await expect(card(garden.view).locator('.gaps li')).toHaveText(['The agent worked without your 2 uncommitted changes.']);

@@ -162,6 +162,7 @@ function OpenProposal({ item }: { item: TeamItem }) {
   return (
     <Entering as="section" kind="grow" className="card teamplan" id={itemId} label={isMore ? 'Plan for more workers' : 'Plan for a team'}>
       <h3>{isMore ? 'More for the team to do' : 'Plan'}</h3>
+      <p>{withNames(item.note)}</p>
       <div className="tasks">
         {stagesOf(item).map((stage, index) => (
           <Fragment key={index}>
@@ -307,23 +308,26 @@ function Approved({ item }: { item: TeamItem }) {
         </span>
       </button>
       {isOpen && (
-        <ol className="tasks fold-body">
-          {item.tasks.map(({ title, text, worker, why, files }) => (
-            <PlanTask key={title} title={title} text={text} files={files} {...row(worker, why)} />
-          ))}
-          {reviewers.map(({ key, agentId }) => {
-            const { look, sub } = row(key, item.workers.find(({ name }) => name === key)?.why ?? whyReviewer(agentId, team.filter(({ isReviewer }) => !isReviewer)));
-            return (
-              <li key={key}>
-                <AgentMark {...look} />
-                <span>
-                  <b>{REVIEW}</b>
-                  <small>{sub}</small>
-                </span>
-              </li>
-            );
-          })}
-        </ol>
+        <div className="fold-body">
+          <p className="dim">{withNames(item.note)}</p>
+          <ol className="tasks">
+            {item.tasks.map(({ title, text, worker, why, files }) => (
+              <PlanTask key={title} title={title} text={text} files={files} {...row(worker, why)} />
+            ))}
+            {reviewers.map(({ key, agentId }) => {
+              const { look, sub } = row(key, item.workers.find(({ name }) => name === key)?.why ?? whyReviewer(agentId, team.filter(({ isReviewer }) => !isReviewer)));
+              return (
+                <li key={key}>
+                  <AgentMark {...look} />
+                  <span>
+                    <b>{REVIEW}</b>
+                    <small>{sub}</small>
+                  </span>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
       )}
     </Entering>
   );

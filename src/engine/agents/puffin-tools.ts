@@ -196,7 +196,7 @@ export function teamTools(team: TeamCalls | null): PuffinTool[] {
       return [
         define(
           'team_review',
-          'Gives your review, once, when you looked at everything. Only name what is wrong or missing in the work and matters to the user: what does not work, gets lost, or was asked and is not there. No matters of taste. Each finding goes back to its worker.',
+          'Gives your review, once, when you looked at everything. Only name what is wrong or missing in the work and matters to the user: what does not work, gets lost, or was asked and is not there. No matters of taste. Each finding goes back to its worker. When you could not check something that matters, such as tests that cannot run where you are, first tell the lead with team_message, in a sentence or two that needs no answer.',
           { findings: z.array(z.object({ task: TEXT.describe('The title of the task that it is about.'), text: TEXT.describe('What is wrong, where (file and line), and how you know.') })).describe('Empty when all is well.') },
           ({ findings }) => say(() => team.review(findings)),
         ),

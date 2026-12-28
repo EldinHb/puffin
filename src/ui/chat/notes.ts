@@ -52,7 +52,7 @@ export function notesOn(result: Pick<ResultItem, 'repositories'>, chat: Chat, al
   const common = [...shared];
   if (untested.length) {
     settingsOf = untested[0]!.id;
-    common.unshift(isOne ? 'No tests ran, because this project has no test command.' : `No tests ran in ${listed(untested.map(({ name }) => name))}, because there is no test command.`);
+    common.unshift(isOne ? 'Puffin ran no tests, because this project has no test command.' : `Puffin ran no tests in ${listed(untested.map(({ name }) => name))}, because there is no test command.`);
   }
   const uncommitted = result.repositories.flatMap(({ repositoryId }) => {
     const count = find(chat.repositories, repositoryId)?.worktree?.uncommitted ?? 0;

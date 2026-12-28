@@ -230,6 +230,27 @@ test('what two reviewers find goes back once, and then both look again', async (
   expect(tasks()[0]!.findings.map(({ by }) => workers.find(({ chat }) => chat.id === by)!.chat.title)).toEqual(['Reviewer', 'Security']);
 });
 
+test('the lead hears that all is well after the review, and what that could not check, in the one turn at the end', async () => {
+  const client = await online();
+  plays = { Reviewer: ({ team }) => {
+    team.message({ to: ['Lead'], text: 'The tests of the server cannot run here.', needsAnswer: false });
+    team.review([]);
+  } };
+  const { id, card } = await propose(client, { tasks: [task('Backend'), task('Frontend')] });
+  await client.ask('answerTeam', yes(card));
+  await isDone(client, id);
+  await eventually(() => expect(heardBy('Lead').at(-1)?.text).toContain('nothing that the review found is still open'));
+  expect(heardBy('Lead')).toHaveLength(1);
+  expect(heardBy('Lead')[0]!.text).toContain('The tests of the server cannot run here.');
+
+  inputs = [];
+  const alone = await propose(client, { tasks: [task('Backend'), task('Frontend')] });
+  await client.ask('answerTeam', yes(alone.card, {}, false));
+  await isDone(client, alone.id);
+  await eventually(() => expect(heardBy('Lead').at(-1)?.text).toContain('The team is done'));
+  expect(heardBy('Lead').at(-1)!.text).not.toContain('review');
+});
+
 test('reviewers that never agree end after three rounds, and the lead hears what is open', async () => {
   const client = await online();
   const never = ({ team }: Turn) => void team.review([{ task: 'Backend', text: 'Still wrong.' }]);

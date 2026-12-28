@@ -37,6 +37,8 @@ test('the plan: who does what, how much they ask and the limit can be chosen, an
   await garden.waits('Proposes a team');
   // The chat has no limit, so none is chosen.
   await expect(plan(garden).getByRole('button', { name: 'Limit: No limit' })).toBeVisible();
+  // Why, in the words of the agent: also when it would rather have done it alone.
+  await expect(plan(garden)).toContainText('The links and the button do not touch each other, so two agents can work at the same time.');
   await expect(plan(garden)).toContainText('3 agents work on this, so it uses about 3 times as much as one.');
 
   await garden.asked();
@@ -57,6 +59,7 @@ test('the plan: who does what, how much they ask and the limit can be chosen, an
   await plan(garden).getByRole('button', { name: 'Approve and start' }).click();
   await page.getByRole('button', { name: 'You approved the plan: 3 tasks, 2 agents' }).click();
   await expect(page.getByText('Backend: links that nobody can guess · Fake Codex, Fake Codex Model, Medium')).toBeVisible();
+  await expect(page.getByText('The links and the button do not touch each other, so two agents can work at the same time.')).toBeVisible();
   await expect(page.getByText('The team finished 3 tasks')).toBeVisible({ timeout: 40_000 });
   await expect(page.locator('.composer:visible .use')).toHaveText(/ of \$10$/);
 
