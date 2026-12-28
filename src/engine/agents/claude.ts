@@ -83,7 +83,7 @@ const ALONE_RULES = 'You work inside Puffin.';
 const CLAUDE_MODES: Record<string, PermissionMode> = { ask: 'default', edits: 'acceptEdits', plan: 'plan', auto: 'auto', full: 'bypassPermissions' };
 /** An unknown one is the careful one. */
 /** In Auto it goes by what the user asked. The words of a lead are marked, but no real model showed yet that it minds. */
-const OWN_MODES = MODES.map((mode) => (mode.kind === 'auto' ? { ...mode, notForWorkers: 'Claude Code would judge by what the lead says as if you said it.' } : mode));
+const OWN_MODES = MODES.map((mode) => (mode.kind === 'auto' ? { ...mode, notForWorkers: 'Claude Code would judge by what your agent says as if you said it.' } : mode));
 const claudeMode = (id: string): PermissionMode => CLAUDE_MODES[id] ?? 'default';
 const modeNamed = (name: PermissionMode | undefined) => Object.keys(CLAUDE_MODES).find((id) => CLAUDE_MODES[id] === name);
 

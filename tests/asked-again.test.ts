@@ -149,7 +149,7 @@ test('who built remembers it after Accept, for a look and to build again', async
   const backend = of('Backend').at(-1)!;
   expect(backend.input.session).toBeNull();
   expect(backend.text).toMatch(/This is the last that you said then:\s+“Task of Backend”: Summary \d+ of Backend\./);
-  expect(cards(client, chatId).at(-1)!.workers.map(({ before }) => before)).toEqual(['remembers', 'fresh', undefined]);
+  expect(cards(client, chatId).at(-1)!.workers.map(({ name, before }) => [name, before])).toEqual([['Frontend', 'remembers'], ['Backend', 'fresh']]);
 });
 
 const statusOf = (client: TestClient, id: string, who: string) => taskStatus(client.chat(id), taskOf(client, id, who)).text;

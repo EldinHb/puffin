@@ -167,6 +167,11 @@ test('the user puts another specialist in the place of one, and leaves a reviewe
   await isDone(client, id);
   const members = client.chat(id).team!.workers.map(({ chat }) => [chat.title, chat.lead!.specialistId, chat.lead!.isReviewer]);
   expect(members).toEqual([['Frontend 2', 'frontend', false], ['Frontend', 'frontend', false], ['Tester', 'tester', true]]);
+  // The card has who does it too, without the reason for who was proposed.
+  const agreed = client.chat(id).items.find((item): item is TeamItem => item.kind === 'team')!;
+  expect(agreed.workers.map((one) => [one.name, one.specialistId, one.isReviewer])).toEqual(members);
+  expect(agreed.tasks.map(({ worker, why }) => [worker, why !== undefined])).toEqual([['Frontend 2', false], ['Frontend', true]]);
+  expect(client.chat(id).team!.tasks.filter(({ isReview }) => !isReview).map(({ why }) => why !== undefined)).toEqual([false, true]);
   expect(heardBy('Frontend 2')[0]!.text).toContain('Your task: Designer');
   // Whatever its own setting says, who reviews only reads.
   expect(heardBy('Tester')[0]!.input.repositories[0].access).toBe('read');

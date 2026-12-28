@@ -58,7 +58,7 @@ const DESCRIPTIONS: Record<string, string> = {
   full: 'Asks nothing, also not before a push or a change to your own folder. With the sandbox on, leaving it still asks. So does a tool that Puffin cannot read, and the browser asks once for each site where you signed in. Use it only where nothing can be lost.',
 };
 /** What judges in Auto is told to trust all that comes as a message of the user, and so do the words of a lead come. */
-const CODEX_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]!, onlyBetweenTurns: mode.id === 'auto', ...(mode.id === 'auto' && { notForWorkers: 'Codex would judge by what the lead says as if you said it.' }) }));
+const CODEX_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]!, onlyBetweenTurns: mode.id === 'auto', ...(mode.id === 'auto' && { notForWorkers: 'Codex would judge by what your agent says as if you said it.' }) }));
 
 /** For Codex, 2 is a no. */
 const HOOK_COMMAND = hookCommand('$PUFFIN_HOOK', `echo "${NOT_CHECKED}" >&2; exit 2`);

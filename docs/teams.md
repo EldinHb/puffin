@@ -10,7 +10,7 @@ You write in an ordinary chat. Its agent has one more tool, `propose_team`: task
 
 **Who is in it** are specialists (`design/specialists.md`): Puffin's own, yours, and those of plugins. Each has instructions, which come before those of the project, an agent and a model that it likes, and whether it may change files. The lead only knows the names and lines of those that are on, and an unknown name is refused with the list. It cannot write or change instructions, and says nothing about agents and models. Two of the same kind are “Frontend” and “Frontend 2”. Each keeps the words with which it began (`loadInstructions`).
 
-**You approve** the tasks, the agent and model of each worker, how much the workers ask (section 5), and the limit. You can change all but the tasks on the card, also which specialist does a task, and leave out each reviewer. For those you write to the lead, which proposes again. **Cost** is not predicted, because a guess would look like a promise: the card says how many agents work, where they stop, and what your last three teams used (`past`), as far as all prices of a team are known.
+**You approve** the tasks, the agent and model of each worker, how much the workers ask (section 5), and the limit. You can change all but the tasks on the card, also which specialist does a task, and leave out each reviewer. What you chose is then in the card itself: another specialist has its own name there and on the board, such as “Frontend 2”, and who you left out is gone. For those you write to the lead, which proposes again. **Cost** is not predicted, because a guess would look like a promise: the card says how many agents work, where they stop, and what your last three teams used (`past`), as far as all prices of a team are known.
 
 **When a team is not worth it.** Every worker reads the project anew, and the lead reads every outcome. So one agent stays the default, and the tool's description says so. The engine refuses a proposal, with the reason, when:
 
@@ -25,7 +25,7 @@ There are two exceptions. **You asked for a team** in the chat: then the agent s
 
 - **Alone:** only when you asked for it, in your own words.
 - **By itself:** the plan begins without a card, exactly as it was proposed, and is stored as such (`isByItself`). It is a yes to that start and to nothing else: workers work in Ask or Accept edits as they would after a card, approvals, Accept, push and post stay as they are, and the limit of the chat counts. It is good for one team for each message of yours. More workers, a next team after that, and a plan in Plan mode are a card as always.
-- **Work that Puffin runs by itself,** such as a schedule or a pull request, never starts a team, and asks for a look only when you wrote that.
+- **Work that Puffin runs by itself,** such as a schedule or a pull request, never starts a team, and asks for a look only when you wrote that. In the chat of a run it can propose one after you write there yourself.
 
 ## 2. Lead and workers
 
@@ -125,7 +125,7 @@ A plugin that only draws. It reads the same tasks and the same `taskStatus` in `
 
 ## 5. Control
 
-**How much workers ask** is one choice on the card: Ask or Accept edits. It starts as the chat's own; from Plan, Auto or Full access it starts as Accept edits. An agent without that mode gets the nearest more careful one, and the card says which. Workers have no Auto (section 7). A **reviewer** can only read. **Workers never have Full access, and never push or post**: the lead does that after the work is together, under today's rules. The project's sandbox and rules count for every worker.
+**How much workers ask** is one choice on the card: Ask or Accept edits. It starts as the chat's own; from Plan, Auto or Full access it starts as Accept edits. An agent without that mode gets the nearest more careful one, and the card says which. Workers have no Auto (section 7). A **reviewer** only reads, in the same closed sandbox as a look (section 2), also when the chat has Full access; an agent that cannot be held to that does not review. **Workers never have Full access, and never push or post**: the lead does that after the work is together, under today's rules. The project's sandbox and rules count for every worker.
 
 **One limit** for the chat and its team. It follows the chat: without a limit there the card has “No limit” chosen, with $10 to choose beside it; with one, that one is chosen. An amount on the card is for all that the chat and its team use, also before the team, so it is the number that you see from then on. One that the chat already used cannot be chosen. The engine adds up after every report of use. At the limit all turns stop and one card asks. A turn can go a little over it, because agents report late. When a model has no known price, the card says that the amount does not cover it. The rules against circles then still hold.
 

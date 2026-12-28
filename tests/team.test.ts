@@ -252,7 +252,7 @@ test('Stop stops everyone, Continue goes on, and the chat can do nothing else me
   await eventually(() => expect(running(client, id)).toHaveLength(2));
   await until(client, id, 'The team is working');
   const worker = client.chat(id).team!.workers[0]!.chat;
-  await expect(client.ask('sendMessage', { chatId: worker.id, text: 'Hello' })).rejects.toThrow('only its lead speaks with you');
+  await expect(client.ask('sendMessage', { chatId: worker.id, text: 'Hello' })).rejects.toThrow('only your agent speaks with you');
   await expect(client.ask('rewind', { chatId: id, turnId: client.chat(id).turns[0]!.id })).rejects.toThrow('still working');
 
   await eventually(() => expect(taskOf(client, id, 'Draw the button').takenInAt).not.toBeNull());

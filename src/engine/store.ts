@@ -206,7 +206,7 @@ const BROKEN_TEAM = 'broken-team ';
 /** By chat, what its agent still has to hear: see round-facts.ts. */
 export const OF_ROUNDS = 'round-facts ';
 /** For a mark without words. */
-const BROKEN: Problem = { code: 'agent-failed', message: 'The database was damaged, and a part of this team could not be read. So Puffin stopped it, and cannot tell what is not done. What was not handed in is still in the copies of its workers.', fix: 'This team cannot go on. Accept or throw away the result, or write to the lead what is still to do.' };
+const BROKEN: Problem = { code: 'agent-failed', message: 'The database was damaged, and a part of this team could not be read. So Puffin stopped it, and cannot tell what is not done. What was not handed in is still in the copies of its workers.', fix: 'This team cannot go on. Accept or throw away the result, or write to your agent what is still to do.' };
 const IS_WORKER = `body ->> '$.lead.chatId'`;
 
 /** The database. Every write also adds the numbered change that windows follow. */

@@ -129,7 +129,7 @@ test('a team at work can get more workers: the card says so, has no review to ch
   const more = page.getByRole('region', { name: 'Plan for more workers' });
   await expect(more).toBeVisible({ timeout: 30_000 });
   await garden.waits('Asks for more workers');
-  await expect(more).toContainText('Writer joins the team, in a copy of its own. The others go on as they are.');
+  await expect(more).toContainText('Tester joins the team, in a copy of its own. The others go on as they are.');
   await expect(more.getByRole('switch')).toHaveCount(0);
   await expect(more).not.toContainText('Reviewer');
   if (process.env.PUFFIN_SHOTS) {
@@ -139,11 +139,11 @@ test('a team at work can get more workers: the card says so, has no review to ch
   await garden.asked();
   await more.getByRole('button', { name: 'Add to the team' }).press('Enter');
   await page.getByRole('button', { name: 'You added to the team: 1 task, 1 agent' }).press('Enter');
-  await expect(page.getByText(/^Writer · Fake Large/)).toBeVisible();
+  await expect(page.getByText(/^Tester: five languages · Fake Small/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'You approved the plan: 4 tasks, 3 agents' })).toBeVisible();
   await page.getByRole('button', { name: 'The team finished 5 tasks' }).click({ timeout: 40_000 });
   await page.getByRole('button', { name: /^Read what the agents say/ }).click();
-  await expect(page.getByRole('region', { name: 'What the agents say' }).locator('.say', { hasText: 'Writer does the texts.' })).toContainText('Your agent answers');
+  await expect(page.getByRole('region', { name: 'What the agents say' }).locator('.say', { hasText: 'Tester does the texts.' })).toContainText('Your agent answers');
 });
 
 test('no to more workers leaves the team at work', async ({ garden }) => {

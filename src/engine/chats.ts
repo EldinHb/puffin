@@ -221,7 +221,7 @@ export class Chats {
     if (files) files.onNotPassed = (to, { name }) => {
       const lead = this.leadOf(to);
       const turn = store.lastTurn(lead.id);
-      const who = to.lead ? `“${to.lead.name}”` : 'the lead';
+      const who = to.lead ? `“${to.lead.name}”` : 'your agent';
       if (turn) this.addItem(turn, { kind: 'step', action: 'other', title: `Could not give ${name} to ${who}`, detail: null, about: `Puffin could not copy this file for ${who}, so that agent works without it. Look whether the disk has room and answers, then add the file again.`, note: null, helper: null, output: null, state: 'failed' });
       if (to.lead) this.teams?.tell(lead.id, `Puffin could not copy the file “${name}” for ${who}, who works without it. The user knows. Tell ${who} in words what is in it, if that helps.`);
     };
@@ -1016,7 +1016,7 @@ export class Chats {
     const chat = worker?.lead && worker.removedAt === null ? worker : this.chat(chatId);
     checkIsOfUser(chat);
     const before = this.store.lastTurn(chatId);
-    if (chat.lead && (this.store.item(chat.lead.itemId)?.kind === 'look' || (before && this.isLook(before)))) throw new ProblemError('invalid', 'The lead went on without the answer of this specialist.', 'Write to the lead when you want it to ask again.');
+    if (chat.lead && (this.store.item(chat.lead.itemId)?.kind === 'look' || (before && this.isLook(before)))) throw new ProblemError('invalid', 'Your agent went on without the answer of this specialist.', 'Write to your agent when you want it to ask again.');
     if (chat.lead && this.store.chat(chat.lead.chatId)?.team?.state !== 'working') throw new ProblemError('invalid', 'The team of this agent stopped.', 'Choose Continue in the chat of the team.');
     if (!chat.lead && this.store.lastTurn(chatId)?.state === 'done' && this.teams?.resume(chatId)) return;
     const last = this.store.lastTurn(chatId)?.state;
@@ -2654,7 +2654,7 @@ export class Chats {
   private chat(id: string): Chat {
     const chat = this.store.chat(id);
     if (!chat || chat.removedAt !== null) throw new ProblemError('not-found', 'This chat does not exist any more.');
-    if (chat.lead) throw new ProblemError('invalid', 'This agent works in a team, and only its lead speaks with you.', 'Write to the lead, in the chat of the team.');
+    if (chat.lead) throw new ProblemError('invalid', 'This agent works in a team, and only your agent speaks with you.', 'Write to your agent, in the chat of the team.');
     return chat;
   }
 

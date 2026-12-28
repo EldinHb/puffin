@@ -52,7 +52,7 @@ const DESCRIPTIONS: Record<string, string> = {
   auto: 'Another model of Antigravity judges commands, and not you. Those with git run outside its sandbox. A push, a post and what no checkpoint has still ask you. Not every account has this.',
   full: 'Asks nothing, also not before a push or a change to your own folder. Only the browser asks, once for each site where you signed in. Use it only where nothing can be lost.',
 };
-const AGY_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]!, onlyBetweenTurns: mode.id === 'auto', ...(mode.id === 'auto' && { notForWorkers: 'Nobody knows whether Antigravity would judge by what the lead says as if you said it.' }) }));
+const AGY_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]!, onlyBetweenTurns: mode.id === 'auto', ...(mode.id === 'auto' && { notForWorkers: 'Nobody knows whether Antigravity would judge by what your agent says as if you said it.' }) }));
 
 /** This file is in the folder of the turn as long as it is in Auto. */
 const IN_AUTO = 'auto';

@@ -187,7 +187,7 @@ function brokenTeam(workers: Chat[]): Problem {
   return {
     code: 'agent-failed',
     message: `The database was damaged, and a part of this team could not be read. So Puffin stopped it, and cannot tell what is not done. ${copies.length ? `What was not handed in is still in the copies of its workers. ${copies.join('; ')}.` : 'Puffin cannot tell either where the copies of its workers are.'}`,
-    fix: 'This team cannot go on. Take what you need from those copies first, because they go when you accept or throw away the result. Then write to the lead what is still to do.',
+    fix: 'This team cannot go on. Take what you need from those copies first, because they go when you accept or throw away the result. Then write to your agent what is still to do.',
   };
 }
 

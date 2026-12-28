@@ -39,7 +39,7 @@ test('two look at the same time, and the lead goes on with what they say', async
   // It counts for the chat.
   const own = client.chat(chatId).turns[0]!.usage?.outputTokens ?? 0;
   expect(usedBy(client.chat(chatId))!.outputTokens).toBe(own + designer!.usage!.outputTokens + reviewer!.usage!.outputTokens);
-  await expect(client.ask('sendMessage', { chatId: chat.id, text: 'Hello' })).rejects.toThrow('only its lead speaks with you');
+  await expect(client.ask('sendMessage', { chatId: chat.id, text: 'Hello' })).rejects.toThrow('only your agent speaks with you');
   await expect(client.ask('continueChat', { chatId: chat.id })).rejects.toThrow('went on without the answer');
 });
 

@@ -299,7 +299,7 @@ export class Teams {
   begin(lead: Chat, item: TeamItem, { workers, mode, withReview }: NonNullable<Params<'answerTeam'>['answer']>): string {
     const now = Date.now();
     const { team } = this.store.chat(lead.id)!;
-    if (item.isMore && (team?.state ?? 'done') === 'done') throw new ProblemError('too-late', 'The team is not at work any more.', 'Answer no, and write to the lead what you want.');
+    if (item.isMore && (team?.state ?? 'done') === 'done') throw new ProblemError('too-late', 'The team is not at work any more.', 'Answer no, and write to your agent what you want.');
     const itemId = item.isMore ? team!.itemId : item.id;
     const chosen = item.workers.flatMap((one) => {
       const choice = workers.find(({ name }) => name === one.name);
@@ -307,8 +307,9 @@ export class Teams {
       const specialist = this.specialist(choice.specialistId ?? one.specialistId);
       return [{ ...choice, isReviewer: one.isReviewer, specialist, isOther: specialist !== undefined && specialist.id !== one.specialistId }];
     });
-    // Who does it instead has its own name.
-    const taken = [...(item.isMore ? this.builders(lead.id).map(({ title }) => title) : []), ...chosen.flatMap(({ name, isOther }) => (isOther ? [] : [name]))];
+    // Who does it instead has its own name, and none that the user read for another on the card.
+    const swapped = new Set(chosen.flatMap(({ name, isOther }) => (isOther ? [name] : [])));
+    const taken = [...(item.isMore ? this.builders(lead.id).map(({ title }) => title) : []), ...item.workers.flatMap(({ name }) => (swapped.has(name) ? [] : [name]))];
     const names = new Map(chosen.map(({ name, isOther, specialist }) => {
       const now = isOther ? uniqueName(specialist!.name, taken) : name;
       if (isOther) taken.push(now);
@@ -345,10 +346,23 @@ export class Teams {
       const session = memoryOf(this.store, lead.id, specialist?.id, one.agentId, one.title, one.id)?.session;
       if (session) this.store.setSession(one.id, session, true);
     });
-    const plan = item.tasks.map((one) => ({ ...one, worker: names.get(one.worker) ?? one.worker }));
+    // The card says who does it, also when this team is over. Why another was proposed for it says nothing any more.
+    const plan = item.tasks.map(({ why, ...one }) => ({ ...one, ...(why && !swapped.has(one.worker) && { why }), worker: names.get(one.worker) ?? one.worker }));
+    const agreed = chosen.map(({ name, isOther, specialist }, index): ProposedWorker => {
+      const proposed = item.workers.find((one) => one.name === name)!;
+      const { title, agentId, modelId, effortId } = members[index]!;
+      const isSame = !isOther && agentId === proposed.agentId && modelId === proposed.modelId;
+      const before = memoryOf(this.store, lead.id, specialist?.id, agentId, title)?.before;
+      return { name: title, ...(specialist && { specialistId: specialist.id }), agentId, modelId, effortId, isReviewer: proposed.isReviewer, ...(!isOther && proposed.why && { why: proposed.why }), ...(isSame && proposed.note && { note: proposed.note }), ...(before && { before }) };
+    });
+    const putAgreed = () => {
+      const card = this.store.item(item.id);
+      if (card?.kind === 'team') this.store.putItem({ ...card, workers: agreed, tasks: plan });
+    };
     this.hasWork(lead.id);
     if (item.isMore) {
       this.store.write(() => {
+        putAgreed();
         putMembers();
         this.addTasks(lead.id, plan);
       });
@@ -358,6 +372,7 @@ export class Teams {
     this.store.write(() => {
       this.endLast(lead.id);
       this.store.putChat({ ...this.store.chat(lead.id)!, team: { itemId, state: 'working', problem: null, messages: this.store.messages(lead.id).length } });
+      putAgreed();
       putMembers();
       const tasks = this.addTasks(lead.id, plan);
       const reviewers = members.filter((one) => one.lead!.isReviewer);
@@ -622,8 +637,8 @@ export class Teams {
     const about = this.store.task(last.taskId ?? '')?.title;
     this.pause(leadId, {
       code: 'agent-failed',
-      message: `The team goes round in circles: the lead decided ${turns < MOST.leadTurns ? withoutWork : turns} times, and ${turns < MOST.leadTurns ? 'no task got further' : 'nothing changed'}.${about ? ` It is stuck at “${about}”.` : ''}`,
-      fix: 'Read the messages of the team. Then write to the lead what should happen, or choose Continue.',
+      message: `The team goes round in circles: your agent decided ${turns < MOST.leadTurns ? withoutWork : turns} times, and ${turns < MOST.leadTurns ? 'no task got further' : 'nothing changed'}.${about ? ` It is stuck at “${about}”.` : ''}`,
+      fix: 'Read the messages of the team. Then write to your agent what should happen, or choose Continue.',
     });
     return true;
   }
@@ -1275,7 +1290,7 @@ export class Teams {
     if (this.open(leadId).some(({ waitsForAgent }) => waitsForAgent?.until != null)) return; // It goes on by itself then.
     const isByUser = this.workers(leadId).some(({ id }) => this.isStopped(id));
     const atLimit = this.workers(leadId).map(({ id }) => this.store.lastTurn(id)?.problem).find((one) => one?.code === 'agent-at-limit');
-    this.pause(leadId, isByUser ? null : atLimit ? { ...atLimit, fix: 'Choose Continue when it is over.' } : { code: 'agent-failed', message: 'The team got no further: nobody has anything to do, and not all tasks are done.', fix: 'Write to the lead what should happen, or choose Continue.' });
+    this.pause(leadId, isByUser ? null : atLimit ? { ...atLimit, fix: 'Choose Continue when it is over.' } : { code: 'agent-failed', message: 'The team got no further: nobody has anything to do, and not all tasks are done.', fix: 'Write to your agent what should happen, or choose Continue.' });
   }
 
   // ---- What the user can do ----
