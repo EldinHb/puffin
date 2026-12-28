@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { AnyPull, WentBack } from './contract.ts';
+import type { AnyPull, Before, WentBack } from './contract.ts';
 import { type PluginWait, type Problem, type ReviewItem, WatchItem } from '../../protocol/index.ts';
 
 // Who has the ball in a pull request, and the words for it. The list, its tab and the chats all read this.
@@ -24,8 +24,6 @@ export const PullStatus = z.discriminatedUnion('is', [
   z.object({ is: z.literal('changed-often') }),
   /** The agent needs the user, for this reason. */
   z.object({ is: z.literal('stopped'), why: WatchItem.shape.why }),
-  /** From before the user turned it on. `takeBefore` answers it. */
-  z.object({ is: z.literal('before'), comments: count, checks: count }),
   /** Nobody works on these by itself. */
   z.object({ is: z.literal('comments'), comments: count }),
   z.object({ is: z.literal('changes-asked'), who }),
@@ -62,7 +60,7 @@ export const BALLS = ['you', 'agent', 'others', 'done'] as const;
 export type Ball = (typeof BALLS)[number];
 
 const BALL: Record<PullStatus['is'], Ball> = {
-  left: 'you', ready: 'you', 'to-merge': 'you', reviewed: 'you', 'changed-often': 'you', 'changed-after': 'you', stopped: 'you', before: 'you', comments: 'you', 'changes-asked': 'you', 'check-failed': 'you', 'asks-review': 'you',
+  left: 'you', ready: 'you', 'to-merge': 'you', reviewed: 'you', 'changed-often': 'you', 'changed-after': 'you', stopped: 'you', comments: 'you', 'changes-asked': 'you', 'check-failed': 'you', 'asks-review': 'you',
   works: 'agent', sends: 'agent', reviews: 'agent', turn: 'agent', paused: 'agent', 'agent-limit': 'agent', trouble: 'agent',
   'waits-review': 'others', checks: 'others', draft: 'others', others: 'others', 'left-ready': 'others',
   posted: 'done', approved: 'done', merged: 'done', closed: 'done',
@@ -90,21 +88,22 @@ function clock(time: number): string {
   return `${day}${at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
 }
 
+/** Read by somebody who sees it for the first time: what happened, or what they can do. */
 const STOPPED: Record<WatchItem['why'], string> = {
-  ready: 'Ready to push and answer',
-  left: 'One point is left',
+  ready: 'The agent is done, and waits for your yes',
+  left: 'One point still needs you',
   check: 'A check fails without your change too',
-  disagrees: 'The agent does not agree',
-  unclear: 'The agent does not know how to go on',
-  'too-much': 'A comment asks for more than this',
-  stranger: 'Somebody new wrote a comment',
-  'tests-fail': 'The tests fail',
-  clash: 'The branch changed meanwhile',
+  disagrees: 'The agent does not agree with a comment',
+  unclear: 'The agent stopped, and needs you to go on',
+  'too-much': 'A comment asks for more than this pull request is about',
+  stranger: 'A comment from outside the team waits for your yes',
+  'tests-fail': 'The tests fail, and the agent could not solve it',
+  clash: 'The agent stopped, because something changed on GitHub',
   sensitive: 'Look at this before it is sent',
-  rounds: 'There are new comments',
-  limit: 'Stopped at the limit',
+  rounds: 'New comments came after the last round you allowed',
+  limit: 'The agent stopped at your spending limit',
   'signed-out': 'Nobody is signed in to the agent',
-  'unknown-send': 'It is not sure that this was sent',
+  'unknown-send': 'Puffin is not sure that an answer reached GitHub',
 };
 
 export function inWords(status: PullStatus): string {
@@ -112,14 +111,10 @@ export function inWords(status: PullStatus): string {
     case 'left': return status.who.length ? `${listed(status.who)} and the agent do not agree` : STOPPED.left;
     case 'ready': return STOPPED.ready;
     case 'to-merge': return 'Ready to merge';
-    case 'reviewed': return `Reviewed. ${status.comments ? plural(status.comments, 'comment') : status.hasRemark ? 'It has a remark' : 'Nothing found'}`;
-    case 'changed-often': return 'This changed 3 times since the first review';
-    case 'changed-after': return 'Changed after the approval';
+    case 'reviewed': return `The agent read it and has ${status.comments ? plural(status.comments, 'comment') : status.hasRemark ? 'a remark' : 'no comments'}`;
+    case 'changed-often': return 'Changed 3 times, so the agent waits for you';
+    case 'changed-after': return 'Changed after Puffin approved it';
     case 'stopped': return STOPPED[status.why];
-    case 'before': {
-      const { comments, checks } = status;
-      return comments ? `${plural(comments, 'comment')} ${comments === 1 ? 'was' : 'were'} there before` : checks === 1 ? 'A check had failed before' : `${checks} checks had failed before`;
-    }
     case 'comments': return plural(status.comments, 'open comment');
     case 'changes-asked': return status.who.length ? `${listed(status.who)} ${status.who.length === 1 ? 'asks' : 'ask'} for changes` : 'Somebody asks for changes';
     case 'check-failed': return 'A check failed';
@@ -130,23 +125,27 @@ export function inWords(status: PullStatus): string {
       const what = comments ? `Works on ${plural(comments, 'comment')}${who.length ? ` of ${listed(who)}` : ''}${checks ? ` and ${fixes}` : ''}` : `Fixes ${fixes}`;
       return `${what}, round ${round} of ${of}`;
     }
-    case 'sends': return 'Pushes and answers';
-    case 'reviews': return 'Reviews it now';
-    case 'turn': return 'Waits for its turn';
-    case 'paused': return 'Paused';
+    case 'sends': return 'The agent pushes and answers now';
+    case 'reviews': return 'The agent reviews it now';
+    case 'turn': return 'Waits until an agent is free';
+    case 'paused': return 'Paused until you go on';
     case 'agent-limit': return status.until === null ? `Waits for ${status.agent}, and tries again later` : `Waits for ${status.agent} until ${clock(status.until)}`;
-    case 'trouble': return 'Tries again by itself';
+    case 'trouble': return 'Something went wrong, and Puffin tries again by itself';
     case 'waits-review': return status.who.length ? `Waits for a review of ${listed(status.who)}` : 'Waits for a review';
     case 'checks': return 'Checks run now';
     case 'draft': return 'Still a draft';
     case 'others': return 'Waits for others';
     case 'posted': return 'You reviewed it';
-    case 'left-ready': return 'Ready, and left by you';
-    case 'approved': return `Approved by itself, ${clock(status.at)}`;
-    case 'merged': return status.at === undefined ? 'Merged' : `Merged by itself, ${clock(status.at)}`;
+    case 'left-ready': return 'Ready to merge, but you left it';
+    case 'approved': return `Approved by Puffin, ${clock(status.at)}`;
+    case 'merged': return status.at === undefined ? 'Merged' : `Merged by Puffin, ${clock(status.at)}`;
     case 'closed': return 'Closed';
   }
 }
+
+/** The question about what was there before agents were on. It stands beside the status, and never takes its place. */
+export const beforeInWords = ({ comments, checks }: Pick<Before, 'comments' | 'checks'>) =>
+  comments ? `Should the agent work on ${comments === 1 ? 'an older comment' : `${comments} older comments`}?` : `Should the agent fix ${checks === 1 ? 'a check that failed' : `${checks} checks that failed`} before?`;
 
 export function backInWords({ is, who }: WentBack): string {
   if (is === 'rules') return 'You changed the rules, so Puffin approves nothing by itself here until you turn it on again.';
@@ -163,10 +162,14 @@ export function backOf(repositoryId: string, { source, at, ...back }: WentBack, 
 /** With these a yes without words sends the round of `roundId`, so it names what goes: its `commit`, and each of its answers. */
 export const sendsRound = (why: WatchItem['why']) => why === 'ready' || why === 'sensitive' || why === 'unknown-send';
 
-const isGroup = (is: PullStatus['is']): is is Exclude<NonNullable<PluginWait['group']>, 'went-back'> => is !== 'left' && is !== 'ready' && is !== 'reviewed' && BALL[is] === 'you';
+const isGroup = (is: PullStatus['is']): is is Exclude<NonNullable<PluginWait['group']>, 'went-back' | 'before'> => is !== 'left' && is !== 'ready' && is !== 'reviewed' && BALL[is] === 'you';
 
 /** For the Inbox: what is under "Waits for you" where agents are on. What has a card in a chat is there with that. */
-export function waitOf({ source, status, chat, since, head, problem, blocked }: Pick<AnyPull, 'source' | 'status' | 'chat' | 'since' | 'head' | 'problem' | 'blocked'>, projectId: string | null): PluginWait | null {
-  if (!isGroup(status.is) || chat?.itemId) return null;
-  return { id: `pull:${source.url}`, version: JSON.stringify([head, status, blocked]), since, projectId, title: blocked ? 'Cannot be merged yet' : inWords(status), about: `Pull request ${source.number}`, problem, note: null, opens: { tabId: 'pull-request', about: source.url }, group: status.is, ...(blocked && { blocked }), source };
+export function waitOf({ source, status, chat, since, head, problem, blocked, before, review }: Pick<AnyPull, 'source' | 'status' | 'chat' | 'since' | 'head' | 'problem' | 'blocked' | 'before' | 'review'>, projectId: string | null): PluginWait | null {
+  if (chat?.itemId) return null;
+  const about = { id: `pull:${source.url}`, since, projectId, about: `Pull request ${source.number}`, problem, note: null, opens: { tabId: 'pull-request', about: source.url }, source };
+  if (isGroup(status.is)) return { ...about, version: JSON.stringify([head, status, blocked]), title: blocked ? 'Cannot be merged yet' : inWords(status), group: status.is, ...(blocked && { blocked }) };
+  // Once it is approved, what is older holds nothing up. While an agent is at it, it waits for the end of that.
+  if (!before || review === 'approved' || ballOf(status) !== 'others') return null;
+  return { ...about, version: JSON.stringify(['before', before.from.map(({ url }) => url), before.checks]), title: beforeInWords(before), group: 'before' };
 }

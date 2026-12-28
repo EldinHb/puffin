@@ -20,7 +20,7 @@ test('the played list has everybody with the ball, and what the calls change', a
   await eventually(() => expect(now().pulls.length).toBeGreaterThan(10));
   expect([now().places[0]!.settings.isOn, is(42), is(39)]).toEqual([false, 'comments', 'asks-review']);
   await client.call(plugin, 'setPulls', { repositoryId, isOn: true });
-  expect([is(42), is(43), is(39)]).toEqual(['works', 'before', 'reviewed']);
+  expect([is(42), is(43), is(39)]).toEqual(['works', 'waits-review', 'reviewed']);
   await client.call(plugin, 'pausePulls', { isPaused: true });
   expect([now().isPaused, is(42), is(45), is(39)]).toEqual([true, 'works', 'paused', 'reviewed']); // Who is at work finishes first.
   const { url } = now().pulls.find(({ source }) => source.number === 45)!.source;
@@ -61,7 +61,7 @@ test('in the played list Puffin approves and merges only after that choice, and 
   const one = (number: number) => lists.at(-1)!.pulls.find(({ source }) => source.number === number)!;
   const words = (number: number) => one(number).status.is;
   await client.call(plugin, 'setPulls', { repositoryId, isOn: true });
-  await eventually(() => expect([words(36), one(36).merge, words(39)]).toEqual(['to-merge', undefined, 'reviewed']));
+  await eventually(() => expect([words(36), one(36).merge?.stops, words(39)]).toEqual(['to-merge', [], 'reviewed']));
   await client.call(plugin, 'setPulls', { repositoryId, merge: 'ask', approve: 'by-itself' });
   await eventually(() => expect([words(36), words(39)]).toEqual(['to-merge', 'approved']));
   const { source: { url }, merge } = one(36);

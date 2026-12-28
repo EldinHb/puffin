@@ -12,7 +12,7 @@ import { Words } from '../../components/Words.tsx';
 import { drawNow, focusInside } from '../../lib/focus.ts';
 import { openMenu } from '../../shell/state.ts';
 import { AgentChips } from './AgentChips.tsx';
-import { allPulls, FOR_ALL, pause, reviewPull, setOwn, takeBefore } from './all-pulls.ts';
+import { allPulls, FOR_ALL, pause, reviewPull, setOwn } from './all-pulls.ts';
 import { ReviewCard } from './Cards.tsx';
 import { canRead, openSource } from './github.ts';
 import { useItem } from './ProposalTabs.tsx';
@@ -64,20 +64,6 @@ export function PullPart({ pull, isPaused, place: { login, settings } }: { pull:
           </button>
         )}
       </div>
-      {pull.blocked && !pull.merge && <p>{pull.blocked}</p>}
-      {status.is === 'before' && (
-        <div className="setting">
-          <span>Work on {status.comments + status.checks === 1 ? 'this' : 'these'} too?</span>
-          <span className="row">
-            <button type="button" className="text" aria-disabled={isBusy || undefined} onClick={() => void takeBefore(source.url, false)}>
-              Leave {status.comments + status.checks === 1 ? 'it' : 'them'}
-            </button>
-            <button type="button" className="tonal" aria-disabled={isBusy || undefined} onClick={() => void takeBefore(source.url, true)}>
-              Work on {status.comments + status.checks === 1 ? 'it' : 'them'}
-            </button>
-          </span>
-        </div>
-      )}
       {isMine && own && (
         <div className="setting owns">
           <span>

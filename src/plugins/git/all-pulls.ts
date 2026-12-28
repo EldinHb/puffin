@@ -1,7 +1,7 @@
 import type { TopicValue } from '../../plugin-api/index.ts';
 import { ProblemError, toProblem, type PluginWait } from '../../protocol/index.ts';
 import { isOfGitHub, placesOf } from './address.ts';
-import { NOT_WITH, PullSettings, PullsForAll, type AnyPull, type Chosen, type git as contract, type Merge, type Own, type PullPlace, type Stop, type WentBack } from './contract.ts';
+import { asKept, NOT_WITH, settingsIn, PullsForAll, type PullSettings, type AnyPull, type Chosen, type git as contract, type Merge, type Own, type PullPlace, type Stop, type WentBack } from './contract.ts';
 import { named, NotDone, SignInNeeded, type Address } from './github.ts';
 import { askOpen, type Facts } from './pull-facts.ts';
 import { backOf, waitOf, WORKED_ON, type PullStatus } from './pull-status.ts';
@@ -39,6 +39,8 @@ export interface Doing {
 export interface Worker {
   /** Null when nothing of it is going on there, so that GitHub says how it is. */
   doing(facts: Facts, settings: PullSettings): Doing | null;
+  /** What was there before agents were on, for a question beside the status. */
+  beforeOf?(url: string): AnyPull['before'];
   /** After each look at a repository, whether agents are on there or not. */
   seen?(place: Place, pulls: Facts[]): void;
   /** It was open a moment ago. */
@@ -74,8 +76,8 @@ interface Done {
 export interface ByRules {
   /** Of others: what is in the way of approving it. Null when nobody knows. */
   stopsOf(facts: Facts, repositoryId: string): Stop[] | null;
-  /** Of one of the user's own that is ready. Null when the user does not want to hear it. */
-  mergeOf(facts: Facts): { merge?: Merge; /** "Not this one". */ isLeft: boolean; /** Puffin does it now, so it does not wait for the user. */ isGoing: boolean; problem: AnyPull['problem'] } | null;
+  /** Of one of the user's own. `asks` is whether they want to hear of it when it is ready. */
+  mergeOf(facts: Facts): { merge?: Merge; asks: boolean; /** "Not this one". */ isLeft: boolean; /** Puffin does it now, so it does not wait for the user. */ isGoing: boolean; problem: AnyPull['problem'] } | null;
   /** Why one that is ready cannot be merged now. Null when nothing is known, and undefined while GitHub is asked for the first time. */
   blockedOf(facts: Facts): string | null | undefined;
   /** When Puffin merged it by itself. */
@@ -118,7 +120,7 @@ export class AllPulls {
 
   // ---- What the user chose ----
 
-  settingsOf = (repositoryId: string) => PullSettings.parse(this.tools.host.store.get(`pulls:${repositoryId}`) ?? {});
+  settingsOf = (repositoryId: string) => settingsIn(this.tools.host.store.get(`pulls:${repositoryId}`));
   forAll = () => PullsForAll.parse(this.tools.host.store.get(FOR_ALL) ?? {});
   /** For one of the user's own. */
   ownOf = (url: string, { own }: PullSettings): NonNullable<AnyPull['own']> => {
@@ -130,9 +132,10 @@ export class AllPulls {
     if (!this.tools.host.repositories().some(({ id }) => id === repositoryId)) throw new ProblemError('not-trusted', 'You do not trust this folder.', 'Look at what it brings, and trust it first.');
     const before = this.settingsOf(repositoryId);
     const now = { ...before, ...change };
+    const kept = asKept(this.tools.host.store.get(`pulls:${repositoryId}`), change);
     const doesOwn = ({ isOn, own }: PullSettings) => isOn && own !== 'nothing';
     const readsAll = ({ isOn, reviews }: PullSettings) => isOn && reviews === 'all';
-    this.tools.host.store.write({ [`pulls:${repositoryId}`]: now, ...(change.approve && { [`back:${repositoryId}`]: undefined }), ...(doesOwn(now) && !doesOwn(before) && { [`pulls-on:${repositoryId}`]: Date.now() }), ...(readsAll(now) && !readsAll(before) && { [`reviews-on:${repositoryId}`]: Date.now() }) });
+    this.tools.host.store.write({ [`pulls:${repositoryId}`]: kept, ...(change.approve && { [`back:${repositoryId}`]: undefined }), ...(doesOwn(now) && !doesOwn(before) && { [`pulls-on:${repositoryId}`]: Date.now() }), ...(readsAll(now) && !readsAll(before) && { [`reviews-on:${repositoryId}`]: Date.now() }) });
     this.judge();
   }
 
@@ -140,7 +143,7 @@ export class AllPulls {
 
   /** Approving by itself stops there, until the user turns it on again. */
   goBack(repositoryId: string, why: WentBack) {
-    this.tools.host.store.write({ [`pulls:${repositoryId}`]: { ...this.settingsOf(repositoryId), approve: 'try' }, [`back:${repositoryId}`]: why });
+    this.tools.host.store.write({ [`pulls:${repositoryId}`]: asKept(this.tools.host.store.get(`pulls:${repositoryId}`), { approve: 'try' }), [`back:${repositoryId}`]: why });
     this.changed();
   }
 
@@ -198,9 +201,10 @@ export class AllPulls {
     return backs.concat(this.value().pulls.flatMap((one) => {
       const { isOn, reviews } = this.settingsOf(one.repositoryId);
       // Merging is a choice of its own: with "Nothing" for all of their own they can still be asked about it.
-      if (!isOn || ((one.isMine ? one.own?.does : reviews) === 'nothing' && !one.merge)) return [];
-      const facts = one.isMine ? this.find(one.source.url)?.facts : undefined;
-      if (facts && one.status.is === 'to-merge' && (this.byRules.mergeOf(facts)?.isGoing || this.byRules.blockedOf(facts) === undefined)) return []; // Not ready before GitHub says so.
+      const facts = one.isMine && one.status.is === 'to-merge' ? this.find(one.source.url)?.facts : undefined;
+      const ready = facts && this.byRules.mergeOf(facts);
+      if (!isOn || ((one.isMine ? one.own?.does : reviews) === 'nothing' && !(ready?.asks && ready.merge))) return [];
+      if (facts && (ready?.isGoing || this.byRules.blockedOf(facts) === undefined)) return []; // Not ready before GitHub says so.
       return waitOf(one, projectOf(projects, one.repositoryId)?.id ?? null) ?? [];
     }));
   }
@@ -415,21 +419,29 @@ export class AllPulls {
     const { url, repository, number, title, author, isMine, isDraft, updatedAt, branch, base, head, lines, files, review, checks, openThreads, asksYou, asOf } = facts;
     const settings = this.settingsOf(repositoryId);
     const work = this.workers.map((worker) => worker.doing(facts, settings)).find((one) => one !== null) ?? { status: byGitHub(facts), problem: null, chat: null, workId: null };
-    const ready = isMine && work.status.is === 'to-merge' ? this.byRules.mergeOf(facts) : null;
+    const isReady = work.status.is === 'to-merge';
+    const known = isMine && mayMerge(work.status) ? this.byRules.mergeOf(facts) : null;
+    const ready = isReady ? known : null;
+    // Before it is ready it is only there when GitHub allows it: then the user can say yes to what Puffin would wait for.
+    const merge = isReady || known?.merge?.stops.every(({ isForUser }) => isForUser) ? known?.merge : undefined;
+    const before = isMine && this.workers.map((worker) => worker.beforeOf?.(url)).find((one) => one);
     const blocked = isMine && work.status.is === 'to-merge' && !ready?.isLeft ? this.byRules.blockedOf(facts) : null;
     const doing = ready ? { ...work, status: ready.isLeft ? { is: 'left-ready' as const } : work.status, problem: ready.problem ?? work.problem } : work;
     const home = doing.chat ? null : this.homeOf(url);
     const chat = doing.chat ?? (home ? { chatId: home, turnId: null, itemId: null } : null);
-    const known = this.changedAt.get(url);
+    const last = this.changedAt.get(url);
     const stops = isMine ? null : this.byRules.stopsOf(facts, repositoryId);
-    const since = known?.is === doing.status.is ? known.at : known ? Date.now() : updatedAt;
+    const since = last?.is === doing.status.is ? last.at : last ? Date.now() : updatedAt;
     this.changedAt.set(url, { is: doing.status.is, at: since });
     return {
       source: { kind: 'pull-request', url, repository, number, title }, repositoryId, author, isMine, isDraft, state: 'open', branch, base, updatedAt, head, lines, files, review, checks, openComments: openThreads, asksYou,
-      ...doing, chat, since, own: isMine ? this.ownOf(url, settings) : null, ...(asOf && { asOf }), ...(stops && { stops }), ...(ready?.merge && { merge: ready.merge }), ...(blocked && { blocked }),
+      ...doing, chat, since, own: isMine ? this.ownOf(url, settings) : null, ...(asOf && { asOf }), ...(stops && { stops }), ...(merge && { merge }), ...(before && { before }), ...(blocked && { blocked }),
     };
   }
 }
+
+/** Nobody changes it at this moment, so the user can merge it as it is. */
+export const mayMerge = ({ is }: PullStatus) => is !== 'draft' && is !== 'works' && is !== 'sends' && is !== 'turn';
 
 /** Puffin approved an earlier commit by itself, and said nothing of this one. */
 export const isChangedAfter = ({ yours, head }: Facts) => yours !== null && yours.isByItself && yours.is === 'approved' && yours.commit !== head;

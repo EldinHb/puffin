@@ -33,6 +33,7 @@ import { BasedOn } from '../studio/BasedOn.tsx';
 import { SourceLink } from './SourceLink.tsx';
 import { Trust } from './Trust.tsx';
 import { isAtWork, isWorking, totalUse } from './turns.ts';
+import { useLongText } from './useLongText.ts';
 import { describeUse } from './Work.tsx';
 
 /** The message box of a chat, with everything that belongs to it. A chat without `chat` has not started. */
@@ -41,7 +42,10 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
   const text = useStore(drafts, (all) => all[key] ?? '');
   const isAdding = useStore(coming, (all) => all.some((one) => one.key === key));
   const hasFiles = useStore(files, (all) => Boolean(all[key])) || isAdding;
+  const form = useRef<HTMLFormElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
+  const isLong = useLongText(form, box, text);
+  const isPointing = useStore(points, (all) => Boolean(all[key]));
   const isBusy = chat !== undefined && isAtWork(chat);
   const isPlugin = useStore(choices, (all) => Boolean(all[tabId]?.studio));
   const hasTeam = chat?.chat.team?.state === 'working';
@@ -87,7 +91,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
   }, [text]);
 
   return (
-    <form className={cx('composer', chat && (chat.chat.repositories.length > 1 || hasFiles) && 'stacked')} onSubmit={submit}>
+    <form ref={form} className={cx('composer', chat && (chat.chat.repositories.length > 1 || hasFiles || isPointing || isLong) && 'stacked')} onSubmit={submit}>
       {!chat && <About tabId={tabId} />}
       {!chat && <BasedOn tabId={tabId} />}
       <PointsAt tabId={tabId} draftKey={key} />

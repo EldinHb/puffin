@@ -15,6 +15,7 @@ import { listed, plural } from '../../lib/text.ts';
 import { linkProps } from '../../shell/links.ts';
 import { allPulls } from './all-pulls.ts';
 import { canRead, nameOf } from './github.ts';
+import { Looked } from './Looked.tsx';
 import { approve, DRAFT, drop, isOutdated, openProposal, putAway, REVIEW, reviewEdits, useCall, waitingDrafts } from './proposals.ts';
 import { loginOf } from './pull-list.ts';
 import { AllOfIt, useWholeChange } from './WholeChange.tsx';
@@ -140,7 +141,7 @@ export function ReviewCard({ item, saysWhich = true }: { item: ReviewItem; saysW
     <Entering as="section" kind="grow" className="card proposal" id={item.id} label="Review to look at">
       <h3>
         <Icon name="checklist" />
-        {comments.length ? `The agent has ${plural(comments.length, 'comment')}` : isClean === false ? 'The agent has a remark' : 'The agent found nothing'}
+        {comments.length ? `The agent has ${plural(comments.length, 'comment')}` : isClean === false ? 'The agent has a remark' : 'The agent has no comments'}
       </h3>
       {saysWhich && !isInbox && (
         <div>
@@ -164,6 +165,7 @@ export function ReviewCard({ item, saysWhich = true }: { item: ReviewItem; saysW
         </div>
       ))}
       {comments.length > MOST_COMMENTS && <p className="dim">And {comments.length - MOST_COMMENTS} more.</p>}
+      <Looked item={item} />
       {change?.files && <AllOfIt files={change.files} />}
       {wrong && <Notice problem={wrong} />}
       <Buttons item={item} kind={REVIEW} yes={yes} isFine={isClean === true && !comments.length} />

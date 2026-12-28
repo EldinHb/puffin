@@ -55,7 +55,7 @@ test('a round is told in one line that opens, comments of others do not look lik
 test('with agents off for the project a watch asks before each round goes out, and "Send nothing" leaves only that round', async ({ garden }) => {
   const { view } = garden;
   await watch(garden, 'Use the time zone of the garden', 'Prepare, then ask me');
-  const card = view.getByRole('region', { name: 'Ready to push and answer' });
+  const card = view.getByRole('region', { name: 'The agent is done, and waits for your yes' });
   await expect(card).toContainText('Nothing goes out before you say yes.');
   await expect(view).not.toContainText('Pushed c0ffee1');
   await expect(foot(garden).getByRole('button', { name: 'Stop watching' })).toBeVisible(); // “Send nothing” does not end it.
@@ -120,19 +120,19 @@ test('threads are the same in the form and in the chat of the watch', async ({ g
 
 test('when it stops it says why, and goes on with the words of the user', async ({ garden }) => {
   await watch(garden, 'Warn two days before');
-  const card = garden.view.getByRole('region', { name: 'The agent does not agree' });
+  const card = garden.view.getByRole('region', { name: 'The agent does not agree with a comment' });
   await expect(card).toContainText('Remove the check for an empty forecast.');
   await expect(card).toContainText('Without the check a new garden shows an error');
   await garden.page.locator('#rail').getByRole('button', { name: /chats/i }).click();
-  await garden.waits('Stopped watching');
+  await garden.waits('The agent does not agree with a comment');
   // It stays after a restart, and so does the way to it from the pull request.
   await garden.page.reload();
   await card.getByRole('textbox', { name: 'What the agent should know' }).fill('Keep the check.');
   await garden.asked();
   await garden.page.keyboard.press('Enter');
-  await expect(garden.view).toContainText('The agent does not agree. You answered this.');
+  await expect(garden.view).toContainText('The agent does not agree with a comment. You answered this.');
   await expect(garden.view.getByRole('button', { name: /^Round 1: Pushed/ })).toBeVisible();
-  await garden.waits('Stopped watching', false);
+  await garden.waits('The agent does not agree with a comment', false);
 });
 
 test('when nobody is signed in to the agent, the card says that, and Go on is all it asks', async ({ garden }) => {
@@ -157,7 +157,7 @@ test('when nobody is signed in to the agent, the card says that, and Go on is al
 
 test('a comment of a stranger waits for the user, who can leave it', async ({ garden }) => {
   await watch(garden, 'Faster plant names');
-  const card = garden.view.getByRole('region', { name: 'A comment of someone else' });
+  const card = garden.view.getByRole('region', { name: 'A comment from outside the team waits for your yes' });
   await expect(card.getByRole('button', { name: 'Work on comments of visitor' })).toBeVisible();
   await expect(card.getByRole('textbox')).toHaveCount(0);
   await garden.asked();
@@ -173,12 +173,12 @@ test('stopped from below, its question goes away too', async ({ garden }) => {
   await expect(garden.view.locator('.watchcard')).toBeVisible();
   await foot(garden).getByRole('button', { name: 'Stop watching' }).click();
   await expect(garden.view.locator('.watchcard')).toHaveCount(0);
-  await expect(garden.view).toContainText('A comment of someone else. You answered this.');
+  await expect(garden.view).toContainText('A comment from outside the team waits for your yes. You answered this.');
 });
 
 test('what the tests asked for is opened only when the user ticks it', async ({ garden }) => {
   await watch(garden, 'Read the soil data');
-  const card = garden.view.getByRole('region', { name: 'The tests fail' });
+  const card = garden.view.getByRole('region', { name: 'The tests fail, and the agent could not solve it' });
   await expect(card).toContainText('The tests say that they need localhost:5432. Puffin cannot tell whether that is so.');
   await expect(card).toContainText('It can end up in the pull request.');
   for (const box of await card.getByRole('checkbox').all()) await expect(box).not.toBeChecked();

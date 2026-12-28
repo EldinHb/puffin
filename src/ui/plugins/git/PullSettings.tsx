@@ -121,7 +121,7 @@ function WhichProject({ name, now, places, onChoose }: { name: string; now?: str
 /** Beside what turns it on again. */
 const Again = ({ all }: { all: { does: string }[] }) => all.length > 0 && <small className="dim">You said yes to this before, so it goes out again without asking: {listed(all.map(({ does }) => does.toLowerCase()))}.</small>;
 
-const MERGE: Record<Settings['merge'], string> = { never: 'Never', ask: 'Ask me', 'by-itself': 'By itself' };
+const MERGE: Record<Settings['merge'], string> = { never: 'Say nothing', ask: 'Ask me when it is ready', 'by-itself': 'Merge by itself' };
 
 function OfPlace({ place, pulls, places, onChoose }: { place: PullPlace; pulls: AnyPull[]; places: PullPlace[]; onChoose: (id: string) => void }) {
   const { repositoryId, settings } = place;
@@ -198,13 +198,13 @@ function OfPlace({ place, pulls, places, onChoose }: { place: PullPlace; pulls: 
           <Choice
             id="merge"
             name="Merge your own"
-            about="When somebody else who can write there approved the last commit, all checks passed on it and no comment is open. Puffin cannot know whether that person looked themselves or let an agent approve."
+            about="You can always merge one yourself in its tab, as soon as GitHub allows it. This is what Puffin does without being told, once somebody else who can write there approved the last commit, all checks passed on it and no comment is open. Puffin cannot know whether that person looked themselves or let an agent approve."
             all={MERGE}
             now={merge}
             onChoose={(merge: Settings['merge']) => take('merge', { merge })}
           >
             {ask('merge')}
-            {merge !== 'never' && asks !== 'merge' && NOT_TRIED.merge && <small className="dim">{NOT_TRIED.merge}</small>}
+            {merge === 'by-itself' && asks !== 'merge' && NOT_TRIED.merge && <small className="dim">{NOT_TRIED.merge}</small>}
           </Choice>
         </>
       )}

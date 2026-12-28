@@ -29,8 +29,8 @@ export const setOwn = (url: string, change: Omit<CallParams<typeof git, 'setPull
 export const takeBefore = (url: string, isYes: boolean) => act(url, () => link.call('takeBefore', { url, isYes }));
 /** Apart from what else goes on with it, so that its card says what went wrong. */
 export const mergeKey = (url: string) => `${url} merge`;
-/** Names exactly what the card showed. */
-export const mergePull = (url: string, { commit, base, way }: Pick<Merge, 'commit' | 'base' | 'way'>) => act(mergeKey(url), () => link.call('mergePull', { url, commit, base, way }));
+/** Names exactly what the card showed, also what the user goes over. */
+export const mergePull = (url: string, { commit, base, way, stops }: Merge) => act(mergeKey(url), () => link.call('mergePull', { url, commit, base, way, over: stops }));
 export const leaveMerge = (url: string, commit: string) => act(mergeKey(url), () => link.call('leaveMerge', { url, commit }));
 export const reviewPull = (url: string) => act(url, () => link.call('reviewPull', { url }));
 

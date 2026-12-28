@@ -40,7 +40,7 @@ export const QUESTIONS = {
   search: `query Search($text: String!) { search(first: ${MOST}, type: ISSUE, query: $text) { nodes { ...One } } } ${issue()}`,
   pulls: `query Pulls($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { nameWithOwner
     pullRequests(first: ${MOST}, states: OPEN, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ${PULL} } } } }`,
-  read: `query Read($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { nameWithOwner issueOrPullRequest(number: $number) { __typename
+  read: `query Read($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { nameWithOwner defaultBranchRef { name } issueOrPullRequest(number: $number) { __typename
     ... on Issue { number url title body createdAt viewerDidAuthor ${PERSON} comments(last: 100) { totalCount nodes { ${COMMENT} } } }
     ... on PullRequest { number url title body createdAt viewerDidAuthor state headRefOid baseRefName ${PERSON} comments(last: 100) { totalCount nodes { ${COMMENT} } }
       reviews(last: 50) { totalCount nodes { ${COMMENT} submittedAt } }
@@ -158,11 +158,11 @@ export interface Read {
   /** How many older ones GitHub has. A review counts too when it has no text. */
   notShown: { comments: number; reviews: number; threads: number };
   /** For a pull request. */
-  pull: { state: 'OPEN' | 'MERGED' | 'CLOSED'; head: string; base: string } | null;
+  pull: { state: 'OPEN' | 'MERGED' | 'CLOSED'; head: string; base: string; /** The default branch of the repository. */ trunk: string | null } | null;
 }
 
 export async function askOne(github: GitHub, at: Address, number: number): Promise<Read> {
-  const { repository } = await github.ask<{ repository: { nameWithOwner: string; issueOrPullRequest: ReadNode | null } | null }>(at, QUESTIONS.read, { owner: at.owner, name: at.name, number });
+  const { repository } = await github.ask<{ repository: { nameWithOwner: string; defaultBranchRef: { name: string } | null; issueOrPullRequest: ReadNode | null } | null }>(at, QUESTIONS.read, { owner: at.owner, name: at.name, number });
   if (!repository) throw noRepository(at);
   const one = repository.issueOrPullRequest;
   if (!one) throw new ProblemError('not-found', `${repository.nameWithOwner} has no issue or pull request ${number}.`);
@@ -184,7 +184,7 @@ export async function askOne(github: GitHub, at: Address, number: number): Promi
     source: { kind: one.__typename === 'Issue' ? 'issue' : 'pull-request', url: one.url, repository: repository.nameWithOwner, number: one.number, title: title(one.title) },
     author: person(one.author), isMine: one.viewerDidAuthor, at: Date.parse(one.createdAt), text: body(one.body), threads: threads.sort((a, b) => a.said[0]!.at - b.said[0]!.at),
     notShown: { comments: missing(one.comments), reviews: missing(one.reviews), threads: missing(one.reviewThreads) },
-    pull: one.__typename === 'PullRequest' ? { state: one.state!, head: one.headRefOid!, base: one.baseRefName! } : null,
+    pull: one.__typename === 'PullRequest' ? { state: one.state!, head: one.headRefOid!, base: one.baseRefName!, trunk: repository.defaultBranchRef?.name ?? null } : null,
   };
 }
 

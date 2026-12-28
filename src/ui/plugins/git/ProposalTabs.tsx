@@ -12,6 +12,7 @@ import { plural } from '../../lib/text.ts';
 import { linkProps } from '../../shell/links.ts';
 import { accounts } from './github.ts';
 import { KeyNotice } from './KeyNotice.tsx';
+import { Looked } from './Looked.tsx';
 import { Facts, usePull, Which } from './PullFacts.tsx';
 import { drop, editPull, editReview, forget, isOutdated, openPulls, postReview, pullEdits, pullKey, reviewEdits, reviewOf, useCall, waitingDrafts, type Says } from './proposals.ts';
 
@@ -208,6 +209,7 @@ function Review({ item, isInView }: { item: ReviewItem; isInView: boolean }) {
       </div>
       {pull && <Facts pull={pull} commit={commit} />}
       {commit && pull?.head && pull.head !== commit && <p role="status">There are newer commits than the agent read, so Puffin does not send an approval of this one.</p>}
+      <Looked item={item} />
       <div className="row">
         <button type="button" className="tonal" {...linkProps(`${source.url}/files`)}>
           Look at the changes on GitHub
