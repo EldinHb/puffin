@@ -38,6 +38,12 @@ for (const isCrash of [true, false]) {
       expect(targetsIn(one), where).toEqual([target, target]);
       for (const copy of copiesIn(one)) expect([readFileSync(join(copy, 'a.txt'), 'utf8'), existsSync(join(copy, 'second.txt'))], where).toEqual([target === 'main' ? OLD : NEW, true]);
       expect(lastResult(one).repositories.map(({ files }) => files.map(({ path }) => path)), where).toEqual([['second.txt'], ['second.txt']]);
+      // The files were put, and only the look at them failed: the card says so, and a click brings it up to date.
+      if (!isCrash && lastResult(one).problem) {
+        expect(lastResult(one).problem, where).toMatchObject({ code: 'outdated' });
+        expect(await one.results.update(idOf(lastResult(one))), where).toBeNull();
+        expect(lastResult(one).problem, where).toBeNull();
+      }
       if (target !== 'main') expect(await choose(one, null), where).toEqual([]);
       await one.results.accept({ ...idOf(lastResult(one)), newBranch: 'fix/two' });
       for (const name of NAMES) expect(git(join(home, name), 'diff', '--name-only', 'main', 'fix/two'), where).toBe('second.txt');

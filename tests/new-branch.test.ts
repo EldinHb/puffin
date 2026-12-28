@@ -253,10 +253,10 @@ test('after the user moved a made branch back, the next new branch says what is 
     writeFileSync(join(chat.repositories[0]!.worktree!.folder, 'later.txt'), 'later\n');
     await results.show(turn, new Map(), (item) => store.putItem({ id: 'r2', chatId: 'c', turnId: 't2', number: 9, createdAt: 9, ...item }));
     const next = () => store.item('r2') as ReturnType<typeof resultIn>;
-    await expect(results.accept({ ...idOf(next()), newBranch: 'second' })).rejects.toMatchObject({ problem: { code: 'outdated', message: expect.stringContaining(`began on ${NAME}, and ${NAME} does not have all of those commits any more`) as string, fix: expect.stringContaining('accept into the new branch again') as string } });
+    await expect(results.accept({ ...idOf(next()), newBranch: 'second', buildsOn: [NAME] })).rejects.toMatchObject({ problem: { code: 'outdated', message: expect.stringContaining(`began on ${NAME}, and ${NAME} does not have all of those commits any more`) as string, fix: expect.stringContaining('accept into the new branch again') as string } });
     await results.update(idOf(next()));
     expect(next().problem).toBeNull();
-    await results.accept({ ...idOf(next()), newBranch: 'second' });
+    await results.accept({ ...idOf(next()), newBranch: 'second', buildsOn: [NAME] });
     expect(git(join(home, 'api'), 'show', 'second:later.txt')).toBe('later');
     expect(git(join(home, 'api'), 'rev-parse', NAME)).toBe(git(join(home, 'api'), 'rev-parse', 'main'));
     store.close();

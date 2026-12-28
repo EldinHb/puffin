@@ -102,7 +102,7 @@ export class BranchRecords {
       const folder = this.store.repository(id)?.folder;
       if (!folder) continue;
       const now = await repositoryOf(folder).then((top) => branchesIn(top)).catch((error: unknown) => {
-        if (!(error instanceof ProblemError)) logFault('looking at the branches of a repository', error);
+        if (!(error instanceof ProblemError) && !this.hasStopped) logFault('looking at the branches of a repository', error);
         return null; // Such as on a disk that is away. What is known stays.
       });
       if (!now) continue;
@@ -125,7 +125,12 @@ export class BranchRecords {
     const chats = this.store.chats().filter(isAbout);
     const folder = this.store.repository(repositoryId)?.folder;
     if (!chats.length || !folder) return;
-    const { heads, tracking } = await branchesIn(await repositoryOf(folder));
+    const now = await repositoryOf(folder).then((top) => branchesIn(top)).catch((error: unknown) => {
+      if (this.hasStopped) return null;
+      throw error;
+    });
+    if (!now) return;
+    const { heads, tracking } = now;
     const known = new Set([...tracking.values(), ...[...heads.values()].map(({ commit }) => commit)]);
     for (const { id } of chats) {
       const chat = this.store.isOpen ? this.store.chat(id) : undefined;
