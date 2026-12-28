@@ -62,14 +62,21 @@ export function afterNewBranch(chat: Chat, accepted: Pick<Accepted, 'repositoryI
   return { ...chat, repositories };
 }
 
+/**
+ * Whether others can have written what is in this copy, without the user having taken it in. Then the hooks, allow rules and MCP servers of the project stay
+ * off. That never ends: files that git ignores, such as packages, and what the agent read stay in the chat, whatever branch it goes to.
+ */
+export const hasOfOthers = ({ onPull, onRemote, isAsPulled }: ChatRepository) => onPull !== undefined || (onRemote !== undefined && !isAsPulled);
+
 /** The copies are on these from here on. What the chat had stays in the list, also when it began on a pull request. */
 export function standsOn(chat: Chat, to: Stands[]): Chat {
   const repositories = chat.repositories.map((one): ChatRepository => {
     const next = to.find(({ repositoryId }) => repositoryId === one.repositoryId);
     if (!next || !one.worktree) return one;
     const { onPull, ...rest } = one;
+    const isOff = hasOfOthers(one) || next.onPull !== undefined || (next.onRemote !== undefined && !next.isAsPulled);
     const onRemote = next.onRemote ?? one.onRemote ?? (onPull && UNKNOWN);
-    return { ...rest, ...(onRemote && { onRemote }), ...(next.onPull && { onPull: next.onPull }), worktree: { ...one.worktree, target: next.branch } };
+    return { ...rest, ...(onRemote && { onRemote, isAsPulled: isOff ? undefined : true }), ...(next.onPull && { onPull: next.onPull }), worktree: { ...one.worktree, target: next.branch } };
   });
   return { ...chat, repositories };
 }

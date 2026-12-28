@@ -3,7 +3,7 @@ import { ProblemError, toProblem, type Attachment, type ChangedRepository, type 
 import { reopenWith, settleAll } from './asks.ts';
 import { freeName, nameFrom } from './branch-names.ts';
 import { nameInCopy, namesOf, stillClashing } from './clashes.ts';
-import { afterNewBranch, onTargets, standsOn, targetsOf, withBranches, withLast, type BranchPlace } from './chat-branches.ts';
+import { afterNewBranch, hasOfOthers, onTargets, standsOn, targetsOf, withBranches, withLast, type BranchPlace } from './chat-branches.ts';
 import { HalfDoneError, type Accepted, type Copies, type Finished, type Stands, type TellSaved } from './copies.ts';
 import type { PluginCommand } from './jobs.ts';
 import { logFault } from './log.ts';
@@ -421,12 +421,13 @@ export class Results {
     const turn = this.store.lastTurn(chatId);
     const before = turn && this.store.itemsOfTurn(turn.id).findLast((item) => item.kind === 'step' && item.about !== undefined && item.title.startsWith(NEXT_MESSAGE));
     const ahead = [...new Set(to.filter(({ onRemote }) => onRemote).map(({ branch }) => branch))];
+    const isOff = repositories.some(hasOfOthers);
     const wasOff = before?.kind === 'step' && before.about!.includes(STAYS_OFF);
     const about = [
       hasOpen && 'The result that you have not accepted yet came along.',
       ahead.length > 0 && `The copy is on the newest commits of ${AND.format(ahead)} on the remote, which your own branch does not have yet.`,
       to.some(({ asKnown }) => asKnown) && 'Puffin could not reach the remote, so it can have newer commits than those that this computer knew.',
-      (ahead.length > 0 || wasOff) && `Others can have pushed to the remote, so ${STAYS_OFF}`,
+      isOff && (ahead.length > 0 || wasOff) && `Others can have pushed to the remote, so ${STAYS_OFF}`,
     ].filter(Boolean).join(' ');
     this.addStep(chatId, `${NEXT_MESSAGE} ${own.length ? 'goes on with' : 'starts from'} ${names}`, about, null, before);
   }

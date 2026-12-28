@@ -362,6 +362,8 @@ export const ChatRepository = ProjectRepository.extend({
   worktree: Worktree.nullable(),
   /** Only for the engine. The copy was put on this commit of the remote, which the branch of the user did not have then. Others can have pushed it, so the same stays off as with `onPull`, for as long as the chat is there. */
   onRemote: z.string().optional(),
+  /** Only for the engine. Nothing stays off because of `onRemote`: it is the default branch, from where the user's own `git pull` gets it, and the copy never had anything else of others. Without it, that is not certain. */
+  isAsPulled: z.boolean().optional(),
   /** The branches that belong to this chat, the oldest first: those that Accept made, and that of the pull request that it began on. One that is merged or gone stays here. The engine keeps them up to date while a window is open, so a list of chats needs nothing else. The chat stands on one branch at a time: `worktree.target`. `loadBranches` says how they are now. */
   branches: z.array(ChatBranch).optional(),
 });

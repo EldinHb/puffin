@@ -191,6 +191,8 @@ export interface Stands {
   branch: string;
   /** The commit of the remote that it is on, when the branch of the user does not have it. */
   onRemote?: string;
+  /** That is the default branch of the user, from where their own `git pull` gets it. */
+  isAsPulled?: boolean;
   /** Back on the pull request that the chat began on, whose branch the user does not have here. */
   onPull?: ChatRepository['onPull'];
   /** The remote could not be reached, so there can be newer commits. */

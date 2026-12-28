@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, onTestFinished, test } from 'vitest';
-import type { ResultItem } from '../src/protocol/index.ts';
-import { eventually, naming, stop } from './engine-client.ts';
+import type { ResultItem, TeamItem } from '../src/protocol/index.ts';
+import { eventually, hire, naming, stop } from './engine-client.ts';
 import { accepted, AT, connected, drafted, github, inputs, open, plugin, pullItems, refusal, repo, run, second, works } from './github-client.ts';
 import type { Repo } from './github.ts';
 import { doneOf, wentOut } from './went-out.ts';
@@ -205,16 +205,18 @@ test('the engine stops right after it sent to the pull request: it is there once
   expect(await wentOut(again)).toEqual(['yes: push', 'yes: open', 'yes: push']);
 });
 
-test('after a merge the copy begins on what the remote has, and settings that others can have written do not count there', async () => {
+test.each([true, false])('after a merge the copy begins on what the remote has, and what the project allows and starts counts there only when the user follows that branch: %s', async (isFollowed) => {
   asksRemote();
   write('.claude/settings.json', JSON.stringify({ permissions: { allow: ['Bash(ls)'], deny: ['Bash(rm)'] } }));
+  write('.mcp.json', JSON.stringify({ mcpServers: { notes: { command: 'notes' } } }));
   git('add', '.');
   git('commit', '-qm', 'settings');
-  git('push', '-q', 'origin', 'main');
+  git('push', '-q', ...(isFollowed ? ['-u'] : []), 'origin', 'main');
   const { client, chatId, item } = await drafted();
   await open(client, item);
   const permissions = () => inputs.at(-1)!.repositories[0].settings.map((text) => (JSON.parse(text) as { permissions: object }).permissions);
-  expect(permissions()).toEqual([{ allow: ['Bash(ls)'], deny: ['Bash(rm)'] }]);
+  const servers = () => inputs.at(-1)!.repositories[0].servers.length;
+  expect([permissions(), servers()]).toEqual([[{ allow: ['Bash(ls)'], deny: ['Bash(rm)'] }], 1]);
   const theirs = join(home, 'theirs');
   gitIn(home, 'clone', '-q', repo.git, theirs);
   gitIn(theirs, 'merge', '-q', '--squash', 'origin/warm');
@@ -227,7 +229,9 @@ test('after a merge the copy begins on what the remote has, and settings that ot
   works((input) => writeFileSync(join(input.repositories[0].folder, 'next.txt'), 'next\n'));
   await client.ask('sendMessage', { chatId, text: 'Go on' });
   await settled(client, chatId, 3);
-  expect(permissions()).toEqual([{ deny: ['Bash(rm)'] }]);
+  const counts = [[{ ...(isFollowed && { allow: ['Bash(ls)'] }), deny: ['Bash(rm)'] }], isFollowed ? 1 : 0];
+  expect([permissions(), servers()]).toEqual(counts);
+  expect(client.chat(chatId).items.some((one) => one.kind === 'step' && one.about?.includes('allow rules'))).toBe(!isFollowed);
   expect(inputs.at(-1)!.about).toMatch(/This chat has the branch warm in the user's repository[^]*Since your last turn it was put on main/);
   expect(gitIn(inputs.at(-1)!.repositories[0].folder, 'log', '--format=%s', '-2')).toBe('Warm (#1)\nsettings');
   const result = client.chat(chatId).items.findLast((one): one is ResultItem => one.kind === 'result')!;
@@ -235,6 +239,22 @@ test('after a merge the copy begins on what the remote has, and settings that ot
   await client.ask('acceptResult', { ...naming(result), newBranch: 'next' });
   expect(git('log', '--format=%s', '-3', 'next')).toBe('Go on\nWarm (#1)\nsettings');
   expect([git('rev-parse', 'main'), git('status', '--porcelain')]).toEqual(before);
+
+  // Who works for it gets what it has itself.
+  await hire(client, ['Ada']);
+  works(async ({ team }) => {
+    if (team?.role === 'worker') team.handIn('Done.');
+    else if (inputs.every((one) => one.team?.role !== 'worker')) await team!.propose({ reason: 'Apart.', userWords: 'With a team', tasks: [{ title: 'One', text: 'Look.', worker: 'Ada', after: [] }] });
+  });
+  await client.ask('sendMessage', { chatId, text: 'With a team' });
+  const card = () => client.chat(chatId).items.find((one): one is TeamItem => one.kind === 'team');
+  await eventually(() => expect(card()?.state).toBe('open'));
+  const { workers, mode } = card()!;
+  await client.ask('answerTeam', { ...naming(card()!), answer: { workers: workers.map(({ name, agentId, modelId, effortId }) => ({ name, agentId, modelId, effortId })), mode, withReview: false }, text: null });
+  const worker = () => inputs.find(({ team }) => team?.role === 'worker')?.repositories[0];
+  await eventually(() => expect(worker()).toBeDefined());
+  expect([worker()!.settings.map((text) => (JSON.parse(text) as { permissions: object }).permissions), worker()!.servers.length]).toEqual(counts);
+  await eventually(() => expect(client.chat(chatId).chat.team?.state).toBe('done'));
 });
 
 test('commits of the user, or of another chat, go to the pull request too when they click, exactly those that they saw', async () => {

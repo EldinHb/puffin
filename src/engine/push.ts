@@ -182,11 +182,18 @@ export async function tipOf(repository: string, { remote, branch }: RemoteBranch
   return said.split('\n').map((line) => line.split('\t')).find(([, ref]) => ref === `refs/heads/${branch}`)?.[0] ?? null;
 }
 
+/** The address from where `git pull` of the user gets it. A push can go to another one, such as a fork. */
+async function pullUrl(repository: string, remote: string): Promise<string> {
+  const url = await git(repository, ['remote', 'get-url', remote]).catch(() => '');
+  if (!url) throw refuse(`There is no remote ${remote} any more.`);
+  return finalUrl(repository, url, 'fetch');
+}
+
 /** Gives the newest commit of the branch there the name `as` here. No branch of the user moves. */
-export async function fetchTip(repository: string, { remote, branch }: RemoteBranch, as: string, signal?: AbortSignal): Promise<string> {
+export async function fetchTip(repository: string, { remote, branch }: RemoteBranch, as: string, signal?: AbortSignal, from: 'push' | 'fetch' = 'push'): Promise<string> {
   const env = { ...(await signIn()), GIT_ALLOW_PROTOCOL: PROTOCOLS };
   const quiet = ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--no-auto-maintenance'];
-  await inCleanRepository(repository, await pushUrl(repository, remote), async (folder, name) => {
+  await inCleanRepository(repository, await (from === 'push' ? pushUrl : pullUrl)(repository, remote), async (folder, name) => {
     await git(folder, [...quiet, name, `+refs/heads/${branch}:refs/heads/there`], { env, timeout: LONGEST, isOurs: true, signal }).catch((error: unknown) => {
       throw unreachable(error);
     });
@@ -252,10 +259,10 @@ async function inCleanRepository<T>(repository: string, url: string, work: (fold
 }
 
 /** The address git would really use, after the user's own `insteadOf` settings. */
-async function finalUrl(repository: string, given: string): Promise<string> {
+async function finalUrl(repository: string, given: string, use: 'push' | 'fetch' = 'push'): Promise<string> {
   const isPlainPath = !/^[\w+.-]+:/.test(given) && !/^[^/]+:/.test(given);
   const url = await inCleanRepository(repository, isPlainPath ? resolve(repository, given) : given, (folder, remote) =>
-    git(folder, ['remote', 'get-url', '--push', remote], { isOurs: true }),
+    git(folder, ['remote', 'get-url', ...(use === 'push' ? ['--push'] : []), remote], { isOurs: true }),
   );
   if (/^(https|ssh):\/\//i.test(url) || (/^[^/:]+:/.test(url) && !/^[\w+.-]+::?\/\//.test(url) && !/^[\w+.-]+::/.test(url))) return url;
   const path = /^file:\/\//i.test(url) ? fileURLToPath(url) : url;

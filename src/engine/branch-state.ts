@@ -22,6 +22,8 @@ export interface Branches {
   remotes: string[];
   /** The default branch, as far as it is known here. */
   trunk: string | null;
+  /** What each remote called its default branch, as far as git wrote it down here. */
+  trunks: Map<string, string>;
 }
 
 const HEADS = 'refs/heads/';
@@ -45,7 +47,7 @@ export async function branchesIn(repository: string): Promise<Branches> {
   }
   const first = inOrder(remotes).map((one) => trunks.get(one)).find(Boolean);
   const own = first ?? ['main', 'master'].find((name) => heads.has(name)) ?? (heads.size === 1 ? [...heads.keys()][0]! : null);
-  return { heads, tracking, remotes, trunk: own };
+  return { heads, tracking, remotes, trunk: own, trunks };
 }
 
 const inOrder = (remotes: string[]) => [...remotes].sort((a, b) => Number(b === 'origin') - Number(a === 'origin'));
@@ -56,6 +58,17 @@ export function placeOf({ heads, tracking, remotes }: Branches, name: string): R
   if (upstream) return upstream;
   const remote = inOrder(remotes).find((one) => tracking.has(`${one}/${name}`));
   return remote === undefined ? null : { remote, branch: name };
+}
+
+/**
+ * Whether `git pull` of the user on this default branch would bring in the same commits: their own branch follows it, under the same name, on a remote that
+ * has it as its default branch. Only then what others put there is as trusted as after that pull. A guess, such as the only branch there is, does not count.
+ */
+export function isPulledByUser({ heads, trunk, trunks }: Branches, name: string): boolean {
+  const upstream = heads.get(name)?.upstream;
+  if (name !== trunk || upstream?.branch !== name) return false;
+  const theirs = trunks.get(upstream.remote);
+  return theirs === undefined ? ['main', 'master'].includes(name) : theirs === name;
 }
 
 export const trackingOf = (all: Branches, place: RemoteBranch | null) => (place && all.tracking.get(`${place.remote}/${place.branch}`)) ?? null;

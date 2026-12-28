@@ -12,7 +12,7 @@ import { cloneFiles, cloneFolder } from './clone.ts';
 import { clashesIn, clashesOf, inNewCopy, isOpen, namesOf, stillClashing, stillOpen, toAdd, unfinishedIn, withClashes, withSolved, type Clash } from './clashes.ts';
 import { alsoHas, hasOther, refusalOf } from './branch-refusals.ts';
 import { beganAt, tipIn } from './branch-changes.ts';
-import { branchesIn, hasWorkOf, placeOf, trackingOf, type Branches } from './branch-state.ts';
+import { branchesIn, hasWorkOf, isPulledByUser, placeOf, trackingOf, type Branches } from './branch-state.ts';
 import { BranchLooks } from './branch-looks.ts';
 import { afterNewBranch, type BranchPlace } from './chat-branches.ts';
 import { HalfDoneError, type Accepted, type BranchChanges, type BranchFile, type Copies, type Finished, type PullOf, type Quiet, type Recovered, type Stands, type TellSaved, type Unsaid } from './copies.ts';
@@ -1089,7 +1089,7 @@ export class Worktrees implements Copies {
       if (!one) throw cannot('This chat has no copy of that repository yet. Nothing was changed.', 'Send a message first.');
       const { worktree } = one;
       const repository = await this.repositoryOf(repositoryId);
-      const { name, head, onRemote, onPull, asKnown } = await this.headFor(chat, one, repository, branch);
+      const { name, head, onRemote, isAsPulled, onPull, asKnown } = await this.headFor(chat, one, repository, branch);
       const now = await this.keepAsItIs(chat, one, `stood-${chat.id}`);
       const open = now.clashes.filter(isOpen);
       if (open.length) throw stillClashing(open.map(({ path }) => relative(worktree.folder, join(worktree.top, path))));
@@ -1105,7 +1105,7 @@ export class Worktrees implements Copies {
         continue;
       }
       puts.push({ repositoryId, top: worktree.top, branch: worktree.branch, head, tree: merged.tree, isOnto: true, from: now.commit });
-      to.push({ repositoryId, branch: name, ...(onRemote && { onRemote }), ...(onPull && { onPull }), ...(asKnown && { asKnown }) });
+      to.push({ repositoryId, branch: name, ...(onRemote && { onRemote }), ...(isAsPulled && { isAsPulled }), ...(onPull && { onPull }), ...(asKnown && { asKnown }) });
     }
     if (buildsOn.size || !to.length) return [...buildsOn];
     this.decide(chat, puts, () => decide(to));
@@ -1135,7 +1135,7 @@ export class Worktrees implements Copies {
     const merged = await this.mergedOf(chat, repositoryId, repository, all, made, here.commit);
     if (!merged.length) return { name, head: here.commit };
     let asKnown = false;
-    const tip = await this.tipThere(chat, repository, place).catch(async (error: unknown) => {
+    const tip = await this.tipThere(chat, repository, place, 'fetch').catch(async (error: unknown) => {
       if (!(error instanceof ProblemError) || error.problem.code !== 'github-unavailable') throw error;
       const known = trackingOf(all, place);
       const newest = known && !(await isAncestor(repository, known, here.commit)) ? known : here.commit;
@@ -1145,7 +1145,7 @@ export class Worktrees implements Copies {
     });
     if (await isAncestor(repository, tip, here.commit)) return { name, head: here.commit, asKnown };
     if (!(await isAncestor(repository, here.commit, tip))) throw refusalOf(name, { state: 'diverged' })!;
-    return { name, head: tip, onRemote: tip, asKnown };
+    return { name, head: tip, onRemote: tip, isAsPulled: isPulledByUser(all, name), asKnown };
   }
 
   /** The pull request that the chat began on. The user need not have its branch here, and then Accept makes it, as it did when the chat began. */
@@ -1158,9 +1158,9 @@ export class Worktrees implements Copies {
   }
 
   /** The newest commit of a branch on the remote. It is here after this, under no name: the copy is on it in a moment, and that is kept. */
-  private async tipThere(chat: Chat, repository: string, place: RemoteBranch): Promise<string> {
+  private async tipThere(chat: Chat, repository: string, place: RemoteBranch, from?: 'fetch'): Promise<string> {
     const ref = `refs/puffin/chats/${chat.id}`;
-    const tip = await this.queue.run([repository], () => fetchTip(repository, place, ref, AbortSignal.timeout(LONGEST_FETCH)));
+    const tip = await this.queue.run([repository], () => fetchTip(repository, place, ref, AbortSignal.timeout(LONGEST_FETCH), from));
     await git(repository, ['update-ref', '-d', ref]);
     return tip;
   }

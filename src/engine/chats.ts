@@ -52,7 +52,7 @@ import { teamTools } from './agents/puffin-tools.ts';
 import { aboutAsks, aboutReply, answeredSince, askTools, forgetUndone, inOneLine, openAsks, redo, reopen, replyTo, settle, undoSince } from './asks.ts';
 import { IN_BACKGROUND, type AgentAdapter, type Always, type Answer, type Plan, type PlanAnswer, type TeamCalls, type TurnEvents, type TurnInput, type TurnRepository } from './agents/agent.ts';
 import { noted } from './branch-records.ts';
-import { targetsOf, withBranches, type BranchPlace } from './chat-branches.ts';
+import { hasOfOthers, targetsOf, withBranches, type BranchPlace } from './chat-branches.ts';
 import type { Copies, PullOf } from './copies.ts';
 import { inWords, told, type Files } from './files.ts';
 import { checkFolder, type ProjectSettings } from './folder.ts';
@@ -2121,7 +2121,7 @@ export class Chats {
   /** What the agent has to know about these repositories together. */
   private around(turn: Turn, repositories: TurnRepository[], running: RunningTurn): Pick<TurnInput, 'about' | 'innerProjects'> {
     const chat = this.store.chat(turn.chatId)!;
-    const innerProjects = this.innerIn(repositories, (id) => chat.lead?.isReviewer || this.isOnPull(chat, id));
+    const innerProjects = this.innerIn(repositories, (id) => chat.lead?.isReviewer || this.isOfOthers(chat, id));
     const about = [aboutCopies(chat, repositories, running, this.store.turns(chat.id).findLast(({ number }) => number < turn.number)?.targets), this.maySee(chat) ? aboutPrograms(this.programs.of(chat.id), this.agent(chat.agentId).adapter.leavesRunning ?? IN_BACKGROUND) : chat.lead?.isReviewer ? onlyReads(this.agent(chat.agentId).adapter.staysOnline) : 'What you leave running in the background is ended when your turn ends.', chat.byItself || chat.lead ? null : aboutAsks(this.store, chat), howItWorks(this.store.instructions(chat.id).at(-1)?.text), chat.tookOver ? aboutBefore(chat.tookOver, this.store.turns(chat.id), this.store.items(chat.id)) : null];
     return { about: about.filter((text) => text !== null).join('\n\n'), innerProjects };
   }
@@ -2151,7 +2151,7 @@ export class Chats {
     const { agentId, repositories, byItself } = this.store.chat(turn.chatId)!;
     const { id, name, folder, sandbox, allowed } = repository(this.store, given.id);
     const { access, ofOthers } = repositories.find((one) => one.repositoryId === id)!;
-    const isOnPull = this.isOnPull(this.store.chat(turn.chatId)!, id);
+    const hasOthers = this.isOfOthers(this.store.chat(turn.chatId)!, id);
     return {
       id,
       name,
@@ -2164,8 +2164,8 @@ export class Chats {
       hasCheckpoint: copy !== null || hasCheckpoint,
       sandbox: sandbox || byItself !== undefined,
       // What the user trusted and allowed was for their own files. Those of others can do something else.
-      settings: ofOthers ? [] : byItself || isOnPull ? settings.texts.map(onlyForbids) : settings.texts,
-      servers: ofOthers || byItself || isOnPull ? [] : settings.servers,
+      settings: ofOthers ? [] : byItself || hasOthers ? settings.texts.map(onlyForbids) : settings.texts,
+      servers: ofOthers || byItself || hasOthers ? [] : settings.servers,
       allowRules: ofOthers || byItself ? [] : rulesFor(allowed, agentId),
     };
   }
@@ -2186,9 +2186,9 @@ export class Chats {
     return head;
   }
 
-  /** The copies of a team begin with what its lead has. */
-  private isOnPull({ lead, repositories }: Chat, repositoryId: string) {
-    return (lead ? this.store.chat(lead.chatId)!.repositories : repositories).some((one) => one.repositoryId === repositoryId && (one.onPull ?? one.onRemote) !== undefined);
+  /** Whether others can have written what is in the copy. The copies of a team begin with what its lead has. */
+  private isOfOthers({ lead, repositories }: Chat, repositoryId: string) {
+    return (lead ? this.store.chat(lead.chatId)!.repositories : repositories).some((one) => one.repositoryId === repositoryId && hasOfOthers(one));
   }
 
   private setOnPull(chatId: string, repositoryId: string, change: (onPull: NonNullable<ChatRepository['onPull']>) => ChatRepository['onPull']) {
@@ -2878,7 +2878,7 @@ function aboutCopies(chat: Chat, repositories: TurnRepository[], { subjects, bra
   const intro = lines.length && repositories.length > 1
     ? `You work in copies of ${repositories.length} repositories of the user, so you cannot disturb what they are doing. You start in the first one. Read and change only the copies, also`
     : 'You work in a copy of the user’s project, so you cannot disturb what they are doing. Read and change only the copy, also';
-  return [`${intro} when the user names a path in their own folder.`, ...lines, `Other projects of the user are not beside your copy. Look for them beside ${repositories[0]!.origin}, only to read.`, 'After your turn the user sees everything that you changed, and Puffin commits it to their branch when they accept it. So do not commit, merge, push or change branches unless the user asks for that.', 'Each copy has a git repository of its own. It began with all branches and tags of the user, and what they do to theirs comes in when a turn begins. What you do to branches stays in your copy; when the user needs those commits, push them or say where they are. Their stash is not in it: ask when you need something from there.'].join('\n');
+  return [`${intro} when the user names a path in their own folder.`, ...lines, `Other projects of the user are not beside your copy. Look for them beside ${repositories[0]!.origin}, only to read.`, 'After your turn the user sees everything that you changed, and Puffin commits it to their branch when they accept it. Until then it is only in your copy and on no branch of theirs, so say it that way. So do not commit, merge, push or change branches unless the user asks for that.', 'Each copy has a git repository of its own. It began with all branches and tags of the user, and what they do to theirs comes in when a turn begins. What you do to branches stays in your copy; when the user needs those commits, push them or say where they are. Their stash is not in it: ask when you need something from there.'].join('\n');
 }
 
 /** So that it starts nothing twice, and does not send the user to a terminal. */
