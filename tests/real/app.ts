@@ -261,7 +261,11 @@ export class RealApp {
   async until(status: string) {
     // What the agent changed waits for Accept then.
     const now = () => chatStatus(this.chat).text;
-    await expect.poll(() => (status === 'Done' && now() === 'Ready to accept' ? 'Done' : now()), { timeout: 60_000 }).toBe(status);
+    await expect.poll(() => (status === 'Done' && now() === 'Ready to accept' ? 'Done' : now()), { timeout: 60_000 }).toBe(status).catch((error: unknown) => {
+      // Its folder is gone after the test, and with a real model nobody can look at the same turn again.
+      if (error instanceof Error) error.message += `\n\nThe turn: ${JSON.stringify(this.chat.turns.at(-1))}\nIts last items: ${JSON.stringify(this.chat.items.slice(-4))}`;
+      throw error;
+    });
   }
 
   /** Answers every approval until the turn ends. Returns what was asked. */
