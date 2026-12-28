@@ -160,7 +160,7 @@ function OpenProposal({ item }: { item: TeamItem }) {
 
   const seen: string[] = [];
   return (
-    <Entering as="section" kind="grow" className="card teamplan" id={itemId} label={isMore ? 'Plan for more workers' : 'Plan for a team'}>
+    <Entering as="section" kind="grow" className="card teamplan" takesFocus id={itemId} label={isMore ? 'Plan for more workers' : 'Plan for a team'}>
       <h3>{isMore ? 'More for the team to do' : 'Plan'}</h3>
       <p>{withNames(item.note)}</p>
       <div className="tasks">

@@ -41,6 +41,8 @@ export function markSeen(keys: Iterable<string>) {
   for (const key of keys) seen.add(key);
 }
 
+export const wasSeen = (key: string) => seen.has(key);
+
 /** Lets an element enter when it is drawn for the first time, unless its key was seen before. */
 export function useEntrance(element: RefObject<Element | null>, entrance: Entrance, key: string) {
   useLayoutEffect(() => {

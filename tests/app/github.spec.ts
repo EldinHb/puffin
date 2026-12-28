@@ -62,12 +62,12 @@ test('a pasted link becomes the issue, and can be left out', async ({ garden }) 
   await box(garden).fill('Fix ');
   await paste(page, 'https://example.com/garden/greenhouse/issues/9');
   await expect(garden.view.locator('.about')).toContainText('Issue 9: Show the lowest temperature');
-  await expect(box(garden)).toHaveValue('Fix');
+  await expect(box(garden)).toHaveValue('Fix ');
   await garden.view.getByRole('button', { name: 'Leave out issue 9' }).click();
   await expect(garden.view.locator('.about')).toHaveCount(0);
   await expect(box(garden)).toBeFocused();
   // Any other text is only text.
-  await paste(page, ' https://example.com/garden');
+  await paste(page, 'https://example.com/garden');
   await expect(box(garden)).toHaveValue('Fix https://example.com/garden');
 
   // And in the palette it opens.
@@ -246,6 +246,11 @@ test('work goes to a new branch and becomes a pull request, in the words of the 
   await expect(said).toBeVisible();
   expect((await said.boundingBox())!.height).toBeLessThan(32); // The sign stands in the line.
   await expect(garden.view.getByRole('button', { name: 'Pull request 50: The day of the garden' })).toBeVisible();
+  await expect(garden.tab('Pull request 50')).toHaveAttribute('aria-selected', 'true');
+  await expect(garden.tab('Pull request to open')).toHaveCount(0);
+  await expect(garden.view.getByRole('region', { name: 'Pull request 50', exact: true })).toBeVisible();
+  await page.reload();
+  await expect(garden.tab('Pull request 50')).toBeVisible();
 });
 
 const main = (garden: Puffin) => garden.view.locator('.result .row.end .filled');
@@ -356,6 +361,51 @@ test('when the pull request of its branch is merged, the work goes on from main'
   await main(garden).click();
   await expect(main(garden)).toHaveText('Accept into a new branch');
   await expect(branchBox(garden)).toHaveValue('fix/two');
+});
+
+test('a name that another chat takes makes room for a free one, not under a click, and not when the user typed it', async ({ garden }) => {
+  const { page, view } = garden;
+  const chat = (name: string) => page.locator('#side [data-chat]').filter({ hasText: name });
+  await garden.say('A job, the first. Call the branch fix/same');
+  await expect(branchBox(garden)).toHaveValue('fix/same');
+  await garden.newChat();
+  await garden.say('A job, the typed one. Call the branch fix/same');
+  await branchBox(garden).fill('');
+  await branchBox(garden).fill('fix/same');
+  await garden.newChat();
+  await garden.say('A job, the last. Call the branch fix/same');
+  await expect(branchBox(garden)).toHaveValue('fix/same');
+
+  // It is accepted elsewhere while the first one is in view, and the click comes just when the name changes.
+  await chat('the first').click();
+  await expect(branchBox(garden)).toHaveValue('fix/same');
+  await branchBox(garden).focus();
+  const clicked = page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        const box = document.querySelector<HTMLInputElement>('.content[data-focus] .branchform input')!;
+        const look = () => {
+          if (box.value === 'fix/same') return void requestAnimationFrame(look);
+          box.form!.querySelector<HTMLButtonElement>('.mainway button')!.click();
+          done();
+        };
+        look();
+      }),
+  );
+  const other = page.locator('.content', { hasText: 'A job, the last' });
+  await other.locator('.mainway button').first().evaluate((one: HTMLElement) => one.click()); // Its tab is behind this one.
+  await expect(other.locator('.accepted')).toContainText('Accepted into the new branch fix/same');
+  await clicked;
+  await expect(branchBox(garden)).toHaveValue('fix/same-2');
+  expect(await selected(garden)).toBe('fix/same-2'); // As when the user came in: typing replaces it.
+  await garden.asked(view.locator('.result'));
+  await expect(view.locator('.accepted')).toHaveCount(0);
+  await shoot(garden, 'taken meanwhile');
+  await main(garden).click();
+  await expect(view.locator('.accepted')).toContainText('Accepted into the new branch fix/same-2');
+
+  await chat('the typed one').click();
+  await expect(branchBox(garden)).toHaveValue('fix/same');
 });
 
 test('a click that was meant for the button before does nothing when the main button changed', async ({ garden }) => {

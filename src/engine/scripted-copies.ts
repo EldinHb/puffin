@@ -108,6 +108,8 @@ export class ScriptedCopies implements Copies {
   private readonly copies = new Map<string, Copy>();
 
   private keptNow = KEPT;
+  /** The branches that Accept made, in all chats, by repository. */
+  private readonly made = new Map<string, Set<string>>();
 
   constructor(private readonly pace = 15) {}
 
@@ -257,7 +259,7 @@ export class ScriptedCopies implements Copies {
   }
 
   knownNames({ repositories }: ResultItem) {
-    return Promise.resolve(repositories.map(() => ({ taken: ['main', 'feature', 'fix/frost'], main: ['main'] })));
+    return Promise.resolve(repositories.map(({ repositoryId }) => ({ taken: ['main', 'feature', 'fix/frost', ...(this.made.get(repositoryId) ?? [])], main: ['main'] })));
   }
 
   /** "merged pull", "closed pull", "merged locally" (without a pull request), "by hand" (somebody opened one on GitHub), "remote moved", "branch gone", "diverged" and "to push" in the title play that of a branch that the chat made, and "no connection" that no remote answers. */
@@ -364,6 +366,7 @@ export class ScriptedCopies implements Copies {
       const refusal = refusalOf(target, this.stateIn(chat, made), newBranch) ?? (newBranch && !buildsOn?.includes(target) ? alsoHas(newBranch, target) : null);
       if (refusal) return Promise.reject(refusal);
     }
+    if (newBranch) for (const { repositoryId } of result.repositories) this.made.set(repositoryId, (this.made.get(repositoryId) ?? new Set()).add(newBranch));
     const accepted: Accepted[] = result.repositories.map(({ repositoryId }) => ({ repositoryId, commit: COMMIT, base: targetOf(repositoryId), branch: newBranch ?? targetOf(repositoryId), isNewBranch: !!newBranch, newer: title.includes('newer') ? 3 : 0, isElsewhere: title.includes('elsewhere'), saved: title.includes('saving') ? [{ path: 'src/frost/warning.ts', place: '/tmp/puffin-fake/kept/now/was/old/src/frost/warning.ts' }] : [] }));
     const messages = Object.fromEntries(result.repositories.map(({ repositoryId, message }) => [repositoryId, message]));
     const other = Object.entries(copy.halfDone?.messages ?? {}).find(([id, message]) => messages[id] !== message);

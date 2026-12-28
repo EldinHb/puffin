@@ -32,6 +32,7 @@ import { nameOfPointed, points, setPoint } from './pointed.ts';
 import { PointedNote } from './PointedNote.tsx';
 import { addItem, nameOf, openRepositories, placeOfTab } from './repositories.ts';
 import { sending } from './sending.ts';
+import { typesNow } from './take-focus.ts';
 import { PreviewChip } from '../studio/PreviewChip.tsx';
 import { BasedOn } from '../studio/BasedOn.tsx';
 import { Trust } from './Trust.tsx';
@@ -66,6 +67,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
     box.current?.focus();
   };
   const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== 'Enter') typesNow();
     if (event.key === 'Tab' && event.shiftKey) {
       const mode = modeOf(tabById(tabId)!);
       const next = mode && nextMode(mode.all, mode.nowId);
@@ -87,7 +89,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
       return void addFiles(key, pasted);
     }
     const address = canRead() && linkIn(event.clipboardData.getData('text'));
-    if (address) void takeAlong(tabId, address);
+    if (address) void takeAlong(tabId, address, box.current!.selectionStart);
   };
 
   // The box is emptied by sending, not by typing, so its scroll place is of an older text.
