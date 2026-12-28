@@ -115,6 +115,12 @@ const paste = (box: Locator, all: { name: string; type: string; data: string }[]
     { all, text },
   );
 
+/** Through the menu of the paperclip, to the system's dialog. */
+async function addFiles(garden: Puffin) {
+  await garden.view.getByRole('button', { name: 'Add files' }).click();
+  await garden.page.getByRole('menuitem', { name: 'Files…' }).click();
+}
+
 async function picture(garden: Puffin, name: string) {
   for (const mode of ['light', 'dark']) {
     await garden.palette(`${mode} mode`);
@@ -132,6 +138,7 @@ test('files come from the dialog, a drop and the clipboard, stay with the draft,
   await chooses(garden, [all.beds, CLIP, all.plan]);
   await box.fill('Does this fit?');
   await page.getByRole('button', { name: 'Add files' }).press('Enter');
+  await page.keyboard.press('Enter');
   await expect(draft(garden).getByRole('listitem')).toHaveCount(3);
   await expect(box).toBeFocused();
   await expect(draft(garden).getByRole('button', { name: 'Look at clip.mp4, 0:03, 34 kB' })).toBeVisible({ timeout: 25_000 });
@@ -184,8 +191,7 @@ test('files come from the dialog, a drop and the clipboard, stay with the draft,
 test('a message can be only files, and a waiting message gives them back', async ({ garden }) => {
   const all = await made(garden);
   await chooses(garden, [all.tall]);
-  const add = garden.page.getByRole('button', { name: 'Add files' });
-  await add.click();
+  await addFiles(garden);
   await expect(draft(garden).getByRole('listitem')).toHaveCount(1);
   await garden.box.press('Enter'); // Also when it is still being added.
   await garden.finished();
@@ -199,7 +205,7 @@ test('a message can be only files, and a waiting message gives them back', async
   await garden.send('Give me a long reply');
   await garden.wrote('Paragraph 1.');
   await chooses(garden, [all.plan]);
-  await add.click();
+  await addFiles(garden);
   await expect(draft(garden).getByRole('listitem')).toHaveCount(1);
   await garden.box.press('Enter');
   const waiting = garden.view.getByRole('list', { name: 'Messages that wait' });
@@ -218,13 +224,13 @@ test('what cannot be added says why, the others are added, and nothing of a file
   const { page } = garden;
   const all = await made(garden);
   await chooses(garden, [all.folder, all.logo, all.page]);
-  await page.getByRole('button', { name: 'Add files' }).click();
+  await addFiles(garden);
   await expect(page.locator('.notice')).toContainText('“mine” is a folder.');
   await expect(draft(garden).getByRole('listitem')).toHaveCount(2);
   await picture(garden, 'files-refused');
 
   await chooses(garden, Array<string>(10).fill(all.plan));
-  await page.getByRole('button', { name: 'Add files' }).click();
+  await addFiles(garden);
   await expect(page.locator('.notice')).toContainText('A message can have 10 files');
   await expect(draft(garden).getByRole('listitem')).toHaveCount(10);
   expect(await page.locator('.composer').evaluate((one) => one.scrollWidth <= one.clientWidth)).toBe(true);
@@ -242,7 +248,6 @@ test('what cannot be added says why, the others are added, and nothing of a file
 
 test('a message goes by itself once its video is looked at, but not when you type on', async ({ garden }) => {
   await chooses(garden, [CLIP]);
-  const add = garden.page.getByRole('button', { name: 'Add files' });
   await garden.box.fill('Look');
   // The looking takes as long as the test wants.
   await garden.app.evaluate(({ ipcMain }) => {
@@ -251,7 +256,7 @@ test('a message goes by itself once its video is looked at, but not when you typ
     ipcMain.handle('stills-of', () => new Promise((resolve) => (all.goOn = () => resolve({ seconds: 3, hasSound: false, pictures: [] }))));
   });
   const goOn = () => garden.app.evaluate(() => (globalThis as unknown as { goOn: () => void }).goOn());
-  await add.click();
+  await addFiles(garden);
   await expect(draft(garden)).toContainText('Looking at the video');
   await garden.box.press('Enter');
   await expect(draft(garden)).toContainText('The message goes as soon as everything is added.');
@@ -262,7 +267,7 @@ test('a message goes by itself once its video is looked at, but not when you typ
   await expect(garden.box).toHaveValue('Look at this');
   await draft(garden).getByRole('button', { name: 'Leave out clip.mp4' }).click();
 
-  await add.click();
+  await addFiles(garden);
   await expect(draft(garden)).toContainText('Looking at the video');
   await garden.box.press('Enter');
   await goOn();
@@ -283,7 +288,7 @@ test('a click has the system show the file, the menu says where it is, and one t
   });
   const shown = () => garden.app.evaluate(() => (globalThis as unknown as { shown: string[] }).shown);
   await chooses(garden, [all.beds, all.page]);
-  await page.getByRole('button', { name: 'Add files' }).click();
+  await addFiles(garden);
   await draft(garden).getByRole('button', { name: /^Look at page\.html/ }).press('Enter');
   await expect.poll(shown).toEqual(['preview-file page.html']);
   await garden.box.press('Enter');
@@ -305,7 +310,7 @@ test('rewinding gives the files back with the text, and undoing it takes them ou
   const all = await made(garden);
   await garden.say('A job');
   await chooses(garden, [all.beds, all.plan]);
-  await garden.page.getByRole('button', { name: 'Add files' }).click();
+  await addFiles(garden);
   await expect(draft(garden).getByRole('listitem')).toHaveCount(2);
   await garden.say('More of it');
   const { view } = garden;
@@ -329,7 +334,7 @@ test('a task of a team shows the files that go with it: in the plan and in its t
   const { page } = garden;
   const { beds } = await made(garden);
   await chooses(garden, [beds]);
-  await page.getByRole('button', { name: 'Add files' }).click();
+  await addFiles(garden);
   await expect(draft(garden).locator('img')).toHaveCount(1);
   await garden.send('Share a garden with a team');
 
@@ -358,8 +363,7 @@ test('a task of a team shows the files that go with it: in the plan and in its t
 test('the engine knows which files are in a draft, also after a restart, and one that is left out goes', async ({ garden }) => {
   const all = await made(garden);
   await chooses(garden, [all.beds, all.logo, all.page]);
-  const add = garden.page.getByRole('button', { name: 'Add files' });
-  await add.click();
+  await addFiles(garden);
   await expect(draft(garden).getByRole('listitem')).toHaveCount(3);
   await expect.poll(() => held(garden)).toEqual(['beds in spring.png', 'logo.svg', 'page.html']);
   await draft(garden).getByRole('button', { name: 'Leave out page.html' }).click();
@@ -384,7 +388,7 @@ test('a file that is left out after a rewind is still there for the undo, and go
   const all = await made(garden);
   await garden.say('A job');
   await chooses(garden, [all.logo]);
-  await garden.page.getByRole('button', { name: 'Add files' }).click();
+  await addFiles(garden);
   await expect(draft(garden).getByRole('listitem')).toHaveCount(1);
   await garden.say('More of it');
   const { view } = garden;
@@ -408,7 +412,7 @@ test('a file that is left out without a connection goes once there is one', asyn
   const all = await made(garden);
   await garden.say('Hello');
   await chooses(garden, [all.logo, all.page]);
-  await garden.page.getByRole('button', { name: 'Add files' }).click();
+  await addFiles(garden);
   await expect(draft(garden).getByRole('listitem')).toHaveCount(2);
   await expect.poll(() => held(garden)).toEqual(['logo.svg', 'page.html']);
 
@@ -468,7 +472,7 @@ async function sendWith(garden: Puffin, text: string, path: string, { isSent = t
   await chooses(garden, [path]);
   await garden.box.fill(text);
   const goOn = await holdAdding(garden);
-  await garden.view.getByRole('button', { name: 'Add files' }).click();
+  await addFiles(garden);
   await expect(draft(garden)).toContainText('Adding');
   if (isSent) {
     await garden.box.press('Enter');
@@ -560,7 +564,7 @@ test('after quitting, a file that cannot be added again is named', async ({ gard
   await garden.box.fill('Two of them');
   await chooses(garden, [all.logo]);
   await holdAdding(garden);
-  await garden.view.getByRole('button', { name: 'Add files' }).click();
+  await addFiles(garden);
   await paste(garden.box, [{ name: 'pasted.png', type: 'image/png', data: await drawing(garden, 20, 20, '#9cc9e8') }]);
   await expect(draft(garden).getByRole('listitem')).toHaveCount(2);
   rmSync(all.logo);
@@ -630,7 +634,7 @@ test('a video that was still being looked at when Puffin quit is looked at again
     ipcMain.handle('stills-of', () => new Promise(() => {}));
   });
   await garden.box.fill('Look');
-  await garden.view.getByRole('button', { name: 'Add files' }).click();
+  await addFiles(garden);
   await expect(draft(garden)).toContainText('Looking at the video');
   await garden.close();
   await garden.open();
@@ -654,7 +658,7 @@ test('a file that was added twice because Puffin quit goes after two days, and t
       if (channel !== 'engine:event' || event?.type !== 'reply' || !asked.has(event.id)) send(channel, ...args);
     };
   });
-  await garden.view.getByRole('button', { name: 'Add files' }).click();
+  await addFiles(garden);
   const copies = () => onDisk(garden).filter((path) => path.endsWith('/logo.svg'));
   await expect.poll(copies).toHaveLength(1);
   await expect(draft(garden)).toContainText('Adding');
@@ -716,7 +720,7 @@ for (const isChanged of [false, true])
     const all = await made(garden);
     await garden.say('A job'); // This one gets a copy, so it can be rewound.
     await chooses(garden, [all.logo]);
-    await garden.view.getByRole('button', { name: 'Add files' }).click();
+    await addFiles(garden);
     await expect(draft(garden).getByRole('listitem')).toHaveCount(1);
     await garden.say('More of it');
     await garden.view.getByRole('button', { name: 'Rewind to before this message' }).last().press('Enter');
@@ -736,7 +740,7 @@ test('a message whose file is gone from Puffin stays in its chat and names the f
   const all = await made(garden);
   await garden.say('Hello');
   await chooses(garden, [all.logo, all.page]);
-  await garden.view.getByRole('button', { name: 'Add files' }).click();
+  await addFiles(garden);
   await expect(draft(garden).getByRole('button', { name: /^Look at/ })).toHaveCount(2);
   rmSync(onDisk(garden).find((path) => path.endsWith('/logo.svg'))!);
   await garden.send('Look at these');
@@ -755,7 +759,7 @@ test('a file that begins with a dot keeps its name, also for the agent', async (
   const all = await made(garden);
   writeFileSync(join(all.folder, '.env'), 'A=1');
   await chooses(garden, [join(all.folder, '.env')]);
-  await garden.view.getByRole('button', { name: 'Add files' }).click();
+  await addFiles(garden);
   await expect(draft(garden).getByRole('button', { name: 'Look at .env, 3 bytes' })).toBeVisible();
   await garden.say('Use this');
   await expect(garden.view.locator('.sentfiles')).toContainText('.env');

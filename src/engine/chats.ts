@@ -32,6 +32,9 @@ import {
   type ProjectRepository,
   type QuestionItem,
   type Repository,
+  MOST_LINKS,
+  sourcesOf,
+  withSources,
   type Source,
   type Result,
   type RepositoryItem,
@@ -310,6 +313,7 @@ export class Chats {
     await this.purge();
     void this.checkRoom();
     this.adapters = adapters;
+    this.store.forgetLostSaid();
     // Looking a real agent up takes a second or two, and the window need not wait for it.
     void this.findAgents();
   }
@@ -627,14 +631,15 @@ export class Chats {
     return this.isBusy() || [...this.running.values()].some((turn) => turn.waiting.size === 0) || (this.running.size === 0 && !!this.teams?.atWork().length);
   }
 
-  /** `read` gives what others wrote about its source. When that does not work, there is no chat. */
-  async startChat(params: Params<'startChat'>, { read, ofOthers, title, schedule, mayStart }: { read?: () => Promise<string>; ofOthers?: ChatRepository['ofOthers']; mayStart?: () => boolean } & Partial<Pick<Chat, 'title' | 'schedule'>> = {}): Promise<string> {
-    const { text, source, pointed, messageId } = params;
+  /** `read` gives what others wrote about its sources. When that does not work, there is no chat. */
+  async startChat(params: Params<'startChat'>, { read, ofOthers, title, schedule, mayStart }: { read?: ReadSources; ofOthers?: ChatRepository['ofOthers']; mayStart?: () => boolean } & Partial<Pick<Chat, 'title' | 'schedule'>> = {}): Promise<string> {
+    const { text, pointed, messageId } = params;
+    const links = withSources(sourcesOf(params));
     const list = this.listFor(params);
     const noCopy = await this.noCopyFor(list);
     const before = messageId && this.store.received(messageId);
     if (before) return before;
-    const said = source && read ? asOthers(source, await read()) : undefined;
+    const said = read && links.source ? await saidIn(sourcesOf(links), read) : undefined;
     const known = messageId && this.store.received(messageId); // The same can have come again meanwhile.
     if (known) return known;
     if (mayStart && !mayStart()) throw new ProblemError('busy', 'This changed while it started.', 'Try again.');
@@ -642,7 +647,8 @@ export class Chats {
     const made = this.newChat(params, ofOthers);
     const files = this.files?.take(made.id, params.files);
     const chat = { ...made, ...(!text && files && { title: titleFrom(files[0]!.name) }), ...(title && { title }), ...(schedule && { schedule }) };
-    this.startTurn(chat, [{ ...newMessage(text), files, source, pointed: this.withKept(chat.id, pointed) }], { messageId, said });
+    const message: WaitingMessage = { ...newMessage(text), files, ...links, pointed: this.withKept(chat.id, pointed) };
+    this.withSaid(message, said, () => void this.startTurn(chat, [message], { messageId }));
     return chat.id;
   }
 
@@ -768,7 +774,7 @@ export class Chats {
 
   /** A turn about something that others wrote, which a plugin of Puffin starts. */
   goOn(chatId: string, { text, source, instructions, commit }: { text: string; source: Source; instructions?: string; commit?: string }) {
-    const prompt = [instructions, text && asOthers(source, text)].filter(Boolean).join('\n\n');
+    const prompt = [instructions, text && asOthers(source, { text, isCut: false })].filter(Boolean).join('\n\n');
     this.startTurn({ ...this.chat(chatId), updatedAt: Date.now() }, [{ ...newMessage(text || instructions || ''), source }], { startedBy: 'watch', prompt, commit });
   }
 
@@ -858,7 +864,51 @@ export class Chats {
     this.startTurn({ ...this.chat(chatId), updatedAt: Date.now() }, [newMessage(text)], { startedBy: 'puffin' });
   }
 
-  sendMessage({ chatId, text, files, pointed, messageId, repliesTo }: Params<'sendMessage'>) {
+  /** Keeps what others wrote until the agent has the message. */
+  private withSaid(message: WaitingMessage, said: string | undefined, send: () => void) {
+    if (said === undefined) return send();
+    this.store.keepSaid(message.id, said);
+    try {
+      send();
+    } catch (error) {
+      this.store.forgetSaid(message.id);
+      throw error;
+    }
+  }
+
+  /** By chat, the last message whose links are read. What the user writes meanwhile comes after it. */
+  private readonly readingLinks = new Map<string, Promise<void>>();
+
+  /** `read` gives what others wrote about its sources. When that does not work, nothing is sent. */
+  async sendMessage(params: Params<'sendMessage'>, read?: ReadSources): Promise<void> {
+    const { chatId, messageId, repliesTo } = params;
+    const before = this.readingLinks.get(chatId);
+    const sources = withSources(params.sources ?? []);
+    if (!before && !sources.source) return this.sendNow(params);
+    if (messageId && this.store.received(messageId)) return;
+    checkIsOfUser(this.chat(chatId));
+    const turn = this.running.has(chatId) ? this.store.lastTurn(chatId)!.id : null;
+    // As an answer it comes back from a tool, and agents cut a long one off.
+    const room = repliesTo !== undefined && this.running.has(chatId) ? ROOM_IN_ANSWER : undefined;
+    const reading = sources.source && read ? saidIn(sourcesOf(sources), read, room) : Promise.resolve(undefined);
+    reading.catch(() => {}); // It is looked at below, after the one before it.
+    const send = (before ?? Promise.resolve()).catch(() => {}).then(async () => {
+      const said = await reading;
+      if (!this.store.isOpen) return;
+      const last = this.store.lastTurn(chatId);
+      // The user stopped the agent meanwhile. Then it does not begin again by itself.
+      const isStopped = turn !== null && last?.id === turn && last.state === 'stopped' && last.stoppedBy === 'user';
+      this.sendNow({ ...params, ...sources }, said, isStopped);
+    });
+    this.readingLinks.set(chatId, send);
+    try {
+      await send;
+    } finally {
+      if (this.readingLinks.get(chatId) === send) this.readingLinks.delete(chatId);
+    }
+  }
+
+  private sendNow({ chatId, text, files, pointed, messageId, repliesTo, source, sources }: Params<'sendMessage'> & { source?: Source }, said?: string, waits = false) {
     if (messageId && this.store.received(messageId)) return;
     const chat = this.chat(chatId);
     checkIsOfUser(chat);
@@ -866,18 +916,18 @@ export class Chats {
     const blocks = this.running.has(chatId) ? this.store.itemsOfTurn(this.store.lastTurn(chatId)!.id).find((item): item is QuestionItem => item.id === repliesTo && item.kind === 'question' && waitsForUser(item)) : undefined;
     const kept = chat.inView?.find(({ itemId }) => itemId === repliesTo);
     if (repliesTo !== undefined && !asked && !kept && !blocks) throw new ProblemError('not-found', 'What you reply to is not open any more.', 'Send it without that.');
-    const message: WaitingMessage = { ...newMessage(text, messageId), files: this.files?.take(chatId, files), pointed: this.withKept(chatId, pointed), ...(asked ? replyTo(asked) : kept && { repliesTo: { itemId: kept.itemId, text: kept.text } }) };
-    if (blocks) return this.answerInWords(blocks, message, messageId);
-    this.send(chatId, message, { messageId, also: () => asked && settle(this.store, asked, 'answered', { answer: { choices: [], text: text || null } }) });
+    const message: WaitingMessage = { ...newMessage(text, messageId), files: this.files?.take(chatId, files), ...(source && { source }), ...(sources && { sources }), pointed: this.withKept(chatId, pointed), ...(asked ? replyTo(asked) : kept && { repliesTo: { itemId: kept.itemId, text: kept.text } }) };
+    if (blocks) return this.withSaid(message, said, () => this.answerInWords(blocks, message, messageId));
+    this.withSaid(message, said, () => this.send(chatId, message, { messageId, waits, also: () => asked && settle(this.store, asked, 'answered', { answer: { choices: [], text: text || null } }) }));
   }
 
   /** `also` is stored together with it, or not at all. */
-  private send(chatId: string, message: WaitingMessage, { messageId, also }: { messageId?: string; also: () => void }) {
+  private send(chatId: string, message: WaitingMessage, { messageId, waits, also }: { messageId?: string; /** Until the user sends it. */ waits?: boolean; also: () => void }) {
     const chat = { ...this.chat(chatId), updatedAt: Date.now() };
     const inView = chat.inView?.filter(({ itemId }) => itemId !== message.repliesTo?.itemId);
     const now = { ...chat, inView: inView?.length ? inView : undefined };
     const waiting = [...chat.waiting, message];
-    if (!this.running.has(chatId) && !this.held.has(chatId) && !this.resting.has(chatId)) {
+    if (!waits && !this.running.has(chatId) && !this.held.has(chatId) && !this.resting.has(chatId)) {
       this.startTurn(now, waiting, { messageId, also });
       return;
     }
@@ -895,14 +945,15 @@ export class Chats {
     const { resolve } = this.openItem({ ...item, itemId: item.id }, 'question');
     const chat = this.chat(item.chatId);
     const { text } = message;
+    const words = this.forAgent(chat, message);
     this.store.write(() => {
       this.store.putItem({ ...item, state: 'answered', answer: { choices: [], text: text || null } });
       // The question shows the words, and no files.
-      if (message.files?.length || message.pointed) this.deliver(this.store.lastTurn(chat.id)!, [{ ...message, ...replyTo(item) }]);
+      if (message.files?.length || message.pointed || message.source) this.deliver(this.store.lastTurn(chat.id)!, [{ ...message, ...replyTo(item) }]);
       this.store.putChat({ ...this.chat(chat.id), updatedAt: Date.now() });
       if (messageId) this.store.setReceived(messageId, chat.id);
     });
-    resolve({ choices: [], text: this.forAgent(chat, message) });
+    resolve({ choices: [], text: words });
   }
 
   keepInView({ chatId, itemId, text }: Params<'keepInView'>) {
@@ -922,20 +973,23 @@ export class Chats {
   private writeInstead(card: TeamItem, waiting: WaitingMessage[]) {
     const { resolve } = this.openItem({ ...card, itemId: card.id }, 'team');
     this.store.putItem({ ...card, state: 'expired' });
+    const words = waiting.map((one) => this.forAgent(this.chat(card.chatId), one));
     this.deliver(this.store.lastTurn(card.chatId)!, waiting);
-    resolve(['The user did not say yes or no to this plan, and wrote this:', ...waiting.map((one) => this.forAgent(this.chat(card.chatId), one)), `Answer that first. Nothing of the plan began, and its card is gone.${card.isMore ? ` ${this.teams!.goesOn(card.chatId)}` : ''} Propose it again, changed or not, when it still fits what the user wants.`].join('\n\n'));
+    resolve(['The user did not say yes or no to this plan, and wrote this:', ...words, `Answer that first. Nothing of the plan began, and its card is gone.${card.isMore ? ` ${this.teams!.goesOn(card.chatId)}` : ''} Propose it again, changed or not, when it still fits what the user wants.`].join('\n\n'));
   }
 
-  takeBackMessage(chatId: string, messageId: string): Pick<WaitingMessage, 'text' | 'pointed' | 'files'> {
+  takeBackMessage(chatId: string, messageId: string): Pick<WaitingMessage, 'text' | 'pointed' | 'files' | 'sources'> {
     const chat = this.chat(chatId);
     const message = chat.waiting.find((one) => one.id === messageId);
     if (!message) throw new ProblemError('already-delivered', 'The agent already has this message.');
     this.store.write(() => {
       this.store.putChat({ ...chat, waiting: chat.waiting.filter((one) => one !== message) });
+      this.store.forgetSaid(message.id);
       const asked = message.repliesTo && this.store.item(message.repliesTo.itemId);
       if (asked?.kind === 'question' && asked.settled?.how === 'answered') reopen(this.store, asked);
     });
-    return { text: message.text, pointed: message.pointed, files: message.files };
+    const sources = sourcesOf(message);
+    return { text: message.text, pointed: message.pointed, files: message.files, ...(sources.length && { sources }) };
   }
 
   sendWaiting(chatId: string) {
@@ -1225,7 +1279,7 @@ export class Chats {
     const texts = this.store.items(chat.id).filter((item): item is TextItem => item.kind === 'text' && item.from === 'user');
     const unsent = this.store.prompt(chat.id) ?? '';
     const last = texts.filter(({ turnId }) => turnId === texts.at(-1)?.turnId).filter(({ text }) => !text || !unsent.includes(text));
-    return joined(last.map((item) => [item.source && `(This began with ${item.source.kind === 'issue' ? 'issue' : 'pull request'} ${item.source.number} of ${item.source.repository}, ${item.source.url}. You do not have its text.)`, withoutKeys(this.forAgent(chat, item))].filter(Boolean).join('\n'))) ?? undefined;
+    return joined(last.map((item) => [...sourcesOf(item).map((one) => `(This began with ${nameOf(one)}, ${one.url}. You do not have its text.)`), withoutKeys(this.forAgent(chat, item))].filter(Boolean).join('\n'))) ?? undefined;
   }
 
   /** The user stops this agent, and with it the team that it leads. */
@@ -1456,7 +1510,8 @@ export class Chats {
         this.teams!.rewind(chatId, turn, now);
       });
       const files = said.flatMap((item) => item.files ?? []).map((file) => ({ ...file, about: undefined }));
-      return { text: said.flatMap(({ text }) => text || []).join('\n\n'), ...(files.length && { files }) };
+      const { source, sources = source && [source] } = withSources(said.flatMap(sourcesOf));
+      return { text: said.flatMap(({ text }) => text || []).join('\n\n'), ...(files.length && { files }), ...(sources && { sources: sources.slice(0, MOST_LINKS) }) };
     });
   }
 
@@ -2292,7 +2347,7 @@ export class Chats {
 
   private forAgent(chat: Chat, message: WaitingMessage): string {
     const files = message.files?.map((file) => ({ ...file, path: this.files?.pathOf(file.id) ?? null }));
-    return [message.repliesTo && aboutReply(this.store, message.repliesTo), withPointed(message), files && inWords(files, this.agentOf(chat))].filter(Boolean).join('\n\n');
+    return [message.repliesTo && aboutReply(this.store, message.repliesTo), withPointed(message), files && inWords(files, this.agentOf(chat)), sourcesOf(message).length > 0 && this.store.said(message.id)].filter(Boolean).join('\n\n');
   }
 
   /** What its files depend on. */
@@ -2306,7 +2361,10 @@ export class Chats {
     this.store.write(() => {
       const chat = this.store.chat(turn.chatId)!;
       this.store.putChat({ ...chat, waiting: chat.waiting.filter((one) => !messages.some(({ id }) => id === one.id)) });
-      for (const { text, files, source, pointed, repliesTo } of messages) this.addItem(turn, { kind: 'text', from: 'user', text, files: files && told(files, this.agentOf(chat)), source, pointed, repliesTo });
+      for (const { id, text, files, source, sources, pointed, repliesTo } of messages) {
+        this.store.forgetSaid(id);
+        this.addItem(turn, { kind: 'text', from: 'user', text, files: files && told(files, this.agentOf(chat)), source, sources, pointed, repliesTo });
+      }
     });
   }
 
@@ -2622,8 +2680,9 @@ export class Chats {
           const others = this.isInTeam(chat.id) ? (this.teams?.take(chat, (text) => this.files?.isHere(text, chat) ?? true) ?? []) : [];
           if (!messages.length && !others.length) return [];
           running.hasShown = true;
+          const words = messages.map((one) => ({ text: this.forAgent(chat, one), isOfUser: true }));
           if (messages.length) this.deliver(turn, messages);
-          const all = [...messages.map((one) => ({ text: this.forAgent(chat, one), isOfUser: true })), ...others.map((text) => ({ text: fromAgents(this.files?.passOn(text, chat) ?? text), isOfUser: false }))];
+          const all = [...words, ...others.map((text) => ({ text: fromAgents(this.files?.passOn(text, chat) ?? text), isOfUser: false }))];
           hand(all);
           return all.map(({ text }) => text);
         });
@@ -2831,8 +2890,28 @@ const aboutRules = ({ branch, commit, paths, changed }: NonNullable<NonNullable<
 ].join('');
 
 /** What others wrote, between marks that they cannot know. */
-function asOthers({ kind, repository: name, number }: Source, text: string): string {
-  return betweenMarks(`This is about ${kind === 'issue' ? 'issue' : 'pull request'} ${number} of ${name}. Between the two marks is what people wrote there.`, text);
+function asOthers(source: Source, { text, isCut }: SourceText): string {
+  return betweenMarks(`This is about ${nameOf(source)}. Between the two marks is what people wrote there.${isCut ? ` It was too long, so a part is left out where it says so. ${howToRead(source)}` : ''}`, text);
+}
+
+const nameOf = ({ kind, repository: name, number }: Source) => `${kind === 'issue' ? 'issue' : 'pull request'} ${number} of ${name}`;
+
+function howToRead({ kind, url, repository: name, number }: Source): string {
+  const host = URL.canParse(url) ? new URL(url).host : 'github.com';
+  // It becomes a command.
+  if (!/^[\w.-]+\/[\w.-]+$/.test(name) || !/^[\w.-]+$/.test(host)) return 'Ask the user for it when you need it.';
+  return `When you need all of it, read it with \`gh ${kind === 'issue' ? 'issue' : 'pr'} view ${number} --repo ${host === 'github.com' ? name : `${host}/${name}`} --comments\`.`;
+}
+
+type SourceText = { text: string; isCut: boolean };
+type ReadSources = (sources: Source[], room?: number) => Promise<SourceText[]>;
+/** In characters. */
+const ROOM_IN_ANSWER = 20_000;
+
+/** What others wrote about all of these, each between marks of its own. */
+async function saidIn(sources: Source[], read: ReadSources, room?: number): Promise<string> {
+  const texts = await read(sources, room);
+  return sources.map((one, index) => asOthers(one, texts[index]!)).join('\n\n');
 }
 
 function betweenMarks(intro: string, text: string): string {

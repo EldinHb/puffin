@@ -3,7 +3,7 @@ import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, expect, vi } from 'vitest';
 import type { AgentAdapter, TurnInput } from '../src/engine/agents/agent.ts';
 import { gitWith } from '../src/plugins/git/engine.ts';
-import type { PullRequestItem } from '../src/protocol/index.ts';
+import type { PullRequestItem, Source } from '../src/protocol/index.ts';
 import { agentThat, eventually, firstOf, naming, online, openTrusted, start, stop, type TestClient } from './engine-client.ts';
 import { GitHubStandIn, type Repo } from './github.ts';
 import { copiesOf, git, gitIn, home, project, settled, write } from './worktree-client.ts';
@@ -63,7 +63,7 @@ export const last = <T>(values: T[]) => values.at(-1);
 export const refusal = async (asked: Promise<unknown>) => ((await asked.then(() => 'It was done.', (error: Error) => error.message)));
 
 /** A chat of which the work is accepted into the branch "warm", in these folders. */
-export async function accepted(folders = [project]) {
+export async function accepted(folders = [project], more: { sources?: Source[] } = {}) {
   const { client, projectId, repositoryId } = await opened();
   const repositories = [{ repositoryId, access: 'change' as const }];
   for (const folder of folders.slice(1)) {
@@ -71,7 +71,7 @@ export async function accepted(folders = [project]) {
     repositories.push({ repositoryId: id, access: 'change' });
   }
   work = (input) => input.repositories.forEach(({ folder }) => writeFileSync(join(folder, 'warm.txt'), 'warm\n'));
-  const { chatId } = await client.ask('startChat', { projectId, ...agentIds, repositories, text: 'Make it warm' });
+  const { chatId } = await client.ask('startChat', { projectId, ...agentIds, repositories, text: 'Make it warm', ...more });
   await settled(client, chatId, 1);
   const result = client.chat(chatId).items.find(({ kind }) => kind === 'result')!;
   await client.ask('acceptResult', { ...naming(result), newBranch: 'warm' });

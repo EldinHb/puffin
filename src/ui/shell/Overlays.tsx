@@ -12,6 +12,8 @@ import { focusInside, focusTab } from '../lib/focus.ts';
 import { enter } from '../lib/motion.ts';
 import { useStore } from '../lib/store.ts';
 import { cx, plural } from '../lib/text.ts';
+import { LinkPicker } from '../plugins/git/LinkPicker.tsx';
+import { choosing } from '../plugins/git/linking.ts';
 import { useCopy } from './copy.ts';
 import { ProjectRemoval } from './ProjectRemoval.tsx';
 import { Removal } from './Removal.tsx';
@@ -34,6 +36,7 @@ function CloseAll({ onDone }: { onDone: () => void }) {
     paneKeys.set(false);
     removal.set(null);
     leavingProject.set(null);
+    choosing.set(null);
     snack.set(null);
     const timer = setTimeout(onDone, 500);
     return () => clearTimeout(timer);
@@ -47,6 +50,7 @@ function All() {
   const hasPaneKeys = useStore(paneKeys);
   const asked = useStore(removal);
   const leaving = useStore(leavingProject);
+  const linking = useStore(choosing);
   const text = useStore(spoken);
   return (
     <>
@@ -56,6 +60,7 @@ function All() {
       {isPaletteOpen && <Palette />}
       {asked && <Removal key={asked.chatId} {...asked} />}
       {leaving && <ProjectRemoval key={leaving.projectId} {...leaving} />}
+      {linking && <LinkPicker tabId={linking.tabId} draftKey={linking.key} repositoryIds={linking.repositoryIds} />}
       <Tip />
       <div className="sr" aria-live="polite">
         {text}

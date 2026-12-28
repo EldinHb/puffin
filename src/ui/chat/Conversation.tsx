@@ -1,6 +1,6 @@
 import { memo, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import type { ChatState, Item, Problem, StepItem, TextItem, Turn } from '../../protocol/index.ts';
-import { isUnhurried, teamAsks, waitsForUser } from '../../protocol/index.ts';
+import { isUnhurried, sourcesOf, teamAsks, waitsForUser } from '../../protocol/index.ts';
 import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { markSeen } from '../lib/motion.ts';
@@ -28,7 +28,7 @@ import { Saved } from './Saved.tsx';
 import { PointedNote } from './PointedNote.tsx';
 import { SentFiles } from './Files.tsx';
 import { RepliesTo } from './RepliesTo.tsx';
-import { SourceLink } from './SourceLink.tsx';
+import { SentLinks } from './Linked.tsx';
 import { isAfter, isAtWork, otherModels, saidIn, turnsOf, whyUnanswered, type TurnView } from './turns.ts';
 import { useStickyScroll } from './useStickyScroll.ts';
 import { Work } from './Work.tsx';
@@ -224,18 +224,21 @@ const Said = memo(function Said({ item, isStreaming, unanswered, canRewind, isKe
 });
 
 /** Files, and what went along from GitHub or from a page, stand apart from the words of the user. */
-const UserText = ({ item: { text, source, pointed, files, repliesTo } }: { item: TextItem }) =>
-  source || pointed || files?.length || repliesTo ? (
+const UserText = ({ item }: { item: TextItem }) => {
+  const { text, pointed, files, repliesTo } = item;
+  const about = sourcesOf(item);
+  return about.length || pointed || files?.length || repliesTo ? (
     <div className="bubbles">
       {repliesTo && <RepliesTo to={repliesTo} />}
       {files && <SentFiles files={files} />}
       {text && <div className="bubble">{text}</div>}
-      {source && <SourceLink source={source} />}
+      {about.length > 0 && <SentLinks all={about} />}
       {pointed && <PointedNote pointed={pointed} />}
     </div>
   ) : (
     <div className="bubble">{text}</div>
   );
+};
 
 export const ENGINE_STOPPED = 'Puffin’s engine stopped while the agent was working.';
 

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CallResult, TabProps } from '../../../plugin-api/index.ts';
 import type { AnyPull, git } from '../../../plugins/git/contract.ts';
-import { toProblem } from '../../../protocol/index.ts';
+import { toProblem, type Source } from '../../../protocol/index.ts';
 import { openChat } from '../../chat/actions.ts';
 import { Markdown } from '../../chat/markdown/Markdown.tsx';
 import { Notice } from '../../chat/Notice.tsx';
@@ -15,7 +15,8 @@ import { linkProps } from '../../shell/links.ts';
 import { Slow } from '../Refused.tsx';
 import { allPulls, hasReply } from './all-pulls.ts';
 import { BeforeCard } from './BeforeCard.tsx';
-import { learn, nameOf, nameOfAuthor, pulls, read, talkAbout } from './github.ts';
+import { learn, nameOf, nameOfAuthor, pulls, read } from './github.ts';
+import { addToChat, chatName, talkAbout, useChatFor } from './linking.ts';
 import { isFreeToMerge, MergePart } from './MergeCard.tsx';
 import { Facts, usePull } from './PullFacts.tsx';
 import { PullCard, PullPart } from './PullPart.tsx';
@@ -116,6 +117,7 @@ export function SourceTab({ about: url, isInView }: TabProps) {
               Start a chat about this
             </button>
           )}
+          {source && seen.repositoryId && <AddToChat source={source} repositoryIds={seen.repositoryIds ?? [seen.repositoryId]} />}
           {isPull && !isOn && (!review || review.isOfEarlier) && seen?.repositoryId && isInView && <ReviewButton repositoryId={seen.repositoryId} url={url} />}
           <button type="button" className="text" {...linkProps(url)}>
             Open on GitHub
@@ -154,6 +156,18 @@ export function SourceTab({ about: url, isInView }: TabProps) {
 function Older({ notShown: { comments, reviews, threads }, url }: { notShown: Read['notShown']; url: string }) {
   const older = [comments && plural(comments, 'comment'), reviews && plural(reviews, 'review'), threads && `${plural(threads, 'thread')} on code`].filter((one) => one !== 0);
   return older.length > 0 && <Elsewhere url={url}>{`Older ones are not shown: ${listed(older)}.`}</Elsewhere>;
+}
+
+/** Beside what is linked there already. Only there when a chat is open that this can go with. */
+function AddToChat({ source, repositoryIds }: { source: Source; repositoryIds: string[] }) {
+  const tab = useChatFor(repositoryIds);
+  return (
+    tab && (
+      <button type="button" className="tonal" data-tip={`It goes with your next message in ${chatName(tab)}`} onClick={() => addToChat(tab, source)}>
+        Add to the chat
+      </button>
+    )
+  );
 }
 
 /** The review that the user began. There is one at a time, because each could be posted. */

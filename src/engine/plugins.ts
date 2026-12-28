@@ -4,7 +4,7 @@ import { copyFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { core, type AgentTool, type Contract, type EngineHalf, type EnginePlugin, type Host, type ToolTurn, type TopicValue } from '../plugin-api/index.ts';
 import { ports, processes, shell } from '../platform/index.ts';
-import { CORE, fieldValues, fitsField, onlyReadsWith, ProblemError, type Account, type Change, type FieldValue, type From, type GivenAccount, type Item, type Manifest, type Outside, type Place, type Plugin, type Source, type ToolChoice, type Turn } from '../protocol/index.ts';
+import { CORE, fieldValues, fitsField, onlyReadsWith, ProblemError, sourcesOf, type Account, type Change, type FieldValue, type From, type GivenAccount, type Item, type Manifest, type Outside, type Place, type Plugin, type Source, type ToolChoice, type Turn } from '../protocol/index.ts';
 import { git, gitFoldersOf, repositoryOf, withOwnSettings } from './git.ts';
 import { isWithin, keptInGit, keptPlaceOf, moveAside } from './kept.ts';
 import { logFault } from './log.ts';
@@ -220,10 +220,10 @@ export class Plugins {
   }
 
   /** What stands behind something that a chat is about. */
-  read(source: Source): Promise<string> {
+  read(sources: Source[], room?: number): Promise<{ text: string; isCut: boolean }[]> {
     const half = [...this.halves.values()].find((one) => 'read' in one);
     if (!half) throw new ProblemError('plugin-off', 'Git is turned off, so Puffin cannot read this.', 'Turn it on in Settings, or paste the text yourself.');
-    return half.read!(source);
+    return half.read!(sources, room);
   }
 
   /** The pull request that belongs to this branch now, from the plugin that knows it. */
@@ -677,9 +677,13 @@ export class Plugins {
       chats: {
         get: (chatId) => store.chat(chatId),
         of: (messageId) => store.received(messageId) ?? undefined,
+        linked: (chatId) => {
+          const all = store.items(chatId).flatMap((item) => (item.kind === 'text' && item.from === 'user' ? sourcesOf(item) : []));
+          return [...new Map(all.map((one) => [one.url, one])).values()];
+        },
         now: (chatId) => this.chats.now(chatId),
         atWork: () => this.chats.atWork(),
-        start: (params, { said, ofOthers, title, schedule, mayStart } = {}) => this.chats.startChat(params, { ofOthers, title, schedule, mayStart, ...(said !== undefined && { read: () => Promise.resolve(said) }) }),
+        start: (params, { said, ofOthers, title, schedule, mayStart } = {}) => this.chats.startChat(params, { ofOthers, title, schedule, mayStart, ...(said !== undefined && { read: () => Promise.resolve([{ text: said, isCut: false }]) }) }),
         cannotCopy: (projectId) => this.chats.cannotCopy(projectId),
         open: (params, { alone, forPull, ofOthers, onPull } = {}) => this.chats.openChat(params, alone, forPull, ofOthers, onPull),
         remove: (chatId) => this.chats.removeChat(chatId),

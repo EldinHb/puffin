@@ -4,11 +4,13 @@ import { Notice } from '../../chat/Notice.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { Words } from '../../components/Words.tsx';
 import { cx, plural } from '../../lib/text.ts';
+import type { Tab } from '../../panes/workspace.ts';
 import { useIsShown } from '../../shell/Sidebar.tsx';
 import type { Seen } from '../link.ts';
 import { Slow } from '../Refused.tsx';
 import { Fold } from './Fold.tsx';
 import { accounts, issues, nameOf, nameOfAuthor, openSource, TABS } from './github.ts';
+import { addToChat, chatName, useChatFor } from './linking.ts';
 
 /** The issues of a repository, when it is on GitHub. Its pull requests are with those of all projects. Without them, what to do about it. */
 export function GitHubLists({ repositoryId }: { repositoryId: string }) {
@@ -50,20 +52,22 @@ function Issues({ repositoryId }: { repositoryId: string }) {
   }, [typed]);
   const seen = issues.use({ repositoryId, text });
   const all = seen.value?.issues ?? [];
+  const chat = useChatFor([repositoryId]);
   return (
     <>
       {!seen.value?.problem && <input className="input finder" type="search" aria-label="Find an issue" placeholder="Find an issue" spellCheck={false} value={typed} onChange={(event) => setTyped(event.target.value)} />}
       <Nothing seen={seen} count={all.length} none={text ? 'No open issue has these words.' : 'No issue is open.'} />
       {all.map((issue) => (
-        <Row key={issue.source.url} source={issue.source} by={nameOfAuthor(issue)} says={issue.labels[0] ?? (issue.comments ? plural(issue.comments, 'comment') : '')} />
+        <Row key={issue.source.url} chat={chat} source={issue.source} by={nameOfAuthor(issue)} says={issue.labels[0] ?? (issue.comments ? plural(issue.comments, 'comment') : '')} />
       ))}
     </>
   );
 }
 
-function Row({ source, by, says }: { source: Source; by: string; says: string }) {
+function Row({ chat, source, by, says }: { chat: Tab | null; source: Source; by: string; says: string }) {
   const isShown = useIsShown(TABS[source.kind], source.url);
   return (
+    <div className="linkable">
     <button type="button" className={cx('item', isShown && 'cur')} aria-current={isShown || undefined} data-tip={`${nameOf(source)}: ${source.title}`} onClick={() => openSource(source)}>
       <Icon name="adjust" />
       <span className="t two">
@@ -79,5 +83,11 @@ function Row({ source, by, says }: { source: Source; by: string; says: string })
         </small>
       </span>
     </button>
+    {chat && (
+      <button type="button" className="icon" aria-label={`Add ${nameOf(source).toLowerCase()} to the chat`} data-tip={`Add it to your next message in ${chatName(chat)}`} onClick={() => addToChat(chat, source)}>
+        <Icon name="add" />
+      </button>
+    )}
+    </div>
   );
 }

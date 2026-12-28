@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
-import { repositoriesOf, waitsForUser, WHEN_SPECIALISTS, WITH_SPECIALISTS, withSpecialistsOf, type Agent, type AgentModel, type ChatState, type ProjectRepository, type RoundItem, type WaitingMessage, type WithSpecialists } from '../../protocol/index.ts';
+import { repositoriesOf, sourcesOf, waitsForUser, type Agent, type AgentModel, type ChatState, type ProjectRepository, type RoundItem, type WaitingMessage, WHEN_SPECIALISTS, WITH_SPECIALISTS, withSpecialistsOf, type WithSpecialists } from '../../protocol/index.ts';
 import { engineState, request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
@@ -13,12 +13,15 @@ import { openMenu, type MenuItem } from '../shell/state.ts';
 import { askedIn, ofLastTurn } from './answers.ts';
 import { attempt, modeOf, openFolder, problems, sendDraft, setLimit, setProblem, specialistsIn, startChat, stopTurn, takeBack } from './actions.ts';
 import { choices, choose, draftFrom, drafts, lastChoice, newChatLimit, resolve, setDraft, type Start } from './drafts.ts';
-import { canRead, linkIn, nameOf as nameOfSource, takeAlong } from '../plugins/git/github.ts';
+import { canRead, linkIn } from '../plugins/git/github.ts';
+import { takeAlong, undoPaste } from '../plugins/git/linking.ts';
 import { PullLine, WhyItWaits } from '../plugins/git/PullPart.tsx';
 import { PluginLines } from '../plugins/outside/slots.tsx';
-import { chooseFiles, addFiles, filesIn } from './add-files.ts';
+import { addFiles, filesIn } from './add-files.ts';
 import { DraftFiles } from './Files.tsx';
 import { coming, files, namesOf } from './files.ts';
+import { AddButton, DraftLinks } from './Linked.tsx';
+import { links, namesOf as namesOfLinks } from './linked.ts';
 import { limitChoices, limitItems, limitName, money, whyNoLimit } from './limit.ts';
 import { Programs } from './Programs.tsx';
 import { splitModels } from './models.ts';
@@ -30,7 +33,6 @@ import { addItem, nameOf, openRepositories, placeOfTab } from './repositories.ts
 import { sending } from './sending.ts';
 import { PreviewChip } from '../studio/PreviewChip.tsx';
 import { BasedOn } from '../studio/BasedOn.tsx';
-import { SourceLink } from './SourceLink.tsx';
 import { Trust } from './Trust.tsx';
 import { isAtWork, isWorking, totalUse } from './turns.ts';
 import { useLongText } from './useLongText.ts';
@@ -42,6 +44,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
   const text = useStore(drafts, (all) => all[key] ?? '');
   const isAdding = useStore(coming, (all) => all.some((one) => one.key === key));
   const hasFiles = useStore(files, (all) => Boolean(all[key])) || isAdding;
+  const hasLinks = useStore(links, (all) => Boolean(all[key]));
   const form = useRef<HTMLFormElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const isLong = useLongText(form, box, text);
@@ -69,6 +72,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
       event.preventDefault();
       mode.pick(next);
     }
+    if (event.key === 'z' && event.metaKey && !event.shiftKey && undoPaste(key)) return event.preventDefault();
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
     submit();
@@ -81,7 +85,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
       event.preventDefault();
       return void addFiles(key, pasted);
     }
-    const address = !chat && canRead() && linkIn(event.clipboardData.getData('text'));
+    const address = canRead() && linkIn(event.clipboardData.getData('text'));
     if (address) void takeAlong(tabId, address);
   };
 
@@ -91,8 +95,8 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
   }, [text]);
 
   return (
-    <form ref={form} className={cx('composer', chat && (chat.chat.repositories.length > 1 || hasFiles || isPointing || isLong) && 'stacked')} onSubmit={submit}>
-      {!chat && <About tabId={tabId} />}
+    <form ref={form} className={cx('composer', chat && (chat.chat.repositories.length > 1 || hasFiles || hasLinks || isPointing || isLong) && 'stacked')} onSubmit={submit}>
+      <DraftLinks tabId={tabId} draftKey={key} />
       {!chat && <BasedOn tabId={tabId} />}
       <PointsAt tabId={tabId} draftKey={key} />
       <DraftFiles tabId={tabId} draftKey={key} />
@@ -110,9 +114,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
       />
       <div className="row">
         <div className="chips">
-          <button type="button" className="icon" aria-label="Add files" data-tip="Add images, videos or files" onClick={() => void chooseFiles(tabId)}>
-            <Icon name="attach_file" />
-          </button>
+          <AddButton tabId={tabId} />
           {chat ? <ChatChips tabId={tabId} chat={chat} /> : <StartChips tabId={tabId} />}
         </div>
         <span className="grow" />
@@ -121,36 +123,13 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
             <Icon name="stop" filled />
           </button>
         )}
-        {(!isBusy || text.trim() || hasFiles) && (
+        {(!isBusy || text.trim() || hasFiles || hasLinks) && (
           <button className="send" aria-label="Send" data-tip="Send">
             <Icon name="arrow_upward" />
           </button>
         )}
       </div>
     </form>
-  );
-}
-
-/** What the first message takes along from GitHub. */
-function About({ tabId }: { tabId: string }) {
-  const source = useStore(choices, (all) => all[tabId]?.source);
-  if (!source) return null;
-  return (
-    <div className="about">
-      <SourceLink source={source} />
-      <button
-        type="button"
-        className="icon"
-        aria-label={`Leave out ${nameOfSource(source).toLowerCase()}`}
-        data-tip="Leave it out"
-        onClick={() => {
-          choose(tabId, { source: null });
-          focusInside(tabId);
-        }}
-      >
-        <Icon name="close" />
-      </button>
-    </div>
   );
 }
 
@@ -242,7 +221,7 @@ function OnItsWay({ chatKey, waiting = [] }: { chatKey: string; waiting?: Waitin
       {own.map((message) => (
         <li key={message.id}>
           <WaitingText message={message} />
-          <small className="dim">Sending</small>
+          <small className="dim">{message.sources.length ? `Reading ${message.sources.length > 1 ? 'the links' : 'the link'} first` : 'Sending'}</small>
         </li>
       ))}
     </ul>
@@ -275,6 +254,11 @@ function Waiting({ chat: state }: { chat: ChatState }) {
       {chat.waiting.map((message) => (
         <li key={message.id}>
           <WaitingText message={message} />
+          {sourcesOf(message).length > 0 && (
+            <small className="dim" data-tip={`About ${namesOfLinks(sourcesOf(message))}`} role="img" aria-label={`About ${namesOfLinks(sourcesOf(message))}`}>
+              <Icon name="adjust" />
+            </small>
+          )}
           {message.repliesTo && (
             <small className="dim" data-tip={`Replies to “${message.repliesTo.text}”`} role="img" aria-label={`Replies to “${message.repliesTo.text}”`}>
               <Icon name="help" />

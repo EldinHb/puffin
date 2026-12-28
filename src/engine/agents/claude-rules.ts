@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { basename, isAbsolute, join, matchesGlob, relative, resolve } from 'node:path';
 import { sendingsIn } from '../guard.ts';
 import { isInside, realPath } from '../paths.ts';
-import { readScript, RESERVED } from '../shell.ts';
+import { isNowhere, readScript, RESERVED } from '../shell.ts';
 import { changedFile, hostOf, type ToolInput } from './claude-tools.ts';
 
 // `claude` has one set of rules for a session. With several repositories, what is allowed in one may
@@ -39,7 +39,7 @@ export function placeOf(source: string, cwd: string, folders: string[]): { folde
   const found: string[] = [];
   for (const { words, writes } of commands) {
     const texts = words.map(({ text }) => text);
-    if (!writes.every(({ text, known }) => known && text === '/dev/null')) return null;
+    if (!writes.every(isNowhere)) return null;
     if (!texts.length) continue; // Between two signs, such as && and a new line.
     if (!words.every(({ known, pattern }) => known || pattern)) return null;
     if (RESERVED.has(texts[0]!) || /^(cd|pushd|popd|eval|exec|command|builtin|source|\.)$/.test(texts[0]!)) return null;

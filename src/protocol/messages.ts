@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { ToolChoice } from './accounts.ts';
 import { FieldValue, From, Plugin, PluginKey, PluginProposal } from './plugins.ts';
 import { Problem } from './problem.ts';
-import { Access, Agent, AgentMessage, Attachment, Brought, ChangedFile, Chat, ClockTime, Done, FileDiff, Item, Kept, KeptInView, Later, LowRoom, MOST_FILES, Pointed, Program, Project, ProjectRepository, Prompt, Repository, Source, Summary, Task, Turn, WorkerMode } from './records.ts';
+import { Access, Agent, AgentMessage, Attachment, Brought, ChangedFile, Chat, ClockTime, Done, FileDiff, Item, Kept, KeptInView, Later, LowRoom, MOST_FILES, MOST_LINKS, Pointed, Program, Project, ProjectRepository, Prompt, Repository, Source, Summary, Task, Turn, WorkerMode } from './records.ts';
 import { LARGEST_PASTED, fileSize } from './sizes.ts';
 import { Specialist, SpecialistDraft, WithSpecialists } from './specialists.ts';
 
@@ -16,6 +16,7 @@ const text = z.string().trim().min(1, 'Write a message first.');
 /** Ids from `addFile`, or of files that this chat has already. With them the text can be empty. */
 const files = z.array(id).max(MOST_FILES, `A message can have ${MOST_FILES} files.`).optional();
 const hasWords = ({ text, files }: { text: string; files?: string[] | undefined }) => text !== '' || !!files?.length;
+const sources = z.array(Source).min(1).max(MOST_LINKS, `A message can have ${MOST_LINKS} links.`).optional();
 const WRITE = { message: 'Write a message first.', path: ['text'] };
 const anyText = z.string().trim();
 const nothing = z.object({});
@@ -109,7 +110,7 @@ export const requests = {
    * another mix than the project has. Refused with "not-trusted" when the user has to trust one first.
    */
   startChat: {
-    params: z.strictObject({ projectId: id, agentId: id, modelId: id, effortId: id.nullable(), /** Without it: the default of the agent. */ modeId: id.optional(), limit: limit.default(null), repositories: repositories.optional(), text: anyText, files, /** The engine reads the text of it, and gives it to the agent as what others wrote. */ source: Source.optional(), /** What the user pointed at in the browser. */ pointed: Pointed.optional(), /** Without it: what `setWithSpecialists` says. */ withSpecialists: WithSpecialists.optional(), messageId }).refine(hasWords, WRITE),
+    params: z.strictObject({ projectId: id, agentId: id, modelId: id, effortId: id.nullable(), /** Without it: the default of the agent. */ modeId: id.optional(), limit: limit.default(null), repositories: repositories.optional(), text: anyText, files, /** The engine reads the text of it, and gives it to the agent as what others wrote. */ source: Source.optional(), /** All of them, instead of the one. */ sources, /** What the user pointed at in the browser. */ pointed: Pointed.optional(), /** Without it: what `setWithSpecialists` says. */ withSpecialists: WithSpecialists.optional(), messageId }).refine(hasWords, WRITE),
     result: z.object({ chatId: id }),
   },
   /** The mode that new chats with this agent start in. It comes back as `agent.defaultModeId`. */
@@ -172,11 +173,12 @@ export const requests = {
    * question that holds up the agent while nothing else does (`answeredBy`): send that id when the box says “Answer, or write something
    * else”. Without it the message waits, as it can be written before the question came. Refused with "not-found" when that is not open any more.
    */
-  sendMessage: { params: z.strictObject({ chatId: id, text: anyText, files, pointed: Pointed.optional(), messageId, repliesTo: id.optional() }).refine(hasWords, WRITE), result: nothing },
+  /** The engine reads the text of `sources` first, so with those it can take a while. Nothing is sent when one of them cannot be read. */
+  sendMessage: { params: z.strictObject({ chatId: id, text: anyText, files, sources, pointed: Pointed.optional(), messageId, repliesTo: id.optional() }).refine(hasWords, WRITE), result: nothing },
   /** Keeps a message in view, or with null takes it away. Of the same message there is one. */
   keepInView: { params: z.strictObject({ chatId: id, itemId: id, text: KeptInView.shape.text.nullable() }), result: nothing },
   /** Takes a waiting message back and returns its text, and what the user pointed at with it. Refused with "already-delivered" when it is too late. */
-  takeBackMessage: { params: z.strictObject({ chatId: id, messageId: id }), result: z.object({ text: z.string(), pointed: Pointed.optional(), files: z.array(Attachment).optional() }) },
+  takeBackMessage: { params: z.strictObject({ chatId: id, messageId: id }), result: z.object({ text: z.string(), pointed: Pointed.optional(), files: z.array(Attachment).optional(), sources }) },
   /** Sends what is still waiting after a turn was stopped or failed. */
   sendWaiting: { params: z.strictObject({ chatId: id }), result: nothing },
   /** Goes on after a turn that was stopped or failed. */
@@ -354,7 +356,7 @@ export const requests = {
    * forgets them too. What was accepted stays. With a team only when it does not work, and one that was
    * stopped only as a whole: from the message with which it began, or an earlier one. Its tasks go too. Returns what the user wrote, for the draft.
    */
-  rewind: { params: z.strictObject({ chatId: id, turnId: id }), result: z.object({ text: z.string(), /** Of those messages. They can be sent again with their ids. */ files: z.array(Attachment).optional() }) },
+  rewind: { params: z.strictObject({ chatId: id, turnId: id }), result: z.object({ text: z.string(), /** Of those messages. They can be sent again with their ids. */ files: z.array(Attachment).optional(), /** At most so many as one message can have. */ sources }) },
   /** Possible while `chat.rewoundAt` is set. */
   undoRewind: { params: z.strictObject({ chatId: id }), result: savedFiles },
   /** Everything that Puffin took away or replaced and still has, newest first. Reading it can take a second. */

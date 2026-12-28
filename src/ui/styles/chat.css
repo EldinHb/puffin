@@ -458,6 +458,13 @@ button.step:hover > b { text-decoration: underline; text-underline-offset: 3px; 
 .sourcelink .ic { width: 16px; height: 16px; flex: none; }
 .sourcelink > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .about { display: flex; align-items: center; margin: -4px 0 6px -8px; }
+ul.about { flex-wrap: wrap; gap: 4px; min-width: 0; padding: 0; list-style: none; }
+.about > li { display: flex; align-items: center; min-width: 0; max-width: 100%; }
+/* Several stand beside each other, as far as there is room. */
+.about.several > li { max-width: min(100%, 300px); }
+.composer ul.about { max-height: 136px; overflow-y: auto; scrollbar-width: thin; }
+.sentlinks { display: flex; flex-wrap: wrap; justify-content: flex-end; min-width: 0; max-width: 100%; }
+.sentlinks.several > .sourcelink { max-width: min(100%, 300px); }
 .about .sourcelink { background: var(--tertiary-container); color: var(--on-tertiary-container); min-width: 0; }
 .about span.sourcelink { cursor: default; }
 .about .icon { flex: none; }

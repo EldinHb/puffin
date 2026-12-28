@@ -26,8 +26,11 @@ export interface EngineHalf<C extends Contract> {
   withOther?(chatId: string, to: { agentId: string; modelId: string; effortId: string | null }): boolean;
   /** The pull request that this branch of the user belongs to now: the open one, or else the one with this `url`, or that has its work. Null when there is none, and also when its remote is not on GitHub. */
   pullOf?(repositoryId: string, branch: string, url: string | undefined): Promise<{ number: number; url: string; state: 'open' | 'merged' | 'closed' } | null>;
-  /** The text of something on GitHub, for a chat that is about it. The agent gets it as what others wrote. */
-  read?(source: Source): Promise<string>;
+  /**
+   * The text of things on GitHub, in the same order, for a message that is about them. The agent gets each as what others
+   * wrote. Together they are not much longer than `room` characters; `isCut` tells that something of one was left out.
+   */
+  read?(sources: Source[], room?: number): Promise<{ text: string; isCut: boolean }[]>;
   /**
    * What the agent of this chat gets beside its own tools, asked when a turn begins. They only propose
    * something to the user and change nothing, so no mode asks about them. Each name begins with "propose_".
@@ -178,6 +181,8 @@ export interface Host {
     get(chatId: string): Chat | undefined;
     /** The chat that `start` made for this message, also when a crash came before it could say so. */
     of(messageId: string): string | undefined;
+    /** What the messages of the user in it are about, each once, oldest first. */
+    linked(chatId: string): Source[];
     /** Whether an agent or its team works in it now, or all who are at it wait for the user in the middle of their turn. */
     now(chatId: string): 'still' | 'working' | 'asking';
     /** The same for all chats at once: those that are not in it are still. For who asks about many. */

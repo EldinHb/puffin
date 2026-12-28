@@ -2,6 +2,8 @@ import { toProblem, WITH_SPECIALISTS } from '../../protocol/index.ts';
 import { engineState } from '../client.ts';
 import { openChanges } from '../changes/open.ts';
 import { chooseFiles } from '../chat/add-files.ts';
+import { canRead } from '../plugins/git/github.ts';
+import { chooseLinks } from '../plugins/git/linking.ts';
 import { modeOf, newChat, openFolder, openNewChat, openPluginStart, removeChat, setLimit, specialistsIn, stopTurn } from '../chat/actions.ts';
 import { openAsks } from '../chat/Asks.tsx';
 import { askRows } from '../chat/asks.ts';
@@ -108,7 +110,7 @@ function asksCommand({ id, kind, about }: Tab): Command {
 /** For a chat with a message box. */
 function filesCommand({ id, kind, about }: Tab): Command[] {
   if (kind !== 'chat' || (about && engineState().chats.get(about)?.chat.byItself)) return [];
-  return [{ id: 'files-with-message', name: 'Add files to the message', also: 'attach image picture photo video upload screenshot', icon: 'attach_file', leaves: true, run: () => void chooseFiles(id) }];
+  return [{ id: 'files-with-message', name: 'Add files to the message', also: 'attach image picture photo video upload screenshot', icon: 'attach_file', leaves: true, run: () => void chooseFiles(id) }, { id: 'links-with-message', cannot: !canRead() && 'This needs the plugin Git, which is off.', name: 'Add an issue or pull request to the message', also: 'link github ticket several', icon: 'adjust', leaves: true, run: () => chooseLinks(id) }];
 }
 
 /** For a chat that may not have started. */

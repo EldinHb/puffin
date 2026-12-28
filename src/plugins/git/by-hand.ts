@@ -10,19 +10,25 @@ import { askFull, WATCH_QUESTIONS } from './watch-questions.ts';
 /** Not the mark of an agent: what the user writes is a word of theirs, after which the agent leaves the thread alone. */
 const markOf = (sendId: string) => `<!-- puffin-user:${sendId} -->`;
 
+interface Place {
+  at: Address;
+  number: number;
+  repositoryId: string;
+}
+
 export class ByHand {
-  constructor(private readonly tools: Tools, private readonly placeOf: (url: string) => { at: Address; number: number; repositoryId: string | null }) {}
+  constructor(private readonly tools: Tools, private readonly placeOf: (url: string) => Promise<Place>) {}
 
   /** No chat: they did it on the page of the pull request. */
-  private aboutOf(url: string): About {
-    const { at, number, repositoryId } = this.placeOf(url);
-    return { projectId: (repositoryId && projectOf(this.tools.host.projects(), repositoryId)?.id) || null, source: sourceOf({ url, repository: named(at), number }), url };
+  private aboutOf(url: string, { at, number, repositoryId }: Place): About {
+    return { projectId: projectOf(this.tools.host.projects(), repositoryId)?.id ?? null, source: sourceOf({ url, repository: named(at), number }), url };
   }
 
   async reply({ url, threadId, sendId, text, isMeant }: { url: string; threadId: string; sendId: string; text: string; isMeant?: boolean }): Promise<{ url: string }> {
     const { github, host, out } = this.tools;
     await askAboutKeys(host, [text], isMeant);
-    const { at, number } = this.placeOf(url);
+    const place = await this.placeOf(url);
+    const { at, number } = place;
     const threads = async () => (await askFull(github, at, number)).talks;
     const thread = (await threads()).find(({ id }) => id === threadId);
     const mark = markOf(sendId);
@@ -31,7 +37,7 @@ export class ByHand {
     if (!thread || !replyTo) throw new ProblemError('not-found', 'This thread is not on GitHub any more.');
     const body = `${text.trim()}\n\n${mark}`;
     const sent = await out.send({
-      id: `reply:${sendId}`, what: 'reply', url, by: 'user', about: this.aboutOf(url), shown: (there) => ({ url: there }), words: body,
+      id: `reply:${sendId}`, what: 'reply', url, by: 'user', about: this.aboutOf(url, place), shown: (there) => ({ url: there }), words: body,
       find: async () => {
         const there = (await threads()).flatMap(({ said }) => said).find(({ isMine, raw }) => isMine && raw.includes(mark));
         if (there && !isAsSent(there.raw, body)) throw new Otherwise('reply', there.url);
@@ -44,7 +50,8 @@ export class ByHand {
 
   async solve({ url, threadId, isSolved }: { url: string; threadId: string; isSolved: boolean }) {
     const { github, out } = this.tools;
-    const { at, number } = this.placeOf(url);
+    const place = await this.placeOf(url);
+    const { at, number } = place;
     const find = async () => {
       const thread = (await askFull(github, at, number)).talks.find(({ id, kind }) => id === threadId && kind === 'thread');
       if (!thread) throw new ProblemError('not-found', 'This thread is not on GitHub any more.');
@@ -54,7 +61,7 @@ export class ByHand {
     const thing = `${what}:${threadId}`;
     if (await find()) return out.isThere(thing);
     await out.send({
-      thing, what, url, by: 'user', about: this.aboutOf(url), find,
+      thing, what, url, by: 'user', about: this.aboutOf(url, place), find,
       go: (ticket) => github.change(ticket, at, isSolved ? WATCH_QUESTIONS.resolve : WATCH_QUESTIONS.reopen, { thread: threadId }).then(() => true as const),
     }).catch(orNotSure('this'));
   }

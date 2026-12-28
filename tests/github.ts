@@ -112,6 +112,8 @@ export class GitHubStandIn {
   readonly faults: Fault[] = [];
   /** What came in, such as `POST repos/garden/greenhouse/pulls`, or the name of a question. */
   readonly calls: string[] = [];
+  /** How often `gh` was started at all, also for a computer that this one does not play. */
+  starts = 0;
   me = 'sam';
   /** Runs when it did what was asked, and before anybody hears it. */
   after: (name: string) => void = () => {};
@@ -172,6 +174,7 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
   }
 
   private answer(args: string[], input: string): { code: number; output: string; said: string } {
+    this.starts++;
     const body = JSON.parse(input || '{}') as Record<string, unknown>;
     const option = (name: string) => args[args.indexOf(name) + 1];
     if (args.includes('rate_limit')) return done({ resources: { graphql: { limit: 5000, remaining: 0, reset: Math.floor(Date.now() / 1000) } } });
@@ -204,8 +207,13 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
 
   private question(name: string, given: { owner: string; name: string; number: number; branch: string; ref: string; text: string }) {
     if (name === 'Search') {
-      const [, at, words] = /^repo:(\S+) is:issue is:open in:title,body "(.*)"$/.exec(given.text)!;
+      const [, at, words] = /^repo:(\S+) is:issue is:open in:title,body "([^"\\]*)"$/.exec(given.text)!;
       return done({ data: { search: { nodes: this.repos.get(at!)!.issues.filter(({ title }) => title.includes(words!)).map((one) => this.issue(at!, one)) } } });
+    }
+    if (name === 'Find') {
+      const [, places, , words] = /^((?:repo:\S+ )+)is:open (in:title,body "([^"\\]*)"|sort:updated-desc)$/.exec(given.text)!;
+      const all = [...places!.matchAll(/repo:(\S+)/g)].flatMap(([, at]) => this.findables(at!));
+      return done({ data: { search: { nodes: all.filter(({ title, state }) => state === 'OPEN' && title.includes(words ?? '')) } } });
     }
     if (name === 'Open') return this.open(given as never);
     if (name === 'Approved') {
@@ -253,6 +261,7 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
           pullRequest: pull ? { ...this.about(at, pull), mergeStateStatus: pull.mergeState ?? 'CLEAN', isMergeQueueEnabled: repo.hasQueue ?? false, mergedBy: pull.mergedBy ? { login: pull.mergedBy } : null, mergeCommit: pull.merged ?? null, timelineItems: { nodes: pull.baseChangedAt ? [{ createdAt: pull.baseChangedAt }] : [] } } : null,
         } } });
       }
+      case 'One': return answer({ issueOrPullRequest: this.findables(at).find(({ number }) => number === given.number) ?? null });
       case 'Issues': return answer({ issues: { nodes: repo.issues.map((one) => this.issue(at, one)) } });
       case 'Pulls': return answer({ pullRequests: { nodes: repo.pulls.filter(({ state }) => state === 'OPEN').map((one) => ({
         number: one.number, url: urlOf(at, one), title: one.title, isDraft: one.draft, state: one.state, updatedAt: AT, headRefName: one.head, baseRefName: one.base, viewerDidAuthor: one.author === this.me, reviewDecision: null,
@@ -284,6 +293,16 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
       }
     }
     return { code: 1, output: '', said: `The stand-in does not know the question ${name}.` };
+  }
+
+  private findables(at: string) {
+    const { issues, pulls } = this.repos.get(at)!;
+    const same = { updatedAt: AT, repository: { nameWithOwner: at } };
+    const of = ({ number, title, author }: { number: number; title: string; author: string }) => ({ ...same, number, title, viewerDidAuthor: author === this.me, author: person(author) });
+    return [
+      ...issues.map((one) => ({ __typename: 'Issue', ...of(one), url: `${URL_OF}/${at}/issues/${one.number}`, state: 'OPEN' })),
+      ...pulls.map((one) => ({ __typename: 'PullRequest', ...of(one), url: urlOf(at, one), state: one.state })),
+    ];
   }
 
   /** All open pull requests of some repositories. A name with an @ is a team, and "@garden" is one of the user. */

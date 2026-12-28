@@ -1,4 +1,4 @@
-import { Attachment, chatStatus, ProblemError, toProblem, type ChatState, type Chat, type Problem, type ResultItem } from '../../protocol/index.ts';
+import { Attachment, chatStatus, ProblemError, Source, sourcesOf, toProblem, type ChatState, type Chat, type Problem, type ResultItem } from '../../protocol/index.ts';
 import { engineState, onBack, request, showItem, subscribe } from '../client.ts';
 import { isRecord } from '../lib/check.ts';
 import { focusInside } from '../lib/focus.ts';
@@ -10,6 +10,7 @@ import { forgetUndo, say, showSnack, type Undo } from '../shell/state.ts';
 import { attempt, setProblem } from './actions.ts';
 import { addToDraft, drafts, setDraft } from './drafts.ts';
 import { filesOf, returnFiles, setFiles } from './files.ts';
+import { linksOf, returnLinks, setLinks } from './linked.ts';
 import { changedMessages, forgetMessages, markUnused } from './messages.ts';
 import { tellReplaced } from './replaced.ts';
 import { isWorking } from './turns.ts';
@@ -189,11 +190,12 @@ function forgetWhenGone({ chatId, id }: ResultItem, undo: Undo) {
 interface Taken {
   text: string;
   files: Attachment[];
+  sources: Source[];
 }
 
 /** What a rewind put in the message box, by chat. An undo takes it out again, also after a restart. */
 const taken = savedStore<Record<string, Taken>>('taken', {}, (saved) =>
-  isRecord(saved) ? Object.fromEntries(Object.entries(saved).flatMap(([id, one]) => (isRecord(one) && typeof one.text === 'string' ? [[id, { text: one.text, files: Attachment.array().safeParse(one.files).data ?? [] }]] : []))) : null,
+  isRecord(saved) ? Object.fromEntries(Object.entries(saved).flatMap(([id, one]) => (isRecord(one) && typeof one.text === 'string' ? [[id, { text: one.text, files: Attachment.array().safeParse(one.files).data ?? [], sources: Source.array().safeParse(one.sources).data ?? [] }]] : []))) : null,
 );
 
 /** Only of chats whose rewind can still be undone. */
@@ -203,10 +205,11 @@ const setTaken = (chatId: string, one: Taken) =>
 export async function rewind(chatId: string, turnId: string) {
   const before = engineState().chats.get(chatId);
   const asked = before?.items.find((item) => item.turnId === turnId && item.kind === 'text' && item.from === 'user');
-  const giveBack = ({ text, files = [] }: { text: string; files?: Attachment[] | undefined }) => {
-    setTaken(chatId, { text, files });
+  const giveBack = ({ text, files = [], sources = [] }: { text: string; files?: Attachment[] | undefined; sources?: Source[] | undefined }) => {
+    setTaken(chatId, { text, files, sources });
     addToDraft(chatId, text);
     returnFiles(chatId, files);
+    returnLinks(chatId, sources);
     focusInside(findTab('chat', chatId)?.id ?? activeTab().id);
   };
   await attempt(chatId, async () => {
@@ -216,7 +219,7 @@ export async function rewind(chatId: string, turnId: string) {
     } catch (error) {
       // The chat can be rewound although the files are not back yet. What the user wrote is not in it any more then.
       const now = engineState().chats.get(chatId);
-      if (asked?.kind === 'text' && now && now.chat.rewoundAt !== before!.chat.rewoundAt) giveBack(asked);
+      if (asked?.kind === 'text' && now && now.chat.rewoundAt !== before!.chat.rewoundAt) giveBack({ ...asked, sources: sourcesOf(asked) });
       throw error;
     }
   });
@@ -228,6 +231,7 @@ export async function undoRewind(chatId: string) {
     tellReplaced(chatId, saved);
     const back = taken.get()[chatId];
     if (back && (drafts.get()[chatId] ?? '') === back.text) setDraft(chatId, '');
+    if (back) setLinks(chatId, linksOf(chatId).filter(({ url }) => !back.sources.some((one) => one.url === url)));
     if (back) setFiles(chatId, filesOf(chatId).filter(({ id }) => !back.files.some((one) => one.id === id)));
     setProblem(chatId, undefined);
     focusInside(findTab('chat', chatId)?.id ?? activeTab().id);
