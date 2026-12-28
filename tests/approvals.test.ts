@@ -380,7 +380,7 @@ describe('it goes back to the trial', () => {
     const again = await follow(await online(), on.repositoryId);
     github.calls.length = 0;
     await eventually(() => expect(github.calls.filter((name) => name === 'Open').length).toBeGreaterThan(5));
-    expect(github.calls.filter((name) => name === 'Now').length).toBeLessThanOrEqual(1);
+    expect(github.calls.filter((name) => name === 'Now').length).toBeLessThanOrEqual(2); // One is about whether the user can merge their own.
     expect(again.trial()).toBeDefined();
     expect(at().settings.approve).toBe('by-itself');
   });

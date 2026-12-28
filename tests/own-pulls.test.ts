@@ -521,6 +521,16 @@ describe('from before', () => {
     expect(turns).toHaveLength(0);
   });
 
+  test('hidden characters in older words are shown by their number, and the cut leaves every character whole', async () => {
+    says(`A\u202E\u200B\u0007b ${'🌱'.repeat(300)}`);
+    const on = await turnedOn();
+    await eventually(() => expect(on.one()?.before?.comments).toBe(1));
+    const { text } = on.one()!.before!.from[0]!;
+    expect(text).toMatch(/^A⟨U\+202E⟩⟨U\+200B⟩⟨U\+0007⟩b 🌱+…$/u);
+    expect(text).not.toMatch(/\p{C}/u);
+    expect([...text]).toHaveLength(200);
+  });
+
   test('an older thread that is open waits beside the status of an approved one, and not in the Inbox', async () => {
     says('Old one.');
     pull.decision = 'APPROVED';

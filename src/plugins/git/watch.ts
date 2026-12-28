@@ -53,9 +53,10 @@ const MOST_AGAIN = 2;
 const LONGEST_OUTPUT = 6000;
 /** Of comments from before, in the list. */
 const MOST_FROM = 10;
+/** `text` is `visible` already, and no character is cut in two, because half of one is nothing that can be shown. */
 const firstWords = (text: string) => {
-  const line = text.replace(/\s+/g, ' ').trim();
-  return line.length > 200 ? `${line.slice(0, 199)}…` : line;
+  const line = [...text.replace(/\s+/g, ' ').trim()];
+  return line.length > 200 ? `${line.slice(0, 199).join('')}…` : line.join('');
 };
 /** What comes in this often during a round joins it. After that it is for the next one. */
 const MOST_JOINS = 5;
