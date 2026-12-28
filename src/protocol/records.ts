@@ -310,7 +310,12 @@ export const ChatRepository = ProjectRepository.extend({
    * Its copy holds this commit of someone else, such as of a pull request, and not the work of the user.
    * `base` is where that work began. Nothing of the project starts in it: no setup command, settings or hooks.
    */
-  ofOthers: z.object({ commit: z.string(), base: z.string() }).optional(),
+  ofOthers: z.object({
+    commit: z.string(),
+    base: z.string(),
+    /** What the default branch says about how its code should be, as it was at this `commit`: the paths there, and those that the work of the others changes. */
+    rules: z.object({ branch: z.string(), commit: z.string(), paths: z.array(z.string()), changed: z.array(z.string()) }).optional(),
+  }).optional(),
   /**
    * Its copy begins on the newest commit of this pull request of the user, and Accept brings the work into
    * their branch of that name. Others can have pushed there, so the hooks, allow rules and MCP servers of the
@@ -821,6 +826,16 @@ export const ReviewItem = z.object({
   commit: z.string().optional(),
   /** Whether the agent said that all of it is fine. Without comments it can still say that something stands in the way. Absent in a review of an earlier version. */
   isClean: z.boolean().optional(),
+  /** What the agent went by, for the user. None of it is posted. */
+  looked: z.object({
+    /** Its own words about what it looked at besides the change. */
+    said: z.string().nullable(),
+    /** Files that the change does not touch and that it read, as far as its steps show, and how many more. */
+    files: z.array(z.string()),
+    more: z.number().int(),
+    /** Files with rules of the project, from the default branch `branch`. `read` is what it read of them. `changed`: the pull request changes these, and the agent was not to follow its version. */
+    rules: z.object({ branch: z.string(), given: z.array(z.string()), read: z.array(z.string()), changed: z.array(z.string()) }).nullable(),
+  }).optional(),
   state: waitState,
 });
 export type ReviewItem = z.infer<typeof ReviewItem>;

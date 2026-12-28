@@ -21,7 +21,7 @@ test('before agents work on them the list says what they would do, and after one
   await expect(view.getByRole('region', { name: 'Pull requests' })).toBeFocused();
   await expect(row(garden, 'Read the forecast in parts')).toContainText('garden-planner 38 · of noor');
   await expect(group(garden, 'Waits for you').locator('.prrow').filter({ hasText: 'Read the forecast in parts' })).toContainText('The agent read it and has 2 comments');
-  await expect(group(garden, 'Waits for you').locator('.prrow b')).toHaveText([/Sort the plants/, /Faster plant names/, /Say thank you/, /Read the forecast/, /Another way/]);
+  await expect(group(garden, 'Waits for you').locator('.prrow b')).toHaveText([/Sort the plants/, /Say thank you/, /Read the forecast/, /Another way/]);
   await expect(group(garden, 'An agent is at it').locator('.prrow').filter({ hasText: 'Water the beds at night' })).toContainText('Waits until an agent is free');
   await expect(group(garden, 'Waits for others').locator('.prrow').filter({ hasText: 'A colour for each bed' })).toContainText('Checks run now');
   const done = view.getByRole('button', { name: 'Done today, 1' });
@@ -113,13 +113,47 @@ test('a thread is answered and solved here, and what was not sent stays', async 
   await expect(byAgent.getByRole('article', { name: 'Reply by you' })).toContainText('written by the agent');
 });
 
+const OLDER = 'Should the agent work on an older comment?';
+
+test('what was there before agents were on is asked on its card in the Inbox, with who wrote it and their words', async ({ garden }) => {
+  const { page, view } = garden;
+  await openAll(garden);
+  await turnOn(garden);
+  await garden.palette('inbox');
+  const one = garden.waiting.locator('.inrow').filter({ hasText: 'Faster plant names' });
+  await one.click();
+  const card = view.getByRole('region', { name: OLDER });
+  await expect(card).toContainText('It was written before you turned agents on here.');
+  await expect(card.locator('.sides > div')).toHaveText(['noorsrc/water/plan.ts“Can it also wait for the rain?”Open on GitHub']);
+  await expect(card).toContainText('Nothing is pushed or answered before your yes.');
+  for (const mode of ['dark', 'light']) {
+    await garden.palette(`${mode} mode`);
+    await garden.settled();
+    expect((await weakText(page)).weak).toEqual([]);
+    if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/older ${mode}.png` });
+  }
+  // A click that was meant for what stood there before is no answer.
+  await garden.waiting.locator('.inrow').first().click();
+  await one.click();
+  await card.getByRole('button', { name: 'Let the agent work on it' }).evaluate((button: HTMLElement) => button.click());
+  await garden.settled();
+  await expect(one).toBeVisible();
+  await garden.asked(card);
+  await card.getByRole('button', { name: 'Leave it' }).click();
+  await expect(one).toHaveCount(0);
+  await garden.openPull('Faster plant names');
+  await expect(view.getByRole('region', { name: 'What the agent does here' })).toContainText('Waits for a review of noor.');
+  await expect(card).toHaveCount(0);
+});
+
 test('one pull request has its own choice, and what was there before waits for a yes', async ({ garden }) => {
   const { page, view } = garden;
   await openAll(garden);
   await turnOn(garden);
   await garden.openPull('Faster plant names');
   const now = view.getByRole('region', { name: 'What the agent does here' });
-  await expect(now).toContainText('Should the agent look at 1 older comment?It is from before you turned agents on here.');
+  await expect(now).toContainText('Waits for a review of noor.'); // The question stands beside that.
+  await expect(view.getByRole('region', { name: OLDER })).toBeVisible();
   await now.getByRole('button', { name: 'On this pull request the agent works: Prepare, then ask me' }).press('Enter');
   await page.getByRole('menuitemradio', { name: 'Nothing' }).click();
   await expect(now).toContainText('No agent looks at this one.');
@@ -135,7 +169,9 @@ test('in a project with agents on, a round goes from the comment to the answer, 
   await turnOn(garden);
   await garden.openPull('Faster plant names');
   const now = view.getByRole('region', { name: 'What the agent does here' });
-  await now.getByRole('button', { name: 'Let the agent look at it' }).click();
+  const older = view.getByRole('region', { name: OLDER });
+  await garden.asked(older);
+  await older.getByRole('button', { name: 'Let the agent work on it' }).click();
   const card = view.getByRole('region', { name: 'The agent is done, and waits for your yes' });
   await expect(card).toContainText('Nothing is sent before your yes.', { timeout: 20_000 });
   await expect(now).toContainText('The agent is done, and waits for your yes.');
@@ -255,14 +291,14 @@ test('what waits in the list and has no card in a chat is in the Inbox, and open
   await turnOn(garden);
   await garden.palette('inbox');
   const rows = garden.waiting.locator('.inrow');
-  await expect(rows).toHaveText([/^“Sort the plants by thirst”Ready to merge/, /^“Faster plant names”1 older comment, which no agent looked at/, /^“Another way to count the leaves.*”Changed 3 times, so the agent waits for you/]);
+  await expect(rows).toHaveText([/^“Sort the plants by thirst”Ready to merge/, /^“Faster plant names”Should the agent work on an older comment/, /^“Another way to count the leaves.*”Changed 3 times, so the agent waits for you/]);
   await rows.first().click();
+  await expect(view.getByRole('region', { name: 'Approval' })).toContainText('Merge pull request 36 into main?');
   await expect(view.getByRole('heading', { name: 'Your pull request 36' })).toBeVisible();
   await expect(view.locator('.where-from .quoted')).toHaveText('“Sort the plants by thirst”');
-  await expect(view.locator('.card.ask')).toContainText('Ready to merge');
   if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/pulls in the inbox.png` });
-  await garden.asked(view.locator('.card.ask'));
-  await view.locator('.card.ask').getByRole('button', { name: 'Open the pull request' }).click();
+  await garden.asked();
+  await view.getByRole('button', { name: 'Open the pull request' }).click();
   await expect(garden.tab('Pull request 36')).toHaveAttribute('aria-selected', 'true');
   // What the agent leaves alone waits for nobody.
   await garden.openPull('Faster plant names');

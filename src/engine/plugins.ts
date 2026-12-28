@@ -685,6 +685,7 @@ export class Plugins {
         goOn: (chatId, message) => this.chats.goOn(chatId, message),
         ask: (chatId, text) => this.chats.askFor(chatId, text),
         item: (itemId) => store.item(itemId),
+        steps: (chatId) => store.items(chatId).filter((item) => item.kind === 'step'),
         addItem: (chatId, item, id = newId()) => {
           if (store.item(id)) return id;
           const turn = store.lastTurn(chatId);

@@ -14,8 +14,9 @@ import { cx, listed, plural, when } from '../../lib/text.ts';
 import { linkProps } from '../../shell/links.ts';
 import { Slow } from '../Refused.tsx';
 import { allPulls, hasReply } from './all-pulls.ts';
+import { BeforeCard } from './BeforeCard.tsx';
 import { learn, nameOf, nameOfAuthor, pulls, read, talkAbout } from './github.ts';
-import { MergePart } from './MergeCard.tsx';
+import { isFreeToMerge, MergePart } from './MergeCard.tsx';
 import { Facts, usePull } from './PullFacts.tsx';
 import { PullCard, PullPart } from './PullPart.tsx';
 import { Elsewhere, Thread } from './Thread.tsx';
@@ -99,9 +100,10 @@ export function SourceTab({ about: url, isInView }: TabProps) {
               </p>
             </div>
             {pull && <Facts pull={pull} />}
+            {any && place && any.state === 'open' && <MergePart pull={any} place={place} isPaused={all!.isPaused} />}
             {any && isOn && any.state === 'open' && <PullPart pull={any} isPaused={all!.isPaused} place={place} />}
             {place && isOn && place.wentBack?.source?.url === source.url && <WentBackNote place={place} isAt="pull" />}
-            {any && isOn && any.state === 'open' && <MergePart pull={any} place={place} isPaused={all!.isPaused} />}
+            {any?.before && any.state === 'open' && any.own?.does !== 'nothing' && <BeforeCard pull={any} before={any.before} />}
             {review && <ReviewThere pull={review} />}
             {any?.chat?.itemId && !review && <PullCard key={any.chat.itemId} chatId={any.chat.chatId} itemId={any.chat.itemId} />}
           </>
@@ -110,7 +112,7 @@ export function SourceTab({ about: url, isInView }: TabProps) {
         {!seen && !problem && <Slow text="Asking GitHub…" />}
         <div className="row">
           {source && seen.repositoryId && (
-            <button type="button" className="filled" onClick={() => talkAbout(source, seen.repositoryId!)}>
+            <button type="button" className={any && isFreeToMerge(any) ? 'tonal' : 'filled'} onClick={() => talkAbout(source, seen.repositoryId!)}>
               Start a chat about this
             </button>
           )}

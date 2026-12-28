@@ -21,6 +21,15 @@ export function focusInside(tabId: string) {
   (box ?? tabElement(tabId))?.focus({ preventScroll: true });
 }
 
+/** For a button that goes away with what it does. What this returns gives the focus to its page then, unless it went elsewhere. */
+export function holdFocus(button: HTMLElement): () => void {
+  const page = button.closest<HTMLElement>('.scroll');
+  const hadFocus = document.activeElement === button;
+  return () => {
+    if (hadFocus && (document.activeElement === button || document.activeElement === document.body)) page?.focus({ preventScroll: true });
+  };
+}
+
 /**
  * Shows a dialog over everything and returns what closes it. Closing gives the focus back to who had it, but Chromium
  * leaves the caret in the dialog when that goes away at once, and then nothing that is typed arrives.

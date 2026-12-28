@@ -1,5 +1,6 @@
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Locator } from '@playwright/test';
 import { weakText } from './contrast.ts';
 import { expect, test, type Puffin } from './driver.ts';
 import { openAll, openSettings, row, turnOn } from './pull-lists.ts';
@@ -50,8 +51,8 @@ async function done(garden: Puffin) {
 
 const mergeAsk = async (garden: Puffin) => {
   await openSettings(garden);
-  await choice(garden, 'Merge your own').getByRole('button', { name: 'Ask me' }).click();
-  await expect(choice(garden, 'Merge your own').getByRole('button', { name: 'Ask me' })).toHaveAttribute('aria-pressed', 'true');
+  await choice(garden, 'Merge your own').getByRole('button', { name: 'Ask me when it is ready' }).click();
+  await expect(choice(garden, 'Merge your own').getByRole('button', { name: 'Ask me when it is ready' })).toHaveAttribute('aria-pressed', 'true');
 };
 const card = ({ view }: Puffin) => view.getByRole('region', { name: 'Approval' });
 
@@ -61,7 +62,7 @@ test('approving by itself is off until a yes that says as whom, by which rules, 
   await openSettings(garden);
   const approve = choice(garden, 'Approve what is safe');
   await expect(approve.getByRole('button', { name: 'Try it out first' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(choice(garden, 'Merge your own').getByRole('button', { name: 'Never' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(choice(garden, 'Merge your own').getByRole('button', { name: 'Ask me when it is ready' })).toHaveAttribute('aria-pressed', 'true');
 
   await approve.getByRole('button', { name: 'By itself' }).press('Enter');
   const ask = view.getByRole('region', { name: 'Approve without asking?' });
@@ -110,7 +111,7 @@ test('while paused nothing is approved or merged by itself, and after "Go on" it
   await garden.view.getByRole('button', { name: 'Pause pull requests' }).click();
   await openSettings(garden);
   await approveByItself(garden);
-  await choice(garden, 'Merge your own').getByRole('button', { name: 'By itself' }).click();
+  await choice(garden, 'Merge your own').getByRole('button', { name: 'Merge by itself' }).click();
   const ask = garden.view.getByRole('region', { name: 'Merge without asking?' });
   await expect(ask).toContainText('Puffin cannot know whether that person looked themselves or let an agent approve. A merge can start a release, and cannot be taken back from here.');
   await yes(garden, 'Merge without asking?', 'Merge by itself');
@@ -242,31 +243,83 @@ test('what changed after an approval comes first of its kind', async ({ garden }
   writeFileSync(file(garden, 'github-newer'), '');
   await openAll(garden);
   await expect(row(garden, CLEAN)).toContainText('Changed after Puffin approved it');
-  await expect(garden.view.getByRole('region', { name: 'Waits for you' }).locator('.prrow b').nth(2)).toContainText(CLEAN);
+  await expect(garden.view.getByRole('region', { name: 'Waits for you' }).locator('.prrow b').nth(1)).toContainText(CLEAN);
   await row(garden, CLEAN).click();
   await expect(garden.view.getByRole('button', { name: 'Review it again' })).toBeVisible();
 });
 
-test('with "Never" the tab of one that is ready says how it gets merged', async ({ garden }) => {
+test('merging one of your own is there whatever Puffin does by itself, also with agents off, and nothing is stronger', async ({ garden }) => {
   const { view } = garden;
-  await start(garden);
+  const chat = view.getByRole('button', { name: 'Start a chat about this' });
   await garden.openPull(OURS);
-  await expect(view).toContainText('By your settings Puffin never merges here');
-  await expect(view.getByRole('button', { name: 'Merge on GitHub' })).toBeVisible();
-  await both(garden, 'never');
-  expect((await weakText(garden.page)).weak).toEqual([]);
-  await view.getByRole('button', { name: 'Change in Settings' }).press('Enter');
-  await choice(garden, 'Merge your own').getByRole('button', { name: 'Ask me' }).click();
+  await expect(card(garden).getByRole('button', { name: 'Merge 36 into main as one commit' })).toBeVisible();
+  await expect(chat).toHaveClass('tonal');
+  await start(garden);
+  await openSettings(garden);
+  await choice(garden, 'Merge your own').getByRole('button', { name: 'Say nothing' }).click();
   await garden.openPull(OURS);
   await expect(card(garden)).toBeVisible();
-  await expect(view).not.toContainText('never merges here');
-  // What GitHub refuses is not offered there either.
+  // It stands above what the agent does, and above every other button.
+  const top = async (one: Locator) => (await one.boundingBox())!.y;
+  expect(await top(card(garden))).toBeLessThan(await top(view.getByRole('region', { name: 'What the agent does here' })));
+  // While Puffin would do it by itself, one click is enough to be asked.
+  await openAll(garden);
+  await view.getByRole('button', { name: 'Pause pull requests' }).click();
   await openSettings(garden);
-  await choice(garden, 'Merge your own').getByRole('button', { name: 'Never' }).click();
-  writeFileSync(file(garden, 'github-protected'), '');
+  await choice(garden, 'Merge your own').getByRole('button', { name: 'Merge by itself' }).click();
+  await yes(garden, 'Merge without asking?', 'Merge by itself');
   await garden.openPull(OURS);
-  await expect(view).toContainText('The rules of the repository do not allow it yet.');
-  await expect(view.getByRole('button', { name: 'Merge on GitHub' })).toHaveCount(0);
+  await expect(card(garden)).toBeVisible();
+  // One that GitHub does not allow yet says why, and its chat is the first thing to do.
+  await garden.openPull('A colour for each bed');
+  await expect(view).toContainText('It cannot be merged yetChecks run now.');
+  await expect(view.getByRole('button', { name: /^Merge/ })).toHaveCount(0);
+  await expect(chat).toHaveClass('filled');
+});
+
+test('what only Puffin would wait for can be gone over, after a second question that names it', async ({ garden }) => {
+  const { page, view } = garden;
+  writeFileSync(file(garden, 'github-open-comment'), '');
+  await garden.openPull(OURS);
+  const before = view.getByRole('region', { name: 'Before you merge pull request 36' });
+  await expect(before).toContainText('GitHub allows it. But:A comment is still open.');
+  await expect(card(garden)).toHaveCount(0);
+  const anyway = before.getByRole('button', { name: 'Merge anyway' });
+  await expect(anyway).toHaveClass('tonal');
+  await expect(view.getByRole('button', { name: 'Start a chat about this' })).toHaveClass('filled');
+  await both(garden, 'in the way');
+
+  // The first click asks. The second of a double one, and an Enter, say no yes to what came.
+  await garden.asked(before);
+  await anyway.click();
+  const merge = card(garden).getByRole('button', { name: 'Merge 36 into main anyway' });
+  await merge.evaluate((button: HTMLElement) => button.click());
+  await garden.settled();
+  await expect(card(garden).getByRole('heading')).toHaveText('A comment is still open. Merge into main anyway?');
+  await expect(card(garden)).not.toContainText('No comment is open');
+  await expect(card(garden).getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await both(garden, 'anyway');
+  await garden.asked(card(garden));
+  await card(garden).getByRole('button', { name: 'Cancel' }).press('Enter');
+  await expect(anyway).toBeFocused();
+  await expect(view.locator('.facts')).not.toContainText('Merged');
+
+  // Something else is in the way by the time of the yes: nothing goes.
+  await garden.asked(before);
+  await anyway.click();
+  await garden.asked(card(garden));
+  await merge.evaluate((button: HTMLElement) => ((window as unknown as { merge: HTMLElement }).merge = button));
+  writeFileSync(file(garden, 'github-protected'), '');
+  await page.evaluate(() => (window as unknown as { merge: HTMLElement }).merge.click());
+  await expect(view.getByRole('region', { name: 'Pull request 36 cannot be merged yet' })).toContainText('The rules of the repository do not allow it yet.');
+  await expect(view.getByRole('button', { name: /^Merge/ })).toHaveCount(0);
+  rmSync(file(garden, 'github-protected'));
+
+  await garden.asked(before);
+  await anyway.click();
+  await garden.asked(card(garden));
+  await merge.click();
+  await expect(view.locator('.facts')).toContainText('Merged');
 });
 
 test('approving is the strongest button only where the agent found nothing', async ({ garden }) => {
@@ -284,9 +337,6 @@ test('approving is the strongest button only where the agent found nothing', asy
 test('a merge is asked with the look of approvals, names what it does, and takes one meant click', async ({ garden }) => {
   const { page, view } = garden;
   await start(garden);
-  await garden.palette('inbox');
-  await garden.waiting.locator('.inrow').filter({ hasText: OURS }).click();
-  await expect(card(garden)).toHaveCount(0); // Not before the user chose it.
   await mergeAsk(garden);
   await garden.palette('inbox');
   const one = garden.waiting.locator('.inrow').filter({ hasText: OURS });
@@ -447,7 +497,7 @@ test('a review is approved on its card only with the whole change on it, for tha
   writeFileSync(file(garden, 'github-not-whole'), 'later');
   await openReview(garden);
   await garden.asked(review);
-  await expect(review.getByRole('button')).toHaveText(['Put away', 'Look at it']);
+  await expect(review.getByRole('button')).toHaveText(['What it looked at', 'Put away', 'Look at it']);
   rmSync(file(garden, 'github-not-whole'));
   await expect(page.locator('body')).toHaveAttribute('data-early', 'clicked');
   const change = review.getByRole('region', { name: 'The whole change' });
@@ -464,7 +514,7 @@ test('a review is approved on its card only with the whole change on it, for tha
   expect((await weakText(page)).weak).toEqual([]);
   expect(await change.evaluate((top: Element) => [top, ...top.querySelectorAll('*')].filter((one) => one.scrollWidth > one.clientWidth + 1 && one.clientWidth > 0).map((one) => one.className))).toEqual([]);
   await garden.size(1440, 900);
-  await expect(review.getByRole('button')).toHaveText(['Put away', 'Look at it', 'Approve as sam']);
+  await expect(review.getByRole('button')).toHaveText(['What it looked at', 'Put away', 'Look at it', 'Approve as sam']);
   // The agent has comments, so the way to those is the strongest button.
   await expect(review.getByRole('button', { name: 'Look at it' })).toHaveClass('filled');
   await expect(review.getByRole('button', { name: 'Approve as sam' })).toHaveClass('tonal');
@@ -485,7 +535,7 @@ test('when it changed meanwhile nothing is approved, and the card says so and wa
   const approve = review.getByRole('button', { name: 'Approve as sam' });
   const waits = async () => {
     await expect(review.getByRole('alert')).toHaveText(new RegExp(refused));
-    await expect(review.getByRole('button')).toHaveText(['Put away', 'Look at it']);
+    await expect(review.getByRole('button')).toHaveText(['What it looked at', 'Put away', 'Look at it']);
     // What was read is not what is there, so it is not shown as that.
     await expect(review.getByRole('region', { name: 'The whole change' })).toHaveCount(0);
     await expect(view).not.toContainText('so you can judge it here');
@@ -527,7 +577,7 @@ test('without the whole change, or with words of the user in its tab, there is n
     await again();
     const review = await openReview(garden);
     await expect(view).toContainText(`You cannot approve it on this card. ${says}`);
-    await expect(review.getByRole('button')).toHaveText(['Put away', 'Look at it']);
+    await expect(review.getByRole('button')).toHaveText(['What it looked at', 'Put away', 'Look at it']);
     await expect(review.getByRole('region', { name: 'The whole change' })).toHaveCount(0);
   }
   await shoot(garden, 'not whole');
@@ -540,7 +590,7 @@ test('without the whole change, or with words of the user in its tab, there is n
   await view.getByRole('textbox', { name: 'What to say on src/forecast.ts:31' }).fill('An empty forecast fails without this.');
   await openReview(garden);
   await expect(view).toContainText('You began to change this review, so it goes out from its own tab.');
-  await expect(review.getByRole('button')).toHaveText(['Put away', 'Look at it']);
+  await expect(review.getByRole('button')).toHaveText(['What it looked at', 'Put away', 'Look at it']);
 });
 
 test('all of it can be read and nothing is cut off: light, dark and Ledger, both sizes', async ({ garden }) => {
@@ -553,7 +603,7 @@ test('all of it can be read and nothing is cut off: light, dark and Ledger, both
   await settings(garden).getByRole('button', { name: 'Rules and trial' }).click();
   await garden.view.getByRole('button', { name: 'Approve these by itself from now on' }).click();
   await garden.page.locator('#side').getByRole('button', { name: 'Pull requests' }).click();
-  await choice(garden, 'Merge your own').getByRole('button', { name: 'By itself' }).click();
+  await choice(garden, 'Merge your own').getByRole('button', { name: 'Merge by itself' }).click();
   await garden.view.getByRole('region', { name: 'Merge without asking?' }).scrollIntoViewIfNeeded();
   const cut = () => page.evaluate(() => [...document.querySelectorAll('.content .scroll, .choice, .pullnow, .fullask, .approval, .approval button')].filter((one) => one.clientWidth && one.scrollWidth > one.clientWidth + 1).map((one) => one.className));
   for (const theme of ['light mode', 'dark mode', 'ledger']) {
