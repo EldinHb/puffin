@@ -1,4 +1,4 @@
-import { Attachment, chatStatus, ProblemError, toProblem, type ChatState, type Chat, type Problem, type ResultItem } from '../../protocol/index.ts';
+import { Attachment, chatStatus, ProblemError, toProblem, type ChatState, type Problem, type ResultItem } from '../../protocol/index.ts';
 import { engineState, onBack, request, showItem, subscribe } from '../client.ts';
 import { isRecord } from '../lib/check.ts';
 import { focusInside } from '../lib/focus.ts';
@@ -10,7 +10,7 @@ import { forgetUndo, say, showSnack, type Undo } from '../shell/state.ts';
 import { attempt, setProblem } from './actions.ts';
 import { addToDraft, drafts, setDraft } from './drafts.ts';
 import { filesOf, returnFiles, setFiles } from './files.ts';
-import { typeBranch, typedBranches } from './branches.ts';
+import { typeBranch } from './branches.ts';
 import { changedMessages, forgetMessages, markUnused } from './messages.ts';
 import { tellReplaced } from './replaced.ts';
 import { isWorking } from './turns.ts';
@@ -81,7 +81,7 @@ function forgetSoon({ chatId, id }: ResultItem, problem: Problem) {
   const stop = subscribe(() => engineState().chats.get(chatId) !== before && forget());
 }
 
-const naming = ({ chatId, turnId, id }: ResultItem) => ({ chatId, turnId, itemId: id });
+export const naming = ({ chatId, turnId, id }: ResultItem) => ({ chatId, turnId, itemId: id });
 
 type Sent = ReturnType<typeof changedMessages>;
 
@@ -107,21 +107,15 @@ function followMessages({ chatId, id, repositories }: ResultItem, sent: Sent) {
   looking.set(chatId, stop);
 }
 
-/** What to fill in for a new branch: what the user typed for this chat before, or else what the engine suggests. */
-export async function nameForBranch(result: ResultItem): Promise<string> {
-  const typed = typedBranches.get()[result.chatId];
-  if (typed) return typed;
-  return request('suggestBranch', naming(result)).then(({ name }) => name, () => ''); // Then the user thinks of one.
-}
-
-/** Into the branch where the work began, or into a new one, which leaves the branch and the files of the user as they are. */
-export const accept = (result: ResultItem, newBranch?: string) =>
+/** Into the branch where the work began, or into a new one, which leaves the branch and the files of the user as they are. `below`: the branches of this chat whose commits the new one has too, as the card said. */
+export const accept = (result: ResultItem, newBranch?: string, below: string[] = []) =>
   deal(result, 'Accepting', 'Accepted', async () => {
     // The rest goes where the first part went.
     const into = newBranch ?? result.repositories.find(({ accepted }) => accepted?.isNewBranch)?.accepted?.branch;
+    const buildsOn = into && !newBranch ? belowRest(result) : below; // For the rest the user said it with the first part.
     const messages = changedMessages(result);
     followMessages(result, messages);
-    await request('acceptResult', { ...naming(result), messages, ...(into && { newBranch: into }) }).catch((error: unknown) => {
+    await request('acceptResult', { ...naming(result), messages, ...(into && { newBranch: into, ...(buildsOn.length && { buildsOn }) }) }).catch((error: unknown) => {
       // The engine keeps this with the result, unless the disk is too full for that as well. It has to show all the same.
       if (error instanceof ProblemError && error.problem.code === 'disk-full' && result.state === 'open') showItem({ ...result, problem: error.problem });
       throw error;
@@ -130,6 +124,25 @@ export const accept = (result: ResultItem, newBranch?: string) =>
     typeBranch(result.chatId, '');
     setProblem(result.chatId, undefined); // Such as that this had to be finished first.
   });
+
+/** The branches of the chat on which what is not accepted yet stands. */
+function belowRest({ chatId, repositories }: ResultItem): string[] {
+  const waiting = repositories.filter(({ accepted }) => !accepted).map(({ repositoryId }) => repositoryId);
+  const chat = engineState().chats.get(chatId)?.chat;
+  return [...new Set((chat?.repositories ?? []).flatMap(({ repositoryId, worktree, branches }) => (waiting.includes(repositoryId) && branches?.some(({ name }) => name === worktree?.target) ? [worktree!.target!] : [])))];
+}
+
+/** Puts the work that is not accepted yet on another branch of the chat, or with null on the default one. The branches without which it cannot be there, or null when it did not work. */
+export async function moveTo(result: ResultItem, branch: string | null): Promise<string[] | null> {
+  let missing: string[] | null = null;
+  await deal(result, 'Putting it on another branch', null, async () => {
+    const places = result.repositories.map(({ repositoryId }) => ({ repositoryId, branch }));
+    missing = (await request('chooseBranch', { chatId: result.chatId, places })).buildsOn;
+    renew(result);
+    if (!missing.length) say('The work is there now. Look at it, then accept.');
+  });
+  return missing;
+}
 
 /** How often a result became something else under the same id, so that its lines are read again. */
 export const renewed = createStore<Record<string, number | undefined>>({});
@@ -241,10 +254,4 @@ export async function undoRewind(chatId: string) {
     setProblem(chatId, undefined);
     focusInside(findTab('chat', chatId)?.id ?? activeTab().id);
   });
-}
-
-/** The branch that Accept brings everything into, or null when there is not one for all. */
-export function targetOf(chat: Chat | undefined, { repositories }: ResultItem): string | null {
-  const targets = new Set(repositories.map((one) => chat?.repositories.find(({ repositoryId }) => repositoryId === one.repositoryId)?.worktree?.target ?? null));
-  return targets.size === 1 ? [...targets][0]! : null;
 }

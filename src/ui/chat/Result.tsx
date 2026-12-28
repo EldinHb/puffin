@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { isUnhurried, resultStatus, type ChangedFile, type ChangedRepository, type Problem, type ResultItem, type StatusIcon, type TestRun } from '../../protocol/index.ts';
 import { openChanges } from '../changes/open.ts';
 import { useEngine } from '../client.ts';
@@ -7,12 +7,12 @@ import { Icon } from '../components/Icon.tsx';
 import { WorkingMark } from '../components/Mark.tsx';
 import { Words } from '../components/Words.tsx';
 import { useSaidOnce } from '../lib/once.ts';
-import { drawNow } from '../lib/focus.ts';
 import { placeOf } from '../lib/places.ts';
 import { useStore } from '../lib/store.ts';
 import { canRunText, listed, plainOutput, plural } from '../lib/text.ts';
-import { canRead, useIsOnGitHub } from '../plugins/git/github.ts';
+import { canRead } from '../plugins/git/github.ts';
 import { draftPulls, useCall } from '../plugins/git/proposals.ts';
+import { PushToPull } from '../plugins/git/PushToPull.tsx';
 import { PluginLines } from '../plugins/outside/slots.tsx';
 import { openRepositorySettings } from '../settings/open.ts';
 import { openMenu } from '../shell/state.ts';
@@ -20,13 +20,13 @@ import { CommitMessage } from './CommitMessage.tsx';
 import { openPreview, studioOf } from '../studio/studio.ts';
 import { useMade } from '../team/follow.ts';
 import { notDone, redBefore, teamNotes } from '../team/notes.ts';
-import { typeBranch } from './branches.ts';
+import { AcceptWays } from './AcceptWays.tsx';
 import { Entering } from './Entering.tsx';
 import { messageGroups } from './messages.ts';
 import { notesOn, withoutTests } from './notes.ts';
 import { Notice } from './Notice.tsx';
 import { nameOf } from './repositories.ts';
-import { accept, bringBack, dealings, lookAgain, nameForBranch, solve, targetOf, throwAway } from './results.ts';
+import { accept, bringBack, dealings, lookAgain, solve, throwAway } from './results.ts';
 import { Saved } from './Saved.tsx';
 import { isAtWork } from './turns.ts';
 
@@ -241,18 +241,11 @@ function OpenResult({ item }: { item: ResultItem }) {
   const notes = chat && notesOn(item, chat, repositories, saysNoTests);
   const { text, icon } = resultStatus(item);
   const isPart = item.state === 'partly-accepted';
-  const target = targetOf(chat, item);
   const isWaiting = dealing?.isBusy ?? false;
   const needsUpdate = isBehind(item.problem);
   const clashing = item.repositories.find(({ clashes, accepted }) => clashes?.length && !accepted);
   const copy = clashing && chat?.repositories.find(({ repositoryId }) => repositoryId === clashing.repositoryId)?.worktree?.folder;
   const groups = messageGroups(item);
-  const [branch, setBranch] = useState<string | null>(null);
-  const more = useRef<HTMLButtonElement>(null);
-  const isOnGitHub = useIsOnGitHub(item.repositories[0]!.repositoryId) && canRead();
-  const canBranch = !isPart && !needsUpdate && icon !== 'working';
-  const isNaming = canBranch && branch !== null;
-  const nameBranch = () => void nameForBranch(item).then(setBranch);
   const messageFor = (group: ChangedRepository[], of: string | null) => <CommitMessage chatId={item.chatId} repositories={group} of={of} isWaiting={isWaiting} />;
 
   return (
@@ -291,25 +284,7 @@ function OpenResult({ item }: { item: ResultItem }) {
       )}
       <StillOpen item={item} />
       <Trouble item={item} />
-      {!isBusy && !isPart && !needsUpdate && !isNaming && <p className="dim">These changes are in a copy. Your project only changes when you accept them.</p>}
-      {!isBusy && isNaming && (
-        <NewBranch
-          name={branch}
-          isInEach={item.repositories.length > 1}
-          isWaiting={isWaiting}
-          onName={(name) => {
-            setBranch(name);
-            typeBranch(item.chatId, name);
-          }}
-          onAccept={() => void accept(item, branch.trim().replace(/\s+/g, '-'))}
-          onClose={() => {
-            setBranch(null);
-            drawNow();
-            more.current?.focus();
-          }}
-        />
-      )}
-      {!isBusy && (isNaming ? null : (
+      {!isBusy && (isPart || needsUpdate) && (
         <div className="row end">
           {!isPart && (
             <button type="button" className="text" aria-disabled={isWaiting || undefined} onClick={() => void throwAway(item)}>
@@ -317,69 +292,19 @@ function OpenResult({ item }: { item: ResultItem }) {
             </button>
           )}
           {copy && <ByHand key={item.id} item={item} copy={copy} isWaiting={isWaiting} />}
-          {canBranch && isOnGitHub && (
-            <button ref={more} type="button" className="tonal" aria-disabled={isWaiting || undefined} onClick={nameBranch}>
-              Accept into a new branch
-            </button>
-          )}
           {isPart && isBehind(dealing?.problem ?? item.problem) ? null : needsUpdate ? (
             <button type="button" className="filled" aria-disabled={isWaiting || undefined} onClick={() => void solve(item)}>
               {clashing ? 'Let the agent go on' : item.problem?.code === 'outdated' ? 'Bring it up to date' : 'Let the agent solve it'}
             </button>
           ) : (
-            <button type="button" className={icon === 'result' || isPart ? 'filled' : 'tonal'} aria-disabled={isWaiting || undefined} onClick={() => void accept(item)}>
-              {isPart ? (item.repositories.some(({ accepted }) => accepted) ? 'Accept the rest' : 'Accept again') : target ? `Accept into ${target}` : 'Accept'}
-            </button>
-          )}
-          {canBranch && !isOnGitHub && (
-            <button
-              ref={more}
-              type="button"
-              className="icon"
-              aria-label="Another way to accept"
-              data-tip="Another way to accept"
-              aria-haspopup="menu"
-              onClick={(event) =>
-                openMenu(event.currentTarget, 'Accept', [
-                  { text: target ? `Accept into ${target}` : 'Accept', sub: 'The changes come into your own branch, on this computer only.', icon: 'check', run: () => void accept(item) },
-                  { text: 'Accept into a new branch', sub: BESIDE, icon: 'call_split', run: nameBranch },
-                ])
-              }
-            >
-              <Icon name="keyboard_arrow_down" />
+            <button type="button" className="filled" aria-disabled={isWaiting || undefined} onClick={() => void accept(item)}>
+              {item.repositories.some(({ accepted }) => accepted) ? 'Accept the rest' : 'Accept again'}
             </button>
           )}
         </div>
-      ))}
+      )}
+      {!isBusy && !isPart && !needsUpdate && <AcceptWays item={item} chat={chat} isReady={icon === 'result'} isWaiting={isWaiting} />}
     </Entering>
-  );
-}
-
-const BESIDE = 'Your own branch and files stay as they are. From there it can become a pull request.';
-
-function NewBranch({ name, isInEach, isWaiting, onName, onAccept, onClose }: { name: string; isInEach: boolean; isWaiting: boolean; onName: (name: string) => void; onAccept: () => void; onClose: () => void }) {
-  const input = useRef<HTMLInputElement>(null);
-  useEffect(() => input.current?.select(), []); // So that typing replaces it.
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (name.trim() && !isWaiting) onAccept();
-  };
-  return (
-    <form className="branchform" onSubmit={submit} onKeyDown={(event) => event.key === 'Escape' && onClose()}>
-      <label>
-        <span>New branch</span>
-        <input ref={input} className="input" autoFocus spellCheck={false} autoComplete="off" readOnly={isWaiting} value={name} onChange={(event) => onName(event.target.value)} />
-      </label>
-      <p className="dim">{isInEach && 'Each repository gets a branch with this name. '}{BESIDE}</p>
-      <div className="row end">
-        <button type="button" className="text" onClick={onClose}>
-          Cancel
-        </button>
-        <button className="filled" aria-disabled={isWaiting || !name.trim() || undefined}>
-          Accept into it
-        </button>
-      </div>
-    </form>
   );
 }
 
@@ -587,6 +512,7 @@ const NotDone = ({ item }: { item: ResultItem }) => {
 };
 
 function Accepted({ item, count }: { item: ResultItem; count: string }) {
+  const isLast = useIsLast(item);
   return (
     <Entering as="div" kind="rise" className="msg accepted" id={`${item.id}-answer`}>
       <Repositories result={item}>{WhereItWent}</Repositories>
@@ -597,6 +523,7 @@ function Accepted({ item, count }: { item: ResultItem; count: string }) {
         </button>
         <ToPullRequest item={item} />
       </div>
+      {isLast && <PushToPull item={item} />}
     </Entering>
   );
 }

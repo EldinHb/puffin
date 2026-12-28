@@ -184,12 +184,14 @@ test('without a login one line says what to do, and git goes on', async ({ garde
 
 const card = (garden: Puffin) => garden.view.locator('.proposal');
 
+const branchBox = (garden: Puffin) => garden.view.getByRole('textbox', { name: 'New branch' });
+const selected = (garden: Puffin) => branchBox(garden).evaluate((box: HTMLInputElement) => box.value.slice(box.selectionStart!, box.selectionEnd!));
+
+/** The first Accept of a chat goes into a new branch. */
 async function startNewBranch(garden: Puffin, name?: string) {
-  await garden.view.getByRole('button', { name: 'Accept into a new branch' }).press('Enter');
-  const branch = garden.view.getByRole('textbox', { name: 'New branch' });
-  await expect(branch).toBeFocused();
-  if (name) await branch.fill(name);
-  await branch.press('Enter');
+  await expect(branchBox(garden)).toHaveValue(/./);
+  if (name) await branchBox(garden).fill(name);
+  await branchBox(garden).press('Enter');
 }
 
 async function acceptInNewBranch(garden: Puffin, name?: string) {
@@ -220,12 +222,6 @@ test('a message that waits for the answers of a round says why, and Go on lets i
 test('work goes to a new branch and becomes a pull request, in the words of the user', async ({ garden }) => {
   const { page } = garden;
   await garden.say('A job for the frost warning');
-  // It can be left again, and then all is as before.
-  const button = garden.view.getByRole('button', { name: 'Accept into a new branch' });
-  await button.click();
-  await expect(garden.view.getByRole('textbox', { name: 'New branch' })).toHaveValue('warn-about-frost-on-the-day-of-the');
-  await page.keyboard.press('Escape');
-  await expect(button).toBeFocused();
   await acceptInNewBranch(garden, 'frost');
   await expect(garden.view.locator('.accepted')).toContainText('Accepted into the new branch frost');
 
@@ -252,58 +248,168 @@ test('work goes to a new branch and becomes a pull request, in the words of the 
   await expect(garden.view.getByRole('button', { name: 'Pull request 50: The day of the garden' })).toBeVisible();
 });
 
-const branchBox = (garden: Puffin) => garden.view.getByRole('textbox', { name: 'New branch' });
-const selected = (garden: Puffin) => branchBox(garden).evaluate((box: HTMLInputElement) => box.value.slice(box.selectionStart!, box.selectionEnd!));
+const main = (garden: Puffin) => garden.view.locator('.result .row.end > .filled');
+const shoot = async (garden: Puffin, name: string) => {
+  if (!process.env.PUFFIN_SHOTS) return;
+  await garden.settled();
+  await garden.page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/branch ${name}.png` });
+};
+const more = (garden: Puffin) => garden.view.getByRole('button', { name: 'Another way to accept' });
+const choose = (garden: Puffin, name: RegExp) => garden.page.getByRole('menuitem', { name }).click();
 
-test('the name that the agent suggests is there to type over, and what the user typed stays', async ({ garden }) => {
+test('the first Accept goes into a new branch with the name of the agent, and what the user typed stays', async ({ garden }) => {
   const { page, view } = garden;
   await garden.say('A job. Call the branch fix/frost');
-  const why = view.getByText('These changes are in a copy. Your project only changes when you accept them.');
-  await expect(why).toHaveCount(1);
-  const shoot = async (name: string) => process.env.PUFFIN_SHOTS && page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/branch ${name}.png` });
-  const button = view.getByRole('button', { name: 'Accept into a new branch' });
-  await expect(button).toBeVisible();
-  await shoot('card');
-  await button.press('Enter');
+  await expect(view.getByText('These changes are in a copy. Your project only changes when you accept them.')).toHaveCount(1);
   await expect(branchBox(garden)).toHaveValue('fix/frost-2'); // There is a fix/frost already.
-  expect(await selected(garden)).toBe('fix/frost-2');
-  await garden.settled();
+  await expect(main(garden)).toHaveText('Accept into a new branch');
+  await expect(view.locator('.result').getByRole('button', { name: 'Accept into main' })).toBeVisible();
+  await expect(view.getByRole('textbox', { name: 'Message' })).toBeFocused(); // The card takes no focus.
+  await shoot(garden, 'first accept');
   expect((await weakText(page)).weak).toEqual([]);
-  await shoot('form');
   // A newer suggestion comes in place of the older one, and not of what the user typed.
-  await page.keyboard.press('Escape');
   await garden.say('More. Call the branch feature');
-  await button.press('Enter');
   await expect(branchBox(garden)).toHaveValue('feature-2');
+  await view.getByRole('button', { name: 'Throw away' }).focus();
+  await page.keyboard.press('Shift+Tab');
+  expect(await selected(garden)).toBe('feature-2');
   await page.keyboard.type('mine');
   await expect(branchBox(garden)).toHaveValue('mine');
-  await page.keyboard.press('Escape');
   await garden.say('Again. Call the branch fix/other');
-  await page.reload();
-  await button.press('Enter');
   await expect(branchBox(garden)).toHaveValue('mine');
-  await branchBox(garden).press('Enter');
+  await page.reload();
+  await expect(branchBox(garden)).toHaveValue('mine');
+  await main(garden).click();
   await expect(view.locator('.accepted')).toContainText('Accepted into the new branch mine');
-  // That name is used. The next work gets its own.
-  await garden.say('And more. Call the branch fix/other');
-  await button.press('Enter');
-  await expect(branchBox(garden)).toHaveValue('fix/other');
 });
 
-test('where nothing is on GitHub both ways are behind the arrow, and say what they do', async ({ garden }) => {
+test('later work goes on in the branch of the chat, and another new one says whether it has those commits', async ({ garden }) => {
   const { page, view } = garden;
-  writeFileSync(join(garden.home, 'not-on-github'), '');
   await garden.say('A job for the frost warning');
-  const more = view.getByRole('button', { name: 'Another way to accept' });
-  await more.press('Enter');
-  await expect(page.getByRole('menuitem')).toHaveText([/Accept into main.*on this computer only/, /Accept into a new branch.*Your own branch and files stay as they are/]);
-  await expect(view.getByRole('button', { name: 'Accept into a new branch' })).toHaveCount(0);
-  if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/branch menu.png` });
-  await page.getByRole('menuitem', { name: /^Accept into a new branch/ }).click();
+  await acceptInNewBranch(garden, 'fix/one');
+  await garden.say('More. Call the branch fix/two');
+  await expect(main(garden)).toHaveText('Accept into fix/one');
+  await expect(view.locator('.result').getByRole('button', { name: 'Accept into main' })).toHaveCount(0);
+  await more(garden).click();
+  await shoot(garden, 'menu');
+  await choose(garden, /^Another new branch/);
+  await expect(page.getByRole('menuitem')).toHaveText([/Separate, from main.*Without the commits of fix\/one/, /Builds on fix\/one/]);
+  await shoot(garden, 'which');
+  await choose(garden, /^Builds on fix\/one/);
   await expect(branchBox(garden)).toBeFocused();
+  expect(await selected(garden)).toBe('fix/two');
+  await expect(view.getByText('It has the commits of fix/one too.')).toBeVisible();
+  await shoot(garden, 'builds on');
   await page.keyboard.press('Escape');
-  await expect(more).toBeFocused();
+  await expect(more(garden)).toBeFocused();
+  // Without those commits: first the result is shown there.
+  await more(garden).click();
+  await choose(garden, /^Another new branch/);
+  await choose(garden, /^Separate, from main/);
+  await expect(main(garden)).toHaveText('Accept into a new branch');
+  await expect(branchBox(garden)).toHaveValue('fix/two');
+  await expect(view.getByText('It has the commits of')).toHaveCount(0);
+  await main(garden).click();
+  await expect(view.locator('.accepted').last()).toContainText('Accepted into the new branch fix/two');
+  // And back on the first one.
+  await garden.say('And more');
+  await expect(main(garden)).toHaveText('Accept into fix/two');
+  await more(garden).click();
+  await choose(garden, /^Put it on fix\/one/);
+  await expect(main(garden)).toHaveText('Accept into fix/one');
+  await main(garden).click();
+  await expect(view.locator('.accepted').last()).toContainText('Accepted into fix/one');
 });
+
+test('work that needs the commits of its branch cannot be separate, and can go into a new branch on top', async ({ garden }) => {
+  const { view } = garden;
+  await garden.say('A job that builds on the first');
+  await acceptInNewBranch(garden, 'fix/one');
+  await garden.say('More. Call the branch fix/two');
+  await more(garden).click();
+  await choose(garden, /^Another new branch/);
+  await choose(garden, /^Separate, from main/);
+  await expect(view.getByText('This work needs the commits of fix/one, so it cannot be separate. Nothing changed.')).toBeVisible();
+  await shoot(garden, 'needs');
+  await expect(main(garden)).toHaveText('Build on fix/one');
+  await main(garden).click();
+  await main(garden).click();
+  await expect(view.locator('.accepted').last()).toContainText('Accepted into the new branch fix/two');
+});
+
+test('when the pull request of its branch is merged, the work goes on from main', async ({ garden }) => {
+  const { view } = garden;
+  await garden.say('A job with a merged pull');
+  await acceptInNewBranch(garden, 'fix/one');
+  await openPull(garden);
+  await garden.say('More. Call the branch fix/two');
+  await expect(view.getByText('Pull request 50 of fix/one is merged already, so this work needs a new branch.')).toBeVisible();
+  await expect(main(garden)).toHaveText('Go on from main');
+  await shoot(garden, 'merged');
+  await main(garden).click();
+  await expect(main(garden)).toHaveText('Accept into a new branch');
+  await expect(branchBox(garden)).toHaveValue('fix/two');
+});
+
+test('a click that was meant for the button before does nothing when the main button changed', async ({ garden }) => {
+  await garden.say('A job with a branch gone');
+  await acceptInNewBranch(garden, 'fix/one');
+  await garden.say('More. Call the branch fix/two');
+  await expect(main(garden)).toHaveText('Choose a new branch');
+  await main(garden).click();
+  // The next button stands in the same place at once, and is pressed in the same moment.
+  await garden.page.evaluate(() => {
+    const row = document.querySelector('.result .row.end')!;
+    new MutationObserver((_, watcher) => {
+      const button = row.querySelector<HTMLElement>('.filled');
+      if (button?.textContent !== 'Accept into a new branch') return;
+      watcher.disconnect();
+      button.click();
+    }).observe(row, { childList: true, subtree: true, characterData: true });
+  });
+  await choose(garden, /^Separate, from main/);
+  await expect(main(garden)).toHaveText('Accept into a new branch');
+  await garden.page.waitForTimeout(300);
+  await expect(garden.view.locator('.accepted')).toHaveCount(1);
+});
+
+/** From the newest Accept. */
+async function openPull(garden: Puffin) {
+  const { page, view } = garden;
+  await view.getByRole('button', { name: 'Make a pull request' }).click();
+  await card(garden).getByRole('button', { name: 'Look at it' }).click();
+  await view.getByRole('button', { name: 'Open pull request' }).press('Enter');
+  await expect(view.getByText('The pull request is open')).toBeVisible();
+  await page.locator('#side .item').first().click();
+}
+
+for (const isRefused of [false, true]) {
+  test(`what is accepted into the branch of a pull request is pushed there after a yes${isRefused ? ', and a refusal stays on the card' : ''}`, async ({ garden }) => {
+    const { page, view } = garden;
+    await garden.say(`A job to push${isRefused ? ', push refused' : ''}`);
+    await acceptInNewBranch(garden, 'fix/one');
+    await openPull(garden);
+    await garden.say('More');
+    await expect(view.getByText('fix/one belongs to pull request 50.')).toBeVisible();
+    await main(garden).click();
+    const push = view.getByRole('button', { name: 'Push it to pull request 50' });
+    await expect(view.getByText('Nothing is on GitHub yet: pull request 50 does not have this.')).toBeVisible();
+    await shoot(garden, 'to push');
+    await push.click();
+    const asked = page.getByRole('dialog', { name: 'Push 1 commit to pull request 50?' });
+    await expect(asked.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await expect(asked.getByRole('listitem')).toHaveCount(1);
+    await shoot(garden, 'push asks');
+    await page.keyboard.press('Escape');
+    await expect(asked).toHaveCount(0);
+    await push.click();
+    await asked.getByRole('button', { name: 'Push', exact: true }).click();
+    if (isRefused) {
+      await expect(view.getByText('Somebody pushed to this pull request since. Nothing was sent.')).toBeVisible();
+      await expect(push).toBeVisible();
+    } else await expect(view.getByText('Pushed to pull request 50.', { exact: true })).toBeVisible();
+  });
+}
 
 test('a pull request that was open already keeps what the user wrote since', async ({ garden }) => {
   const { page, view } = garden;
