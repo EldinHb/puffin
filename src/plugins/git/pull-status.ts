@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { AnyPull, WentBack } from './contract.ts';
-import { type PluginWait, type Problem, WatchItem } from '../../protocol/index.ts';
+import { type PluginWait, type Problem, type ReviewItem, WatchItem } from '../../protocol/index.ts';
 
 // Who has the ball in a pull request, and the words for it. The list, its tab and the chats all read this.
 
@@ -18,7 +18,8 @@ export const PullStatus = z.discriminatedUnion('is', [
   /** Puffin approved an earlier commit by itself, and what came since is not safe by the rules. */
   z.object({ is: z.literal('changed-after') }),
   /** A review of the agent waits. */
-  z.object({ is: z.literal('reviewed'), comments: count }),
+  /** `hasRemark`: without a comment on a line, and the agent does not say that all of it is fine. */
+  z.object({ is: z.literal('reviewed'), comments: count, hasRemark: z.boolean().optional() }),
   /** New commits came three times since the first review, so the agent does not look again by itself. */
   z.object({ is: z.literal('changed-often') }),
   /** The agent needs the user, for this reason. */
@@ -68,10 +69,17 @@ const BALL: Record<PullStatus['is'], Ball> = {
 };
 export const ballOf = ({ is }: PullStatus): Ball => BALL[is];
 
+export const asReviewed = ({ comments, isClean }: ReviewItem): PullStatus => ({ is: 'reviewed', comments: comments.length, ...(!comments.length && isClean === false && { hasRemark: true }) });
+
 /** Of work that waits to try again. `agent` is the name of who does it. */
 export const heldBy = ({ code, until }: Problem, agent = 'the agent'): PullStatus => (code === 'agent-at-limit' ? { is: 'agent-limit', agent, until: until ?? null } : { is: 'trouble' });
 
 const plural = (number: number, one: string) => `${number} ${one}${number === 1 ? '' : 's'}`;
+/** For the question before a project goes. */
+export const watchedThere = (numbers: string[]): string[] =>
+  !numbers.length ? [] : numbers.length === 1 ? [`Pull request ${numbers[0]!} is watched. That stops. On GitHub it stays as it is.`] : [`Pull requests ${new Intl.ListFormat('en-GB').format(numbers)} are watched. That stops. On GitHub they stay as they are.`];
+export const WORKED_ON = 'Agents work on its pull requests. That stops. On GitHub they stay as they are.';
+
 const listed = (names: string[]) => new Intl.ListFormat('en-GB').format(names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} others`] : names);
 
 /** "18:00" for today, "Mon 09:00" within a week, and else with the date. */
@@ -104,7 +112,7 @@ export function inWords(status: PullStatus): string {
     case 'left': return status.who.length ? `${listed(status.who)} and the agent do not agree` : STOPPED.left;
     case 'ready': return STOPPED.ready;
     case 'to-merge': return 'Ready to merge';
-    case 'reviewed': return `Reviewed. ${status.comments ? plural(status.comments, 'comment') : 'Nothing found'}`;
+    case 'reviewed': return `Reviewed. ${status.comments ? plural(status.comments, 'comment') : status.hasRemark ? 'It has a remark' : 'Nothing found'}`;
     case 'changed-often': return 'This changed 3 times since the first review';
     case 'changed-after': return 'Changed after the approval';
     case 'stopped': return STOPPED[status.why];

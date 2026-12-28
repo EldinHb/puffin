@@ -23,8 +23,8 @@ import { AllOfIt, useWholeChange } from './WholeChange.tsx';
 
 const OFF = 'The plugin Git is off. Turn it on under Plugins to go on with this.';
 
-/** `yes` is for a review of which the whole change is above it. */
-function Buttons({ item, kind, yes }: { item: PullRequestItem | ReviewItem; kind: typeof DRAFT | typeof REVIEW; yes?: { login: string; commit: string } | null }) {
+/** `yes` is for a review of which the whole change is above it. `isFine`: nothing that the agent said speaks against that. */
+function Buttons({ item, kind, yes, isFine = false }: { item: PullRequestItem | ReviewItem; kind: typeof DRAFT | typeof REVIEW; yes?: { login: string; commit: string } | null; isFine?: boolean }) {
   const { isBusy } = useCall(item.id);
   const { isInbox, give } = useAnswering();
   const row = useRef<HTMLDivElement>(null);
@@ -39,11 +39,11 @@ function Buttons({ item, kind, yes }: { item: PullRequestItem | ReviewItem; kind
       <button type="button" className="text" aria-disabled={isBusy || undefined} onClick={() => void (isInbox ? give(item.chatId, () => putAway(item), 'Put away') : drop(item))}>
         Put away
       </button>
-      <button type="button" className={yes ? 'text' : 'filled'} onClick={() => focusInside(openProposal(kind, item).id)}>
+      <button type="button" className={yes && isFine ? 'text' : 'filled'} onClick={() => focusInside(openProposal(kind, item).id)}>
         Look at it
       </button>
       {yes && item.kind === 'review' && (
-        <button type="button" className="filled" aria-disabled={isBusy || undefined} onClick={() => void give(item.chatId, () => approve(item, yes.commit), 'Approved')}>
+        <button type="button" className={isFine ? 'filled' : 'tonal'} aria-disabled={isBusy || undefined} onClick={() => void give(item.chatId, () => approve(item, yes.commit), 'Approved')}>
           {isBusy ? 'Approving…' : `Approve as ${yes.login}`}
         </button>
       )}
@@ -102,7 +102,7 @@ const MOST_COMMENTS = 5;
 
 /** `saysWhich` is for where nothing above it says which pull request this is. */
 export function ReviewCard({ item, saysWhich = true }: { item: ReviewItem; saysWhich?: boolean }) {
-  const { source, text, comments, posted, state, problem } = item;
+  const { source, text, comments, posted, state, problem, isClean } = item;
   const { isInbox } = useAnswering();
   const { problem: own } = useCall(item.id);
   const isAsked = isInbox && state === 'open' && canRead();
@@ -140,7 +140,7 @@ export function ReviewCard({ item, saysWhich = true }: { item: ReviewItem; saysW
     <Entering as="section" kind="grow" className="card proposal" id={item.id} label="Review to look at">
       <h3>
         <Icon name="checklist" />
-        {comments.length ? `The agent has ${plural(comments.length, 'comment')}` : 'The agent found nothing'}
+        {comments.length ? `The agent has ${plural(comments.length, 'comment')}` : isClean === false ? 'The agent has a remark' : 'The agent found nothing'}
       </h3>
       {saysWhich && !isInbox && (
         <div>
@@ -166,7 +166,7 @@ export function ReviewCard({ item, saysWhich = true }: { item: ReviewItem; saysW
       {comments.length > MOST_COMMENTS && <p className="dim">And {comments.length - MOST_COMMENTS} more.</p>}
       {change?.files && <AllOfIt files={change.files} />}
       {wrong && <Notice problem={wrong} />}
-      <Buttons item={item} kind={REVIEW} yes={yes} />
+      <Buttons item={item} kind={REVIEW} yes={yes} isFine={isClean === true && !comments.length} />
     </Entering>
   );
   if (!read || isOld) return card;

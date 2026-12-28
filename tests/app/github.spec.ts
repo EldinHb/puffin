@@ -287,21 +287,64 @@ test('of two pull requests the one that did not work can be tried again, and the
   await expect(garden.view).toContainText('You put the rest away. The work is still on frost.');
 });
 
+test('a pull request has one review at a time: its tab shows it, and a newer commit can have a new one', async ({ garden }) => {
+  const { page, view } = garden;
+  const title = 'Read the forecast in parts';
+  const start = view.getByRole('button', { name: 'Review it with Fake agent' });
+  const there = view.getByRole('group', { name: 'Its review' });
+  const look = there.getByRole('button', { name: 'Look at the review' });
+  await garden.openPull(title);
+  await start.dblclick();
+  await expect(card(garden)).toContainText('The agent has 2 comments');
+  await garden.openPull(title);
+  await expect(there).toContainText('A review of it waits for you, with 2 comments');
+  await expect(start).toHaveCount(0);
+  const shoot = async (name: string) => {
+    for (const mode of ['dark', 'light']) {
+      await garden.palette(`${mode} mode`);
+      await garden.settled();
+      expect.soft((await weakText(page)).weak, `${name} ${mode}`).toEqual([]);
+      if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/one review ${name} ${mode}.png` });
+    }
+  };
+  await shoot('waits');
+  await look.press('Enter');
+  await expect(garden.tab('Review to look at')).toHaveAttribute('aria-selected', 'true');
+  await garden.tab('Review to look at').press('Delete');
+
+  writeFileSync(join(garden.home, 'github-newer'), '');
+  await garden.openPull(title);
+  await expect(there).toContainText('There is something newer in the pull request since then. You can start a new review, which takes the place of this one.');
+  await shoot('earlier');
+  await start.click();
+  await expect(card(garden)).toContainText('The agent has 2 comments');
+  await garden.openPull(title);
+  await expect(there).not.toContainText('something newer');
+  await garden.palette('inbox');
+  await expect(garden.waiting.locator('.inrow')).toHaveCount(1);
+  await garden.openPull(title);
+  await look.click();
+  await view.getByRole('button', { name: 'Put away' }).click();
+  await garden.openPull(title);
+  await expect(there).toHaveCount(0);
+  await expect(start).toBeVisible();
+});
+
 test('a review says what the agent found, and after posting it the next one is there', async ({ garden }) => {
   test.setTimeout(60_000);
   const { page, view } = garden;
-  for (let count = 0; count < 2; count++) {
-    await garden.openPull('Read the forecast in parts');
+  for (const [title, says] of [['Say thank you in the footer', 'The agent found nothing'], ['Read the forecast in parts', 'The agent has 2 comments']] as const) {
+    await garden.openPull(title);
     await view.getByRole('button', { name: 'Review it with Fake agent' }).click();
-    await expect(card(garden)).toContainText('The agent has 2 comments');
+    await expect(card(garden)).toContainText(says);
   }
   await expect(card(garden)).toContainText('“Read the forecast in parts”');
   await expect(card(garden)).toContainText('Two things before this can go in.');
   await expect(card(garden)).toContainText('src/forecast.ts:14');
   await expect(card(garden)).toContainText('Together would be faster.');
   await garden.palette('inbox');
-  await expect(garden.waiting.locator('.inrow')).toHaveText([/^“Read the forecast in parts”2 comments/, /^“Read the forecast in parts”2 comments/]);
-  await garden.waiting.locator('.inrow').first().click();
+  await expect(garden.waiting.locator('.inrow')).toHaveText([/^“Say thank you in the footer”Nothing found/, /^“Read the forecast in parts”2 comments/]);
+  await garden.waiting.locator('.inrow').last().click();
   await expect(view.getByRole('heading', { name: 'Pull request 38 of noor' })).toBeVisible();
   await expect(view.locator('.where-from .quoted')).toHaveText('“Read the forecast in parts”');
   await garden.asked(card(garden));
@@ -324,7 +367,7 @@ test('a review says what the agent found, and after posting it the next one is t
   await expect(garden.tab('Review to look at')).toHaveCount(0);
   await expect(garden.tab('Inbox')).toHaveAttribute('aria-selected', 'true');
   await expect(garden.waiting.locator('.inrow')).toHaveCount(1);
-  await expect(card(garden)).toContainText('The agent has 2 comments');
+  await expect(card(garden)).toContainText('The agent found nothing');
   await expect(view.getByRole('region', { name: 'What waits for you' })).toBeFocused();
   await garden.asked(card(garden));
   await card(garden).getByRole('button', { name: 'Look at it' }).press('Enter');

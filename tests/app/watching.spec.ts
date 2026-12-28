@@ -2,14 +2,9 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { weakText } from './contrast.ts';
 import { expect, test, type Puffin } from './driver.ts';
+import { watch } from './pull-lists.ts';
 
 const foot = (garden: Puffin) => garden.view.getByRole('region', { name: 'Watching' });
-
-async function watch(garden: Puffin, title: string) {
-  await garden.openPull(title);
-  await garden.view.getByRole('button', { name: 'Watch', exact: true }).click();
-  await garden.view.getByRole('button', { name: 'Start watching' }).click();
-}
 
 test('before it watches, Puffin says what that means, and everything can be chosen by keyboard', async ({ garden }) => {
   const { page } = garden;
@@ -17,7 +12,13 @@ test('before it watches, Puffin says what that means, and everything can be chos
   await garden.view.getByRole('button', { name: 'Watch', exact: true }).press('Enter');
   const form = garden.view.getByRole('form', { name: 'Watch this pull request' });
   await expect(form.getByRole('heading')).toBeFocused();
-  await expect(form).toContainText('Puffin pushes and answers under your name without asking you');
+  // Being asked is what is chosen at first.
+  const then = form.getByRole('group', { name: 'When the work is there' });
+  await expect(then.getByRole('button', { name: 'Prepare, then ask me' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(form).toContainText('Nothing is pushed, answered or marked as solved before you say yes to it.');
+  await expect(form).not.toContainText('without asking you');
+  await then.getByRole('button', { name: 'By itself' }).press('Enter');
+  await expect(form).toContainText('Puffin pushes and answers under your name without asking you.');
   await expect(form).toContainText('It never merges and never uses force');
   // Nothing that is there already is worked on without a tick.
   await expect(form.getByRole('checkbox')).not.toBeChecked();
@@ -49,6 +50,36 @@ test('a round is told in one line that opens, comments of others do not look lik
   await expect(foot(garden)).toContainText('does not watch this pull request any more');
   await foot(garden).getByRole('button', { name: 'Start a chat about this' }).click();
   await expect(garden.view.locator('.about')).toContainText('Pull request 41');
+});
+
+test('with agents off for the project a watch asks before each round goes out, and "Send nothing" leaves only that round', async ({ garden }) => {
+  const { view } = garden;
+  await watch(garden, 'Use the time zone of the garden', 'Prepare, then ask me');
+  const card = view.getByRole('region', { name: 'Ready to push and answer' });
+  await expect(card).toContainText('Nothing goes out before you say yes.');
+  await expect(view).not.toContainText('Pushed c0ffee1');
+  await expect(foot(garden).getByRole('button', { name: 'Stop watching' })).toBeVisible(); // “Send nothing” does not end it.
+  if (process.env.PUFFIN_SHOTS) {
+    for (const mode of ['dark', 'light']) {
+      await garden.palette(`${mode} mode`);
+      await garden.settled();
+      await garden.page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/watch asks first ${mode}.png` });
+    }
+  }
+  await garden.openPull('Use the time zone of the garden');
+  await expect(view.getByRole('region', { name: 'Watching' })).toContainText('Nothing goes out before you say yes.');
+  await garden.asked(card);
+  await card.getByRole('button', { name: 'Push and answer 1 comment' }).click();
+  await expect(card).toHaveCount(0);
+  await garden.palette('Watch pull request 41');
+  await expect(view.getByRole('button', { name: 'Round 1: Pushed and answered 1 comment' })).toBeVisible();
+
+  await watch(garden, 'Close the windows when it rains', 'Prepare, then ask me');
+  await garden.asked(card);
+  await card.getByRole('button', { name: 'Send nothing' }).click();
+  await expect(card).toHaveCount(0);
+  await expect(foot(garden)).toContainText('Puffin watches this pull request.');
+  await expect(view.getByRole('button', { name: /Pushed/ })).toHaveCount(0);
 });
 
 test('who opens a watched chat with Enter is not on Stop, so a second Enter ends nothing', async ({ garden }) => {

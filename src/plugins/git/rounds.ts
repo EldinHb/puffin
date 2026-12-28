@@ -164,6 +164,8 @@ export interface Kept {
   troubles: number;
   /** Only of one that the user turned on in the list of all pull requests. `chatId` is then the closed chat of its rounds, and empty before the first one. */
   own?: OwnPull;
+  /** Of a watch of its own: each round waits for a yes. Absent in what an earlier version began, and that goes on by itself. */
+  asksFirst?: boolean;
   /** The user turned it off while it was sending. */
   isEnding: boolean;
   hasEnded: boolean;
@@ -240,7 +242,7 @@ export const marksIn = (pull: Pull, own: string) => [...new Set(pull.talks.flatM
 
 export function shown(one: Kept): Watch {
   const state = one.hasEnded ? 'ended' : one.card ? 'needs-you' : one.problem ? 'paused' : one.round ? (one.round.phase === 'sending' ? 'sending' : 'working') : 'watching';
-  return { source: one.source, chatId: one.chatId, state, problem: one.problem, rounds: one.rounds, mostRounds: one.mostRounds, lookedAt: one.lookedAt, alsoFrom: one.alsoFrom, signature: one.signature };
+  return { source: one.source, chatId: one.chatId, state, problem: one.problem, rounds: one.rounds, mostRounds: one.mostRounds, lookedAt: one.lookedAt, alsoFrom: one.alsoFrom, signature: one.signature, ...(one.asksFirst && { asksFirst: true }) };
 }
 
 /** What GitHub could make more of than words, or null. */

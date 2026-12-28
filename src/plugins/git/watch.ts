@@ -9,7 +9,7 @@ import { INSTEAD, MEANS, MOST_ROUNDS, NOT_WITH, type Chosen, type git as contrac
 import { isSame, named, NotDone, SignInNeeded, type Address } from './github.ts';
 import { commitUrl, IsPaused, NoRoom, sourceOf, Unsure, type About } from './outward.ts';
 import type { Facts } from './pull-facts.ts';
-import { heldBy, sendsRound } from './pull-status.ts';
+import { heldBy, sendsRound, watchedThere } from './pull-status.ts';
 import {
   asShown, branchIn, checksOf, commentsOf, commitOf, describe, errandOf, fewOf, hashOf, ifRefused, instructionsFor, isCheck, isOpen, isSolved, isBegun, isHalf, isUnsent, KEY, LEFT, LEFT_OLDER, MARK, markOf, marksIn, messageFrom, newRound, noAgent, notOfAgent, notPlain, placeOf, placesIn, refFor, shown, threadsOf, unitOf, WHY, wordOf,
   type Before, type Kept, type Kind, type OwnPull, type Part, type Round, type Unit, type Why,
@@ -144,8 +144,8 @@ export class Watching {
 
   // ---- For the user ----
 
-  async start({ repositoryId, number, projectId, agentId, modelId, effortId, mostRounds, limit, signature, comments, withLeftOut = false }: {
-    repositoryId: string; number: number; projectId: string; agentId: string; modelId: string; effortId: string | null; mostRounds: number; limit: number | null; signature: string | null; comments: string[]; withLeftOut?: boolean;
+  async start({ repositoryId, number, projectId, agentId, modelId, effortId, mostRounds, limit, signature, comments, asksFirst, withLeftOut = false }: {
+    repositoryId: string; number: number; projectId: string; agentId: string; modelId: string; effortId: string | null; mostRounds: number; limit: number | null; signature: string | null; comments: string[]; asksFirst: boolean; withLeftOut?: boolean;
   }) {
     const { host, github, topOf } = this.tools;
     const not = NOT_WITH.find((one) => one.agentId === agentId);
@@ -168,7 +168,7 @@ export class Watching {
     const chatId = host.chats.open({ projectId, agentId, modelId, effortId, limit: limit ?? undefined, repositories: [{ repositoryId, access: 'change' }], text: `Watch pull request ${number}`, source }, { alone: { withLeftOut } });
     const one: Kept = {
       source, chatId, repositoryId, at: base.address, number, remote: place.remote, from: place.address, branch: pull.branch, account: pull.login, signature: signature?.trim() ? visible(signature).trim() : null, mostRounds, roundsAtOnce: mostRounds, rounds: 0, alsoFrom: [],
-      seen: pick(false), ticked: pick(true), strangers: {}, others: marksIn(pull, this.installation), again: {}, short: null, lookedAt: now, fullAt: 0, eventAt: now, nextAt: 0, quiet: null, round: null, card: null, problem: null, troubles: 0, isEnding: false, hasEnded: false,
+      seen: pick(false), ticked: pick(true), strangers: {}, others: marksIn(pull, this.installation), again: {}, short: null, lookedAt: now, fullAt: 0, eventAt: now, nextAt: 0, quiet: null, round: null, card: null, problem: null, troubles: 0, asksFirst, isEnding: false, hasEnded: false,
     };
     this.all.set(pull.url, one);
     this.save(one);
@@ -243,11 +243,11 @@ export class Watching {
     const { item, one } = this.answerable(answer);
     const { goOn, text, also } = answer;
     if (one.own) return this.takeOwn(one, one.own, item, answer);
-    if (!goOn) {
+    if (item.why === 'ready') this.takeReady(one, item, answer);
+    else if (!goOn) {
       host.chats.changeItem(item.id, { state: 'done' });
       return this.finish(one);
-    }
-    if (item.why === 'stranger') {
+    } else if (item.why === 'stranger') {
       one.alsoFrom = [...new Set([...one.alsoFrom, ...also.map((name) => name.toLowerCase())])];
       Object.assign(one, { fullAt: 0, nextAt: 0 });
     } else {
@@ -261,6 +261,21 @@ export class Watching {
     host.chats.changeItem(item.id, { state: 'done' });
     this.show(one);
     this.later(0);
+  }
+
+  /** The user saw all of a round before any of it went out. A no is about that round only. */
+  private takeReady(one: Kept, item: WatchItem, answer: Answer) {
+    const { card, round, own } = one;
+    if (card?.id !== item.id || !round) throw new ProblemError('already-answered', 'This was already answered.');
+    if (!answer.goOn || answer.how === 'myself') {
+      this.leave(one, card.units);
+      if (!own) one.rounds++; // The agent worked, and that is what the user put a number to.
+    } else if (answer.text) Object.assign(round, { phase: 'check', toSay: answer.text });
+    else {
+      this.named(one, own, this.toSend(one, item, answer)!);
+      Object.assign(round, { phase: 'sending', isYes: true });
+    }
+    Object.assign(one, { card: null, problem: null, troubles: 0, nextAt: 0 });
   }
 
   /** What the round that waits does next. */
@@ -330,12 +345,7 @@ export class Watching {
     return { ...about, status: byGitHub({ ...facts, openThreads: own.left.filter((id) => !isCheck(id)).length }) };
   }
 
-  inProject(projectId: string): string[] {
-    const numbers = this.in(projectId).map(({ number }) => String(number));
-    if (!numbers.length) return [];
-    const { length } = numbers;
-    return [`Pull request${length === 1 ? '' : 's'} ${new Intl.ListFormat('en-GB').format(numbers)} ${length === 1 ? 'is' : 'are'} watched. That stops. On GitHub ${length === 1 ? 'it stays as it is' : 'they stay as they are'}.`];
-  }
+  inProject = (projectId: string) => watchedThere(this.in(projectId).map(({ number }) => String(number)));
 
   /** It does not begin again by itself when the project comes back. */
   onProject(projectId: string, change: 'removed' | 'restored') {
@@ -437,7 +447,7 @@ export class Watching {
       put(round.itemId, {
         kind: 'round', source, round: one.rounds + 1, comments: commentsOf(round.units), threads: threadsOf(round.units), ...(own && { mostRounds: one.mostRounds, workId: one.chatId, checks: checksOf(round.units), problem: one.problem, isPaused: this.isHeldByPause(round), holdsChat: this.holdsChat(one) }), files: round.work?.files ?? [], tests: round.tests, commit: commitOf(round),
         pushed: round.push === 'done' && round.work ? { commit: round.work.commit, branch: one.branch, at: round.pushedAt! } : null,
-        answers: round.answers.filter(({ number }) => unitOf(round, number).kind !== 'check').map(({ number, text }) => ({ commentId: unitOf(round, number).parts.at(-1)!.id, text: own && !round.sent[number] ? text : signed(text, signature), url: round.sent[number]?.url ?? null, isResolved: round.sent[number]?.isResolved ?? false })),
+        answers: round.answers.filter(({ number }) => unitOf(round, number).kind !== 'check').map(({ number, text }) => ({ commentId: unitOf(round, number).parts.at(-1)!.id, text: (own || one.asksFirst) && !round.sent[number] ? text : signed(text, signature), url: round.sent[number]?.url ?? null, isResolved: round.sent[number]?.isResolved ?? false })),
         askedAgain: Object.entries(round.askAgain ?? {}).flatMap(([login, isDone]) => (isDone ? [login] : [])), state: card?.why === 'ready' ? 'ready' : card || one.hasEnded ? 'stopped' : round.phase === 'sending' ? 'sending' : 'working',
       });
     }
@@ -939,8 +949,8 @@ export class Watching {
     if (one.own) {
       if (one.round !== round) return false;
       if (await this.joins(one, round)) return true;
-      if (this.does(one) === 'prepare') return this.ask(one, 'ready', ['The work and the answers are there. Nothing goes out before you say yes.', warning].filter(Boolean).join(' '));
     }
+    if (this.does(one) === 'prepare') return this.ask(one, 'ready', ['The work and the answers are there. Nothing goes out before you say yes.', warning].filter(Boolean).join(' '));
     if (warning) return this.ask(one, 'sensitive', `${warning} When you go on, it is sent as it is now.`);
     round.phase = 'sending';
     return true;
@@ -959,7 +969,7 @@ export class Watching {
       return false;
     }
     if (one.own && isUnsent(round) && (await this.joins(one, round))) return true;
-    if (one.own && isUnsent(round) && this.does(one) === 'prepare' && !round.isYes) {
+    if (isUnsent(round) && this.does(one) === 'prepare' && !round.isYes) {
       round.phase = 'check';
       return true;
     }
@@ -982,7 +992,7 @@ export class Watching {
   /** Asked right before each thing goes out, because the user can turn it off while Puffin waits for an answer of GitHub. */
   private mayStill = (one: Kept, round: Round) => () => {
     if (one.round !== round || one.hasEnded) return false;
-    if (!one.own || isBegun(round)) return true;
+    if (isBegun(round)) return true;
     const does = this.does(one);
     return does === 'by-itself' || (does === 'prepare' && round.isYes === true);
   };
@@ -1048,7 +1058,7 @@ export class Watching {
     const sent = (round.sent[number] ??= { state: 'before', url: null, isResolved: false });
     const mark = markOf(this.installation, round.id, number);
     const mayBeThere = sent.state === 'sending';
-    if (one.own && !mayBeThere && !(await this.isAsItWas(one, unit))) {
+    if ((one.own || one.asksFirst) && !mayBeThere && !(await this.isAsItWas(one, unit))) {
       sent.state = 'gone'; // Somebody solved it, answered it or wrote it otherwise. What is new in it is for the next round.
       return true;
     }
@@ -1215,6 +1225,7 @@ export class Watching {
   });
 
   private does = (one: Kept): Own => {
+    if (!one.own) return one.asksFirst ? 'prepare' : 'by-itself';
     const settings = this.list().settingsOf(one.repositoryId);
     return settings.isOn ? this.list().ownOf(one.source.url, settings).does : 'nothing';
   };
@@ -1484,7 +1495,7 @@ export class Watching {
           if (pull.state !== 'OPEN') return this.finish(one);
           const still = await Promise.all(card.units.map((unit) => this.isAsItWas(one, unit, pull)));
           if (!card.units.length || still.includes(true) || one.card !== card) return;
-          this.leave(one, own, card.units, false);
+          this.leave(one, card.units, false);
           Object.assign(one, { card: null, nextAt: 0 });
           this.save(one);
           this.tools.host.chats.changeItem(card.id, { state: 'dropped' });
@@ -1503,11 +1514,11 @@ export class Watching {
   }
 
   /** These are for the user, or for nobody. The round goes on with the others. */
-  private leave(one: Kept, own: OwnPull, units: Unit[], isForUser = true) {
-    const { round } = one;
+  private leave(one: Kept, units: Unit[], isForUser = true) {
+    const { round, own } = one;
     for (const { talkId, parts, kind, check } of units) {
       for (const { id, hash } of parts) one.seen[id] = kind === 'check' ? (check!.isOlder ? LEFT_OLDER : LEFT) : hash;
-      if (isForUser) own.left = [...new Set([...own.left, talkId])];
+      if (isForUser && own) own.left = [...new Set([...own.left, talkId])];
     }
     if (!round) return;
     const isOne = ({ number }: { number: number }) => units.some((unit) => unit.number === number);
@@ -1542,14 +1553,9 @@ export class Watching {
       if (!one.card) one.nextAt = 0;
     } else {
       if (!card || card.id !== item.id) throw new ProblemError('already-answered', 'This was already answered.');
-      if (!goOn || how === 'myself') this.leave(one, own, card.units);
-      else if (card.why === 'ready' && round) {
-        if (text) Object.assign(round, { phase: 'check', toSay: text });
-        else {
-          this.named(one, own, this.toSend(one, item, answer)!);
-          Object.assign(round, { phase: 'sending', isYes: true });
-        }
-      } else if (card.why === 'left' && round) {
+      if (card.why === 'ready') this.takeReady(one, item, answer);
+      else if (!goOn || how === 'myself') this.leave(one, card.units);
+      else if (card.why === 'left' && round) {
         const decided = how === 'keep' ? 'The user decided that it stays as it is. Change nothing for it, and say in your answer, kindly, why.' : 'The user decided: do what is asked, also when you do not agree.';
         round.note = [decided, text && `The user says about it: ${text}`].filter(Boolean).join(' ');
       } else {

@@ -33,7 +33,7 @@ test('from an issue to an answered review, without a change in the branch and fi
   expect(pull).toMatchObject({ title: 'Heat the plants', head: 'fix-cold', base: 'main', headOid: accepted });
 
   works(fixes);
-  const { chatId: watching } = await client.call(plugin, 'watch', { repositoryId, number: pull.number, projectId, ...agentIds, mostRounds: 5, limit: null, signature: 'Written by an AI agent.', comments: [] });
+  const { chatId: watching } = await client.call(plugin, 'watch', { repositoryId, number: pull.number, projectId, ...agentIds, mostRounds: 5, limit: null, signature: 'Written by an AI agent.', comments: [], asksFirst: false });
   const thread = { id: 'T1', resolved: false, path: 'heat.txt', line: 1, comments: [{ id: 'r1', author: 'noor', body: 'And make it better.' }] };
   pull.threads = [thread];
   await ended(client, watching);

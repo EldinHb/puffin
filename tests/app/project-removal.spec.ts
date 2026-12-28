@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { weakText } from './contrast.ts';
 import { expect, test, type Puffin } from './driver.ts';
+import { openAll, turnOn, watch } from './pull-lists.ts';
 
 // "Remove from Puffin" for a project: at its name in the list of chats, in the settings and by name.
 
@@ -138,4 +139,31 @@ test('in a small window the question stays whole, with its answers in view', asy
   await garden.size(560, 420);
   await garden.palette('Remove garden-planner from Puffin');
   for (const name of ['Cancel', 'Stop them and remove']) await expect(question(garden).getByRole('button', { name })).toBeInViewport({ ratio: 1 });
+});
+
+test('the question names the pull requests that are watched, and removing ends that', async ({ garden }) => {
+  const { page, view } = garden;
+  await watch(garden, 'Faster plant names');
+  await expect(view.locator('.watchcard')).toBeVisible();
+  const lines = question(garden).getByRole('listitem');
+  const chats = page.locator('#rail').getByRole('button', { name: /chats/i });
+  await chats.click();
+  await removes(garden);
+  await expect(lines.filter({ hasText: 'watched' })).toHaveText('Pull request 43 is watched. That stops. On GitHub it stays as it is.');
+  await garden.settled();
+  if (shots) await page.screenshot({ path: `${shots}/project-asks-watched.png` });
+  await page.keyboard.press('Escape');
+  await watch(garden, 'Read the soil data');
+  await expect(view.locator('.watchcard')).toBeVisible();
+  await openAll(garden);
+  await turnOn(garden);
+  await chats.click();
+  await removes(garden);
+  await expect(lines.filter({ hasText: 'watched' })).toHaveText('Pull requests 43 and 44 are watched. That stops. On GitHub they stay as they are.');
+  await expect(lines.filter({ hasText: 'Agents work' })).toHaveText('Agents work on its pull requests. That stops. On GitHub they stay as they are.');
+  await question(garden).getByRole('button', { name: 'Stop them and remove' }).press('Enter');
+  await expect(project(garden)).toHaveCount(0);
+  await snack(garden).getByRole('button', { name: 'Undo' }).press('Enter');
+  await garden.openPull('Faster plant names');
+  await expect(view.getByRole('button', { name: 'Watch', exact: true })).toBeVisible();
 });

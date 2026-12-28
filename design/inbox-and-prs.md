@@ -192,7 +192,7 @@ A project without checks says "This project has no checks, so nothing here is sa
 ## Merging
 Only your own. **Never** (default), **Ask me**, or **By itself**. Always needed: a person with write access approved exactly the last commit (not a bot, not the author, not your own account), all checks passed on that same commit, no comment is open, and the repository allows it for you without going around its rules. Puffin asks again right before. If it is merged already, nothing happens. Puffin uses the way of merging of the repository, and does not delete the branch.
 
-The question has the fixed look of approvals: "Merge pull request 36 into main?" with its title as a quotation, the commit and the three facts. "Not this one" is quiet until something changes. Honest limit, in the text of the choice: Puffin cannot know whether a colleague looked themselves or let an agent approve.
+The question has the fixed look of approvals: "Merge pull request 36 into main?" with its title as a quotation, the commit and the three facts. "Not this one" is quiet until something changes. With "Never" the tab of one that is ready says so, with "Merge on GitHub" and "Change in Settings". Honest limit, in the text of the choice: Puffin cannot know whether a colleague looked themselves or let an agent approve.
 
 ## Comments
 In the tab of a pull request every open thread has **Reply** and **Mark as solved**; a solved one has "Open it again". The box says "Reply as sam". What you write gets no line about an agent. What an agent wrote is marked "written by the agent". When you answer a thread yourself, the agent leaves it alone. A reply that was not sent stays in the box, with "This was not sent. Try again".

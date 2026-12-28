@@ -1,11 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs';
 import type { CallParams, Host } from '../../plugin-api/index.ts';
-import { ProblemError, type Problem, type WatchItem } from '../../protocol/index.ts';
+import { ProblemError, type Problem, type ReviewItem, type WatchItem } from '../../protocol/index.ts';
 import { Followers } from '../followers.ts';
 import { Merge, MOST_ROUNDS, PullSettings, WentBack, PullsForAll, type AnyPull, type Chosen, type git as contract, type Own, type PullPlace, type Watch } from './contract.ts';
 import { fakeTrial } from './fake-trial.ts';
 import { Otherwise } from './outward.ts';
-import { backOf, waitOf, type PullStatus } from './pull-status.ts';
+import { asReviewed, backOf, waitOf, type PullStatus } from './pull-status.ts';
 import { askAboutKeys } from './sensitive.ts';
 import { lookAgain, projectOf } from './shared.ts';
 
@@ -23,6 +23,8 @@ function disagreement(): Pick<WentBack, 'is' | 'who'> {
   return { is, who: is === 'changes-asked' || is === 'dismissed' ? 'ravi' : null };
 }
 const NEWER = 'github-newer';
+/** What one of others has now. */
+export const headOf = (number: number) => `${number}${existsSync(NEWER) ? 'ca5cade' : 'c0ffee'}`;
 /** What of the merge is something else now, as JSON. */
 const MOVED = 'github-moved';
 const HOUR = 60 * 60 * 1000;
@@ -30,8 +32,14 @@ const HOUR = 60 * 60 * 1000;
 type Given = Pick<AnyPull, 'source' | 'author' | 'isMine' | 'isDraft'> & { status: PullStatus; checks?: AnyPull['checks']; review?: AnyPull['review']; asOf?: number };
 
 /** Plays the list of all pull requests: every status once, and what the calls change. */
-export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
-  host: Host; me: string; list: () => Given[]; problem: () => Problem | null; watchOf: (url: string) => Watch | undefined; cardOf: (url: string) => WatchItem | undefined;
+export function fakePulls({ host, me, list, problem, watchOf, reviewOf, cardOf, saidIn, begin }: {
+  host: Host; me: string; list: () => Given[]; problem: () => Problem | null; watchOf: (url: string) => (Watch & { workId?: string; isMerged?: boolean; isLeft?: boolean }) | undefined; cardOf: (url: string) => WatchItem | undefined;
+  /** The review that the user began, while it is written or waits. */
+  reviewOf: (number: number) => { chatId: string; commit: string; item: ReviewItem | null } | null;
+  /** Who wrote what is open there. */
+  saidIn: (number: number) => string[];
+  /** An agent works on what is there now. */
+  begin: (url: string, repositoryId: string, asksFirst: boolean) => void;
 }) {
   const settingsOf = (repositoryId: string) => PullSettings.parse(host.store.get(`pulls:${repositoryId}`) ?? {});
   const trial = fakeTrial(host, me);
@@ -57,16 +65,19 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
   const BLOCKED = 'The rules of the repository do not allow it yet.';
   const mergeOf = ({ number }: { number: number }) => ({ commit: `${number}c0ffee`, base: 'main', way: 'squash' as const, approvedBy: ['noor'], ...(number === 36 && existsSync(MOVED) && (JSON.parse(readFileSync(MOVED, 'utf8')) as Partial<Merge>)), stops: existsSync(PROTECTED) ? [{ rule: 'allowed' as const, why: BLOCKED, about: null }] : [] });
   /** What an agent does by itself needs it to be on. */
-  const statusOf = ({ source: { url }, isMine, status }: Given, { isOn, approve, merge }: PullSettings): PullStatus => {
+  const statusOf = ({ source: { url, number }, isMine, status }: Given, { isOn, approve, merge }: PullSettings): PullStatus => {
     const watch = watchOf(url);
     const card = cardOf(url);
-    if (watch?.state === 'working') return { is: 'works', comments: 1, who: ['noor'], checks: 0, round: watch.rounds, of: MOST_ROUNDS };
+    if (watch?.state === 'working') return { is: 'works', comments: saidIn(number).length, who: [...new Set(saidIn(number))], checks: 0, round: watch.rounds, of: MOST_ROUNDS };
     if (watch?.state === 'sending') return { is: 'sends' };
     if (watch?.state === 'needs-you' && card) return card.why === 'ready' ? { is: 'ready' } : card.why === 'left' ? { is: 'left', who: card.comments.map(({ author }) => author) } : { is: 'stopped', why: card.why };
-    if (watch?.state === 'ended') return { is: 'merged' };
-    if (status.is === 'before' && taken.has(url)) return taken.get(url) ? { is: 'turn' } : { is: 'waits-review', who: ['noor'] };
+    if (watch?.isMerged) return { is: 'merged' };
+    if (watch?.workId && watch.state === 'watching') return watch.isLeft ? { is: 'comments', comments: saidIn(number).length } : { is: 'waits-review', who: ['noor'] };
+    if (status.is === 'before' && taken.has(url)) return taken.get(url) ? { is: isPaused() ? 'paused' : 'turn' } : { is: 'waits-review', who: ['noor'] };
     const played = reviewed.get(url) ?? status;
     if (merged.has(url)) return merged.get(url)!;
+    const review = reviewOf(number);
+    if (review) return review.item ? asReviewed(review.item) : { is: 'reviews' };
     if (played.is === 'to-merge' && isOn && merge !== 'never' && leftReady.has(url)) return { is: 'left-ready' };
     // Of number 39, where nothing was found.
     if (played.is === 'reviewed' && !played.comments && isOn && approve === 'by-itself' && (!isPaused() || approved.has(url))) return existsSync(NEWER) ? { is: 'changed-after' } : { is: 'approved', at: began };
@@ -89,12 +100,13 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
         const settings = settingsOf(id);
         const watch = watchOf(url);
         const card = cardOf(url);
+        const begun = watch ? null : reviewOf(number);
         const stops = !one.isMine && statusOf(one, settings).is === 'reviewed' && settings.isOn && settings.approve !== 'never' ? trial.value({ repositoryId: id }).pulls.find((it) => it.source.number === number)?.stops : undefined;
         const { source, author, isMine, isDraft, checks = 'passed', review = isMine ? 'none' : 'asked', asOf } = one;
         return {
-          source, author, isMine, isDraft, checks, review, repositoryId: id, status: statusOf(one, settings), state: statusOf(one, settings).is === 'merged' ? 'merged' : 'open', branch: `work-${number}`, base: 'main', updatedAt: began - number * 60_000 + (existsSync(REPLIED) ? 1 : 0), head: isMine ? mergeOf(source).commit : `${number}c0ffee`,
+          source, author, isMine, isDraft, checks, review, repositoryId: id, status: statusOf(one, settings), state: statusOf(one, settings).is === 'merged' ? 'merged' : 'open', branch: `work-${number}`, base: 'main', updatedAt: began - number * 60_000 + (existsSync(REPLIED) ? 1 : 0), head: isMine ? mergeOf(source).commit : headOf(number),
           openComments: ['to-merge', 'left-ready', 'merged'].includes(statusOf(one, settings).is) ? 0 : 1, lines: { added: number, removed: number % 7 }, files: 1 + (number % 4), asksYou: !isMine && one.status.is !== 'posted', since: began - number * 60_000, problem: watch?.problem ?? null,
-          chat: watch ? { chatId: watch.chatId, turnId: card?.turnId ?? null, itemId: card?.id ?? null } : null, workId: null, own: isMine ? { does: own.get(url)?.does ?? settings.own, isChosen: own.get(url)?.does !== undefined, agent: own.get(url)?.agent ?? null } : null, ...(stops && { stops }), ...(asOf && { asOf }),
+          chat: watch ? { chatId: watch.chatId, turnId: card?.turnId ?? null, itemId: card?.id ?? null } : begun && { chatId: begun.chatId, turnId: begun.item?.turnId ?? null, itemId: begun.item?.id ?? null }, ...(begun && begun.commit !== headOf(number) && { isOfEarlier: true }), workId: watch?.workId ?? null, own: isMine ? { does: own.get(url)?.does ?? settings.own, isChosen: own.get(url)?.does !== undefined, agent: own.get(url)?.agent ?? null } : null, ...(stops && { stops }), ...(asOf && { asOf }),
           ...(isMine && settings.isOn && settings.merge !== 'never' && ['to-merge', 'left-ready'].includes(statusOf(one, settings).is) && { merge: Merge.parse(mergeOf(one.source)) }), ...(statusOf(one, settings).is === 'to-merge' && settings.isOn && existsSync(PROTECTED) && { blocked: BLOCKED }),
         };
       })),
@@ -135,6 +147,15 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
   const MERGED = ['noor approved exactly this commit.', 'All checks passed on it, and no comment was open.', 'It went into main, as one commit.', `It went out as ${me}.`];
   const record = (what: 'approve' | 'merge', repositoryId: string, { url, number, repository }: Given['source'], by: 'itself' | 'yes', facts: string[]) =>
     host.did({ id: `${what}:${url}`, what, by, projectId: projectOf(host.projects(), repositoryId)?.id ?? null, chatId: null, source: { kind: 'pull-request', url, repository, number, title: `Pull request ${number}` }, url, commit: mergeOf({ number }).commit, facts });
+  /** What waits for its turn. */
+  const goOnWith = () => {
+    if (isPaused()) return;
+    for (const { id } of host.repositories().slice(0, 1)) for (const [url, isYes] of taken) {
+      const { isOn, own: usual } = settingsOf(id);
+      const does = own.get(url)?.does ?? usual;
+      if (isYes && isOn && does !== 'nothing' && !watchOf(url)) begin(url, id, does === 'prepare');
+    }
+  };
   /** Somebody does not agree with the first that Puffin approved. */
   const goBack = () => {
     if (!existsSync(DISAGREES)) return;
@@ -181,11 +202,13 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
       const now = { does: does === undefined ? before?.does : (does ?? undefined), agent: agent === undefined ? before?.agent : agent };
       if (now.does || now.agent) own.set(url, now);
       else own.delete(url);
+      goOnWith();
       return done();
     },
     pausePulls: ({ isPaused: next }) => {
       host.store.write({ 'pulls-paused': next });
       goByItself();
+      goOnWith();
       return done();
     },
     mergePull: ({ url, commit, base, way }) => {
@@ -205,6 +228,7 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
     takeBefore: ({ url, isYes }) => {
       known(url);
       taken.set(url, isYes);
+      goOnWith();
       return done();
     },
     reviewPull: ({ url }) => {
@@ -237,5 +261,14 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
       return done();
     },
   };
-  return { isPaused, topic: all.topic, trial: tried.topic, changed, forUser, calls, solved, repliesTo: (threadId: string) => [...sent].filter(([, one]) => one.threadId === threadId).map(([id, one]) => ({ id, text: one.text, at: one.at })), stop: () => clearInterval(timer) };
+  const onlyOf = (projectId: string) => (host.project(projectId)?.repositories ?? []).map(({ repositoryId }) => repositoryId).filter((id) => settingsOf(id).isOn);
+  const isOnIn = (projectId: string) => onlyOf(projectId).length > 0;
+  const turnOff = (projectId: string) => {
+    for (const repositoryId of onlyOf(projectId)) calls.setPulls({ repositoryId, isOn: false });
+  };
+  const posted = (url: string) => {
+    reviewed.set(url, { is: 'posted' });
+    changed();
+  };
+  return { isOnIn, turnOff, posted, isPaused, topic: all.topic, trial: tried.topic, changed, forUser, calls, solved, repliesTo: (threadId: string) => [...sent].filter(([, one]) => one.threadId === threadId).map(([id, one]) => ({ id, text: one.text, at: one.at })), stop: () => clearInterval(timer) };
 }

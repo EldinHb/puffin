@@ -125,6 +125,8 @@ The agent writes with a tool, `propose_pull_request`, that sends nothing and is 
 
 The agent proposes with `propose_review`. Puffin checks each line against the diff, because GitHub refuses the whole review for one wrong line; the agent hears which lines would do. `CLAUDE.md`, `AGENTS.md`, `.mcp.json` and the folders of the agents are taken out of the copy, so what the pull request says there steers nobody. The chat is in the mode that asks, and each command that can run code of the pull request asks. The review has a hidden mark, which is stored before it goes out. After a lost answer Puffin looks for that mark twice before it sends again; when it cannot look, it sends nothing. `drop` puts a draft or a review away.
 
+**One at a time.** Two reviews of the same pull request could both be posted. So `start` gives back the one that is being written or waits, also for two clicks at once and after a restart. A new one starts when that is posted or put away, or when there is a newer commit or another branch to go into. The one before is then marked `isReplaced`: its agent stops, its card goes, and its chat can propose nothing any more. Without an answer from GitHub the one that is there is given back. `tests/one-review.test.ts` has each of these.
+
 **On the screen.** A draft or review is a short card in the chat, which opens a tab beside it, as a result does with Changes. Before anything is posted, the tab says with which account and to which repository.
 
 **What GitHub answers**, seen on 24 December 2026 on `cli/cli` with `gh` 2.103.2, only reading. The shape is in `tests/fixtures/github`, without names or texts.
@@ -190,7 +192,7 @@ It stops with a card in its chat, which is also in the Inbox, and pushes and ans
 - the work or an answer holds something sensitive: a key, a change of a workflow, hook or setting, or a file that was in the copy before the agent began.
 
 ### What the user sees of it
-- **Before switching on** (`means` and `notWith` in the topic `watches`): that Puffin will push and answer under their name without asking, that the agent works in the sandbox for it and what does not work there, and why Antigravity is not offered.
+- **Before switching on** (`means` and `notWith` in the topic `watches`): what goes out: with “Prepare, then ask me” (`asksFirst`, chosen at first) nothing before the yes on the card of each round, and with “By itself” Puffin pushes and answers under their name without asking. A watch from before that choice goes on by itself, as the user agreed to then. Also that the agent works in the sandbox for it and what does not work there, and why Antigravity is not offered.
 - **Each round is in the chat** (item `round`): what came in, what changed, the tests, what was pushed, each answer in full with its link, and who was asked again. It grows during the round, so after a break it says how far that came.
 - **It is a chat of Puffin** (`byItself`). The user can read everything and stop it, but cannot write in it, change its mode or go back in it: their words would go along with those of others. What they want to say goes with the card on which it stopped.
 - **Someone who does not count** gets a card once, and the watch goes on meanwhile.

@@ -4,9 +4,9 @@ import type { Chosen, PullSettings, PullsForAll } from './contract.ts';
 import type { Address } from './github.ts';
 import { IsPaused, NoRoom, Unsure } from './outward.ts';
 import type { Facts } from './pull-facts.ts';
-import { heldBy } from './pull-status.ts';
+import { asReviewed, heldBy } from './pull-status.ts';
 import { askAccounts } from './read-facts.ts';
-import type { Reviews } from './review.ts';
+import { isEarlier, type Reviews } from './review.ts';
 import { notPlain } from './rounds.ts';
 import { keyIn } from './sensitive.ts';
 import { checkPart, projectOf, type AtOnce, type Tools } from './shared.ts';
@@ -108,8 +108,13 @@ export class Others implements Worker {
 
   doing(facts: Facts): Doing | null {
     const one = this.all.get(facts.url);
-    if (!one) return null;
     const { chats } = this.tools.host;
+    const byHand = one && (one.state === 'begin' || one.state === 'reading' || isWaiting(chats.item(one.itemId ?? ''))) ? null : this.reviews.going(facts.url);
+    if (byHand) {
+      const { chatId, item } = byHand;
+      return { status: item ? asReviewed(item) : { is: 'reviews' }, problem: null, chat: { chatId, turnId: item?.turnId ?? null, itemId: item?.id ?? null }, workId: null, ...(isEarlier(byHand, facts) && { isOfEarlier: true }) };
+    }
+    if (!one) return null;
     const { chatId, problem, state } = one;
     const item = one.itemId ? chats.item(one.itemId) : undefined;
     const isOpen = item?.kind === 'review' && item.state === 'open';
@@ -123,7 +128,7 @@ export class Others implements Worker {
     // Whoever wrote it can count on an approval that nobody gave to this.
     if (isChangedAfter(facts)) return { ...about, status: { is: 'changed-after' } };
     if (isOther(one, facts) && one.looks >= MOST_LOOKS) return { ...about, status: { is: 'changed-often' } };
-    if (isOpen) return { ...about, status: { is: 'reviewed', comments: item.comments.length } };
+    if (isOpen) return { ...about, status: asReviewed(item), ...(isOther(one, facts) && { isOfEarlier: true }) };
     return { ...about, status: byGitHub(facts) };
   }
 
@@ -147,13 +152,16 @@ export class Others implements Worker {
       if (facts.isMine) continue;
       const { url, number } = facts;
       const known = this.all.get(url);
+      const byHand = this.reviews.going(url);
+      /** The user has one of this commit already. */
+      const isStarted = byHand !== null && byHand.chatId !== known?.chatId && !isEarlier(byHand, facts);
       if (!known) {
-        if (this.isWanted(facts, settings, repositoryId)) this.put({ url, repositoryId, at, number, chatId: null, commit: null, looks: 0, cuts: 0, state: 'begin', itemId: null, toPost: false, isByHand: false, problem: null, troubles: 0, nextAt: 0 });
+        if (!isStarted && this.isWanted(facts, settings, repositoryId)) this.put({ url, repositoryId, at, number, chatId: null, commit: null, looks: 0, cuts: 0, state: 'begin', itemId: null, toPost: false, isByHand: false, problem: null, troubles: 0, nextAt: 0 });
         continue;
       }
-      if (known.repositoryId !== repositoryId || known.commit === null || !isOther(known, facts)) continue;
+      if (known.repositoryId !== repositoryId || known.commit === null || isStarted || !isOther(known, facts)) continue;
       const isOver = known.state === 'read' || known.state === 'stopped';
-      if (isOver && known.looks < MOST_LOOKS && settings.isOn && settings.reviews !== 'nothing' && !facts.isDraft) this.put({ ...known, isForUser: known.isForUser && (known.state === 'stopped' || isOpen(this.tools.host.chats.item(known.itemId ?? ''))), state: 'begin', toPost: false, looks: known.looks + 1, cuts: 0, isByHand: false, problem: null, troubles: 0, nextAt: 0 });
+      if (isOver && known.looks < MOST_LOOKS && settings.isOn && settings.reviews !== 'nothing' && !facts.isDraft) this.put({ ...known, isForUser: known.isForUser && (known.state === 'stopped' || isWaiting(this.tools.host.chats.item(known.itemId ?? ''))), state: 'begin', toPost: false, looks: known.looks + 1, cuts: 0, isByHand: false, problem: null, troubles: 0, nextAt: 0 });
     }
     for (const one of this.all.values()) if (one.repositoryId === repositoryId && !pulls.some(({ url }) => url === one.url)) this.forget(one);
     this.goOn();
@@ -286,9 +294,8 @@ export class Others implements Worker {
       this.trial.began({ url: one.url, repositoryId: one.repositoryId, commit, into, base, files, facts: { ...known.facts, base: into } });
       this.trial.accounts(one.url, commit, await askAccounts(this.tools.github, one.at, one.number));
     }
+    await this.reviews.replace(one.url, chatId);
     if (!one.chatId || host.chats.get(one.chatId)?.removedAt !== null) return;
-    // What the agent said of the commits before is not true any more.
-    if (one.itemId && isOpen(host.chats.item(one.itemId))) host.chats.changeItem(one.itemId, { state: 'dropped' });
     host.chats.remove(one.chatId);
   }
 
@@ -346,6 +353,6 @@ export class Others implements Worker {
 
 /** Another commit, or another branch to go into: what the agent read says nothing of it. */
 const isOther = ({ commit, into, isOld }: Read, { head, base }: Pick<Facts, 'head' | 'base'>) => commit !== head || (into !== undefined && into !== base) || isOld === true;
-const isOpen = (item: { kind: string; state?: unknown } | undefined) => item?.kind === 'review' && item.state === 'open';
+const isWaiting = (item: { kind: string; state?: unknown } | undefined) => item?.kind === 'review' && item.state === 'open';
 /** Between backticks GitHub acts on nothing. */
 const withoutCode = (text: string) => text.replace(/(`{3,})[\s\S]*?\1/g, '').replace(/`[^`\n]+`/g, '');

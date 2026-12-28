@@ -237,6 +237,25 @@ describe('reading', () => {
   });
 });
 
+test('a review that the user began before agents were turned on counts: no second one of the same commit, and a newer commit is read by itself', async () => {
+  const pull = theirs();
+  reviews('Why glass?');
+  const { client, projectId, repositoryId } = await opened();
+  const { chatId } = await client.call(plugin, 'startReview', { repositoryId, projectId, number: 38, ...agentIds });
+  const states = () => client.chat(chatId).items.flatMap((one) => (one.kind === 'review' ? [one.state] : []));
+  await eventually(() => expect(states()).toEqual(['open']));
+  const on = await turnedOn();
+  await is(on, 'reviewed');
+  await aMoment();
+  expect(turns).toHaveLength(1);
+  expect(on.one()!.chat!.chatId).toBe(chatId);
+  commits(pull, 'more glass\n');
+  await eventually(() => expect(turns).toHaveLength(2));
+  await eventually(() => expect(states()).toEqual(['dropped']));
+  await is(on, 'reviewed');
+  expect(await item(on)).toMatchObject({ commit: pull.headOid, state: 'open' });
+});
+
 describe('what goes out', () => {
   test('comments go out by themselves when the user chose that, once, and never as an approval', async () => {
     const pull = theirs();

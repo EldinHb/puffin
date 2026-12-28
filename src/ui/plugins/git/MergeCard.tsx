@@ -7,7 +7,10 @@ import { Exact } from '../../chat/Exact.tsx';
 import { Notice } from '../../chat/Notice.tsx';
 import { FixedIcon, Icon } from '../../components/Icon.tsx';
 import { Theirs } from '../../components/Theirs.tsx';
+import { focusInside } from '../../lib/focus.ts';
 import { listed } from '../../lib/text.ts';
+import { openTab } from '../../panes/workspace.ts';
+import { linkProps } from '../../shell/links.ts';
 import { say } from '../../shell/state.ts';
 import { Slow } from '../Refused.tsx';
 import { allPulls, leaveMerge, mergeKey, mergePull } from './all-pulls.ts';
@@ -122,10 +125,28 @@ const Holds = ({ children }: { children: ReactNode }) => (
 
 /** In the tab of one of the user's own that is ready. The card stands there at once where it waits for them, and else after a click. */
 export function MergePart({ pull, place: { settings, login }, isPaused }: { pull: AnyPull; place: PullPlace; isPaused: boolean }) {
-  const { merge, status, isMine, problem, source } = pull;
+  const { merge, status, isMine, problem, source, blocked } = pull;
   const [isAsked, setAsked] = useState(false);
   const isLeft = status.is === 'left-ready';
-  if (!isMine || settings.merge === 'never' || (!isLeft && status.is !== 'to-merge')) return null;
+  if (!isMine || (!isLeft && status.is !== 'to-merge')) return null;
+  if (settings.merge === 'never') {
+    return blocked ? null : (
+      <div className="setting">
+        <span>
+          By your settings {PRODUCT} never merges here
+          <small className="dim">Merge it on GitHub, or let {PRODUCT} ask you when one is ready.</small>
+        </span>
+        <span className="row">
+          <button type="button" className="text" onClick={() => focusInside(openTab('settings', 'pulls').id)}>
+            Change in Settings
+          </button>
+          <button type="button" className="tonal" {...linkProps(source.url)}>
+            Merge on GitHub
+          </button>
+        </span>
+      </div>
+    );
+  }
   if (!merge) return problem ? null : <Slow text="Asking GitHub whether it can be merged…" />;
   const goesByItself = !isLeft && settings.merge === 'by-itself' && !isPaused && !problem && !merge.stops.length;
   if ((isLeft || goesByItself) && !isAsked) {

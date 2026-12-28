@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CallResult, TabProps } from '../../../plugin-api/index.ts';
-import type { git } from '../../../plugins/git/contract.ts';
+import type { AnyPull, git } from '../../../plugins/git/contract.ts';
 import { toProblem } from '../../../protocol/index.ts';
+import { openChat } from '../../chat/actions.ts';
 import { Markdown } from '../../chat/markdown/Markdown.tsx';
 import { Notice } from '../../chat/Notice.tsx';
 import { onBack, useEngine } from '../../client.ts';
 import { Icon } from '../../components/Icon.tsx';
+import { focusInside } from '../../lib/focus.ts';
 import { useProblem } from '../../lib/problems.ts';
 import { Theirs } from '../../components/Theirs.tsx';
 import { cx, listed, plural, when } from '../../lib/text.ts';
@@ -20,7 +22,7 @@ import { Elsewhere, Thread } from './Thread.tsx';
 import { ThreadReply } from './ThreadReply.tsx';
 import { WatchPart } from './WatchPanel.tsx';
 import { WentBackNote } from './WentBackNote.tsx';
-import { agentNow, startReview, useCall } from './proposals.ts';
+import { agentNow, openProposal, REVIEW, startReview, useCall } from './proposals.ts';
 
 type Read = CallResult<typeof git, 'read'>;
 
@@ -80,6 +82,7 @@ export function SourceTab({ about: url, isInView }: TabProps) {
     if (isNew) void look();
   }, [facts, look]);
   const isOn = any !== undefined && place?.settings.isOn === true;
+  const review = !isOn && any && !any.isMine && any.chat && (any.status.is === 'reviews' || any.status.is === 'reviewed') ? any : null;
   return (
     <div className="scroll" tabIndex={0} data-first role="region" aria-label={source ? nameOf(source) : 'From GitHub'}>
       <div className="col page source">
@@ -99,7 +102,8 @@ export function SourceTab({ about: url, isInView }: TabProps) {
             {any && isOn && any.state === 'open' && <PullPart pull={any} isPaused={all!.isPaused} place={place} />}
             {place && isOn && place.wentBack?.source?.url === source.url && <WentBackNote place={place} isAt="pull" />}
             {any && isOn && any.state === 'open' && <MergePart pull={any} place={place} isPaused={all!.isPaused} />}
-            {any?.chat?.itemId && <PullCard key={any.chat.itemId} chatId={any.chat.chatId} itemId={any.chat.itemId} />}
+            {review && <ReviewThere pull={review} />}
+            {any?.chat?.itemId && !review && <PullCard key={any.chat.itemId} chatId={any.chat.chatId} itemId={any.chat.itemId} />}
           </>
         )}
         {problem && <Notice problem={problem} />}
@@ -110,7 +114,7 @@ export function SourceTab({ about: url, isInView }: TabProps) {
               Start a chat about this
             </button>
           )}
-          {isPull && !isOn && seen?.repositoryId && isInView && <ReviewButton repositoryId={seen.repositoryId} url={url} />}
+          {isPull && !isOn && (!review || review.isOfEarlier) && seen?.repositoryId && isInView && <ReviewButton repositoryId={seen.repositoryId} url={url} />}
           <button type="button" className="text" {...linkProps(url)}>
             Open on GitHub
           </button>
@@ -148,6 +152,23 @@ export function SourceTab({ about: url, isInView }: TabProps) {
 function Older({ notShown: { comments, reviews, threads }, url }: { notShown: Read['notShown']; url: string }) {
   const older = [comments && plural(comments, 'comment'), reviews && plural(reviews, 'review'), threads && `${plural(threads, 'thread')} on code`].filter((one) => one !== 0);
   return older.length > 0 && <Elsewhere url={url}>{`Older ones are not shown: ${listed(older)}.`}</Elsewhere>;
+}
+
+/** The review that the user began. There is one at a time, because each could be posted. */
+function ReviewThere({ pull: { chat, status, isOfEarlier } }: { pull: AnyPull }) {
+  const { chatId, itemId } = chat!;
+  const comments = status.is === 'reviewed' ? status.comments : 0;
+  return (
+    <div className="setting" role="group" aria-label="Its review">
+      <span role="status">
+        {itemId ? `A review of it waits for you${comments ? `, with ${plural(comments, 'comment')}` : ''}` : 'An agent writes a review of it'}
+        {isOfEarlier && <small className="dim">There is something newer in the pull request since then. You can start a new review, which takes the place of this one.</small>}
+      </span>
+      <button type="button" className={isOfEarlier ? 'text' : 'tonal'} onClick={() => focusInside((itemId ? openProposal(REVIEW, { chatId, id: itemId }) : openChat(chatId)).id)}>
+        Look at the review
+      </button>
+    </div>
+  );
 }
 
 /** The agent reads and proposes. What it says is posted only after the user looked at it. */

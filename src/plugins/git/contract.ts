@@ -86,6 +86,8 @@ export const Watch = z.object({
   alsoFrom: z.array(z.string()),
   /** The last line of each answer. Null when the user switched it off. */
   signature: z.string().nullable(),
+  /** Nothing of a round goes out before the user says yes to it. Absent: all of it goes by itself, as with each watch of an earlier version. */
+  asksFirst: z.boolean().optional(),
 });
 export type Watch = z.infer<typeof Watch>;
 
@@ -97,11 +99,16 @@ export const SIGNATURE = '🤖 Written by an AI agent, through Puffin.';
 
 /** What the user agrees with when they turn watching on. */
 export const MEANS = [
-  'Puffin looks at this pull request while its engine runs. For comments of people who can write in the repository, the agent changes the code, and Puffin pushes and answers under your name without asking you.',
+  'Puffin looks at this pull request while its engine runs. For comments of people who can write in the repository, the agent changes the code and writes an answer.',
   'The agent works in the sandbox for this, also when it is off for the project: it has no network, no login, and none of your keys, MCP servers or allow rules. Your home folder and other disks are closed: it sees its copy, and the languages and packages that you installed.',
   'The tests of the project run in that sandbox too. They reach only servers that they start themselves. When they need more, Puffin says so, and you can open that for this pull request. A hook that checks a push does not run.',
   'It never merges and never uses force, and stops with a reason when it is not sure.',
 ];
+/** The rest of it, by what the user chooses there: what happens with that work. */
+export const MEANS_THEN = {
+  prepare: 'You see the change and the answers of each round first. Nothing is pushed, answered or marked as solved before you say yes to it.',
+  'by-itself': 'Puffin pushes and answers under your name without asking you.',
+};
 /** Who cannot do that. */
 export const NOT_WITH = [{ agentId: 'antigravity', reason: 'Antigravity cannot work in the sandbox from Puffin, and watching needs it: comments of others could otherwise make it send something.' }];
 
@@ -280,6 +287,8 @@ export const AnyPull = PullRequest.omit({ cannotWatch: true }).extend({
   blocked: z.string().optional(),
   /** The chat to open: the one that made it, or that has its review. `itemId` is the card that waits in it. */
   chat: z.object({ chatId: id, turnId: id.nullable(), itemId: id.nullable() }).nullable(),
+  /** For "reviewed" and "reviews": that review is about an earlier commit, or another branch to go into. `startReview` begins a new one then, which takes its place. */
+  isOfEarlier: z.boolean().optional(),
   /** GitHub did not say how it is since then, because the repository has more open ones than Puffin reads. Absent when this is new. */
   asOf: z.number().optional(),
   /** The chat in which the agent works or read, closed off from the other. */
@@ -427,7 +436,11 @@ export const git = contract({
     draftPulls: { permission: null, params: z.strictObject({ ...item }), result: nothing },
     /** With the texts as the user left them. Sending it again opens only what is not open yet. */
     openPulls: { permission: null, params: z.strictObject({ ...item, drafts: z.array(z.strictObject({ repositoryId: id, title: z.string().trim().min(1), text: z.string(), isDraft: z.boolean() })).min(1), /** The user saw that something in it looks like a key ("has-key"), and means it. */ isMeant: z.boolean().optional() }), result: nothing },
-    /** A new chat in a copy of the pull request, which reads and changes nothing. A "review" item follows. */
+    /**
+     * A new chat in a copy of the pull request, which reads and changes nothing. A "review" item follows. While one is being written or
+     * waits for the user, it gives the chat of that one, also when it is asked twice at once. After a newer commit it begins a new one,
+     * and the one that was there is put away.
+     */
     startReview: { permission: null, params: z.strictObject({ ...one, number: z.number().int(), projectId: id, ...agent }), result: z.object({ chatId: id }) },
     /** One review with these comments. It has to name all that is in the item, or nothing goes ("outdated"). "sent-otherwise" when an earlier try is on GitHub with other words. */
     postReview: {
@@ -443,7 +456,7 @@ export const git = contract({
     /** For a new watch the agent is needed. `comments`: of those that are there already, the ones to work on. */
     watch: {
       permission: null,
-      params: z.strictObject({ ...one, number: z.number().int(), projectId: id, ...agent, mostRounds: z.number().int().min(1).max(20).default(5), limit: z.number().positive().nullable(), signature: z.string().max(200).nullable(), comments: z.array(id), /** The files that the project copies along, such as `.env`, for when its tests need them. The agent can read what is in them. */ withLeftOut: z.boolean().optional() }),
+      params: z.strictObject({ ...one, number: z.number().int(), projectId: id, ...agent, mostRounds: z.number().int().min(1).max(20).default(5), limit: z.number().positive().nullable(), signature: z.string().max(200).nullable(), comments: z.array(id), /** False only after the user chose "by-itself" of `MEANS_THEN`. */ asksFirst: z.boolean().default(true), /** The files that the project copies along, such as `.env`, for when its tests need them. The agent can read what is in them. */ withLeftOut: z.boolean().optional() }),
       result: z.object({ chatId: id }),
     },
     /** At once. What is being sent is finished first, so that nothing is half. */
@@ -451,7 +464,8 @@ export const git = contract({
     /**
      * For a "watch" item. `goOn` false leaves only what the card is about to the user: the agent goes on with what comes later, and
      * this comes back only when something changes in it. The agent stops with the whole pull request by `setPull` with "nothing". Only in
-     * a chat with `byItself`, of a watch that the user began with `watch`, it ends that watch.
+     * a chat with `byItself`, of a watch that the user began with `watch`, it ends that watch, but not on a card "ready": there
+     * it leaves that round, and the watch goes on.
      * `also`: from now on this person counts, in all pull requests of the repository, or only in this one for such a watch. `open`: of what the card `asksFor`, or another file, folder or `localhost:5432`, what the tests and the agent may read from now on in this pull request.
      */
     answerWatch: { permission: null, params: z.strictObject({ ...item, goOn: z.boolean(), text: z.string().trim().min(1).nullable(), /** With `answers`, for a yes that `sendsRound`: the `commit` of the round. */ commit: z.string().nullable().optional(), /** Each answer of the round as the user left it, and null for one that does not go. When one is missing, or the round has others, nothing goes ("outdated"). With `text` the agent works again, and nothing is named. */ answers: z.array(z.strictObject({ commentId: id, text: z.string().trim().min(1).nullable() })).optional(), /** As with `openPulls`, for those answers. */ isMeant: z.boolean().optional(), /** For "left": do what they ask, keep it and say why, or the user answers there themselves. */ how: z.enum(['as-asked', 'keep', 'myself']).optional(), also: z.array(z.string()).default([]), open: z.array(z.string().trim().min(1)).max(50).optional() }), result: nothing },

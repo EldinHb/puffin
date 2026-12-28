@@ -22,7 +22,7 @@ async function atWork() {
   const client = await online();
   const projectId = await openTrusted(client, folder);
   const repositoryId = firstOf(client, projectId).id;
-  const watch = (number: number) => client.call(git, 'watch', { repositoryId, projectId, number, ...agent, mostRounds: 5, limit: null, signature: 'Written by an agent', comments: [] });
+  const watch = (number: number) => client.call(git, 'watch', { repositoryId, projectId, number, ...agent, mostRounds: 5, limit: null, signature: 'Written by an agent', comments: [], asksFirst: false });
   return { client, projectId, repositoryId, watch };
 }
 

@@ -1,3 +1,4 @@
+import { rmSync, writeFileSync } from 'node:fs';
 import { beforeEach, expect, test } from 'vitest';
 import { fakeGit } from '../src/plugins/git/fake.ts';
 import { eventually, firstOf, naming, online, openTrusted, folder, start, stop } from './engine-client.ts';
@@ -84,5 +85,28 @@ test('the played review has the change that it speaks of', async () => {
   const card = () => client.chat(chatId).items.find((item) => item.kind === 'review');
   await eventually(() => expect(card()).toBeDefined());
   const { commit, files } = await client.call(plugin, 'readChange', naming(card()!));
+  expect(card()).toMatchObject({ comments: [], isClean: true });
   expect([commit, files!.map(({ path }) => path)]).toEqual(['39c0ffee', ['src/forecast.ts', 'docs/forecast.md']]);
+});
+
+test('the played reviews are one at a time too, and a newer commit gets a new one', async () => {
+  const client = await online();
+  const projectId = await openTrusted(client, folder);
+  const lists = await client.watch(plugin, 'allPulls', {});
+  const one = () => lists.at(-1)!.pulls.find(({ source }) => source.number === 38)!;
+  const start = () => client.call(plugin, 'startReview', { repositoryId: firstOf(client, projectId).id, projectId, number: 38, agentId: 'fake', modelId: 'fake-large', effortId: null }).then(({ chatId }) => chatId);
+  const [chatId, second] = await Promise.all([start(), start()]);
+  expect(second).toBe(chatId);
+  await eventually(() => expect(one()).toMatchObject({ status: { is: 'reviewed', comments: 2 }, chat: { chatId } }));
+  expect(await start()).toBe(chatId);
+  writeFileSync('github-newer', '');
+  try {
+    await eventually(() => expect(one().isOfEarlier).toBe(true));
+    const next = await start();
+    expect(next).not.toBe(chatId);
+    await eventually(() => expect(one()).toMatchObject({ status: { is: 'reviewed' }, chat: { chatId: next } }));
+    expect(client.chat(chatId).items.find((item) => item.kind === 'review')).toMatchObject({ state: 'dropped' });
+  } finally {
+    rmSync('github-newer');
+  }
 });

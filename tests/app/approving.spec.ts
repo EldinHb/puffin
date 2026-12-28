@@ -247,6 +247,40 @@ test('what changed after an approval comes first of its kind', async ({ garden }
   await expect(garden.view.getByRole('button', { name: 'Review it again' })).toBeVisible();
 });
 
+test('with "Never" the tab of one that is ready says how it gets merged', async ({ garden }) => {
+  const { view } = garden;
+  await start(garden);
+  await garden.openPull(OURS);
+  await expect(view).toContainText('By your settings Puffin never merges here');
+  await expect(view.getByRole('button', { name: 'Merge on GitHub' })).toBeVisible();
+  await both(garden, 'never');
+  expect((await weakText(garden.page)).weak).toEqual([]);
+  await view.getByRole('button', { name: 'Change in Settings' }).press('Enter');
+  await choice(garden, 'Merge your own').getByRole('button', { name: 'Ask me' }).click();
+  await garden.openPull(OURS);
+  await expect(card(garden)).toBeVisible();
+  await expect(view).not.toContainText('never merges here');
+  // What GitHub refuses is not offered there either.
+  await openSettings(garden);
+  await choice(garden, 'Merge your own').getByRole('button', { name: 'Never' }).click();
+  writeFileSync(file(garden, 'github-protected'), '');
+  await garden.openPull(OURS);
+  await expect(view).toContainText('The rules of the repository do not allow it yet.');
+  await expect(view.getByRole('button', { name: 'Merge on GitHub' })).toHaveCount(0);
+});
+
+test('approving is the strongest button only where the agent found nothing', async ({ garden }) => {
+  const { view } = garden;
+  await garden.openPull(CLEAN);
+  await view.getByRole('button', { name: 'Review it with Fake agent' }).click();
+  await expect(view.locator('.proposal')).toBeVisible();
+  await garden.palette('inbox');
+  await garden.waiting.locator('.inrow').filter({ hasText: CLEAN }).click();
+  await expect(view.getByRole('button', { name: 'Approve as sam' })).toHaveClass('filled');
+  await expect(view.getByRole('button', { name: 'Look at it' })).toHaveClass('text');
+  await both(garden, 'clean review');
+});
+
 test('a merge is asked with the look of approvals, names what it does, and takes one meant click', async ({ garden }) => {
   const { page, view } = garden;
   await start(garden);
@@ -431,6 +465,9 @@ test('a review is approved on its card only with the whole change on it, for tha
   expect(await change.evaluate((top: Element) => [top, ...top.querySelectorAll('*')].filter((one) => one.scrollWidth > one.clientWidth + 1 && one.clientWidth > 0).map((one) => one.className))).toEqual([]);
   await garden.size(1440, 900);
   await expect(review.getByRole('button')).toHaveText(['Put away', 'Look at it', 'Approve as sam']);
+  // The agent has comments, so the way to those is the strongest button.
+  await expect(review.getByRole('button', { name: 'Look at it' })).toHaveClass('filled');
+  await expect(review.getByRole('button', { name: 'Approve as sam' })).toHaveClass('tonal');
   await garden.asked(review);
   await review.getByRole('button', { name: 'Approve as sam' }).click();
   await expect(garden.waiting.locator('.inrow').filter({ hasText: OTHERS })).toHaveCount(0);

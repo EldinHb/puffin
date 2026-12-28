@@ -5,7 +5,7 @@ import { ProblemError, toProblem, visible, type ReviewItem, type Source } from '
 import { placesOf } from './address.ts';
 import { NOT_WITH, type WholeChange } from './contract.ts';
 import { linesIn, type Line } from './diff-lines.ts';
-import { named, NotDone, type Address } from './github.ts';
+import { isSame, named, NotDone, type Address } from './github.ts';
 import { isAsSent, NoRoom, notSure, Otherwise, sourceOf } from './outward.ts';
 import { askAboutKeys } from './sensitive.ts';
 import { askOne, asText, noRepository } from './questions.ts';
@@ -56,6 +56,15 @@ interface Record {
   itemId: string | null;
   /** The agent said there that all of it is fine. */
   isClean?: boolean;
+  /** A newer one took its place, so nothing of it is shown any more. */
+  isReplaced?: boolean;
+}
+/** One that is being written, or that waits for the user. */
+export interface Going {
+  chatId: string;
+  item: ReviewItem | null;
+  commit: string;
+  into: string | undefined;
 }
 
 const EVENTS = { comment: 'COMMENT', approve: 'APPROVE', 'ask-changes': 'REQUEST_CHANGES' } as const;
@@ -73,24 +82,95 @@ export class Reviews {
   private readonly lookAgain: (url: string) => void;
   /** What the list knows of it. */
   private readonly nowOf: (url: string) => { head: string; base: string } | undefined;
-  constructor(tools: Tools, signature: () => string, lookAgain: (url: string) => void, nowOf: (url: string) => { head: string; base: string } | undefined) {
+  /** For the list of all pull requests. */
+  private readonly changed: () => void;
+  /** By address of the pull request: the chats that began for a review of it. */
+  private readonly chatsOf = new Map<string, Set<string>>();
+  /** The chats of which the agent still has to begin or end. */
+  private readonly writing = new Set<string>();
+  /** By pull request: a start that is on its way. */
+  private readonly starting = new Map<string, Promise<{ chatId: string }>>();
+  constructor(tools: Tools, signature: () => string, lookAgain: (url: string) => void, nowOf: (url: string) => { head: string; base: string } | undefined, changed: () => void) {
+    this.changed = changed;
     this.nowOf = nowOf;
     this.tools = tools;
     this.signature = signature;
     this.lookAgain = lookAgain;
     for (const { key, value } of tools.host.store.list('review:')) {
       const chatId = key.slice('review:'.length);
-      if (!tools.host.chats.get(chatId)) tools.host.store.write({ [key]: undefined });
-      else if ((value as Record).proposed) this.showLater(chatId);
+      if (!tools.host.chats.get(chatId)) {
+        tools.host.store.write({ [key]: undefined });
+        continue;
+      }
+      this.know(chatId, value as Record);
+      if ((value as Record).proposed) this.showLater(chatId);
     }
   }
 
   private of = (chatId: string) => this.tools.host.store.get(`review:${chatId}`) as Record | undefined;
   private put = (chatId: string, record: Record) => this.tools.host.store.write({ [`review:${chatId}`]: record });
 
-  async start(asked: Asked) {
+  private know(chatId: string, { source: { url } }: Record) {
+    this.chatsOf.set(url, (this.chatsOf.get(url) ?? new Set()).add(chatId));
+  }
+
+  /** The newest one of this pull request that is not posted or put away. */
+  going(url: string): Going | null {
+    const { chats } = this.tools.host;
+    const chatIds = [...(this.chatsOf.get(url) ?? [])].filter((chatId) => chats.get(chatId)?.removedAt === null);
+    for (const chatId of chatIds.sort((a, b) => chats.get(b)!.createdAt - chats.get(a)!.createdAt)) {
+      const record = this.of(chatId);
+      if (!record || record.isReplaced) continue;
+      const found = record.itemId ? chats.item(record.itemId) : undefined;
+      const item = found?.kind === 'review' && found.state === 'open' ? found : null;
+      const isWritten = record.proposed !== null || (record.itemId === null && (this.writing.has(chatId) || chats.now(chatId) !== 'still'));
+      if (item || isWritten) return { chatId, item, commit: record.commit, into: record.into };
+    }
+    return null;
+  }
+
+  /** One at a time for each pull request: two reviews of it could both be posted. */
+  async start(asked: Asked): Promise<{ chatId: string }> {
+    const { host, topOf } = this.tools;
+    const { base: { address: at } } = await placesOf(host, await topOf(asked.repositoryId));
+    const key = JSON.stringify([at.host, named(at).toLowerCase(), asked.number]);
+    const now = this.starting.get(key) ?? this.startOne(asked, at).finally(() => this.starting.delete(key));
+    this.starting.set(key, now);
+    return now;
+  }
+
+  private async startOne(asked: Asked, at: Address): Promise<{ chatId: string }> {
+    const url = [...this.chatsOf].find(([, chatIds]) => [...chatIds].some((chatId) => {
+      const record = this.of(chatId);
+      return record?.source.number === asked.number && isSame(record.at, at);
+    }))?.[0];
+    const there = url ? this.going(url) : null;
+    if (there) {
+      // Without an answer nobody knows of a newer commit, and this one can be looked at.
+      const [now] = await askShort(this.tools.github, [{ at, number: asked.number }]).catch(() => []);
+      if (!now || !isEarlier(there, { head: now.headRefOid, base: now.baseRefName ?? there.into ?? '' })) return { chatId: there.chatId };
+    }
     const { chatId } = await this.begin(asked, false);
+    if (url) await this.replace(url, chatId);
     return { chatId };
+  }
+
+  /** What an agent said of an earlier commit is not true any more. What is being posted is finished first. */
+  async replace(url: string, by: string) {
+    const { host } = this.tools;
+    for (const chatId of this.chatsOf.get(url) ?? []) {
+      const record = this.of(chatId);
+      if (chatId === by || !record || record.isReplaced) continue;
+      this.put(chatId, { ...record, isReplaced: true, proposed: null });
+      if (host.chats.now(chatId) !== 'still' && this.writing.has(chatId)) host.chats.stop(chatId);
+      const { itemId } = record;
+      if (itemId) await this.turns.run(itemId, () => {
+        const item = host.chats.item(itemId);
+        if (item?.kind === 'review' && item.state === 'open') host.chats.changeItem(itemId, { state: 'dropped' });
+        return Promise.resolve();
+      });
+    }
+    this.changed();
   }
 
   /** Whether this agent can read without anything that others wrote being able to run, and with nobody to ask. */
@@ -138,9 +218,15 @@ export class Reviews {
         ? host.chats.open(params, { alone: { withLeftOut: false }, ofOthers, forPull: { url: source.url, does: 'review', chatId: null } })
         : await host.chats.start(params, { said: asText(read), ofOthers });
       this.put(chatId, { repositoryId, at, source, commit: commit!, base, into: pull.base, isWhole: only === base, proposed: null, itemId: null });
+      this.know(chatId, this.of(chatId)!);
+      this.writing.add(chatId);
+      this.changed();
       if (isAlone) host.chats.goOn(chatId, { text: asText(read), source, instructions: ALONE });
       // The chat keeps the commit itself once it has its copy.
-      this.tools.goOn(host.chats.afterTurn(chatId).then(async () => {
+      this.tools.goOn(host.chats.afterTurn(chatId).finally(() => {
+        this.writing.delete(chatId);
+        this.changed();
+      }).then(async () => {
         if (host.chats.get(chatId)?.repositories[0]?.worktree) for (const [index, ref] of refs.entries()) await ask(git, 'update-ref', '-d', ref, [commit, tip][index]!);
       }));
       return { chatId, commit: commit!, into: pull.base, base: only, files };
@@ -165,6 +251,7 @@ export class Reviews {
       call: async ({ text, comments, isFine }: { text: string; isFine: boolean; comments: { path: string; line: number; side: 'new' | 'old'; text: string }[] }) => {
         const record = this.of(chatId);
         if (!record) throw new ProblemError('not-found', 'Puffin does not know any more which pull request this is. Say what you found in your answer.');
+        if (record.isReplaced) throw new ProblemError('too-late', 'The user started a newer review of this pull request, so this one goes nowhere.');
         if (!text.trim() && !comments.length) throw new ProblemError('invalid', 'There is nothing in it.');
         const { host, topOf } = this.tools;
         const lines = await linesIn(host, await topOf(record.repositoryId), record.base, record.commit);
@@ -197,7 +284,7 @@ export class Reviews {
   private async show(chatId: string) {
     const { host } = this.tools;
     await host.chats.afterTurn(chatId);
-    const { proposed, itemId, source, commit } = this.of(chatId)!;
+    const { proposed, itemId, source, commit } = this.of(chatId)!; // Null too when a newer one took its place.
     if (!proposed) return;
     const { itemId: next, text, comments, isClean } = proposed;
     const before = itemId && itemId !== next ? itemId : null;
@@ -207,10 +294,12 @@ export class Reviews {
       if (item?.kind === 'review' && item.state === 'open') host.chats.changeItem(before, { state: 'dropped' });
       return Promise.resolve();
     });
-    host.chats.addItem(chatId, { kind: 'review', source, text: signed(text, this.signature()), comments, commit, problem: null, posted: null, state: 'open' }, next);
+    if (this.of(chatId)?.isReplaced) return;
+    host.chats.addItem(chatId, { kind: 'review', source, text: signed(text, this.signature()), comments, commit, isClean: isClean === true, problem: null, posted: null, state: 'open' }, next);
     const now = this.of(chatId)!;
     const isNewer = now.proposed?.itemId !== next; // Another one came meanwhile.
     this.put(chatId, { ...now, proposed: isNewer ? now.proposed : null, itemId: next, isClean });
+    this.changed();
     if (isNewer) await this.show(chatId);
   }
 
@@ -338,6 +427,7 @@ export class Reviews {
         });
         host.chats.changeItem(id.itemId, { text, comments: item.comments.map((one) => chosen.find((other) => other.id === one.id) ?? one), posted: { url, comments: chosen.map((one) => one.id) }, problem: null, state: 'done' });
         host.store.write({ [key]: undefined });
+        this.changed();
         return { url };
       } catch (error) {
         if (error instanceof ProblemError) host.chats.changeItem(id.itemId, { problem: toProblem(error) });
@@ -350,10 +440,14 @@ export class Reviews {
     return this.turns.run(id.itemId, () => {
       openItem(this.tools.host, id, 'review');
       this.tools.host.chats.changeItem(id.itemId, { state: 'dropped', problem: null });
+      this.changed();
       return Promise.resolve({});
     });
   }
 }
+
+/** Whether the pull request has other commits now than what was read, or goes into another branch. */
+export const isEarlier = ({ commit, into }: Pick<Going, 'commit' | 'into'>, { head, base }: { head: string; base: string }) => commit !== head || (into !== undefined && into !== base);
 
 /** The lines that would do, the nearest first. */
 function near(lines: Line[] | undefined, wanted: number): string {

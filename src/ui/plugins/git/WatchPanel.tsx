@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { SIGNATURE, type PullRequest, type Thread, type Watch } from '../../../plugins/git/contract.ts';
+import { MEANS_THEN, SIGNATURE, type PullRequest, type Thread, type Watch } from '../../../plugins/git/contract.ts';
 import { openChat } from '../../chat/actions.ts';
 import { agentItems, Chip, effortItems, effortName, modelItems, shortName } from '../../chat/Composer.tsx';
 import { lastChoice, resolve } from '../../chat/drafts.ts';
@@ -13,6 +13,7 @@ import { listed, plural } from '../../lib/text.ts';
 import { openMenu } from '../../shell/state.ts';
 import { isOnWatch, nameOfAuthor, projectWith, pulls, talkAbout, watches, watchOf } from './github.ts';
 import { useCall } from './proposals.ts';
+import { OWN } from './PullPart.tsx';
 import { endWatch, startWatch, STATES } from './watching.ts';
 
 const ROUNDS = [1, 3, 5, 10, 20];
@@ -48,7 +49,7 @@ export function WatchPart({ repositoryId, url, threads, isOpen, setOpen }: { rep
   );
 }
 
-function Watched({ watch: { chatId, source, state, problem, rounds, mostRounds } }: { watch: Watch }) {
+function Watched({ watch: { chatId, source, state, problem, rounds, mostRounds, asksFirst } }: { watch: Watch }) {
   const { isBusy, problem: own } = useCall(source.url);
   const wrong = own ?? problem;
   return (
@@ -56,6 +57,7 @@ function Watched({ watch: { chatId, source, state, problem, rounds, mostRounds }
       <p>
         {STATES[state]}
         {rounds > 0 && <small className="dim"> Worked on comments {rounds} of at most {plural(mostRounds, 'time')}.</small>}
+        <small className="dim"> {asksFirst ? 'Nothing goes out before you say yes.' : 'It pushes and answers by itself.'}</small>
       </p>
       {wrong && <Notice problem={wrong} />}
       <div className="row end">
@@ -80,6 +82,7 @@ function Start({ pull: { source, repositoryId }, threads, means, notWith, onClos
   const [signature, setSignature] = useState(SIGNATURE);
   const [ticked, setTicked] = useState<string[]>([]);
   const [withLeftOut, setLeftOut] = useState(false);
+  const [then, setThen] = useState<keyof typeof MEANS_THEN>('prepare');
   const title = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => title.current?.focus(), []);
 
@@ -101,7 +104,7 @@ function Start({ pull: { source, repositoryId }, threads, means, notWith, onClos
     if (!agent || !model || !project || isBusy) return;
     const works = await startWatch(source.url, {
       repositoryId, number: source.number, projectId: project.id, agentId: agent.id, modelId: model.id, effortId,
-      mostRounds: rounds, limit: noLimit ? null : limit, signature: signature.trim() || null, comments, ...(copies.length > 0 && { withLeftOut }),
+      mostRounds: rounds, limit: noLimit ? null : limit, signature: signature.trim() || null, comments, asksFirst: then === 'prepare', ...(copies.length > 0 && { withLeftOut }),
     });
     if (works) onStarted();
   };
@@ -119,6 +122,21 @@ function Start({ pull: { source, repositoryId }, threads, means, notWith, onClos
           </li>
         ))}
       </ul>
+      <div className="choice">
+        <b>When the work is there</b>
+        <div className="row">
+          <div className="seg" role="group" aria-label="When the work is there">
+            {(['prepare', 'by-itself'] as const).map((one) => (
+              <button key={one} type="button" aria-pressed={one === then} onClick={() => setThen(one)}>
+                {OWN[one]}
+              </button>
+            ))}
+          </div>
+        </div>
+        <small className="dim" role="status">
+          {MEANS_THEN[then]}
+        </small>
+      </div>
       {agent && model ? (
         <div className="chips">
           <Chip label={`Agent: ${agent.name}`} onOpen={(anchor) => openMenu(anchor, 'Agent', agents(agent.id))}>
@@ -198,8 +216,8 @@ export function WatchFoot({ chatId }: { chatId: string }) {
   const opened = useEngine((state) => state.chats.get(chatId)?.chat.byItself?.open);
   const { isBusy, problem } = useCall(watch?.source.url ?? chatId);
   const isOn = isOnWatch(watch);
-  // The card where it stopped has this button too.
-  const isAsked = useEngine((state) => state.chats.get(chatId)?.items.some((item) => item.kind === 'watch' && item.state === 'open' && item.why !== 'stranger') ?? false);
+  // A no on the card where it stopped ends it too, but for these, where that is only about what the card says.
+  const isAsked = useEngine((state) => state.chats.get(chatId)?.items.some((item) => item.kind === 'watch' && item.state === 'open' && item.why !== 'stranger' && item.why !== 'ready') ?? false);
   const wrong = problem ?? (isOn ? watch.problem : null);
   const isOver = watch && !isOn;
   return (

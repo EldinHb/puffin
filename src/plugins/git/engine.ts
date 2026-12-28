@@ -90,7 +90,7 @@ export const gitWith = (paces: Paces) => ({
     const pullRequests = new Pulls(tools);
     const reviews = new Reviews(tools, () => pulls.forAll().signature ?? '', (url) => {
       if (pulls.find(url)?.facts.isMine === false) others.now(url);
-    }, (url) => pulls.find(url)?.facts);
+    }, (url) => pulls.find(url)?.facts, () => pulls.changed());
     const atOnce = new AtOnce(MOST_AT_ONCE);
     const watching = new Watching(tools, paces.watch ?? WATCH_PACES, () => pulls, atOnce);
     const trial: Trial = new Trial(tools, (repositoryId) => pulls.settingsOf(repositoryId), () => pulls.changed());

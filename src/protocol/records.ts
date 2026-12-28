@@ -819,6 +819,8 @@ export const ReviewItem = z.object({
   posted: z.object({ url: z.string(), comments: z.array(id) }).nullable(),
   /** Exactly what the agent read. An approval is for this commit, and refused when there is a newer one. */
   commit: z.string().optional(),
+  /** Whether the agent said that all of it is fine. Without comments it can still say that something stands in the way. Absent in a review of an earlier version. */
+  isClean: z.boolean().optional(),
   state: waitState,
 });
 export type ReviewItem = z.infer<typeof ReviewItem>;

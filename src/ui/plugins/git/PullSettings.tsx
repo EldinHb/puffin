@@ -11,6 +11,7 @@ import { Slow } from '../Refused.tsx';
 import { whereNow } from '../where.ts';
 import { AgentChips } from './AgentChips.tsx';
 import { allPulls, FOR_ALL, nameOfPlace, setForAll, setOwn, setPlace } from './all-pulls.ts';
+import { isOnWatch, watches } from './github.ts';
 import { useCall } from './proposals.ts';
 import { OWN } from './PullPart.tsx';
 import { PauseButton } from './PauseButton.tsx';
@@ -64,6 +65,10 @@ function WithoutAsking({ places, pulls, isPaused }: { places: PullPlace[]; pulls
   // Chosen for one pull request apart.
   for (const { repositoryId, numbers } of ownWay(places, pulls)) {
     all.push({ icon: 'arrow_upward', does: 'Push and answer', what: `on pull request ${listed(numbers.map(String))} in ${nameOfPlace(repositoryId)}, as you chose there` });
+  }
+  const watched = watches.use({}).value?.watches.filter((one) => isOnWatch(one) && !one.asksFirst) ?? [];
+  for (const [repository, some] of Map.groupBy(watched, ({ source }) => source.repository)) {
+    all.push({ icon: 'visibility', does: 'Push and answer', what: `on pull request ${listed(some.map(({ source }) => String(source.number)))} in ${repository}, which Puffin watches` });
   }
   const login = loginOf(places);
   const title = all.length ? `What goes out as ${login} without asking` : `Nothing goes out as ${login} without asking`;

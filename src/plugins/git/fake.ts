@@ -4,11 +4,11 @@ import type { EngineHalf, Host } from '../../plugin-api/index.ts';
 import { ProblemError, type Problem, type PullRequestItem, type ReviewItem, type RoundItem, type Source, type WatchItem } from '../../protocol/index.ts';
 import { Followers } from '../followers.ts';
 import { changedMeanwhile, fakeChange, isChanged } from './fake-change.ts';
-import { fakePulls, REPLIED } from './fake-pulls.ts';
-import { git as contract, manifest, type Commit, type GitFile, type GitState, type PullRequest, type Thread, MEANS, NOT_WITH, type Watch, SIGNATURE } from './contract.ts';
+import { fakePulls, headOf, REPLIED } from './fake-pulls.ts';
+import { git as contract, manifest, type Commit, type GitFile, type GitState, type PullRequest, type Thread, MEANS, MOST_ROUNDS, NOT_WITH, type Watch, SIGNATURE } from './contract.ts';
 import { Otherwise } from './outward.ts';
-import { sendsRound, type PullStatus } from './pull-status.ts';
-import { mustName } from './shared.ts';
+import { sendsRound, watchedThere, WORKED_ON, type PullStatus } from './pull-status.ts';
+import { mustName, projectOf, signed } from './shared.ts';
 
 /** While a file with this name is in the data folder, where the engine runs, nobody is signed in to GitHub. */
 const SIGNED_OUT = 'github-signed-out';
@@ -57,6 +57,7 @@ const PULLS: { number: number; title: string; isMine: boolean; says: Remark[]; s
     stops: { why: 'tests-fail', text: 'The tests still fail after the agent tried to solve it. They ask for something of yours that is closed when an agent works by itself. The sandbox refused them /data/soil.csv. The tests say that they need localhost:5432. Puffin cannot tell whether that is so. You can open it for this pull request. Then the agent can read it too.', note: 'Error: EPERM: operation not permitted, open \'/data/soil.csv\'\n1 failed, 11 passed', asksFor: ['/data/soil.csv', 'localhost:5432'] },
   },
   { number: 38, title: 'Read the forecast in parts', isMine: false, stops: null, says: [] },
+  { number: 39, title: 'Say thank you in the footer', isMine: false, stops: null, says: [] },
   {
     number: 46, title: 'Close the windows when it rains', isMine: true, says: [{ id: 'c15', author: 'noor', text: 'Also when it only drizzles?', path: 'src/windows.ts' }],
     stops: { why: 'ready', text: 'The change and the answer are ready. Nothing was pushed or answered.', note: null },
@@ -85,7 +86,7 @@ const PULLS: { number: number; title: string; isMine: boolean; says: Remark[]; s
 
 /** What the list of all pull requests plays, beside what is watched. */
 const ALL: { number: number; title: string; by: string; status: PullStatus; checks?: PullRequest['checks']; review?: PullRequest['review'] }[] = [
-  ...PULLS.filter(({ isMine }) => isMine).map(({ number, title }) => ({ number, title, by: 'sam', review: 'changes-asked' as const, status: ({ 42: { is: 'works', comments: 2, who: ['noor'], checks: 0, round: 1, of: 3 }, 43: { is: 'before', comments: 3, checks: 0 }, 44: { is: 'works', comments: 0, who: [], checks: 1, round: 2, of: 3 }, 45: { is: 'turn' } } as Record<number, PullStatus>)[number] ?? { is: 'waits-review' as const, who: ['noor'] } })),
+  ...PULLS.filter(({ isMine }) => isMine).map(({ number, title }) => ({ number, title, by: 'sam', review: 'changes-asked' as const, status: ({ 42: { is: 'works', comments: 2, who: ['noor'], checks: 0, round: 1, of: 3 }, 43: { is: 'before', comments: 1, checks: 0 }, 44: { is: 'works', comments: 0, who: [], checks: 1, round: 2, of: 3 }, 45: { is: 'turn' } } as Record<number, PullStatus>)[number] ?? { is: 'waits-review' as const, who: ['noor'] } })),
   { number: 36, title: 'Sort the plants by thirst', by: 'sam', status: { is: 'to-merge' }, review: 'approved' },
   { number: 37, title: 'A colour for each bed', by: 'sam', status: { is: 'checks' }, checks: 'running' },
   { number: 38, title: 'Read the forecast in parts', by: 'noor', status: { is: 'reviewed', comments: 2 } },
@@ -107,6 +108,27 @@ const threadsOf = (says: Remark[]): Thread[] =>
       said: all.map(({ id, author, isBot = false, text }, index) => ({ id, author: { login: author, isBot }, isMine: author === ME.login, at: Date.now() - (says.length - at) * HOUR + index * 60_000, text })),
     };
   });
+const COMMIT = 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe';
+
+/** What is kept of one on which an agent works. */
+type Played = Watch & {
+  /** Of one in a project where agents are on: where the agent works. `chatId` is the chat of the user then, with the rounds in it. */
+  workId?: string;
+  /** What waits for the user. */
+  cardId?: string;
+  isMerged?: boolean;
+  /** The user left what it was about. */
+  isLeft?: boolean;
+};
+/** The review that the user began last of one of others. */
+interface PlayedReview {
+  chatId: string;
+  commit: string;
+  itemId?: string;
+  /** The agent ended without one. */
+  isOver?: boolean;
+}
+const WAITS = 'The work and the answers are there. Nothing goes out before you say yes.';
 /** What a watch works on, as the real one tells it: of each thread the last words, with what was said before. */
 const newIn = (says: Remark[], url: string): Pick<WatchItem, 'comments' | 'threads'> => {
   const open = threadsOf(says).filter(({ isSolved }) => !isSolved);
@@ -168,29 +190,36 @@ export const fakeGit = (pace = 15) => ({
       const wrong = problem();
       if (wrong) throw new ProblemError(wrong.code, wrong.message, wrong.fix);
     };
-    const ended = new Set<number>();
     const pullOf = (number: number) => {
       const other = ALL.find((one) => one.number === number);
       const pull = PULLS.find((one) => one.number === number) ?? (other && { number, title: other.title, isMine: other.by === ME.login, says: [], stops: null });
       if (!pull) throw new ProblemError('not-found', `Pull request ${number} does not exist.`);
       return pull;
     };
+    const authorOf = (number: number) => {
+      const by = ALL.find((one) => one.number === number)?.by ?? NOOR.login;
+      return by === ME.login ? ME : { login: by, isBot: false };
+    };
+    const urlOf = (number: number) => sourceOf('pull-request', number, '').url;
+    const isMerged = (number: number) => watchOf(urlOf(number))?.isMerged === true;
     const pulls = new Followers(({ repositoryId }: { repositoryId: string }) => ({
       problem: problem(),
       pulls: problem() ? [] : PULLS.map(({ number, title, isMine, says }): PullRequest => ({
-        source: sourceOf('pull-request', number, title), repositoryId, author: isMine ? ME : NOOR, isMine, isDraft: false,
-        state: ended.has(number) ? 'merged' : 'open', branch: `work-${number}`, base: 'main', updatedAt: Date.now() - number * HOUR,
-        review: isMine ? 'changes-asked' : 'asked', checks: 'passed', openComments: ended.has(number) ? 0 : says.filter(({ path, isSolved }) => path && !isSolved).length || says.length,
+        source: sourceOf('pull-request', number, title), repositoryId, author: authorOf(number), isMine, isDraft: false,
+        state: isMerged(number) ? 'merged' : 'open', branch: `work-${number}`, base: 'main', updatedAt: Date.now() - number * HOUR,
+        review: isMine ? 'changes-asked' : 'asked', checks: 'passed', openComments: isMerged(number) ? 0 : says.filter(({ path, isSolved }) => path && !isSolved).length || says.length,
         cannotWatch: isMine ? null : 'Only your own pull requests can be watched.',
       })),
     }));
 
-    /** What each watch waits for, by address. */
-    const cards = new Map<string, string>();
-    /** The round of a card, by its id. */
-    const watchOf = (url: string) => host.store.get(`watch:${url}`) as Watch | undefined;
-    const watches = new Followers(() => ({ watches: host.store.list('watch:').map(({ value }) => value as Watch), means: MEANS, notWith: NOT_WITH }));
-    const setWatch = (watch: Watch, next: Partial<Watch>): Watch => {
+    const watchOf = (url: string) => host.store.get(`watch:${url}`) as Played | undefined;
+    const allPlayed = () => host.store.list('watch:').map(({ value }) => value as Played);
+    /** Those that the user began for one pull request apart. */
+    const ownWatches = () => allPlayed().filter(({ workId }) => !workId);
+    const onNow = () => ownWatches().filter(({ state }) => state !== 'ended');
+    const watches = new Followers(() => ({ watches: ownWatches(), means: MEANS, notWith: NOT_WITH }));
+    const inProject = (projectId: string) => onNow().filter(({ chatId }) => host.chats.get(chatId)?.projectId === projectId);
+    const setWatch = (watch: Played, next: Partial<Played>): Played => {
       const now = { ...(watchOf(watch.source.url) ?? watch), ...next };
       host.store.write({ [`watch:${watch.source.url}`]: now });
       watches.changed();
@@ -198,12 +227,56 @@ export const fakeGit = (pace = 15) => ({
       host.changed();
       return now;
     };
+    const starting = new Map<number, Promise<{ chatId: string }>>();
+    const recordOf = (number: number) => host.store.get(`review:${number}`) as PlayedReview | undefined;
+    /** What is being written, or waits for the user. */
+    const reviewOf = (number: number) => {
+      const one = recordOf(number);
+      if (!one || one.isOver || host.chats.get(one.chatId)?.removedAt !== null) return null;
+      const item = host.chats.item(one.itemId ?? '');
+      if (one.itemId && !(item?.kind === 'review' && item.state === 'open')) return null;
+      return { ...one, item: item?.kind === 'review' ? item : null };
+    };
+    const putReview = (number: number, one: PlayedReview) => {
+      host.store.write({ [`review:${number}`]: one });
+      played.changed();
+    };
+    /** What the agent says at the end of its turn, unless a newer one took its place. */
+    const review = async (number: number, one: PlayedReview) => {
+      const { state } = await host.chats.afterTurn(one.chatId);
+      if (recordOf(number)?.chatId !== one.chatId) return;
+      if (state !== 'done') return putReview(number, { ...one, isOver: true });
+      const isClean = number === 39;
+      const itemId = host.chats.addItem(one.chatId, {
+        kind: 'review', source: sourceOf('pull-request', number, pullOf(number).title), commit: one.commit, isClean, text: isClean ? 'I read all of it, and would change nothing.' : 'Two things before this can go in.', problem: null, posted: null, state: 'open',
+        comments: isClean ? [] : [
+          { id: 'r1', path: 'src/forecast.ts', line: 14, side: 'new', code: 'for (const part of parts) await read(part);', text: 'This reads one part after the other. Together would be faster.' },
+          { id: 'r2', path: 'src/forecast.ts', line: 31, side: 'old', code: 'if (!parts.length) return [];', text: 'Without this line an empty forecast fails.' },
+        ],
+      });
+      putReview(number, { ...one, itemId });
+    };
     const played = fakePulls({
-      host, me: ME.login, problem, watchOf,
+      host, me: ME.login, problem, watchOf, reviewOf,
       cardOf: (url) => {
-        const card = host.chats.item(cards.get(url) ?? '');
+        const card = host.chats.item(watchOf(url)?.cardId ?? '');
         return card?.kind === 'watch' && card.state === 'open' ? card : undefined;
       },
+      saidIn: (number) => newIn(pullOf(number).says, urlOf(number)).comments.map(({ author }) => author),
+      begin: (url, repositoryId, asksFirst) => goOn(async () => {
+        const { number, title } = ALL.find((one) => urlOf(one.number) === url)!;
+        const project = projectOf(host.projects(), repositoryId);
+        const agent = host.agents.usual();
+        if (!project || !agent) return;
+        const source = sourceOf('pull-request', number, title);
+        // As long as there can be no copy, it stays at its turn.
+        if ((await host.chats.cannotCopy(project.id)) || watchOf(url)) return;
+        const given = { projectId: project.id, ...agent, repositories: [{ repositoryId, access: 'change' as const }], source };
+        const chatId = host.chats.open({ ...given, text: `Pull request ${number}` });
+        const workId = host.chats.open({ ...given, text: `Work on pull request ${number}` }, { alone: { withLeftOut: false }, forPull: { url, does: 'round', chatId } });
+        const watch: Played = { source, chatId, workId, state: 'working', problem: null, rounds: 0, mostRounds: MOST_ROUNDS, lookedAt: Date.now(), alsoFrom: [], signature: SIGNATURE, asksFirst };
+        await round(setWatch(watch, watch), null);
+      }),
       list: () => [...ALL, ...(existsSync(MANY) ? Array.from({ length: 400 }, (_, at) => ({ number: 1000 + at, title: `Plant tree ${at + 1}`, by: 'kim', status: { is: 'others' } as const, ...(at >= 100 && { asOf: Date.now() - HOUR }) })) : [])].map(({ number, title, by, ...rest }) => ({ source: sourceOf('pull-request', number, title), author: { login: by, isBot: false }, isMine: by === ME.login, isDraft: rest.status.is === 'draft', ...rest })),
     });
     /** With what the user answered and solved since. */
@@ -214,16 +287,24 @@ export const fakeGit = (pace = 15) => ({
       ...(one.path && { can: { reply: true, solve: true, reopen: true } }),
     }));
 
+    const end = (watch: Played | undefined) => {
+      if (!watch) return;
+      setWatch(watch, { state: 'ended' });
+      const card = host.chats.item(watch.cardId ?? '');
+      if (card?.kind === 'watch' && card.state === 'open') host.chats.changeItem(card.id, { state: 'done' });
+    };
+
     /** One time through the comments: work, send, and go on looking. */
-    const round = async (watch: Watch, extra: string | null) => {
+    const round = async (watch: Played, extra: string | null) => {
       const { says } = pullOf(watch.source.number);
       const isOver = () => watchOf(watch.source.url)?.state === 'ended';
       const now = setWatch(watch, { state: 'working', rounds: watch.rounds + 1 });
       const { comments, threads } = newIn(says, watch.source.url);
       const words = [...comments.map(({ author, text }) => `${author}: ${text}`), ...(extra ? [`You: ${extra}`] : [])].join('\n\n');
-      host.chats.goOn(watch.chatId, { text: words, source: watch.source });
-      const itemId = host.chats.addItem(watch.chatId, { kind: 'round', source: watch.source, round: now.rounds, comments, threads, files: [], tests: null, pushed: null, answers: [], askedAgain: [], state: 'working' });
-      const turn = await host.chats.afterTurn(watch.chatId);
+      const workId = watch.workId ?? watch.chatId;
+      host.chats.goOn(workId, { text: words, source: watch.source });
+      const itemId = host.chats.addItem(watch.chatId, { kind: 'round', source: watch.source, round: now.rounds, comments, threads, ...(watch.workId && { workId, mostRounds: watch.mostRounds }), files: [], tests: null, pushed: null, answers: [], askedAgain: [], state: 'working' });
+      const turn = await host.chats.afterTurn(workId);
       if (isOver()) return host.chats.changeItem(itemId, { state: 'stopped' });
       if (turn.state !== 'done') {
         host.chats.changeItem(itemId, { state: 'stopped' });
@@ -234,14 +315,19 @@ export const fakeGit = (pace = 15) => ({
         });
         return void setWatch(now, { state: 'needs-you' });
       }
+      if (watch.asksFirst) {
+        host.chats.changeItem(itemId, { state: 'ready', commit: COMMIT, ...workFor(comments, watch) });
+        const cardId = host.chats.addItem(watch.chatId, { kind: 'watch', source: watch.source, why: 'ready', text: WAITS, note: null, comments, threads, roundId: itemId, state: 'open' });
+        return void setWatch(now, { state: 'needs-you', cardId });
+      }
       setWatch(now, { state: 'sending' });
       host.chats.changeItem(itemId, { state: 'sending', ...workFor(comments, watch) });
       await send(now, itemId);
     };
-    const workFor = (comments: { id: string }[], { signature }: Watch): Pick<RoundItem, 'files' | 'tests' | 'answers'> => ({
+    const workFor = (comments: { id: string }[], { signature, asksFirst }: Played): Pick<RoundItem, 'files' | 'tests' | 'answers'> => ({
       files: [{ path: 'src/frost/warning.ts', added: 4, removed: 1, change: 'changed' }],
       tests: { command: 'npm test', state: 'passed', output: '12 passed' },
-      answers: comments.map(({ id }) => ({ commentId: id, text: ['Done, with a test for it.', signature].filter(Boolean).join('\n\n'), url: null, isResolved: false })),
+      answers: comments.map(({ id }) => ({ commentId: id, text: ['Done, with a test for it.', !asksFirst && signature].filter(Boolean).join('\n\n'), url: null, isResolved: false })),
     });
     const roundIn = (itemId: string | undefined) => {
       const item = host.chats.item(itemId ?? '');
@@ -255,40 +341,46 @@ export const fakeGit = (pace = 15) => ({
       host.chats.changeItem(itemId, { holdsChat: false, isPaused: false });
       goOn();
     };
-    const send = async (watch: Watch, itemId: string) => {
+    const send = async (watch: Played, itemId: string) => {
       const isOver = () => watchOf(watch.source.url)?.state === 'ended';
       const { comments, answers } = roundIn(itemId)!;
       await wait(30);
-      host.chats.changeItem(itemId, { pushed: { commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', branch: `work-${watch.source.number}`, at: Date.now() } });
+      host.chats.changeItem(itemId, { pushed: { commit: COMMIT, branch: `work-${watch.source.number}`, at: Date.now() } });
       await wait(30);
       // Paused with the push out and the answers not, it holds back what the user writes there.
       await holdWhilePaused(watch.chatId, itemId);
       // As the real one: what is being sent is finished, also when the user stops it now.
       const askedAgain = [...new Set(comments.map(({ author }) => author))];
-      host.chats.changeItem(itemId, { state: 'done', askedAgain, answers: answers.map((one) => ({ ...one, url: `${watch.source.url}#answer-${one.commentId}`, isResolved: true })) });
+      host.chats.changeItem(itemId, { state: 'done', askedAgain, answers: answers.map((one) => ({ ...one, text: watch.asksFirst ? signed(one.text, watch.signature ?? '') : one.text, url: `${watch.source.url}#answer-${one.commentId}`, isResolved: true })) });
       if (isOver()) return;
       setWatch(watch, { state: 'watching', lookedAt: Date.now() });
+      if (watch.workId) return; // Now it is for the others.
       await wait(200);
       if (isOver()) return;
-      ended.add(watch.source.number);
+      setWatch(watch, { state: 'ended', isMerged: true });
       pulls.changed();
-      setWatch(watch, { state: 'ended' });
     };
-    const look = async (watch: Watch) => {
+    const look = async (watch: Played) => {
       await wait(60);
       if (watchOf(watch.source.url)?.state !== 'watching') return;
-      const { says, stops } = pullOf(watch.source.number);
-      if (!stops) return round(watch, null);
+      const { says, stops: played } = pullOf(watch.source.number);
+      if (!played) return round(watch, null);
+      const stops = watch.asksFirst && played.why === 'sensitive' ? { why: 'ready' as const, note: null, text: `${WAITS} There is something in it that Puffin does not send by itself: it changes \`.github/workflows/water.yml\`.` } : played;
       const news = newIn(says, watch.source.url);
-      const roundId = sendsRound(stops.why) ? host.chats.addItem(watch.chatId, { kind: 'round', source: watch.source, round: 1, ...news, ...workFor(news.comments, watch), commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', pushed: null, askedAgain: [], state: stops.why === 'ready' ? 'ready' : 'stopped' }) : null;
-      const card = host.chats.addItem(watch.chatId, { kind: 'watch', source: watch.source, ...stops, ...news, ...(roundId && { roundId }), state: 'open' });
-      cards.set(watch.source.url, card);
-      setWatch(watch, { state: 'needs-you', lookedAt: Date.now() });
+      const roundId = sendsRound(stops.why) ? host.chats.addItem(watch.chatId, { kind: 'round', source: watch.source, round: 1, ...news, ...workFor(news.comments, watch), commit: COMMIT, pushed: null, askedAgain: [], state: stops.why === 'ready' ? 'ready' : 'stopped' }) : null;
+      const cardId = host.chats.addItem(watch.chatId, { kind: 'watch', source: watch.source, ...stops, ...news, ...(roundId && { roundId }), state: 'open' });
+      setWatch(watch, { state: 'needs-you', cardId, lookedAt: Date.now() });
     };
     // As the real one: what was going on when the engine ended is picked up again.
-    for (const { value } of host.store.list('watch:')) {
-      const watch = value as Watch;
-      if (watch.state === 'working' || watch.state === 'sending' || watch.state === 'watching') goOn(() => look(setWatch(watch, { state: 'watching' })));
+    for (const watch of allPlayed()) {
+      if (watch.workId) {
+        if (watch.state === 'working' || watch.state === 'sending') goOn(() => round(watch, null));
+      } else if (watch.state === 'working' || watch.state === 'sending' || watch.state === 'watching') goOn(() => look(setWatch(watch, { state: 'watching' })));
+    }
+
+    for (const { key, value } of host.store.list('review:')) {
+      const one = value as PlayedReview;
+      if (!one.itemId && !one.isOver) goOn(() => review(Number(key.slice('review:'.length)), one));
     }
 
     const openItem = <K extends 'pull-request' | 'review' | 'watch'>(itemId: string, kind: K) => {
@@ -415,7 +507,7 @@ export const fakeGit = (pace = 15) => ({
           if (issue) return { source: issue.source, repositoryId, author: issue.author, isMine: false, at: Date.now() - 30 * HOUR, text: issue.text, threads: [], notShown: { comments: 0, reviews: 0, threads: 0 } };
           const { title, says } = pullOf(number);
           const { isMine } = pullOf(number);
-          return { source: sourceOf('pull-request', number, title), repositoryId, author: isMine ? ME : NOOR, isMine, at: Date.now() - 50 * HOUR, text: 'The warning used the date of the server.', threads: talkIn(says), notShown: { comments: 0, reviews: 0, threads: number === 45 ? 3 : 0 } };
+          return { source: sourceOf('pull-request', number, title), repositoryId, author: authorOf(number), isMine, at: Date.now() - 50 * HOUR, text: 'The warning used the date of the server.', threads: talkIn(says), notShown: { comments: 0, reviews: 0, threads: number === 45 ? 3 : 0 } };
         },
         draftPulls: ({ chatId, itemId }) => {
           signedIn();
@@ -460,21 +552,24 @@ export const fakeGit = (pace = 15) => ({
           }
           return {};
         },
-        startReview: async ({ repositoryId, projectId, number, ...agent }) => {
+        startReview: ({ repositoryId, projectId, number, ...agent }) => {
           signedIn();
           const source = sourceOf('pull-request', number, pullOf(number).title);
-          const chatId = await host.chats.start({ projectId, ...agent, repositories: [{ repositoryId, access: 'read' }], text: `Review pull request ${number}`, source });
-          goOn(async () => {
-            if ((await host.chats.afterTurn(chatId)).state !== 'done') return;
-            host.chats.addItem(chatId, {
-              kind: 'review', source, commit: `${number}c0ffee`, text: 'Two things before this can go in.', problem: null, posted: null, state: 'open',
-              comments: [
-                { id: 'r1', path: 'src/forecast.ts', line: 14, side: 'new', code: 'for (const part of parts) await read(part);', text: 'This reads one part after the other. Together would be faster.' },
-                { id: 'r2', path: 'src/forecast.ts', line: 31, side: 'old', code: 'if (!parts.length) return [];', text: 'Without this line an empty forecast fails.' },
-              ],
-            });
-          });
-          return { chatId };
+          const begin = async () => {
+            const before = reviewOf(number);
+            const commit = headOf(number);
+            if (before?.commit === commit) return { chatId: before.chatId };
+            const chatId = await host.chats.start({ projectId, ...agent, repositories: [{ repositoryId, access: 'read' }], text: `Review pull request ${number}`, source });
+            putReview(number, { chatId, commit });
+            // The one of an earlier commit goes.
+            if (before?.item) host.chats.changeItem(before.item.id, { state: 'dropped' });
+            else if (before) host.chats.stop(before.chatId);
+            goOn(() => review(number, { chatId, commit }));
+            return { chatId };
+          };
+          const now = starting.get(number) ?? begin().finally(() => starting.delete(number));
+          starting.set(number, now);
+          return now;
         },
         postReview: async ({ itemId, says, commit, comments }) => {
           signedIn();
@@ -489,6 +584,7 @@ export const fakeGit = (pace = 15) => ({
           openItem(itemId, 'review'); // Not twice, also when it was asked again meanwhile.
           const url = `${source.url}#review-1`;
           host.chats.changeItem(itemId, { posted: { url, comments: comments.flatMap(({ id, text }) => (text === null ? [] : [id])) }, state: 'done' });
+          played.posted(source.url);
           return { url };
         },
         readChange: ({ itemId }) => {
@@ -499,26 +595,25 @@ export const fakeGit = (pace = 15) => ({
         drop: ({ itemId }) => {
           openItem(itemId, host.chats.item(itemId)?.kind === 'review' ? 'review' : 'pull-request');
           host.chats.changeItem(itemId, { state: 'dropped' });
+          played.changed();
           return {};
         },
-        watch: ({ repositoryId, projectId, number, agentId, modelId, effortId, mostRounds, limit, signature }) => {
+        watch: ({ repositoryId, projectId, number, agentId, modelId, effortId, mostRounds, limit, signature, asksFirst }) => {
           signedIn();
           const pull = pullOf(number);
           if (!pull.isMine) throw new ProblemError('invalid', 'Only your own pull requests can be watched.');
           const source = sourceOf('pull-request', number, pull.title);
           const before = watchOf(source.url);
-          if (before && before.state !== 'ended') return { chatId: before.chatId };
+          if (before && !before.workId && before.state !== 'ended') return { chatId: before.chatId };
           const chatId = host.chats.open({ projectId, agentId, modelId, effortId, limit: limit ?? undefined, repositories: [{ repositoryId, access: 'change' }], text: `Watch pull request ${number}`, source }, { alone: { withLeftOut: false } });
-          const watch: Watch = { source, chatId, state: 'watching', problem: null, rounds: 0, mostRounds, lookedAt: Date.now(), alsoFrom: [], signature };
+          const watch: Played = { source, chatId, state: 'watching', problem: null, rounds: 0, mostRounds, lookedAt: Date.now(), alsoFrom: [], signature, asksFirst };
+          host.store.write({ [`watch:${source.url}`]: undefined }); // Of an earlier one nothing stays.
           setWatch(watch, watch);
           goOn(() => look(watch));
           return { chatId };
         },
         endWatch: ({ url }) => {
-          const watch = watchOf(url);
-          if (watch) setWatch(watch, { state: 'ended' });
-          const card = host.chats.item(cards.get(url) ?? '');
-          if (card?.kind === 'watch' && card.state === 'open') host.chats.changeItem(card.id, { state: 'done' });
+          end(watchOf(url));
           return {};
         },
         ...played.calls,
@@ -539,7 +634,8 @@ export const fakeGit = (pace = 15) => ({
             return {};
           }
           if (ready) host.chats.changeItem(ready.id, { state: 'stopped' });
-          if (!isOn) setWatch(watch, { state: 'ended' });
+          // A no is about this only, but in the chat of a watch it ends that, unless its round was ready.
+          if (!isOn) setWatch(watch, why === 'ready' || watch.workId ? { state: 'watching', isLeft: true } : { state: 'ended' });
           else if (why === 'stranger' && !also.length) setWatch(watch, { state: 'watching' });
           else goOn(() => round(setWatch(watch, { alsoFrom: [...watch.alsoFrom, ...also] }), text));
           return {};
@@ -570,13 +666,19 @@ export const fakeGit = (pace = 15) => ({
         trial: played.trial,
       },
       running: () => {
-        const on = host.store.list('watch:').filter(({ value }) => (value as Watch).state !== 'ended').length;
+        const on = onNow().length;
         return on ? [on === 1 ? 'watching 1 pull request' : `watching ${on} pull requests`] : [];
       },
       waits: () => {
         const wrong = existsSync(SIGNED_OUT) ? problem() : null;
-        if (!wrong || !host.store.list('watch:').some(({ value }) => (value as Watch).state !== 'ended')) return played.forUser();
+        if (!wrong || !onNow().length) return played.forUser();
         return [...played.forUser(), { id: 'sign-in', version: wrong.message, since: Math.trunc(statSync(SIGNED_OUT).mtimeMs), projectId: null, title: 'Sign in to GitHub again', about: 'Pull requests wait until then', problem: wrong, note: 'The pull request that Puffin watches waits until then. Nothing that came in is lost.', opens: null }];
+      },
+      inProject: (projectId) => [...watchedThere(inProject(projectId).map(({ source }) => String(source.number))), ...(played.isOnIn(projectId) ? [WORKED_ON] : [])],
+      onProject: (projectId, change) => {
+        if (change === 'restored') return;
+        for (const watch of allPlayed()) if (host.chats.get(watch.chatId)?.projectId === projectId) end(watch);
+        played.turnOff(projectId);
       },
       stop: () => {
         played.stop();

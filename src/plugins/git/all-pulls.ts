@@ -4,7 +4,7 @@ import { isOfGitHub, placesOf } from './address.ts';
 import { NOT_WITH, PullSettings, PullsForAll, type AnyPull, type Chosen, type git as contract, type Merge, type Own, type PullPlace, type Stop, type WentBack } from './contract.ts';
 import { named, NotDone, SignInNeeded, type Address } from './github.ts';
 import { askOpen, type Facts } from './pull-facts.ts';
-import { backOf, waitOf, type PullStatus } from './pull-status.ts';
+import { backOf, waitOf, WORKED_ON, type PullStatus } from './pull-status.ts';
 import { projectOf, type Tools } from './shared.ts';
 import { askShort } from './watch-questions.ts';
 
@@ -34,6 +34,7 @@ export interface Doing {
   problem: AnyPull['problem'];
   chat: AnyPull['chat'];
   workId: string | null;
+  isOfEarlier?: boolean;
 }
 export interface Worker {
   /** Null when nothing of it is going on there, so that GitHub says how it is. */
@@ -185,7 +186,7 @@ export class AllPulls {
     return (host.project(projectId)?.repositories ?? []).map(({ repositoryId }) => repositoryId).filter((id) => !others.has(id) && this.settingsOf(id).isOn);
   }
 
-  inProject = (projectId: string): string[] => (this.onlyIn(projectId).length ? ['Agents work on its pull requests. That stops. On GitHub they stay as they are.'] : []);
+  inProject = (projectId: string): string[] => (this.onlyIn(projectId).length ? [WORKED_ON] : []);
 
   /** Those that wait for the user, of what agents look after. */
   forUser(): PluginWait[] {

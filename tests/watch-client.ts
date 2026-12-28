@@ -120,7 +120,7 @@ export interface Watched {
 }
 export async function watched(more: object = {}): Promise<Watched> {
   const { client, projectId, repositoryId } = await opened();
-  const { chatId } = await client.call(plugin, 'watch', { repositoryId, number: 7, projectId, ...agentIds, mostRounds: 5, limit: null, signature: 'Written by an AI agent.', comments: [], ...more });
+  const { chatId } = await client.call(plugin, 'watch', { repositoryId, number: 7, projectId, ...agentIds, mostRounds: 5, limit: null, signature: 'Written by an AI agent.', comments: [], asksFirst: false, ...more });
   await eventually(() => expect(client.state.chats.get(chatId)).toBeDefined());
   return { client, chatId, repositoryId };
 }

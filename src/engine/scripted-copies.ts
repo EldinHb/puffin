@@ -85,7 +85,7 @@ interface Copy {
 
 /**
  * Plays copies for the fake agent, in memory only: no file is touched and no command is run. A chat
- * gets them when the word "job" or "team" is in its first message, when it watches a pull request, or when it has several repositories;
+ * gets them when the word "job" or "team" is in its first message, when it watches or works on a pull request, or when it has several repositories;
  * docs/development.md lists the other words.
  */
 export class ScriptedCopies implements Copies {
@@ -105,7 +105,7 @@ export class ScriptedCopies implements Copies {
   }
 
   areFor(chat: Chat, repositories: Repository[]) {
-    return repositories.length > 1 || /job|\bteam\b|^watch pull request/i.test(chat.title);
+    return repositories.length > 1 || /job|\bteam\b|^(watch|work on) pull request/i.test(chat.title);
   }
 
   /** Its folders have no git, and nothing in them changes. */

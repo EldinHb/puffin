@@ -1,16 +1,10 @@
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { weakText } from './contrast.ts';
-import { expect, test, type Puffin } from './driver.ts';
-import { group, openAll, openSettings, row, turnOn } from './pull-lists.ts';
+import { expect, test } from './driver.ts';
+import { group, openAll, openSettings, row, turnOn, watch } from './pull-lists.ts';
 
 // The pull requests of all projects. GitHub is played here, and nothing is sent.
-
-async function watch(garden: Puffin, title: string) {
-  await garden.openPull(title);
-  await garden.view.getByRole('button', { name: 'Watch', exact: true }).click();
-  await garden.view.getByRole('button', { name: 'Start watching' }).click();
-}
 
 test('before agents work on them the list says what they would do, and after one click who has the ball', async ({ garden }) => {
   const { view } = garden;
@@ -125,9 +119,7 @@ test('one pull request has its own choice, and what was there before waits for a
   await turnOn(garden);
   await garden.openPull('Faster plant names');
   const now = view.getByRole('region', { name: 'What the agent does here' });
-  await expect(now).toContainText('3 comments were there before.');
-  await now.getByRole('button', { name: 'Work on them' }).click();
-  await expect(now).toContainText('Waits for its turn.');
+  await expect(now).toContainText('1 comment was there before.');
   await now.getByRole('button', { name: 'On this pull request the agent works: Prepare, then ask me' }).press('Enter');
   await page.getByRole('menuitemradio', { name: 'Nothing' }).click();
   await expect(now).toContainText('No agent looks at this one.');
@@ -135,6 +127,27 @@ test('one pull request has its own choice, and what was there before waits for a
   await now.getByRole('button', { name: /^On this pull request/ }).click();
   await page.getByRole('menuitemradio', { name: 'As in the project' }).click();
   await expect(now).not.toContainText('Chosen for this one apart');
+});
+
+test('in a project with agents on, a round goes from the comment to the answer, with a yes in between', async ({ garden }) => {
+  const { view } = garden;
+  await openAll(garden);
+  await turnOn(garden);
+  await garden.openPull('Faster plant names');
+  const now = view.getByRole('region', { name: 'What the agent does here' });
+  await now.getByRole('button', { name: 'Work on it' }).click();
+  const card = view.getByRole('region', { name: 'Ready to push and answer' });
+  await expect(card).toContainText('Nothing is sent before your yes.', { timeout: 20_000 });
+  await expect(now).toContainText('Ready to push and answer.');
+  await garden.waits('Ready to push and answer');
+  await garden.openPull('Faster plant names');
+  if (process.env.PUFFIN_SHOTS) await garden.page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/pulls round ready.png` });
+  await garden.asked(card);
+  await card.getByRole('button', { name: 'Push and answer 1 comment' }).click();
+  await expect(card).toHaveCount(0);
+  await expect(now).toContainText('Waits for a review of noor.');
+  await now.getByRole('button', { name: 'Open its chat' }).click();
+  await expect(view.getByRole('button', { name: 'Round 1: Pushed and answered 1 comment' })).toBeVisible();
 });
 
 test('one pull request gets an agent of its own, and one that cannot do it says why', async ({ garden }) => {
@@ -242,7 +255,7 @@ test('what waits in the list and has no card in a chat is in the Inbox, and open
   await turnOn(garden);
   await garden.palette('inbox');
   const rows = garden.waiting.locator('.inrow');
-  await expect(rows).toHaveText([/^“Sort the plants by thirst”Ready to merge/, /^“Faster plant names”3 comments were there before/, /^“Another way to count the leaves.*”This changed 3 times since the first review/]);
+  await expect(rows).toHaveText([/^“Sort the plants by thirst”Ready to merge/, /^“Faster plant names”1 comment was there before/, /^“Another way to count the leaves.*”This changed 3 times since the first review/]);
   await rows.first().click();
   await expect(view.getByRole('heading', { name: 'Your pull request 36' })).toBeVisible();
   await expect(view.locator('.where-from .quoted')).toHaveText('“Sort the plants by thirst”');
