@@ -12,7 +12,7 @@ import { tabById } from '../panes/workspace.ts';
 import { openMenu, type MenuItem } from '../shell/state.ts';
 import { askedIn, ofLastTurn } from './answers.ts';
 import { BranchChip } from './BranchList.tsx';
-import { attempt, modeOf, openFolder, problems, sendDraft, setLimit, setProblem, specialistsIn, startChat, stopTurn, takeBack } from './actions.ts';
+import { askingFull, attempt, closeAskingFull, modeOf, openFolder, problems, sendDraft, setLimit, setProblem, specialistsIn, startChat, stopTurn, takeBack, workersIn } from './actions.ts';
 import { choices, choose, draftFrom, drafts, lastChoice, newChatLimit, resolve, setDraft, type Start } from './drafts.ts';
 import { canRead, linkIn } from '../plugins/git/github.ts';
 import { takeAlong, undoPaste } from '../plugins/git/linking.ts';
@@ -25,14 +25,17 @@ import { AddButton, DraftLinks } from './Linked.tsx';
 import { links, namesOf as namesOfLinks } from './linked.ts';
 import { limitChoices, limitItems, limitName, money, whyNoLimit } from './limit.ts';
 import { Programs } from './Programs.tsx';
-import { splitModels } from './models.ts';
-import { MODE_ICONS, modeItems, nextMode } from './modes.ts';
+import { DEFAULT_EFFORT, effortName, splitModels } from './models.ts';
+import { askItems, MODE_ICONS, modeItems, nextMode } from './modes.ts';
 import { Notice } from './Notice.tsx';
 import { nameOfPointed, points, setPoint } from './pointed.ts';
 import { PointedNote } from './PointedNote.tsx';
 import { addItem, nameOf, openRepositories, placeOfTab } from './repositories.ts';
 import { sending } from './sending.ts';
 import { typesNow } from './take-focus.ts';
+import { AskFull } from '../components/AskFull.tsx';
+import { widerIn } from '../team/members.ts';
+import { ASKS, fullWords, isWider, nobodyHas } from '../team/plan.ts';
 import { PreviewChip } from '../studio/PreviewChip.tsx';
 import { BasedOn } from '../studio/BasedOn.tsx';
 import { Trust } from './Trust.tsx';
@@ -55,10 +58,14 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
   const isPlugin = useStore(choices, (all) => Boolean(all[tabId]?.studio));
   const hasTeam = chat?.chat.team?.state === 'working';
   const isAsked = askedIn(chat) !== null;
+  // With what a team asks, the chip of the model is long, so the chips get a line of their own.
+  const tab = tabById(tabId);
+  const namesTeam = chat !== undefined && isWider(tab && workersIn(tab)?.now);
   const hasModes = useEngine((state) => state.agents.some(({ modes }) => modes.length > 0));
 
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
+    closeAskingFull(key); // What counts for this message is what was chosen before.
     if (!chat) void startChat(tabId);
     else {
       void sendDraft(key);
@@ -98,7 +105,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
   }, [text]);
 
   return (
-    <form ref={form} className={cx('composer', chat && (chat.chat.repositories.length > 1 || chat.chat.repositories.some(({ worktree, branches }) => worktree && branches?.length) || hasFiles || hasLinks || isPointing || isLong) && 'stacked')} onSubmit={submit}>
+    <form ref={form} className={cx('composer', chat && (chat.chat.repositories.length > 1 || chat.chat.repositories.some(({ worktree, branches }) => worktree && branches?.length) || hasFiles || hasLinks || isPointing || isLong || namesTeam) && 'stacked')} onSubmit={submit}>
       <DraftLinks tabId={tabId} draftKey={key} />
       {!chat && <BasedOn tabId={tabId} />}
       <PointsAt tabId={tabId} draftKey={key} />
@@ -183,8 +190,10 @@ export function ComposerNews({ tabId, chat }: { tabId: string; chat: ChatState |
     focusInside(tabId);
   };
   const from = useStore(draftFrom, (all) => all[chat?.chat.id ?? tabId]);
+  const asks = useStore(askingFull, (all) => all[chat?.chat.id ?? tabId]);
   return (
     <>
+      {asks && <FullForChat tabId={tabId} chatKey={chat?.chat.id ?? tabId} chip={asks} />}
       {untrusted && (
         <Trust key={untrusted.id} repository={untrusted} other={chat || isPlugin ? undefined : wayOut} onDone={onTrusted} />
       )}
@@ -196,6 +205,28 @@ export function ComposerNews({ tabId, chat }: { tabId: string; chat: ChatState |
       {chat && <PullLine chat={chat} />}
       <OnItsWay chatKey={chat?.chat.id ?? tabId} waiting={chat?.chat.waiting} />
     </>
+  );
+}
+
+/** The yes to Full access for the teams that start by themselves here. */
+function FullForChat({ tabId, chatKey, chip }: { tabId: string; chatKey: string; chip: HTMLElement }) {
+  const tab = tabById(tabId);
+  const workers = tab && workersIn(tab);
+  if (!workers) return null;
+  const close = () => {
+    closeAskingFull(chatKey);
+    chip.focus();
+  };
+  return (
+    <AskFull
+      text={fullWords({ where: 'this chat' })}
+      onYes={() => {
+        workers.agree();
+        chip.focus();
+        closeAskingFull(chatKey);
+      }}
+      onNo={close}
+    />
   );
 }
 
@@ -316,7 +347,10 @@ function StartChips({ tabId }: { tabId: string }) {
   const agents = useEngine((state) => state.agents);
   const { project, agent, model, effortId, limit, withSpecialists: chosen, repositories: own } = useStart(tabId);
   const usual = useEngine((state) => state.withSpecialists);
+  useEngine((state) => state.workersMode);
   const withSpecialists = chosen ?? usual;
+  const tab = tabById(tabId);
+  const asks = tab ? workersIn(tab)?.now : undefined;
   const noLimit = whyNoLimit(model);
 
   const name = project && [project.name, placeOf(project, projects)].filter(Boolean).join(', ');
@@ -367,12 +401,12 @@ function StartChips({ tabId }: { tabId: string }) {
       )}
       {agent && model && (
         <Chip
-          icon="groups"
-          className="folder"
-          label={`When your agent may bring in specialists: ${nameOfChoice(withSpecialists)}`}
-          onOpen={(anchor) => openMenu(anchor, WHEN_SPECIALISTS, specialistItems(tabId))}
+          icon={asks === 'full' ? MODE_ICONS.full : 'groups'}
+          className={cx('folder', asks === 'full' && 'full')}
+          label={[`When your agent may bring in specialists: ${nameOfChoice(withSpecialists)}`, asks && `How much they ask: ${ASKS[asks].name}`].filter(Boolean).join('. ')}
+          onOpen={(anchor) => openMenu(anchor, WHEN_SPECIALISTS, specialistItems(tabId, anchor))}
         >
-          {CHOSEN[withSpecialists]}
+          {`${CHOSEN[withSpecialists]}${isWider(asks) ? `, ${ASKS[asks].name}` : ''}`}
         </Chip>
       )}
       {agent && model && limit !== null && (
@@ -393,10 +427,22 @@ function StartChips({ tabId }: { tabId: string }) {
 const CHOSEN: Record<WithSpecialists, string> = { alone: 'Works alone', ask: 'Specialists', itself: 'Specialists: by itself' };
 const nameOfChoice = (now: WithSpecialists) => WITH_SPECIALISTS.find(({ id }) => id === now)!.name;
 
-function specialistItems(tabId: string): MenuItem[] {
+function specialistItems(tabId: string, anchor: HTMLElement): MenuItem[] {
   const choice = specialistsIn(tabById(tabId)!);
   if (!choice) return [];
-  return [{ head: WHEN_SPECIALISTS }, ...WITH_SPECIALISTS.map(({ id, name, about }): MenuItem => ({ text: name, sub: about, checked: id === choice.now, run: () => choice.pick(id) }))];
+  const workers = workersIn(tabById(tabId)!);
+  // One row below “By itself”, that opens the four, as “More models” does.
+  const asks: MenuItem[] = workers ? [{ text: `How much they ask: ${ASKS[workers.now].name}`, sub: ASKS[workers.now].description, icon: MODE_ICONS[workers.now], run: () => openAsks(tabId, anchor) }] : [];
+  return [{ head: WHEN_SPECIALISTS }, ...WITH_SPECIALISTS.map(({ id, name, about }): MenuItem => ({ text: name, sub: about, checked: id === choice.now, run: () => choice.pick(id) })), ...asks];
+}
+
+function openAsks(tabId: string, anchor: HTMLElement) {
+  const tab = tabById(tabId);
+  const workers = tab && workersIn(tab);
+  if (!workers) return;
+  const { agents, chats } = engineState();
+  const isAtWork = tab.about !== null && chats.get(tab.about)?.chat.team?.state === 'working';
+  openMenu(anchor, 'How much they ask', [...(isAtWork ? [{ head: 'For the next team. This one goes on as it is.' }] : []), ...askItems(workers.now, (mode) => workers.pick(mode, anchor), (mode) => nobodyHas(agents, mode))]);
 }
 
 /** Only there when a chat has more than one. */
@@ -453,10 +499,6 @@ export function withWhat(agents: Agent[], { agentId, modelId, effortId }: { agen
   return [agentId !== ofChat && (agent?.name ?? agentId), model && shortName(model.name), agent && effortId && effortName(agent, modelId, effortId)].filter(Boolean).join(', ');
 }
 
-const DEFAULT_EFFORT = 'Default effort';
-export const effortName = (agent: Agent, modelId: string, effortId: string | null) =>
-  agent.models.find((model) => model.id === modelId)?.efforts.find((effort) => effort.id === effortId)?.name ?? DEFAULT_EFFORT;
-
 // ---- A running chat: its model, and what it used, both quiet ----
 
 function ChatChips({ tabId, chat: state }: { tabId: string; chat: ChatState }) {
@@ -473,7 +515,12 @@ function ChatChips({ tabId, chat: state }: { tabId: string; chat: ChatState }) {
   const usual = useEngine((state) => state.withSpecialists);
   const withSpecialists = withSpecialistsOf(chat);
   const special = withSpecialists !== usual && !chat.byItself && nameOfChoice(withSpecialists).toLowerCase();
-  const label = [model?.name, effort, special].filter(Boolean).join(', ');
+  const tab = tabById(tabId);
+  const asks = tab ? workersIn(tab)?.now : undefined;
+  const team = isWider(asks) && `team: ${ASKS[asks].name}`;
+  // With it, “by itself” says whose mode this is.
+  const own = special || (team && nameOfChoice(withSpecialists).toLowerCase());
+  const label = [model?.name, effort, own, team].filter(Boolean).join(', ');
 
   const update = (change: { modelId?: string; effortId?: string | null }) =>
     void attempt(chat.id, () => request('updateChat', { chatId: chat.id, ...change }));
@@ -489,7 +536,7 @@ function ChatChips({ tabId, chat: state }: { tabId: string; chat: ChatState }) {
       { head: 'Model, from the next message on' },
       ...modelItems(anchor, agent, chat.modelId, (modelId) => update({ modelId })),
       ...(efforts.length ? [{ head: 'Effort' }, ...efforts] : []),
-      ...specialistItems(tabId),
+      ...specialistItems(tabId, anchor),
       ...(back.length ? [{ head: 'Agent' }, ...back] : []),
       ...(place?.list.length === 1 ? [{ head: 'Repository' }, addItem(anchor, place)] : []),
     ]);
@@ -503,18 +550,22 @@ function ChatChips({ tabId, chat: state }: { tabId: string; chat: ChatState }) {
       {agent && model && (
         <button
           type="button"
-          className="chip quiet model"
+          className={cx('chip model', asks === 'full' ? 'full' : 'quiet')}
           aria-haspopup="menu"
           aria-label={`Model: ${label}`}
+          aria-description={asks && `When your agent may bring in specialists: ${nameOfChoice(withSpecialists)}. How much they ask: ${ASKS[asks].name}`}
           data-tip={isOneOfMany ? `${agent.name}: ${label}` : label}
           onClick={(event) => pickModel(event.currentTarget)}
         >
-          <Icon name="tune" />
+          <Icon name={asks === 'full' ? MODE_ICONS.full : 'tune'} />
           <span>
             {name}
             {effort && <span className="effort">, {effort}</span>}
-            {special && <span className="effort">, {special}</span>}
+            {own && <span className="effort">, {own}</span>}
+            {team && <span className="effort">,</span>}
           </span>
+          {/* Never cut: it says what others do without asking. */}
+          {team && <span className="teamof effort">{team}</span>}
           <Icon name="keyboard_arrow_down" />
         </button>
       )}
@@ -547,6 +598,11 @@ function ModeChip({ tabId }: { tabId: string }) {
     return chat !== undefined && isWorking(chat);
   });
   useStart(tabId);
+  // Otherwise it would say “Accept edits” while others ask nothing.
+  const isTeamFull = useEngine((state) => {
+    const lead = state.chats.get(tabById(tabId)?.about ?? '');
+    return lead ? widerIn(lead, state.agents).wider.some((one) => one.mode === 'full' && one.isWorking) : false;
+  });
   const mode = modeOf(tabById(tabId)!);
   const now = mode?.all.find(({ id }) => id === mode.nowId);
   if (!mode || !now) return null;
@@ -554,15 +610,15 @@ function ModeChip({ tabId }: { tabId: string }) {
   return (
     <button
       type="button"
-      className={cx('chip mode', now.kind === 'full' ? 'full' : 'quiet')}
+      className={cx('chip mode', now.kind === 'full' || isTeamFull ? 'full' : 'quiet')}
       aria-haspopup="menu"
-      aria-label={`Mode: ${now.name}`}
+      aria-label={[`Mode: ${now.name}`, isTeamFull && 'The team works in Full access'].filter(Boolean).join('. ')}
       aria-description={sandbox}
-      data-tip={[`${now.name}. ${now.description}`, sandbox].filter(Boolean).join(' ')}
-      onClick={(event) => openMenu(event.currentTarget, 'Mode', [...modeItems(mode.all, mode.nowId, mode.pick), ...(sandbox ? [{ head: sandbox }] : [])])}
+      data-tip={[`${now.name}. ${now.description}`, sandbox, isTeamFull && 'The team works in Full access.'].filter(Boolean).join(' ')}
+      onClick={(event) => openMenu(event.currentTarget, 'Mode', [...modeItems(mode.all, mode.nowId, mode.pick), ...(sandbox ? [{ head: sandbox }] : []), ...(isTeamFull ? [{ head: 'This is for your agent. The team works in Full access.' }] : [])])}
     >
-      <Icon name={MODE_ICONS[now.kind]} />
-      <span>{now.name}</span>
+      <Icon name={MODE_ICONS[isTeamFull ? 'full' : now.kind]} />
+      <span>{isTeamFull ? 'Team: Full access' : now.name}</span>
     </button>
   );
 }
@@ -570,6 +626,7 @@ function ModeChip({ tabId }: { tabId: string }) {
 export function Chip({
   icon,
   label,
+  describedBy,
   tip,
   className,
   onOpen,
@@ -579,11 +636,12 @@ export function Chip({
   tip?: string;
   className?: string;
   label?: string | undefined;
+  describedBy?: string | undefined;
   onOpen: (anchor: HTMLElement) => void;
   children: string;
 }) {
   return (
-    <button type="button" className={cx('chip', className)} aria-haspopup="menu" aria-label={label} data-tip={tip} onClick={(event) => onOpen(event.currentTarget)}>
+    <button type="button" className={cx('chip', className)} aria-haspopup="menu" aria-label={label} aria-describedby={describedBy} data-tip={tip} onClick={(event) => onOpen(event.currentTarget)}>
       {icon && <Icon name={icon} />}
       <span>{children}</span>
       {!icon && <Icon name="keyboard_arrow_down" />}

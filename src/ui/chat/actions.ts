@@ -1,5 +1,5 @@
 import { wanted } from './asks.ts';
-import { ProblemError, repositoriesOf, toProblem, type Agent, type Attachment, type Pointed, type Problem, type Source, WITH_SPECIALISTS, withSpecialistsOf, type WithSpecialists } from '../../protocol/index.ts';
+import { ProblemError, repositoriesOf, toProblem, type Agent, type Attachment, type Pointed, type Problem, type Source, WITH_SPECIALISTS, withSpecialistsOf, type WithSpecialists, type WorkerMode } from '../../protocol/index.ts';
 import { engineState, onBack, request, subscribe } from '../client.ts';
 import { drawNow, focusInside, panelElement } from '../lib/focus.ts';
 import { isTextList } from '../lib/check.ts';
@@ -9,6 +9,7 @@ import { savedStore } from '../lib/saved.ts';
 import { createStore } from '../lib/store.ts';
 import { listed } from '../lib/text.ts';
 import { activeTab, close, findTab, isTabInView, openQuietly, openTab, putBack, retarget, tabById, workspace, type Tab } from '../panes/workspace.ts';
+import { ASKS, startsIn, type TeamMode } from '../team/plan.ts';
 import { remember, removal, say, side, showSnack } from '../shell/state.ts';
 import { nameFrom, PREVIEW } from '../studio/names.ts';
 import { addRest } from './add-files.ts';
@@ -263,6 +264,8 @@ async function start(tabId: string, asked?: Start) {
   const gone = asked && goneSince(asked, choice, now);
   if (gone) return setProblem(tabId, gone);
   const { project, agent, model, effortId, modeId, limit, withSpecialists, repositories } = now;
+  // Only a team that starts by itself has this choice.
+  const workersMode = (withSpecialists ?? engineState().withSpecialists) === 'itself' ? now.workersMode : undefined;
   if (project && agent?.problem) {
     // The reason is on screen for as long as it is true. The message waits in the box.
     setProblem(tabId, undefined);
@@ -276,7 +279,7 @@ async function start(tabId: string, asked?: Start) {
     if (!model) throw new ProblemError('agent-unavailable', `${agent.name} has no models to choose from.`, 'Choose another agent, or start Puffin again.');
     const projectId = project?.id ?? (await beginPlugin(tabId, text || files[0]!.name.replace(/\.[^.]*$/, ''), choice.studio!.from));
     if (!projectId) return;
-    await deliver(putOnItsWay(tabId, text, { projectId, agentId: agent.id, modelId: model.id, effortId, modeId, limit, withSpecialists, repositories: !project || repositories === project.repositories ? null : repositories }, { pointed: points.get()[tabId], files, sources: linksOf(tabId) }));
+    await deliver(putOnItsWay(tabId, text, { projectId, agentId: agent.id, modelId: model.id, effortId, modeId, limit, withSpecialists, ...(workersMode !== undefined && { workersMode }), repositories: !project || repositories === project.repositories ? null : repositories }, { pointed: points.get()[tabId], files, sources: linksOf(tabId) }));
     readWarnings(agent);
   });
 }
@@ -438,11 +441,48 @@ export function specialistsIn(tab: Tab): { now: WithSpecialists; pick: (one: Wit
   const chat = tab.about === null ? undefined : state.chats.get(tab.about)?.chat;
   if (tab.kind !== 'chat' || (tab.about !== null && !chat) || chat?.byItself || chat?.lead) return null;
   const pick = async (withSpecialists: WithSpecialists) => {
-    if (!chat) choose(tab.id, { withSpecialists });
+    if (withSpecialists !== 'itself') closeAskingFull(chat?.id ?? tab.id);
+    // How much they ask does not come back by itself.
+    if (!chat) choose(tab.id, { withSpecialists, ...(withSpecialists !== 'itself' && { workersMode: null }) });
     else if (!(await attempt(chat.id, () => request('updateChat', { chatId: chat.id, withSpecialists })))) return;
     say(`When your agent may bring in specialists: ${WITH_SPECIALISTS.find(({ id }) => id === withSpecialists)!.name}`);
   };
   return { now: chat ? withSpecialistsOf(chat) : resolve(state, choices.get()[tab.id] ?? lastChoice.get()).withSpecialists ?? state.withSpecialists, pick: (one) => void pick(one) };
+}
+
+/** Where the yes to Full access is asked for a chat or new chat, with the chip that gets the focus after it. */
+export const askingFull = createStore<Record<string, HTMLElement | undefined>>({});
+export const closeAskingFull = (key: string) => {
+  if (askingFull.get()[key]) askingFull.set((all) => ({ ...all, [key]: undefined }));
+};
+
+/** How much a team asks that starts by itself in the chat in this tab, and how to change it. Null when it does not start by itself. */
+export function workersIn(tab: Tab): { now: TeamMode; pick: (mode: TeamMode, anchor: HTMLElement) => void; agree: () => void } | null {
+  const specialists = specialistsIn(tab);
+  if (specialists?.now !== 'itself') return null;
+  const state = engineState();
+  const chat = tab.about === null ? undefined : state.chats.get(tab.about)?.chat;
+  const start = resolve(state, choices.get()[tab.id] ?? lastChoice.get());
+  const agent = chat ? state.agents.find(({ id }) => id === chat.agentId) : start.agent;
+  const kind = agent?.modes.find(({ id }) => id === (chat ? chat.modeId : start.modeId))?.kind;
+  const chosen: WorkerMode | null | undefined = chat ? chat.workersMode : start.workersMode !== undefined ? start.workersMode : state.workersMode;
+  const now = chosen ?? startsIn(kind);
+  const key = chat?.id ?? tab.id;
+  const set = async (workersMode: TeamMode) => {
+    closeAskingFull(key);
+    // Chosen for this chat, so it starts by itself also when the settings change.
+    if (!chat) choose(tab.id, { workersMode, withSpecialists: 'itself' });
+    else if (!(await attempt(chat.id, () => request('updateChat', { chatId: chat.id, workersMode, ...(workersMode === 'full' && { agreesToFull: true }) })))) return;
+    say(`How much they ask: ${ASKS[workersMode].name}`);
+  };
+  return {
+    now,
+    pick: (mode, anchor) => {
+      if (mode === 'full' && now !== 'full') return askingFull.set((all) => ({ ...all, [key]: anchor }));
+      void set(mode);
+    },
+    agree: () => void set('full'),
+  };
 }
 
 export async function takeBack(chatId: string, messageId: string) {

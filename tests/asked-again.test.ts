@@ -153,14 +153,14 @@ test('who built remembers it after Accept, for a look and to build again', async
 });
 
 const statusOf = (client: TestClient, id: string, who: string) => taskStatus(client.chat(id), taskOf(client, id, who)).text;
-async function teamAtLimit(until: number) {
+async function teamAtLimit(until: number, mode: 'ask' | 'auto' = 'ask', agentId = 'codex') {
   const { client, chatId } = await begin('Hello');
   await client.ask('sendMessage', { chatId, text: plan('Frontend', 'Backend') });
   await eventually(() => expect(cards(client, chatId)).toHaveLength(1));
   const card = cards(client, chatId)[0]!;
-  full = { codex: until };
-  const model = client.state.agents.find(({ id }) => id === 'codex')!.models[0]!;
-  await client.ask('answerTeam', { ...naming(card), text: null, answer: { mode: 'ask', withReview: false, workers: card.workers.map(({ name, ...one }) => (name === 'Frontend' ? { name, agentId: 'codex', modelId: model.id, effortId: null } : { name, agentId: one.agentId, modelId: one.modelId, effortId: one.effortId })) } });
+  full = { [agentId]: until };
+  const model = client.state.agents.find(({ id }) => id === agentId)!.models[0]!;
+  await client.ask('answerTeam', { ...naming(card), text: null, answer: { mode, withReview: false, workers: card.workers.map(({ name, ...one }) => (name === 'Frontend' ? { name, agentId, modelId: model.id, effortId: null } : { name, agentId: one.agentId, modelId: one.modelId, effortId: one.effortId })) } });
   await eventually(() => expect(taskOf(client, chatId, 'Frontend').waitsForAgent).toBeTruthy());
   return { client, chatId };
 }
@@ -175,7 +175,8 @@ test('at its limit a worker waits and the others go on, until the end of it', as
   try {
     const until = Date.now() + 3_600_000;
     const { client, chatId } = await teamAtLimit(until);
-    expect(taskOf(client, chatId, 'Frontend').waitsForAgent).toEqual({ agentId: 'codex', agentName: 'Fake Codex', until, instead: { agentId: 'fake', agentName: 'Fake agent', modelId: 'fake-small', effortId: null } });
+    // What it really had: the user gave it the one model of Fake Codex, which is for hard work.
+    expect(taskOf(client, chatId, 'Frontend').waitsForAgent).toEqual({ agentId: 'codex', agentName: 'Fake Codex', until, instead: { agentId: 'fake', agentName: 'Fake agent', modelId: 'fake-large', effortId: 'medium' } });
     expect(statusOf(client, chatId, 'Frontend')).toMatch(/^Waits until \d\d:\d\d, Fake Codex is at its limit$/);
     await eventually(() => expect(taskOf(client, chatId, 'Backend').takenInAt).not.toBeNull());
     expect(client.chat(chatId).chat.team).toMatchObject({ state: 'working', problem: null });
@@ -192,6 +193,16 @@ test('at its limit a worker waits and the others go on, until the end of it', as
   } finally {
     TIMES.look = look;
   }
+});
+
+test('a worker that moves to an agent without its way of asking asks more, and the lead hears why', async () => {
+  const { client, chatId } = await teamAtLimit(Date.now() + 3_600_000, 'auto', 'antigravity');
+  const task = taskOf(client, chatId, 'Frontend');
+  await client.ask('letOtherDo', { chatId, taskId: task.id, agentId: 'fake', modelId: 'fake-small', effortId: null });
+  await isDone(client, chatId);
+  expect(client.chat(chatId).team!.workers.find((one) => one.chat.id === task.workerId)!.chat).toMatchObject({ agentId: 'fake', modeId: 'edits' });
+  await client.ask('loadMessages', { chatId });
+  await eventually(() => expect(client.chat(chatId).team!.messages?.map(({ text }) => text)).toContainEqual(expect.stringContaining('It works in Accept edits: Fake Small cannot judge by itself what is safe.')));
 });
 
 test('the user lets another agent do it, in the same copy and not with more rights', async () => {

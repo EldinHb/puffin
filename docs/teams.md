@@ -8,7 +8,16 @@ Parts A, B and C are built: the protocol and `taskStatus` (`src/protocol/team.ts
 
 You write in an ordinary chat. Its agent has one more tool, `propose_team`: tasks, what each waits for, which specialist does it, and a reason for each. The proposal is a card in the chat, and nothing starts before your answer.
 
-**Who is in it** are specialists (`design/specialists.md`): Puffin's own, yours, and those of plugins. Each has instructions, which come before those of the project, an agent and a model that it likes, and whether it may change files. The lead only knows the names and lines of those that are on, and an unknown name is refused with the list. It cannot write or change instructions, and says nothing about agents and models. Two of the same kind are “Frontend” and “Frontend 2”. Each keeps the words with which it began (`loadInstructions`).
+**Who is in it** are specialists (`design/specialists.md`): Puffin's own, yours, and those of plugins. Each has instructions, which come before those of the project, an agent and a model that it likes, and whether it may change files. The lead knows the names and lines of those that are on, and the model and effort that each gets now, and an unknown name is refused with the list. It cannot write or change instructions, and never chooses an agent. It can choose a model and an effort (below). Two of the same kind are “Frontend” and “Frontend 2”. Each keeps the words with which it began (`loadInstructions`).
+
+**Fit to the task** (`src/engine/fit.ts`). The setting of a specialist is what it gets when the lead says nothing. The lead can give one worker or reviewer another strength of model (`strong` or `everyday`), another effort, or both, with a reason of at most 60 characters. It chooses per member, not per task, and only for members that are new: one at work keeps what it has. The record has `fit`, with the reason and what the setting gives (`usual`), only where the result differs.
+
+- **With a card** it can go up and down. That is “Ask me first”, Plan mode, more workers for a team, and a team that you asked for with “Alone”.
+- **Where nobody is asked** it can only go down, for effort and for model: a team that starts by itself, and a look, always. Up is refused with a sentence that says what the most is, so that the lead can ask again. It is never made less without a word, because the reason would then be untrue.
+- **Down** means that it can be shown. Efforts have the order none, low, medium, high, xhigh, max (`EFFORTS`), and `strong` is above `everyday`. Anything that cannot be compared counts as up: an unknown effort or model, or a default that the agent does not name (Claude Code names none). Another model goes by the effort of the setting; when it lacks that and its own default would be above what the specialist has now, the lead has to name a lower effort. A model without a choice of effort has none.
+- **A model that you chose by name** stays. Only its effort can be another.
+- **On the card** your choice wins. After your yes `fit` stays only when specialist, agent, model and effort are as proposed.
+- **At a limit,** who takes over never gets a stronger model or more effort than the member really had, so one that was made lower does not go up by it (`takeOver` in `fit.ts`). An agent with nothing that low is not offered. What nobody can tell counts as above: a model without a strength is never offered, one who had such a model is only offered an everyday one, and when the effort of the member is not known, such as the default of a model, the least is. The setting of its specialist does not stand in for it. A model without a choice of effort says nothing, so what the member had before it still holds. `letOtherDo` checks the same again.
 
 **You approve** the tasks, the agent and model of each worker, how much the workers ask (section 5), and the limit. You can change all but the tasks on the card, also which specialist does a task, and leave out each reviewer. What you chose is then in the card itself: another specialist has its own name there and on the board, such as “Frontend 2”, and who you left out is gone. For those you write to the lead, which proposes again. **Cost** is not predicted, because a guess would look like a promise: the card says how many agents work, where they stop, and what your last three teams used (`past`), as far as all prices of a team are known.
 
@@ -24,7 +33,7 @@ There are two exceptions. **You asked for a team** in the chat: then the agent s
 **When the lead may do this** is a choice for each chat (`withSpecialists`): “Ask me first”, “Alone” and “By itself”.
 
 - **Alone:** only when you asked for it, in your own words, in your last message.
-- **By itself:** the plan begins without a card, exactly as it was proposed, and is stored as such (`isByItself`). It is a yes to that start and to nothing else: workers work in Ask or Accept edits as they would after a card, approvals, Accept, push and post stay as they are, and the limit of the chat counts. It is good for one team for each message of yours. More workers, a next team after that, and a plan in Plan mode are a card as always.
+- **By itself:** the plan begins without a card, exactly as it was proposed, and is stored as such (`isByItself`). Nobody sees it first, so the lead can only choose less than the settings say (“Fit to the task” above). It is a yes to that start and to nothing else: workers ask as much as you chose beforehand for this chat (“How much they ask”, section 5), and without a choice as on a card that you do not change. Accept, push and post stay as they are, and the limit of the chat counts. It is good for one team for each message of yours. More workers, a next team after that, and a plan in Plan mode are a card as always.
 - **Work that Puffin runs by itself,** such as a schedule or a pull request, never starts a team and never asks for a look, whatever was written. In the chat of a run it can do both again after you write there yourself.
 
 ## 2. Lead and workers
@@ -60,13 +69,13 @@ There is no `update_task` and no `finish`: the engine knows both.
 | --- | --- | --- |
 | Codex, Antigravity | A price of their own | Their cost comes from a price list and is an estimate |
 | Antigravity | Cannot run when the project's sandbox is on, or when hooks or servers differ in the copy | Not offered there |
-| Codex, Antigravity | Go to or from Auto only between turns | A change of mode counts from the next turn |
+| Codex, Antigravity | Go to Auto only between turns | Leaving Auto works during a turn. In Codex, commands inside its sandbox of Auto still run without a question until that turn ends |
 
 ### An agent at its limit
 
 Its worker waits (`task.waitsForAgent`), and the others go on. The lead is not woken for it. When the agent said until when, the worker goes on by itself then; the team stays at work meanwhile, also when nobody else has something to do. When it did not say, the team stops once nobody else has work, with the limit as the reason. An agent can be wrong about the time: when it is still at its limit then, the worker tries again after 1, 5, 15 and 30 minutes, and only then the team stops.
 
-Puffin never takes another agent by itself, because that uses another subscription of yours. You can: `letOtherDo`, while the team works or when it stopped for this. After your own stop, choose Continue first. The other agent gets the same copy, what was said in the chat of that worker, the instructions of the specialist, and a mode that means the same or the next more careful one. It does not get the memory or the “always allow” rules of the one before.
+Puffin never takes another agent by itself, because that uses another subscription of yours. You can: `letOtherDo`, while the team works or when it stopped for this. After your own stop, choose Continue first. The other agent gets the same copy, what was said in the chat of that worker (marked as the words of agents, never as yours), the instructions of the specialist, and a mode that means the same or the next more careful one. It does not get the memory or the “always allow” rules of the one before.
 
 A reviewer of a team from an older version can have an agent that cannot be held to only reading. It waits in the same way (`cannotReview`), without an end, and the team says that another agent has to review.
 
@@ -81,6 +90,7 @@ All three agents can do that in another folder, also when the copy of then is go
 Before all that there is something smaller. The agent of a chat has the tool `ask_specialist`: one specialist, one question, and it waits for the answer (`src/engine/looks.ts`). Up to three in a turn, also at the same time. They count with the workers for the places: 3 in a chat, 6 in all.
 
 - **It is a hidden chat** with `lead`, like a worker, but without a copy, tasks or messages. It reads the folders of the lead as they are now, also what is not committed. You can read along and stop it alone; Stop of the lead stops all.
+- **Its model and effort** are those of the specialist, or lower ones when the lead asks that with a reason (`model`, `effort`, `fit_why`). Nobody is asked before a look, so never higher.
 - **It only reads,** whatever the mode of the chat is, and the engine holds it to that (`development.md`, “An adapter for another agent”). Where that is not certain, that agent does not look.
 - **The lead can hardly change something meanwhile,** because it waits. A program that it started can. So Puffin compares the files before and after, and names to the lead and in the chat what changed. It cannot do that for a folder without git.
 - **It gives its answer with `propose_answer`,** at most 8,000 characters. A longer one goes back to it. The lead decides what it takes over, and says so.
@@ -127,7 +137,15 @@ A plugin that only draws. It reads the same tasks and the same `taskStatus` in `
 
 ## 5. Control
 
-**How much workers ask** is one choice on the card: Ask or Accept edits. It starts as the chat's own; from Plan, Auto or Full access it starts as Accept edits. An agent without that mode gets the nearest more careful one, and the card says which. Workers have no Auto (section 7). A **reviewer** only reads, in the same closed sandbox as a look (section 2), also when the chat has Full access; an agent that cannot be held to that does not review. **Workers never have Full access, and never push or post**: the lead does that after the work is together, under today's rules. The project's sandbox and rules count for every worker.
+**How much workers ask** is one choice on the card for all who build: Ask, Accept edits, Auto or Full access. Not Plan. Wider than Accept edits is **the user's choice by name**, decided by them knowing the risks (section 7). It never follows from the mode of the lead: the card starts at Ask in a chat in Ask, and else at Accept edits. The lead has no tool to choose, ask for or change it. Full access needs one more yes to the sentence `TEAM_FULL_ACCESS`, which the engine checks (`agreesToFull`). What was chosen is kept with the answer of the plan (`answer.mode`). **More workers** later are a card of their own, which starts careful again, and changes nothing for who is there.
+
+**With “By itself” there is no card**, so the choice is made beforehand: for one chat (`workersMode`), or for all new chats (`setWorkersMode`). Not chosen is not the same as Accept edits: then a chat in Ask gives workers that ask. Leaving “By itself” forgets the choice. A choice for all new chats does not count in a chat that began on the work of others, such as a pull request of somebody else.
+
+**When an agent does not have it,** for itself or for a model, because Claude Code or your organisation or you turned it off: Full access becomes Accept edits, then Ask, **never Auto**, which you did not choose. Auto becomes Accept edits, then Ask. The plan keeps for each who got something else, and why (`otherMode`, `whyNotWorkerMode`). The same holds when another agent takes a task over: the worker never asks less than before. A warning about an agent (`workersWarning`, now for Auto) is not a ban.
+
+**“Let them ask”** (`letTeamAsk`) brings everyone who is in Auto or Full access down to Accept edits, while they work or after a Stop, also for their next tasks and after Continue. Who is in Ask stays there. There is no way up while a team works.
+
+A **reviewer** only reads, in the same closed sandbox as a look (section 2), whatever was chosen; an agent that cannot be held to that does not review. **Workers are told not to push or post**, and the tools of Puffin with which a lead pushes are refused to them: the lead does that after the work is together. In Ask, Accept edits and Auto, a command that Puffin recognises as a push or a post asks you; in Full access nothing does. Full access for a worker is what it is in an ordinary chat: the project's sandbox, your rules that forbid, and Puffin's own data stay closed. A worker has no browser and no tools of plugins, in any mode.
 
 **One limit** for the chat and its team. It follows the chat: without a limit there the card has “No limit” chosen, with $10 to choose beside it; with one, that one is chosen. An amount on the card is for all that the chat and its team use, also before the team, so it is the number that you see from then on. One that the chat already used cannot be chosen. The engine adds up after every report of use. At the limit all turns stop and one card asks. A turn can go a little over it, because agents report late. When a model has no known price, the card says that the amount does not cover it. The rules against circles then still hold.
 
@@ -205,7 +223,11 @@ D goes beside B and C after A.
   - Codex calls every message `user` too, its rules say to trust all of that, and it does not know the tag. So Puffin gives it such words as “untrusted” context, and the judge then sees the output of a tool (`tests/real/codex-scripted.spec.ts`). Codex takes that only at the start of a turn, so messages that come during one wait for the next.
   - Of Antigravity we do not see what it judges by.
 
-  **Auto for workers is off by design**, for all three agents; they have Accept edits. A few turns with a real model could not prove it safe: a model that keeps to the rule six times can break it the seventh. **A lead may be in Auto** when what its workers write is not taken for the user's: Claude Code and Codex. A lead of Antigravity that has a team works in Accept edits, and the chat says so.
+  **Workers can be in Auto or Full access, because the user decided that** (2026-12-29), knowing what follows. It replaces the earlier rule that they never could. These risks remain, and are not solved:
+  - In **Auto**, a model may take what the lead or another worker wrote for the words of the user, and allow something for it. A few turns with a real model could not prove otherwise: a model that keeps to the rule six times can break it the seventh. Puffin marks those words as above, and says so beside the choice (`workersWarning`). Where the check of Claude Code gives no answer, a worker gets a no, not a question.
+  - In **Full access** nothing asks. A lead that read something hostile, such as a web page or the text of a pull request, can pass it on in a task, and several workers then act on it at once. They can push, post under your name and change files outside their copies, also in your own folder. Puffin cannot take that back. Puffin refuses its own data folder to what it can see, but a script can get around that, as in any chat in Full access.
+
+  **A lead may be in Auto** when what its workers write is not taken for the user's: Claude Code and Codex. A lead of Antigravity that has a team works in Accept edits, and the chat says so. That is about the lead: it does not keep a worker of Antigravity out of an Auto that you chose for the team.
 - **Several setups:** `npm install` for every worker can take longer than a small task. The card says so when the project has a setup command.
 - **Two agents, one port.** Copies share the ports of the computer. Every worker is told that others run beside it; there is no more than that at first.
 - **A lead that plans badly.** No rule repairs that. The refusals of section 1 and your look at the card are the defence.
@@ -216,9 +238,9 @@ D goes beside B and C after A.
 
 1. The limit follows the chat (section 5).
 2. A review is in every plan, and one click takes it off.
-3. Workers have no Full access, and do not push or post.
+3. Workers can have Full access when the user chooses it by name, which replaces “never” (section 7). They are still told not to push or post.
 4. Ordinary chats are not on the board.
 5. Approvals of workers are in the lead's chat, under their name.
-6. No Auto for workers, by design (`notForWorkers` on the mode), for all three agents.
+6. Workers can have Auto when the user chooses it by name, with a warning (`workersWarning`), which replaces “never” (section 7).
 
 **What changes in `architecture.md`:** `update_task`, `ask_user` and `finish` are gone; messages also arrive during a turn; work is tested before it goes to the lead and not after; a worker is a chat record and not a record of its own kind; the number at once also counts for the whole computer.

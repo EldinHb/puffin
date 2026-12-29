@@ -156,6 +156,8 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   `,
   // Nothing is different in the tables. A message can be about several issues and pull requests, and an older app would forget all but the first.
   '',
+  // Nothing is different in the tables. Workers of a team can ask as little as in Full access, and an older app does not know that word.
+  '',
 ];
 
 /** An app with a lower one does not open the database. See "What an older version can read" in docs/development.md. */
@@ -932,7 +934,7 @@ export class Store {
     return Number(row!.next);
   }
 
-  snapshot(): Omit<Snapshot, 'specialists' | 'withSpecialists' | 'agents' | 'plugins' | 'lowRoom' | 'programs' | 'summary'> {
+  snapshot(): Omit<Snapshot, 'specialists' | 'withSpecialists' | 'workersMode' | 'agents' | 'plugins' | 'lowRoom' | 'programs' | 'summary'> {
     return {
       projects: this.projects(),
       repositories: this.repositories(),

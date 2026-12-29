@@ -2,7 +2,7 @@ import type { BridgeEvent } from './bridge.ts';
 import type { Change, Snapshot } from './messages.ts';
 import type { Problem } from './problem.ts';
 import type { Plugin } from './plugins.ts';
-import type { Agent, AgentMessage, ApprovalItem, AskItem, Chat, Item, Later, LimitItem, LowRoom, Program, Project, Prompt, PullRequestItem, QuestionItem, Repository, ResultItem, ReviewItem, Summary, Task, Turn, Usage, WatchItem } from './records.ts';
+import type { Agent, AgentMessage, ApprovalItem, AskItem, Chat, Item, Later, LimitItem, LowRoom, Program, Project, Prompt, PullRequestItem, QuestionItem, Repository, ResultItem, ReviewItem, Summary, Task, Turn, Usage, WatchItem, WorkerMode } from './records.ts';
 import type { Specialist, WithSpecialists } from './specialists.ts';
 import { isSeenLater, statusOf, testsOf, waitWords, type Status } from './status.ts';
 
@@ -44,6 +44,8 @@ export interface ClientState {
   specialists: Specialist[];
   /** What new chats begin with. */
   withSpecialists: WithSpecialists;
+  /** For new chats, with “By itself”. Null or not there when not chosen. */
+  workersMode?: WorkerMode | null;
   /** Without the workers of teams: those are in the chat of their lead. Find any with `chatOf`. */
   chats: ReadonlyMap<string, ChatState>;
   /** The disk is nearly full, and what Puffin keeps takes a part of it. Say it, and offer the list of `listKept`. */
@@ -195,7 +197,7 @@ export function answeredBy(items: Item[]): QuestionItem | null {
 
 function fromSnapshot(snapshot: Snapshot): ClientState {
   const chats = new Map(snapshot.chats.map((chat) => [chat.id, withRecords(chat, snapshot)]));
-  return { ...emptyState, projects: snapshot.projects, repositories: snapshot.repositories, agents: snapshot.agents, plugins: snapshot.plugins, prompts: snapshot.prompts, specialists: snapshot.specialists, withSpecialists: snapshot.withSpecialists, chats, lowRoom: snapshot.lowRoom, later: snapshot.later, summary: snapshot.summary };
+  return { ...emptyState, projects: snapshot.projects, repositories: snapshot.repositories, agents: snapshot.agents, plugins: snapshot.plugins, prompts: snapshot.prompts, specialists: snapshot.specialists, withSpecialists: snapshot.withSpecialists, workersMode: snapshot.workersMode, chats, lowRoom: snapshot.lowRoom, later: snapshot.later, summary: snapshot.summary };
 }
 
 /** A chat of which only the last things are known, with its team. */
@@ -229,7 +231,7 @@ function applyChange(state: ClientState, change: Change): ClientState {
     case 'prompt-removed':
       return { ...state, prompts: state.prompts.filter(({ id }) => id !== change.promptId) };
     case 'specialists':
-      return { ...state, specialists: change.specialists, withSpecialists: change.withSpecialists };
+      return { ...state, specialists: change.specialists, withSpecialists: change.withSpecialists, workersMode: change.workersMode };
     case 'low-room':
       return { ...state, lowRoom: change.lowRoom };
     case 'later':

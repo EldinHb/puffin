@@ -99,16 +99,31 @@ export const progressOf = (chat: ChatState) => {
   return { done: tasks.filter((task) => isTaskDone(chat, task)).length, all: tasks.length };
 };
 
+/** What the user reads before workers get Full access. The yes to it is `agreesToFull`. */
+export const TEAM_FULL_ACCESS = 'Everyone who changes files will do anything without asking, also push, post under your name and change files outside their own copy. Several can work at the same time. Puffin cannot take back what they do outside their copies.';
+
+/** From the careful one. Each falls back to those before it, and Full access never to Auto: the user did not choose that. */
+const INSTEAD: Record<WorkerMode, WorkerMode[]> = { ask: ['ask'], edits: ['edits', 'ask'], auto: ['auto', 'edits', 'ask'], full: ['full', 'edits', 'ask'] };
+
 /**
  * The mode that a worker of this agent gets when the user chooses how much workers ask: that kind, or
- * else the nearest that asks more. Null when the agent has none that a worker can have. Say it when `kind` differs.
+ * else one that asks more. Null when the agent has none of those. Say it when `kind` differs.
  */
 export function workerMode({ modes, models }: Pick<Agent, 'modes' | 'models'>, modelId: string, wanted: WorkerMode): AgentMode | null {
   const without = models.find(({ id }) => id === modelId)?.withoutModes ?? [];
-  const careful: WorkerMode[] = ['ask', 'edits', 'auto'];
-  for (const kind of careful.slice(0, careful.indexOf(wanted) + 1).reverse()) {
-    const mode = modes.find((one) => one.kind === kind && !one.notForWorkers && !without.some(({ modeId }) => modeId === one.id));
+  for (const kind of INSTEAD[wanted]) {
+    const mode = modes.find((one) => one.kind === kind && !without.some(({ modeId }) => modeId === one.id));
     if (mode) return mode;
   }
   return null;
+}
+
+const KIND_NAMES: Record<WorkerMode, string> = { ask: 'Ask', edits: 'Accept edits', auto: 'Auto', full: 'Full access' };
+
+/** Why a worker with this model cannot have it, in words. Null when it can. */
+export function whyNotWorkerMode({ name, modes, models }: Pick<Agent, 'name' | 'modes' | 'models'>, modelId: string, wanted: WorkerMode): string | null {
+  const without = models.find(({ id }) => id === modelId)?.withoutModes ?? [];
+  const mode = modes.find(({ kind }) => kind === wanted);
+  if (!mode) return `${name} does not have ${KIND_NAMES[wanted]}.`;
+  return without.find(({ modeId }) => modeId === mode.id)?.reason ?? null;
 }

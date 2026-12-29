@@ -112,7 +112,7 @@ export const requests = {
    * another mix than the project has. Refused with "not-trusted" when the user has to trust one first.
    */
   startChat: {
-    params: z.strictObject({ projectId: id, agentId: id, modelId: id, effortId: id.nullable(), /** Without it: the default of the agent. */ modeId: id.optional(), limit: limit.default(null), repositories: repositories.optional(), text: anyText, files, /** The engine reads the text of it, and gives it to the agent as what others wrote. */ source: Source.optional(), /** All of them, instead of the one. */ sources, /** What the user pointed at in the browser. */ pointed: Pointed.optional(), /** Without it: what `setWithSpecialists` says. */ withSpecialists: WithSpecialists.optional(), messageId }).refine(hasWords, WRITE),
+    params: z.strictObject({ projectId: id, agentId: id, modelId: id, effortId: id.nullable(), /** Without it: the default of the agent. */ modeId: id.optional(), limit: limit.default(null), repositories: repositories.optional(), text: anyText, files, /** The engine reads the text of it, and gives it to the agent as what others wrote. */ source: Source.optional(), /** All of them, instead of the one. */ sources, /** What the user pointed at in the browser. */ pointed: Pointed.optional(), /** Without it: what `setWithSpecialists` says. */ withSpecialists: WithSpecialists.optional(), /** As in `updateChat`. Without it: what `setWorkersMode` says, and null for not chosen. */ workersMode: WorkerMode.nullable().optional(), agreesToFull: z.literal(true).optional(), messageId }).refine(hasWords, WRITE),
     result: z.object({ chatId: id }),
   },
   /** The mode that new chats with this agent start in. It comes back as `agent.defaultModeId`. */
@@ -134,6 +134,12 @@ export const requests = {
       limit: limit.optional(),
       /** Counts at once. A team that is at work goes on. */
       withSpecialists: WithSpecialists.optional(),
+      /**
+       * Only with "By itself": how much the workers of the next team ask that starts without a card. Null is not
+       * chosen. A team that is there keeps what it has. "full" needs `agreesToFull`: the user read `TEAM_FULL_ACCESS`.
+       */
+      workersMode: WorkerMode.nullable().optional(),
+      agreesToFull: z.literal(true).optional(),
       repositories: repositories.optional(),
     }),
     result: nothing,
@@ -237,6 +243,8 @@ export const requests = {
         .strictObject({
           workers: z.array(z.strictObject({ name: z.string(), specialistId: id.optional(), agentId: id, modelId: id, effortId: id.nullable() })),
           mode: WorkerMode,
+          /** The user read `TEAM_FULL_ACCESS` and agrees. Without it "full" is refused. */
+          agreesToFull: z.literal(true).optional(),
           /** False: nobody looks at it, also not those in `workers`. */
           withReview: z.boolean(),
           limit: limit.optional(),
@@ -249,9 +257,17 @@ export const requests = {
   /**
    * For a task with `waitsForAgent`: another agent does it from here on, as `instead` or as the user chose. Who had it hands over what it has so far.
    * When the team stopped because its agent does not say until when (`until` null), this lets it go on: offer it there too.
-   * Refused with "too-late" when it does not wait any more.
+   * Refused with "too-late" when it does not wait any more, and with "invalid" when the model or effort could be above what
+   * the member had: a choice of the user has to be within that too.
    */
   letOtherDo: { params: z.strictObject({ chatId: id, taskId: id, agentId: id, modelId: id, effortId: id.nullable() }), result: nothing },
+  /**
+   * Brings everyone of the team of this chat who is in Auto or Full access down to Accept edits, or to Ask where
+   * there is no Accept edits. Nobody is made to ask less. It holds for what comes, also after Continue. `later`
+   * has the names of those for whom it only fully counts when their turn of now is over; for the others it
+   * counts from their next step. Refused with "too-late" when the team is done.
+   */
+  letTeamAsk: { params: z.strictObject({ chatId: id }), result: z.object({ later: z.array(z.string()) }) },
   /** The words with which a specialist in the chat of a worker (`chat.lead`) began, for “See its instructions”. Several when it was asked again and they had changed; the last ones count. */
   loadInstructions: { params: z.strictObject({ chatId: id }), result: z.object({ all: z.array(z.object({ at: z.number(), text: z.string() })) }) },
   /** Makes the engine send a "messages" message with all that the agents in the team of this chat wrote. */
@@ -417,8 +433,10 @@ export const requests = {
   resetSpecialist: { params: z.strictObject({ id }), result: nothing },
   /** One of the user. A specialist at work keeps the words with which it began, whatever happens here. */
   removeSpecialist: { params: z.strictObject({ id }), result: nothing },
-  /** “With specialists” for new chats. */
+  /** “With specialists” for new chats. Another choice than “By itself” forgets `setWorkersMode`. */
   setWithSpecialists: { params: z.strictObject({ withSpecialists: WithSpecialists }), result: nothing },
+  /** “How much they ask” for new chats, only with "By itself". As `workersMode` of `updateChat`. */
+  setWorkersMode: { params: z.strictObject({ workersMode: WorkerMode.nullable(), agreesToFull: z.literal(true).optional() }), result: nothing },
   /** What the agent itself can do by name in this project, such as its skills. `text` is what to put in the reply box. */
   agentCommands: { params: z.strictObject({ agentId: id, projectId: id }), result: z.object({ commands: z.array(z.object({ name: z.string(), description: z.string(), text: z.string() })) }) },
   /** Off: everything of it stops, and nothing of it is on the screen. What it kept is there when it is on again. */
@@ -544,6 +562,8 @@ export const Snapshot = z.object({
   /** Puffin’s own first, then those of the user, then those of plugins. */
   specialists: z.array(Specialist).default([]),
   withSpecialists: WithSpecialists.default('ask'),
+  /** “How much they ask” for new chats with “By itself”. Null or not there when the user did not choose it. */
+  workersMode: WorkerMode.nullable().optional(),
   /** Set while the disk is nearly full and things are kept. */
   lowRoom: LowRoom.nullable().default(null),
   /** Of all chats, what their agents left running. */
@@ -566,7 +586,7 @@ export const Change = z.discriminatedUnion('type', [
   z.object({ type: z.literal('prompt'), prompt: Prompt }),
   z.object({ type: z.literal('prompt-removed'), promptId: id }),
   /** All of them, now that something in it changed. */
-  z.object({ type: z.literal('specialists'), specialists: z.array(Specialist), withSpecialists: WithSpecialists }),
+  z.object({ type: z.literal('specialists'), specialists: z.array(Specialist), withSpecialists: WithSpecialists, workersMode: WorkerMode.nullable().optional() }),
   z.object({ type: z.literal('low-room'), lowRoom: LowRoom.nullable() }),
   /** All that the user put away in the Inbox. */
   z.object({ type: z.literal('later'), later: z.array(Later) }),

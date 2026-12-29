@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { ProblemError, SPECIALIST_SIZES, Specialist, SpecialistDraft, WithSpecialists, specialistProblem, visible, type Manifest } from '../protocol/index.ts';
+import { ProblemError, SPECIALIST_SIZES, Specialist, SpecialistDraft, TEAM_FULL_ACCESS, WithSpecialists, WorkerMode, specialistProblem, visible, type Manifest } from '../protocol/index.ts';
 import { OUR_SPECIALISTS } from './specialist-texts.ts';
 import type { Store } from './store.ts';
 
@@ -17,6 +17,15 @@ type Kept = z.infer<typeof Kept>;
 
 const KEPT = 'specialists';
 const WITH = 'with-specialists';
+/** Empty when the user did not choose. */
+const WORKERS_MODE = 'workers-mode';
+
+/** How much workers ask is only chosen beforehand with “By itself”, and Full access only by who read what it does. */
+export function checkWorkersMode(withSpecialists: WithSpecialists, mode: WorkerMode | null | undefined, before: WorkerMode | null | undefined, agreesToFull: boolean | undefined) {
+  if (!mode) return;
+  if (withSpecialists !== 'itself') throw new ProblemError('invalid', 'How much a team asks is only chosen beforehand with “By itself”.', 'With the other choices you choose it on the card of the team.');
+  if (mode === 'full' && before !== 'full' && !agreesToFull) throw new ProblemError('invalid', TEAM_FULL_ACCESS, 'Say that you agree, or choose another mode.');
+}
 
 const without = <T>(all: Record<string, T>, key: string) => Object.fromEntries(Object.entries(all).filter(([one]) => one !== key));
 
@@ -29,6 +38,10 @@ export class Specialists {
 
   get withSpecialists(): WithSpecialists {
     return WithSpecialists.catch('ask').parse(this.store.setting(WITH));
+  }
+
+  get workersMode(): WorkerMode | null {
+    return WorkerMode.nullable().catch(null).parse(this.store.setting(WORKERS_MODE));
   }
 
   /** In the order of the page. */
@@ -96,13 +109,23 @@ export class Specialists {
   setWith(withSpecialists: WithSpecialists) {
     this.store.write(() => {
       this.store.setSetting(WITH, withSpecialists);
+      // It does not come back by itself when “By itself” is chosen again.
+      if (withSpecialists !== 'itself') this.store.setSetting(WORKERS_MODE, '');
+      this.tell();
+    });
+  }
+
+  setWorkersMode(mode: WorkerMode | null, agreesToFull?: boolean) {
+    checkWorkersMode(this.withSpecialists, mode, this.workersMode, agreesToFull);
+    this.store.write(() => {
+      this.store.setSetting(WORKERS_MODE, mode ?? '');
       this.tell();
     });
   }
 
   /** Tells the windows when something is different, also after a plugin changed. */
   tell() {
-    const now = { specialists: this.list(), withSpecialists: this.withSpecialists };
+    const now = { specialists: this.list(), withSpecialists: this.withSpecialists, workersMode: this.workersMode };
     const text = JSON.stringify(now);
     if (text === this.told) return;
     this.told = text;

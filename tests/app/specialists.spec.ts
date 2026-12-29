@@ -97,7 +97,7 @@ test('when the agent asks specialists is chosen for new chats, for one new chat,
   const { page } = garden;
   await garden.newChat();
   await garden.view.getByRole('button', { name: 'When your agent may bring in specialists: Ask me first' }).click();
-  await expect(page.getByRole('menu', { name: 'When may your agent bring in specialists?' })).toContainText('You can stop them. You still approve commands and accept the result.');
+  await expect(page.getByRole('menu', { name: 'When may your agent bring in specialists?' })).toContainText('You can stop them, and you accept the result. You also choose how much they ask.');
   await garden.settled();
   if (shots) await page.screenshot({ path: `${shots}/choice-menu.png` });
   await page.getByRole('menuitemradio', { name: /^Alone/ }).click();
@@ -116,9 +116,17 @@ test('when the agent asks specialists is chosen for new chats, for one new chat,
   await expect(garden.view.getByRole('button', { name: 'When your agent may bring in specialists: Ask me first' })).toHaveText('Specialists');
   await garden.palette('Specialists');
   await garden.view.getByRole('button', { name: 'By itself' }).click();
-  await expect(garden.view).toContainText('You still approve commands and accept the result. There is no spending limit unless you set one for the chat. This is how new chats start.');
+  await expect(garden.view).toContainText('You also choose how much they ask. There is no spending limit unless you set one for the chat.');
+  await expect(garden.view).toContainText('In a chat in Ask they ask too.');
+  // Chosen by name it counts in a chat in Ask too.
+  await garden.view.getByRole('button', { name: 'How much they ask: Accept edits' }).click();
+  await page.getByRole('menuitemradio', { name: /^Accept edits/ }).click();
+  await expect(garden.view).toContainText('Also in a chat in Ask.');
+  await expect(garden.view).not.toContainText('they ask too');
+  await expect(garden.view).toContainText('This is how new chats start.');
   await garden.newChat();
   await expect(garden.view.getByRole('button', { name: 'When your agent may bring in specialists: By itself' })).toHaveText('Specialists: by itself');
+  await expect(garden.view.getByRole('button', { name: /^When your agent may bring in specialists/ })).toHaveAccessibleName('When your agent may bring in specialists: By itself. How much they ask: Accept edits');
   await garden.tab('Hello there').click();
   await expect(model).not.toHaveAccessibleName(/by itself/);
 
@@ -192,7 +200,8 @@ test('a look is one line that opens to the answer, and another tab has every ste
   const body = garden.view.locator('.lookbody');
   await expect(body.locator('ol > li')).toHaveCount(3);
   await expect(body).toContainText('Why your agent asked: The words are for people who do not know the app.');
-  await expect(body).toContainText(/Worked for 48 s · Fake agent, Fake Large, High · about \$0\.21/);
+  await expect(body).toContainText(/Worked for 48 s · Fake agent, Fake Large, Low · about \$0\.21/);
+  await expect(body).toContainText('Your agent chose this effort: only a few short texts. The setting gave High.');
   // Red is only for what went wrong.
   const color = (selector: string) => designer.locator(selector).first().evaluate((one) => getComputedStyle(one).color);
   expect(await color('.mark .ic')).toBe(await color('.mark'));
@@ -205,6 +214,7 @@ test('a look is one line that opens to the answer, and another tab has every ste
   await expect(garden.view).toContainText('I look at the code first.');
   await garden.view.getByRole('button', { name: 'See its instructions' }).click();
   await expect(garden.view).toContainText('You design for the person who uses this');
+  await expect(garden.view).toContainText('Your agent chose this effort: only a few short texts.');
   await readable(garden, 'look tab');
 });
 
@@ -270,6 +280,69 @@ test('the plan names specialists in stages, another can take a task, and the rev
   const line = garden.view.getByRole('button', { name: 'You approved the plan: 4 tasks, 4 agents' });
   await line.click();
   await expect(garden.view.locator('.fold-body')).toContainText('Designer: the flow is new');
+});
+
+test('what the lead chose has its reason, only while the chip has exactly that, and one row goes back', async ({ garden }) => {
+  test.setTimeout(90_000);
+  const { page } = garden;
+  await begin(garden, 'team plan');
+  const chip = plan(garden).getByRole('button', { name: /^Backend: / });
+  const chosen = 'Your agent chose this model and effort: a mistake here lets strangers in. The setting gives Fake Small.';
+  await expect(chip).toHaveAccessibleName('Backend: Fake agent, Fake Large, High. Change');
+  await expect(chip).toHaveAccessibleDescription(chosen);
+  await expect(plan(garden).locator('.chose')).toHaveText([chosen]);
+  await readable(garden, 'plan-chose', () => plan(garden).locator('.chose').scrollIntoViewIfNeeded());
+  await garden.size(1440, 900);
+
+  // One click to the setting, and one back. The focus stays on the chip.
+  await garden.asked(plan(garden));
+  await chip.click();
+  const back = page.getByRole('menuitem', { name: /^Back to the setting/ });
+  await expect(back).toContainText('Fake Small');
+  if (shots) await page.screenshot({ path: `${shots}/plan-chose-menu.png` });
+  await page.keyboard.press('Home');
+  await expect(back).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(chip).toBeFocused();
+  await expect(chip).toHaveAccessibleName('Backend: Fake agent, Fake Small. Change');
+  await expect(chip).toHaveAccessibleDescription('');
+  await expect(plan(garden).locator('.chose')).toHaveCount(0);
+  await chip.click();
+  await page.getByRole('menuitem', { name: /^Back to what your agent chose/ }).click();
+  await expect(chip).toHaveAccessibleDescription(chosen);
+
+  // Another specialist starts with its own setting.
+  await chip.click();
+  await page.getByRole('menuitemradio', { name: 'Frontend' }).click();
+  await expect(plan(garden).locator('.chose')).toHaveCount(0);
+  await plan(garden).getByRole('button', { name: /^Frontend 2: / }).click();
+  await expect(page.getByRole('menuitem', { name: /^Back to / })).toHaveCount(0);
+  await page.getByRole('menuitemradio', { name: 'Backend' }).click();
+  await expect(plan(garden).locator('.chose')).toHaveText([chosen]);
+
+  await plan(garden).getByRole('button', { name: 'Approve and start' }).click();
+  await garden.view.getByRole('button', { name: /^You approved the plan/ }).click();
+  await expect(garden.view.locator('.fold-body .chose')).toHaveText([chosen.replace('gives', 'gave')]);
+  if (shots) await page.screenshot({ path: `${shots}/approved-chose.png` });
+});
+
+test('a team that began by itself says where the lead went lower', async ({ garden }) => {
+  await begin(garden, 'team by itself');
+  await garden.view.getByRole('button', { name: /^Started by itself/ }).click();
+  await expect(garden.view.locator('.fold-body .chose')).toHaveText(['Your agent chose this effort: there is little to read. The setting gave High.']);
+});
+
+test('one exact model is kept by the lead, and the form says so', async ({ garden }) => {
+  await garden.palette('Specialists');
+  await expect(garden.view).toContainText('For a task your agent can choose others, but more than this only in a plan that you approve.');
+  await row(garden, 'Frontend').getByRole('button', { name: 'Edit Frontend' }).click();
+  const open = form(garden, 'Edit Frontend');
+  const words = 'Your agent keeps to this model. For a task it can only choose another effort.';
+  await expect(open).not.toContainText(words);
+  await pick(garden, 'Agent: Same as your chat', 'Fake Codex');
+  await pick(garden, 'Model: Everyday model', 'Fake Codex Model');
+  await expect(open).toContainText(words);
+  await expect(open.getByRole('button', { name: 'Model: Fake Codex Model' })).toHaveAccessibleDescription(words);
 });
 
 test('a new plan takes the focus on the card itself, and never from who is typing', async ({ garden }) => {
@@ -347,4 +420,96 @@ test('a team that began by itself is one line, and a task whose agent is at its 
   await about.getByRole('button', { name: 'See its instructions' }).click();
   await expect(about.getByRole('button', { name: 'Hide its instructions' })).toHaveAttribute('aria-expanded', 'true');
   await readable(garden, 'agents-say');
+});
+
+test('how much they ask stands below “By itself”: in a new chat, in a running one, and in Settings', async ({ garden }) => {
+  test.setTimeout(90_000);
+  const { page } = garden;
+  const specialists = garden.view.getByRole('button', { name: /^When your agent may bring in specialists/ });
+  const box = garden.view.getByRole('group', { name: 'Full access' });
+  const row = page.getByRole('menuitem', { name: /^How much they ask/ });
+  const choose = async (chip: typeof specialists, mode: RegExp) => {
+    await chip.click();
+    await row.click();
+    await page.getByRole('menuitemradio', { name: mode }).click();
+  };
+  await garden.newChat();
+  await specialists.click();
+  await expect(row).toHaveCount(0);
+  await page.getByRole('menuitemradio', { name: /^By itself/ }).click();
+  await specialists.click();
+  await expect(row).toContainText('How much they ask: Accept edits');
+  await page.keyboard.press('Escape');
+
+  await choose(specialists, /^Full access/);
+  await expect(box).toContainText('When your agent starts a team by itself in this chat, everyone who changes files will do anything');
+  await expect(box.getByRole('button', { name: 'Leave it as it is' })).toBeFocused();
+  await expect(specialists).toHaveText('Specialists: by itself');
+  await page.keyboard.press('Enter');
+  await expect(box).toHaveCount(0);
+  await expect(specialists).toBeFocused();
+  await choose(specialists, /^Full access/);
+  await box.getByRole('button', { name: 'Use Full access' }).click();
+  await expect(specialists).toHaveText('Specialists: by itself, Full access');
+  await expect(specialists).toBeFocused();
+  await garden.settled();
+  if (shots) await page.screenshot({ path: `${shots}/new-chat-full.png` });
+  // It does not come back by itself.
+  await specialists.click();
+  await page.getByRole('menuitemradio', { name: /^Alone/ }).click();
+  await specialists.click();
+  await page.getByRole('menuitemradio', { name: /^By itself/ }).click();
+  await expect(specialists).toHaveText('Specialists: by itself');
+  await choose(specialists, /^Auto/);
+  await expect(specialists).toHaveText('Specialists: by itself, Auto');
+
+  await garden.say('Hello there');
+  const model = garden.view.getByRole('button', { name: /^Model: / });
+  await expect(model).toHaveAccessibleName(/, by itself, team: Auto$/);
+  await choose(model, /^Full access/);
+  // Sending closes the box, and what was chosen before counts.
+  await expect(box).toBeVisible();
+  await garden.say('And more');
+  await expect(box).toHaveCount(0);
+  await expect(model).toHaveAccessibleName(/, team: Auto$/);
+  await choose(model, /^Full access/);
+  await box.getByRole('button', { name: 'Use Full access' }).click();
+  await expect(model).toHaveAccessibleName(/, by itself, team: Full access$/);
+  await expect(model).toBeFocused();
+  await garden.settled();
+  // Neither the model nor what the team does is cut.
+  expect(await model.locator('span').evaluateAll((all) => all.every((one) => one.scrollWidth <= one.clientWidth + 1))).toBe(true);
+  if (shots) await page.screenshot({ path: `${shots}/running-full.png` });
+  await choose(model, /^Accept edits/);
+  await expect(model).not.toHaveAccessibleName(/team:/);
+
+  await garden.palette('Specialists');
+  await garden.view.getByRole('button', { name: 'By itself' }).click();
+  const chip = garden.view.getByRole('button', { name: /^How much they ask/ });
+  await expect(chip).toHaveAccessibleName('How much they ask: Accept edits');
+  await chip.click();
+  await page.getByRole('menuitemradio', { name: /^Full access/ }).click();
+  await expect(box).toContainText('in a new chat');
+  await expect(box.getByRole('button', { name: 'Leave it as it is' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(chip).toBeFocused();
+  await expect(chip).toHaveAccessibleName('How much they ask: Accept edits');
+  await chip.click();
+  await page.getByRole('menuitemradio', { name: /^Full access/ }).click();
+  await box.getByRole('button', { name: 'Use Full access' }).click();
+  await expect(chip).toHaveAccessibleName('How much they ask: Full access');
+  await expect(chip).toBeFocused();
+  for (const theme of ['light mode', 'dark mode']) {
+    await garden.palette(theme);
+    for (const [width, height] of [[1440, 900], [520, 700]] as const) {
+      await garden.size(width, height);
+      await garden.settled();
+      expect.soft((await weakText(page)).weak, `settings ${theme} ${width}`).toEqual([]);
+      if (shots) await page.screenshot({ path: `${shots}/settings-full ${theme} ${width}.png` });
+    }
+  }
+  await garden.size(1440, 900);
+  await garden.view.getByRole('button', { name: 'Ask me first' }).click();
+  await garden.view.getByRole('button', { name: 'By itself' }).click();
+  await expect(chip).toHaveAccessibleName('How much they ask: Accept edits');
 });

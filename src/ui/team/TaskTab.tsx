@@ -16,7 +16,8 @@ import type { Tab } from '../panes/workspace.ts';
 import { Messages, StopOne, useMembers, useMessages } from './AgentsTab.tsx';
 import { AtLimit } from './AtLimit.tsx';
 import { useMade } from './follow.ts';
-import { rowOf } from './members.ts';
+import { rowOf, widerModeOf } from './members.ts';
+import { ASKS } from './plan.ts';
 import { taskOf } from './open.ts';
 import { WorkOf } from './WorkOf.tsx';
 
@@ -32,6 +33,11 @@ export function TaskTab({ tab: { about } }: { tab: Tab }) {
   const { messages, problem } = useMessages(task?.chatId ?? '');
   const isTeamAtWork = useEngine((state) => state.chats.get(task?.chatId ?? '')?.chat.team?.state === 'working');
   const title = useEngine((state) => state.chats.get(task?.chatId ?? '')?.chat.title);
+  const wider = useEngine((state) => {
+    const lead = state.chats.get(task?.chatId ?? '');
+    const worker = lead?.team?.workers.find(({ chat }) => chat.id === task?.workerId);
+    return lead?.chat.team?.state !== 'done' && worker ? widerModeOf(state.agents, worker.chat) : undefined;
+  });
   if (!task || !row) return null; // The tab is about to close.
   const { status, worker, look, asks, limit } = row;
   const own = messages?.filter(({ taskId }) => taskId === task.id) ?? [];
@@ -45,6 +51,7 @@ export function TaskTab({ tab: { about } }: { tab: Tab }) {
           <AgentMark {...look} isWorking={status.state === 'working'} />
           <p>
             <b>{worker}</b> · {status.text}
+            {wider && ` · ${ASKS[wider].name}`}
           </p>
           <span className="grow" />
           <button type="button" className={asks ? 'filled' : 'text'} data-tip={title} onClick={() => (asks ? goToAsk(task.chatId, asks) : openChat(task.chatId))}>

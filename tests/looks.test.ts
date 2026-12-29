@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import { z } from 'zod';
 import { LOOK_TOOL, onlyReads, whyNotAsked } from '../src/engine/looks.ts';
 import type { AgentTool } from '../src/plugin-api/index.ts';
 import type { AgentAdapter, TurnInput } from '../src/engine/agents/agent.ts';
@@ -212,4 +213,49 @@ test('words of the user count when they ask for this specialist, or for one at a
   expect(why('let the designer look', ['Security'])).toContain('by name');
   expect(why('ask the designer')).toContain('did not write');
   expect(why('the design')).toContain('did not write'); // Only whole words of them.
+});
+
+test('a look only gets less than the setting, with the reason of the lead', async () => {
+  stop();
+  const answers: string[] = [];
+  const looked: TurnInput[] = [];
+  let tool: AgentTool | undefined;
+  await start(0, agentThat(async (input, events) => {
+    if (input.isLook) {
+      looked.push(input);
+      return void (await input.tools![0]!.call({ answer: 'Clear.', remarks: [] } as never));
+    }
+    tool = input.tools!.find(({ name }) => name === LOOK_TOOL)!;
+    for (const [specialist, more] of [
+      ['Designer', { effort: 'high', fit_why: 'hard' }],
+      ['Frontend', { model: 'strong', fit_why: 'hard' }],
+      ['Designer', { effort: 'low' }],
+      ['Designer', { effort: 'low', fit_why: 'one button' }],
+      ['Designer', { model: 'everyday', fit_why: 'one word' }],
+    ] as const) {
+      const given = z.object(tool.input).parse({ specialist, question: 'Clear?', why: 'x', ...more });
+      answers.push((await tool.call(given as never).catch((error: Error) => error.message)) as string);
+    }
+    events.text('x', 'Done.');
+  }));
+  const client = await online();
+  const { name, line, text, mayChange, agent, model, projectId } = client.state.specialists.find(({ id }) => id === 'designer')!;
+  await client.ask('saveSpecialist', { id: 'designer', specialist: { name, line, text, mayChange, agent, model, projectId, effortId: 'medium' } });
+  const { chatId } = await begin('Go.', {}, client);
+  await until(client, chatId, 'Done');
+
+  expect(answers.slice(0, 3)).toEqual([
+    'Nobody is asked here, so Designer can only go lower, and medium effort is the most it gets. Ask for the effort low or medium, or leave effort out.',
+    'Nobody is asked here, so Frontend can only go lower, and Fake Small is the most it gets. Leave model out.',
+    'Say in a few words why Designer gets another model or effort than it has: the user reads that.',
+  ]);
+  const usual = { modelId: 'fake-large', effortId: 'medium' };
+  expect(looksIn(client, chatId)).toMatchObject([
+    { state: 'done', modelId: 'fake-large', effortId: 'low', fit: { why: 'one button', usual } },
+    { state: 'done', modelId: 'fake-small', effortId: null, fit: { why: 'one word', usual } },
+  ]);
+  expect(looked.map(({ modelId, effortId }) => [modelId, effortId])).toEqual([['fake-large', 'low'], ['fake-small', null]]);
+  expect(tool!.description).toContain('[Now: strong model; effort medium, can be low or medium; as everyday: no choice of effort]');
+  expect(tool!.description).toContain('[Now: everyday model; no choice of effort]');
+  expect(Object.keys(z.toJSONSchema(z.object(tool!.input), { io: 'input' }).properties!)).toEqual(expect.arrayContaining(['model', 'effort', 'fit_why']));
 });

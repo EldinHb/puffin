@@ -105,6 +105,10 @@ test('Full access only after its sentence, and what is not saved stays: after a 
   await garden.page.keyboard.press('Enter');
   await expect(garden.view.getByRole('button', { name: 'Mode: Accept edits' })).toBeFocused();
   await menu(garden, /^Mode:/, 'Full access');
+  await garden.page.keyboard.press('Escape'); // As “Leave it as it is”.
+  await expect(ask()).toHaveCount(0);
+  await expect(garden.view.getByRole('button', { name: 'Mode: Accept edits' })).toBeFocused();
+  await menu(garden, /^Mode:/, 'Full access');
   await ask().getByRole('button', { name: 'Use Full access' }).click();
   await expect(garden.view.getByRole('button', { name: 'Mode: Full access' })).toBeFocused();
 

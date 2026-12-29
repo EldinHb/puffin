@@ -369,8 +369,11 @@ export const ChatRepository = ProjectRepository.extend({
 });
 export type ChatRepository = z.infer<typeof ChatRepository>;
 
-/** How much the workers of a team ask, whatever their agent calls it: the `kind` of a mode. Never "full". */
-export const WorkerMode = z.enum(['ask', 'edits', 'auto']);
+/**
+ * How much the workers of a team ask, whatever their agent calls it: the `kind` of a mode. Not "plan".
+ * "auto" and "full" only when the user chose them by name, never because of the mode of the lead.
+ */
+export const WorkerMode = z.enum(['ask', 'edits', 'auto', 'full']);
 export type WorkerMode = z.infer<typeof WorkerMode>;
 
 /** For a chat with a team: how the team is doing. The tasks are records of their own. */
@@ -475,6 +478,11 @@ export const Chat = z.object({
   wentWithProject: z.boolean().optional(),
   /** When its agent asks specialists. Not there in a chat from before that choice: use `withSpecialistsOf`. */
   withSpecialists: WithSpecialists.optional(),
+  /**
+   * With "By itself": how much the workers ask of a team that starts without a card. Not there when the user
+   * did not choose it: then "ask" when this chat is in Ask, else "edits". Gone when the chat leaves "By itself".
+   */
+  workersMode: WorkerMode.optional(),
   /** Its last team, since the user approved it or it began by itself. The agent of this chat is the lead. */
   team: Team.optional(),
   /**
@@ -564,6 +572,8 @@ export const TextItem = z.object({
   from: z.enum(['user', 'agent']),
   /** Markdown when it is from the agent. Can be empty when there are files. */
   text: z.string(),
+  /** A turn of a team began with it: the words of Puffin and of other agents, never of the user, whatever `from` says. */
+  byTeam: z.boolean().optional(),
   /** Puffin gave its text to the agent with this message, as something that others wrote. */
   source: Source.optional(),
   sources,
@@ -712,6 +722,15 @@ export type LimitItem = z.infer<typeof LimitItem>;
 /** Whether a specialist still knows what it did in this chat. "fresh": it was here, but its memory is lost, so it begins with its last summary. */
 const before = z.enum(['remembers', 'fresh']);
 
+/** The lead chose another model or effort than the setting of the specialist gives, to fit the task. Only there when the result differs. */
+export const Fit = z.object({
+  /** Why, in the words of the lead. */
+  why: z.string(),
+  /** What the setting gives, of the same agent. */
+  usual: z.object({ modelId: id, effortId: id.nullable() }),
+});
+export type Fit = z.infer<typeof Fit>;
+
 /**
  * A specialist looks at one thing for the lead, and only reads. It is one line in the chat (`lookWords`) that opens to all of this.
  * Its steps are in the chat `workerId`, as those of a worker: show them with Read along. Nothing of it waits for the user.
@@ -731,6 +750,8 @@ export const LookItem = z.object({
   agentId: id,
   modelId: id,
   effortId: id.nullable(),
+  /** Never more than the setting here, because nobody is asked. */
+  fit: Fit.optional(),
   /** Such as that the agent that it wanted is not there. A sentence of Puffin. */
   note: z.string().nullable(),
   before: before.nullable(),
@@ -763,6 +784,10 @@ export const ProposedWorker = z.object({
   agentId: id,
   modelId: id,
   effortId: id.nullable(),
+  /** After a yes only when specialist, agent, model and effort are still as proposed. */
+  fit: Fit.optional(),
+  /** After a yes, when it could not have the way of asking that was chosen: what it got instead, and why. */
+  otherMode: z.object({ mode: WorkerMode, why: z.string() }).optional(),
   /** It only reads, and looks at the work of all others at the end. There can be two. */
   isReviewer: z.boolean(),
 });
@@ -794,8 +819,11 @@ export const TeamItem = z.object({
   /** In dollars: the amount to offer beside "no limit" when the chat has none. */
   suggestedLimit: z.number(),
   state: askState,
-  /** `isStarted` false means no, and `text` can say what should differ. */
-  answer: z.object({ isStarted: z.boolean(), text: z.string().nullable() }).nullable(),
+  /**
+   * `isStarted` false means no, and `text` can say what should differ. `mode` is how much the user chose that
+   * they ask, also by "By itself". Not there in an answer from before it was kept: `mode` above has the card's.
+   */
+  answer: z.object({ isStarted: z.boolean(), text: z.string().nullable(), mode: WorkerMode.optional() }).nullable(),
 });
 export type TeamItem = z.infer<typeof TeamItem>;
 
@@ -1192,8 +1220,8 @@ export const AgentMode = Choice.extend({
   kind: z.enum(['ask', 'edits', 'plan', 'auto', 'full']),
   /** The agent refuses to change to it during a turn. The window says so beforehand. */
   onlyBetweenTurns: z.boolean().optional(),
-  /** Why workers of a team cannot have it. */
-  notForWorkers: z.string().optional(),
+  /** What the user should know before they give it to the workers of a team. */
+  workersWarning: z.string().optional(),
 });
 export type AgentMode = z.infer<typeof AgentMode>;
 

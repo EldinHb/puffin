@@ -11,6 +11,7 @@ export function Entering({
   id,
   label,
   takesFocus = false,
+  canFocus = false,
   children,
 }: {
   as: 'div' | 'section';
@@ -21,6 +22,8 @@ export function Entering({
   label?: string;
   /** When it comes while the user is here and does nothing else. */
   takesFocus?: boolean;
+  /** The focus can be put on it, when what had it goes away. */
+  canFocus?: boolean;
   children: ReactNode;
 }) {
   const element = useRef<HTMLDivElement>(null);
@@ -33,7 +36,7 @@ export function Entering({
     return left;
   }, [isCard]);
   return (
-    <Tag ref={element} className={className} data-item={id} aria-label={label} {...(takesFocus && { tabIndex: -1, onKeyDown })}>
+    <Tag ref={element} className={className} data-item={id} aria-label={label} {...(canFocus && { tabIndex: -1 })} {...(takesFocus && { tabIndex: -1, onKeyDown })}>
       {children}
     </Tag>
   );

@@ -1,4 +1,5 @@
-import { isTaskDone, needsOf, taskStatus, teamAsks, usedBy, waitsForUser, workerOf, type Chat, type ChatState, type Item, type Task, type TaskStatus, type TeamItem } from '../../protocol/index.ts';
+import { isTaskDone, needsOf, taskStatus, teamAsks, usedBy, waitsForUser, workerOf, type Agent, type Chat, type ChatState, type Item, type Task, type TaskStatus, type TeamItem } from '../../protocol/index.ts';
+import { isWider, type WiderMode } from './plan.ts';
 import { lookOfSpecialist, tradeOf, type Look } from './specialists.ts';
 
 // Who is in a team and what each is at, for the card in the chat, the messages, a task and the board.
@@ -40,6 +41,8 @@ export function broughtBy(lead: ChatState, item: TeamItem): Map<string, ChatStat
   const came = new Map<string, ChatState>();
   const put = (name: string, one: ChatState | undefined) => void (one && ![...came.values()].includes(one) && came.set(name, one));
   for (const { title, worker } of item.tasks) {
+    // A plan for more workers can give a task to one who was there.
+    if (!item.workers.some(({ name }) => name === worker)) continue;
     const task = lead.team?.tasks.findLast((one) => one.title === title);
     if (!came.has(worker)) put(worker, all.find(({ chat }) => chat.id === task?.workerId));
   }
@@ -47,6 +50,24 @@ export function broughtBy(lead: ChatState, item: TeamItem): Map<string, ChatStat
   for (const { name } of rest()) put(name, all.find(({ chat }) => chat.lead!.name === name));
   for (const { name, isReviewer } of rest()) if (isReviewer) put(name, all.find((one) => one.chat.lead!.isReviewer && ![...came.values()].includes(one)));
   return came;
+}
+
+/** The wider mode that one of a team is in. Undefined in Ask and Accept edits, which are never named. */
+export function widerModeOf(agents: Agent[], { agentId, modeId, lead }: Chat): WiderMode | undefined {
+  const kind = agents.find(({ id }) => id === agentId)?.modes.find(({ id }) => id === modeId)?.kind;
+  return lead && !lead.isReviewer && isWider(kind) ? kind : undefined;
+}
+
+/** Who in the team of now is wider than Accept edits. `builders` is how many change files. */
+export function widerIn(lead: ChatState, agents: Agent[]): { builders: number; wider: { name: string; mode: WiderMode; isWorking: boolean }[] } {
+  const builders = workersOf(lead).filter((one) => !one.chat.lead!.isReviewer);
+  return {
+    builders: builders.length,
+    wider: builders.flatMap(({ chat, turns }) => {
+      const mode = widerModeOf(agents, chat);
+      return mode ? [{ name: chat.title, mode, isWorking: turns.at(-1)?.state === 'working' }] : [];
+    }),
+  };
 }
 
 /** How many were in the team before this card, so that who joins gets the picture that it keeps. */

@@ -1,4 +1,4 @@
-import { Attachment, Pointed, Source, toProblem, type ProjectRepository, type WithSpecialists } from '../../protocol/index.ts';
+import { Attachment, Pointed, Source, toProblem, type ProjectRepository, type WithSpecialists, type WorkerMode } from '../../protocol/index.ts';
 import { engineState, request, subscribe } from '../client.ts';
 import { isRecord } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
@@ -18,6 +18,8 @@ export interface ChatStart {
   limit: number | null;
   /** Null, or not there in one of an earlier version, for what the settings say. */
   withSpecialists?: WithSpecialists | null;
+  /** Only when chosen for this chat. Null is not chosen, whatever the settings say. Full access only after its yes. */
+  workersMode?: WorkerMode | null;
 }
 
 export interface Sending {
@@ -107,8 +109,8 @@ export async function carryOut({ id, key, text, start, pointed, files, sources, 
     for (;;) {
       try {
         if (start) {
-          const { modeId, repositories, withSpecialists, ...rest } = start;
-          return (await request('startChat', { ...rest, ...(modeId && { modeId }), ...(repositories && { repositories }), ...(withSpecialists && { withSpecialists }), ...words })).chatId;
+          const { modeId, repositories, withSpecialists, workersMode, ...rest } = start;
+          return (await request('startChat', { ...rest, ...(modeId && { modeId }), ...(repositories && { repositories }), ...(withSpecialists && { withSpecialists }), ...(workersMode !== undefined && { workersMode }), ...(workersMode === 'full' && { agreesToFull: true as const }), ...words })).chatId;
         }
         await request('sendMessage', { chatId: key, ...words, ...(repliesTo && { repliesTo }) });
         return key;

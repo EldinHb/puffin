@@ -188,7 +188,9 @@ test('on the stage: a plan with specialists, that begins after a yes', async () 
   const card = () => client.chat(chatId).items.find((item) => item.kind === 'team');
   await eventually(() => expect(card()?.state).toBe('open'));
   const item = card()!;
-  expect(item.workers.map(({ name, modelId }) => [name, modelId])).toEqual([['Designer', 'fake-large'], ['Backend', 'fake-small'], ['Frontend', 'fake-small'], ['Tester', 'fake-small'], ['Reviewer', 'fake-gemini']]);
+  expect(item.workers.map(({ name, modelId }) => [name, modelId])).toEqual([['Designer', 'fake-large'], ['Backend', 'fake-large'], ['Frontend', 'fake-small'], ['Tester', 'fake-small'], ['Reviewer', 'fake-gemini']]);
+  // What the lead chose otherwise than the setting, so that its line can be seen.
+  expect(item.workers.flatMap(({ name, fit }) => (fit ? [[name, fit.usual.modelId]] : []))).toEqual([['Backend', 'fake-small']]);
   expect(stagesOf(item).map(({ name }) => name)).toEqual(['First', 'Then, side by side', 'Then', 'At the end']);
   await client.ask('answerTeam', { ...naming(item), answer: { workers: item.workers.map(({ name, agentId, modelId, effortId }) => ({ name, agentId, modelId, effortId })), mode: 'edits', withReview: true }, text: null });
   await eventually(() => expect(client.chat(chatId).team?.workers.map(({ chat }) => chat.lead!.specialistId)).toEqual(['designer', 'backend', 'frontend', 'tester', 'reviewer']));

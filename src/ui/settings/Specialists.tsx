@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { ANOTHER, insteadOf, LIKE_CHAT, onlineWords, SPECIALIST_SIZES, specialistProblem, toProblem, uniqueName, WHEN_SPECIALISTS, WITH_SPECIALISTS, type Method, type Params, type Specialist, type SpecialistDraft } from '../../protocol/index.ts';
+import { ANOTHER, insteadOf, LIKE_CHAT, onlineWords, SPECIALIST_SIZES, specialistProblem, Strength, toProblem, uniqueName, WHEN_SPECIALISTS, WITH_SPECIALISTS, type Method, type Params, type Specialist, type SpecialistDraft } from '../../protocol/index.ts';
 import { Chip } from '../chat/Composer.tsx';
 import { Notice } from '../chat/Notice.tsx';
 import { request, useEngine } from '../client.ts';
@@ -9,7 +9,10 @@ import { Switch } from '../components/Switch.tsx';
 import { inWords, useProblem } from '../lib/problems.ts';
 import { cx } from '../lib/text.ts';
 import { useProjectNames } from '../lib/project-names.ts';
-import { openMenu, showSnack, type MenuItem } from '../shell/state.ts';
+import { openMenu, say, showSnack, type MenuItem } from '../shell/state.ts';
+import { askItems, MODE_ICONS } from '../chat/modes.ts';
+import { AskFull } from '../components/AskFull.tsx';
+import { ASKS, fullWords, nobodyHas, type TeamMode } from '../team/plan.ts';
 import { aboutOf, agentName, draftOf, EMPTY, effortName, effortsFor, lookOfSpecialist, modelName, withAgentOf } from '../team/specialists.ts';
 
 const NEW = 'new';
@@ -74,7 +77,7 @@ export function Specialists() {
   return (
     <div ref={page} className="prompts" tabIndex={-1}>
       <h2>Specialists</h2>
-      <p className="dim">Agents that are good at one thing. Your agent brings them in when that helps, and stays the only one that speaks to you.</p>
+      <p className="dim">Agents that are good at one thing. Your agent brings them in when that helps, and stays the only one that speaks to you. The model and effort are where each one starts. For a task your agent can choose others, but more than this only in a plan that you approve.</p>
       <When />
       {all.length > 0 && !all.some(({ isOn }) => isOn) && (
         <p className="dim">
@@ -140,9 +143,62 @@ function When() {
       </div>
       <p className="dim">
         {WITH_SPECIALISTS.find(({ id }) => id === now)!.about}
-        {now === 'itself' && ' There is no spending limit unless you set one for the chat.'} This is how new chats start.
+        {now === 'itself' ? ' There is no spending limit unless you set one for the chat.' : ' This is how new chats start.'}
       </p>
+      {now === 'itself' && (
+        <>
+          <HowMuch />
+          <p className="dim">This is how new chats start.</p>
+        </>
+      )}
     </section>
+  );
+}
+
+/** How much a team asks that starts by itself in a new chat. */
+function HowMuch() {
+  const chosen = useEngine((state) => state.workersMode);
+  const agents = useEngine((state) => state.agents);
+  const [asksForFull, setAsksForFull] = useState(false);
+  const own = useRef<HTMLDivElement>(null);
+  const hint = useId();
+  const now = chosen ?? 'edits';
+  const set = async (workersMode: TeamMode) => {
+    if (await tell('setWorkersMode', { workersMode, ...(workersMode === 'full' && { agreesToFull: true as const }) })) say(`How much they ask: ${ASKS[workersMode].name}`);
+  };
+  const pick = (mode: TeamMode) => {
+    const asks = mode === 'full' && now !== 'full';
+    setAsksForFull(asks);
+    if (!asks) void set(mode);
+  };
+  const close = () => {
+    setAsksForFull(false);
+    own.current!.querySelector('button')!.focus();
+  };
+  return (
+    <>
+      <div className="labelled" ref={own}>
+        <span aria-hidden>How much they ask</span>
+        <Chip icon={MODE_ICONS[now]} className={cx(now === 'full' && 'full')} label={`How much they ask: ${ASKS[now].name}`} describedBy={hint} onOpen={(anchor) => openMenu(anchor, 'How much they ask', askItems(now, pick, (mode) => nobodyHas(agents, mode)))}>
+          {ASKS[now].name}
+        </Chip>
+      </div>
+      <p id={hint} className="dim">
+        {ASKS[now].description}
+        {chosen === 'edits' && ' Also in a chat in Ask.'}
+        {!chosen && ' In a chat in Ask they ask too.'}
+      </p>
+      {asksForFull && (
+        <AskFull
+          text={fullWords({ where: 'a new chat' })}
+          onYes={() => {
+            void set('full');
+            close();
+          }}
+          onNo={close}
+        />
+      )}
+    </>
   );
 }
 
@@ -186,10 +242,10 @@ function Row({ one, onEdit, onCopy }: { one: Specialist; onEdit?: () => void; on
   );
 }
 
-const Labelled = ({ label, now, onOpen }: { label: string; now: string; onOpen: (anchor: HTMLElement) => void }) => (
+const Labelled = ({ label, now, describedBy, onOpen }: { label: string; now: string; describedBy?: string | undefined; onOpen: (anchor: HTMLElement) => void }) => (
   <div className="labelled">
     <span aria-hidden>{label}</span>
-    <Chip label={`${label}: ${now}`} onOpen={onOpen}>
+    <Chip label={`${label}: ${now}`} describedBy={describedBy} onOpen={onOpen}>
       {now}
     </Chip>
   </div>
@@ -201,6 +257,7 @@ function Form({ form, all, onClose, onCopy, onReset, onRemove }: { form: Open; a
   const projects = useProjectNames();
   const start = useRef<HTMLInputElement>(null);
   const hint = useId();
+  const keeps = useId();
   const [draft, setDraft] = useState(first);
   const [problem, setProblem] = useProblem();
   const [isSaving, setSaving] = useState(false);
@@ -229,6 +286,7 @@ function Form({ form, all, onClose, onCopy, onReset, onRemove }: { form: Open; a
 
   const own = agents.find((one) => one.id === draft.agent);
   const efforts = effortsFor(agents, draft);
+  const isExactModel = !Strength.options.some((one) => one === draft.model);
   const pickAgent = (anchor: HTMLElement) =>
     openMenu(anchor, 'Agent', [LIKE_CHAT, ANOTHER, ...agents.map((one) => one.id)].map((agent): MenuItem => ({
       text: agentName(agents, agent),
@@ -274,10 +332,15 @@ function Form({ form, all, onClose, onCopy, onReset, onRemove }: { form: Open; a
       </div>
       <div className="row choices">
         <Labelled label="Agent" now={agentName(agents, draft.agent)} onOpen={pickAgent} />
-        <Labelled label="Model" now={modelName(agents, draft)} onOpen={pickModel} />
+        <Labelled label="Model" now={modelName(agents, draft)} describedBy={isExactModel ? keeps : undefined} onOpen={pickModel} />
         {(efforts.length > 0 || draft.effortId !== null) && <Labelled label="Effort" now={effortName(agents, draft)} onOpen={pickEffort} />}
         {(projects.length > 0 || draft.projectId !== null) && <Labelled label="Available in" now={place} onOpen={pickProject} />}
       </div>
+      {isExactModel && (
+        <p id={keeps} className="dim">
+          Your agent keeps to this model. For a task it can only choose another effort.
+        </p>
+      )}
       {!draft.mayChange && own?.staysOnline && <p className="dim">{onlineWords(own)}</p>}
       {problem && <Notice problem={problem} />}
       <div className="row">

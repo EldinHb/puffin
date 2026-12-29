@@ -1,4 +1,4 @@
-import type { AgentModel } from '../../protocol/index.ts';
+import type { Agent, AgentModel } from '../../protocol/index.ts';
 
 /** "Opus 5.6" is version 5.6 of Opus. A name without a number has no older versions. */
 function read(name: string) {
@@ -24,3 +24,7 @@ export function splitModels(models: AgentModel[]): { current: AgentModel[]; olde
   };
   return { current: models.filter((model) => !isOlder(model)), older: models.filter(isOlder) };
 }
+
+export const DEFAULT_EFFORT = 'Default effort';
+export const effortName = (agent: Agent, modelId: string, effortId: string | null) =>
+  agent.models.find((model) => model.id === modelId)?.efforts.find((effort) => effort.id === effortId)?.name ?? DEFAULT_EFFORT;

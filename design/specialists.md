@@ -69,7 +69,7 @@ There is no card, so the choice stands beside "By itself", and only while that i
 
 - **It starts at Accept edits.** One exception, as on the card: in a chat in Ask they ask too, until you choose something here. So nothing gets wider by itself.
 - **In the menu of a chat,** new or running, one more row stands right below "By itself": "How much they ask: Accept edits", with the icon and the line of that mode. It opens a second menu with the four, as "More models" does. Escape goes back to the chip. One row, because the menu of a running chat is long already.
-- **In Settings, Specialists** a chip stands below the text, with "How much they ask" above it and the line of the mode below it. After the line of Accept edits: "In a chat in Ask they ask too." The words "This is how new chats start." come last and count for both.
+- **In Settings, Specialists** a chip stands below the text, with "How much they ask" above it and the line of the mode below it. After the line of Accept edits, while the user chose nothing: "In a chat in Ask they ask too." When the user chose Accept edits by name it counts in every chat, and the line says "Also in a chat in Ask." The words "This is how new chats start." come last and count for both.
 - **The chip of a new chat** names only what is wider: "Specialists: by itself, Auto" or "Specialists: by itself, Full access", the last with the open lock and the colour of Full access. In a running chat the chip of the model does the same: "Opus 5.6, High, by itself, team: Full access", so that nobody reads it as the mode of your agent. Full access stands there also when it is your default. A screen reader always hears it whole: "When your agent may bring in specialists: By itself. How much they ask: Accept edits".
 - **Full access asks for one yes** (section 5). In a chat that box stands where the messages of the reply box stand: below the box of a new chat, above that of a running one. In Settings it stands below the chip. Until the yes, what was chosen before counts, also for a message that you send meanwhile; sending closes the box.
 - **It does not come back by itself.** Who chooses "Alone" or "Ask me first" and later "By itself" again is at Accept edits. This is so in a chat and in Settings.
@@ -127,7 +127,7 @@ The chip has what the lead chose. Only when that differs from the setting, a qui
 - **One click back:** the menu of such a chip begins with one row more. "Back to the setting", with "Sonnet 5.6, High" below it. When the chip has the setting, that row is "Back to what your agent chose", with "Opus 5.6, High" below it. It is there only for the specialist of the plan: another one that you put in starts with its own setting. When the setting cannot be chosen now, the row is not there.
 - **In the plan afterwards,** approved or started by itself, the same line stands below the row in the opened plan, with "The setting gave …". It is there only when the lead's choice is what they began with and still have. The closed line does not count or name it.
 - **In a look** it stands in the opened line and in its tab, right below "Worked for 12 s · Claude Code, Sonnet 5.6, Low · $0.02": "Your agent chose this model and effort: only three short texts. The setting gave Opus 5.6, High." The closed line stays as it is.
-- When the lead wants more than it may without your yes, it gets the setting. You see nothing of that, because nothing differs.
+- When the lead asks for more than it may without your yes, Puffin refuses and says what the most is. The lead then asks again. It does not get the setting without a word, because its reason would not be true.
 
 ### How much they ask
 
@@ -153,9 +153,9 @@ The chip at the bottom left of the card. It counts for everyone who changes file
   - For a chat: "When your agent starts a team by itself in this chat, everyone who changes files will do anything …", and then the same words. In Settings "in a new chat" for "in this chat".
   - The focus goes to "Leave it as it is", so a second Enter changes nothing. Escape does the same. After either answer the focus is on the chip again. Choosing another mode closes the box.
   - The yes is for this card, or for this chat. Another specialist or agent in the plan does not ask again, because the sentence stays true. A new plan does, because it starts careful again.
-- **An agent that does not have it** gets the nearest more careful one: Auto for Full access, then Accept edits, then Ask. The card says who, with the reason, one sentence for all with the same one:
+- **An agent that does not have it** gets a more careful one. For Full access that is Accept edits, then Ask, never Auto: nobody chose Auto by name. For Auto it is Accept edits, then Ask. The card says who, with the reason, one sentence for all with the same one:
   - "Auto is not there for Backend, so it gets Accept edits. Claude Code does not offer Auto for this model."
-  - "Full access is not there for Backend and Frontend, so they get Auto. Your organisation turned this off for Claude Code."
+  - "Full access is not there for Backend and Frontend, so they get Accept edits. Your organisation turned this off for Claude Code."
   - "… You turned this off in your Claude settings." Without a known reason: "… Codex does not have it."
 - **When nobody in the plan could have it,** it is grey in the menu, with only the reason. When you change an agent after that choice, the chip keeps what you chose and the sentence above says what happens.
 

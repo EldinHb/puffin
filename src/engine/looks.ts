@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { AgentTool } from '../plugin-api/index.ts';
-import { chosenFor, ProblemError, SPECIALIST_SIZES, specialistsFor, toProblem, visible, workerMode, type Agent, type Chat, type Item, type LookItem, type Specialist, type Turn } from '../protocol/index.ts';
+import { chosenFor, ProblemError, SPECIALIST_SIZES, specialistsFor, Strength, toProblem, visible, workerMode, type Agent, type Chat, type Item, type LookItem, type Specialist, type Turn } from '../protocol/index.ts';
+import { fitted, fitWords, hasWords, LONGEST_WHY, type Wish } from './fit.ts';
 import { memoryOf } from './memory.ts';
 import { newId, type Store } from './store.ts';
 import { fromAgents } from './teams.ts';
@@ -70,14 +71,23 @@ export class Looks {
       question: z.string().trim().min(1).max(LONGEST_QUESTION).describe('One question, with what it has to know: it does not see this conversation. Name the files. For a picture or file that the user added, write its whole path: then it gets it.'),
       why: z.string().trim().min(1).max(SPECIALIST_SIZES.line).describe('For the user, in a few words: why you ask.'),
       user_words: z.string().trim().nullable().default(null).describe(onlyAsked ? 'The words with which the user asked for this specialist, or for a specialist, copied exactly: at least two, with the name.' : 'Leave out.'),
+      model: Strength.nullish().describe('Another model for this look than the list says: the strongest of its agent, or the everyday one. Leave out when that fits.'),
+      effort: z.string().trim().nullish().describe('Another effort for this look than the list says.'),
+      fit_why: z.string().trim().max(LONGEST_WHY).nullish().describe('With model or effort, for the user: why, in a few words.'),
     };
-    const list = known.map(({ name, line }) => `- ${name}: ${line}`).join('\n');
+    const chat = this.store.chat(turn.chatId)!;
+    const agents = this.host.agents();
+    const cannot = this.cannot(agents);
+    const list = known.map((one) => {
+      const has = hasWords({ ...one, mayChange: false }, chat, agents, [chat.agentId], cannot, true);
+      return `- ${one.name}: ${one.line}${has ? ` [Now: ${has}]` : ''}`;
+    }).join('\n');
     const when = onlyAsked
       ? 'Use it only when the user asked for a specialist.'
       : 'Ask before you say that work is done, when people get a new screen or flow to understand, when others could reach or misuse something, or when a mistake in it would cost a lot. Not for a fix, a setting, or what you can look up yourself.';
     return [{
       name: LOOK_TOOL,
-      description: `Asks a specialist to look at your work as it is now, and gives you the answer. It only reads, and costs about as much as a short turn of yours. ${when} At most ${MOST_IN_A_TURN} in one turn; ask those at the same time. One that worked in this chat before remembers that. You decide what you take over. There are:\n${list}`,
+      description: `Asks a specialist to look at your work as it is now, and gives you the answer. It only reads, and costs about as much as a short turn of yours. ${when} At most ${MOST_IN_A_TURN} in one turn; ask those at the same time. One that worked in this chat before remembers that. You decide what you take over. Each has a model and effort, and you can choose others: ${fitWords(true)} There are:\n${list}`,
       input,
       call: (given) => this.ask(turn, signal, add, userTexts(), z.object(input).parse(given)),
     }];
@@ -108,7 +118,14 @@ export class Looks {
     return specialistsFor(this.host.specialists(), this.store.chat(chatId)!.projectId);
   }
 
-  private async ask(turn: Turn, signal: AbortSignal, add: (item: NewLook) => Item, userTexts: string[] | null, { specialist: name, question, why, user_words: words }: { specialist: string; question: string; why: string; user_words: string | null }): Promise<string> {
+  private cannot(agents: Agent[]) {
+    return agents.flatMap(({ id }) => {
+      const reason = this.host.cannotLook(id);
+      return reason === null ? [] : [{ agentId: id, why: reason }];
+    });
+  }
+
+  private async ask(turn: Turn, signal: AbortSignal, add: (item: NewLook) => Item, userTexts: string[] | null, { specialist: name, question, why, user_words: words, model, effort, fit_why: fitWhy }: { specialist: string; question: string; why: string; user_words: string | null; model?: Wish['model']; effort?: Wish['effort']; fit_why?: Wish['why'] }): Promise<string> {
     signal.throwIfAborted();
     const lead = this.store.chat(turn.chatId)!;
     const known = this.known(lead.id);
@@ -120,21 +137,21 @@ export class Looks {
     if (asked >= MOST_IN_A_TURN) throw new ProblemError('invalid', `You asked ${MOST_IN_A_TURN} specialists in this turn, and that is the most.`, 'Go on with what you have.');
 
     const agents = this.host.agents();
-    const cannot = agents.flatMap(({ id }) => {
-      const reason = this.host.cannotLook(id);
-      return reason === null ? [] : [{ agentId: id, why: reason }];
-    });
-    const { note, ...choice } = chosenFor({ ...specialist, mayChange: false }, lead, agents, [lead.agentId], cannot);
-    const agent = agents.find(({ id }) => id === choice.agentId)!;
-    const no = cannot.find(({ agentId }) => agentId === choice.agentId);
+    const cannot = this.cannot(agents);
+    const { note, ...usual } = chosenFor({ ...specialist, mayChange: false }, lead, agents, [lead.agentId], cannot);
+    const agent = agents.find(({ id }) => id === usual.agentId)!;
+    const no = cannot.find(({ agentId }) => agentId === usual.agentId);
     if (no) throw new ProblemError('agent-unavailable', `${agent.name} ${no.why}, so nobody can look.`, 'Do it yourself.');
+    // Nobody is asked before a look, so only down.
+    const { fit, ...fittedTo } = fitted(specialist.name, specialist, usual, agent, { model, effort, why: fitWhy }, true);
+    const choice = { ...usual, ...fittedTo };
 
     const now = Date.now();
     const workerId = newId();
     const memory = memoryOf(this.store, lead.id, specialist.id, choice.agentId);
     const { item, chat } = this.store.write(() => {
       const added = add({
-        kind: 'look', specialistId: specialist.id, name: specialist.name, question: visible(question), why: visible(why), workerId, workTurnId: null, ...choice, note, before: memory?.before ?? null,
+        kind: 'look', specialistId: specialist.id, name: specialist.name, question: visible(question), why: visible(why), workerId, workTurnId: null, ...choice, ...(fit && { fit }), note, before: memory?.before ?? null,
         state: 'waiting', answer: null, remarks: [], changed: [], problem: null, usage: null, startedAt: null, endedAt: null,
       }) as LookItem;
       const hidden: Chat = {

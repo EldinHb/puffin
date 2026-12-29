@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { ProblemError, type AgentModel, type Usage } from '../../protocol/index.ts';
+import { EFFORTS, ProblemError, type AgentModel, type Usage } from '../../protocol/index.ts';
 import { shellEnv } from '../shell-env.ts';
 import { compareVersions, findProgram, versionOf, withoutDebugger, type AgentProgram } from './program.ts';
 
@@ -57,7 +57,6 @@ export function readModels(list: string): AgentModel[] {
   for (const { efforts } of models.values()) efforts.sort((one, other) => EFFORTS.indexOf(one.id) - EFFORTS.indexOf(other.id));
   return [...models.values()];
 }
-const EFFORTS = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 /** Dollars for a million tokens: read, from the cache, answered. From Google's price list of 24 December 2026. */
 const PRICES: Record<string, [input: number, cached: number, output: number]> = {

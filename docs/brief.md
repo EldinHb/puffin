@@ -25,7 +25,7 @@ Brief -> Plan -> Build -> Check -> Accept.
 2. For bigger work it proposes a plan and a team of specialists; the user approves both, or chose “By itself” for this chat. That is a yes to the start of a team and to nothing else.
 3. Agents build in separate git worktrees and message each other. The user can read along; only the lead talks to the user.
 4. A different agent reviews. The user gets the diff, test results and known gaps.
-5. A push, merge or post waits for the user's yes, unless they chose Full access for that chat.
+5. A push, merge or post waits for the user's yes, unless they chose Full access for that chat, or for its team.
 
 ## Projects with several repositories (decided by the user)
 - A project is one or more repositories, anywhere on the computer. With one, nothing extra shows.
@@ -38,6 +38,7 @@ Brief -> Plan -> Build -> Check -> Accept.
 - Puffin works like Claude Code in the user's terminal, with their own logins, rules and tools.
 - Each chat has a mode: Ask, Accept edits, Plan, Auto or Full access.
 - The sandbox is a choice per project, off by default.
+- The agents of a team ask at most as much less as the user chose by name: Ask, Accept edits, Auto or Full access (decided by the user, knowing the risks in `docs/teams.md` section 7). Never because of the mode of the lead, and never by an agent.
 
 ## Board
 The kanban board is a view of these same tasks, not a second system.

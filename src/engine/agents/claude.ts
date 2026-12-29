@@ -15,6 +15,7 @@ import {
   type SDKMessage,
   type SDKResultMessage,
   type SDKUserMessage,
+  resolveSettings,
 } from '@anthropic-ai/claude-agent-sdk';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -82,9 +83,9 @@ const ALONE_RULES = 'You work inside Puffin.';
 
 /** Puffin's modes by the name that `claude` has for them. */
 const CLAUDE_MODES: Record<string, PermissionMode> = { ask: 'default', edits: 'acceptEdits', plan: 'plan', auto: 'auto', full: 'bypassPermissions' };
-/** An unknown one is the careful one. */
 /** In Auto it goes by what the user asked. The words of a lead are marked, but no real model showed yet that it minds. */
-const OWN_MODES = MODES.map((mode) => (mode.kind === 'auto' ? { ...mode, notForWorkers: 'Claude Code would judge by what your agent says as if you said it.' } : mode));
+const OWN_MODES = MODES.map((mode) => (mode.kind === 'auto' ? { ...mode, workersWarning: 'Claude Code may judge by what your agent says as if you said it.' } : mode));
+/** An unknown one is the careful one. */
 const claudeMode = (id: string): PermissionMode => CLAUDE_MODES[id] ?? 'default';
 const modeNamed = (name: PermissionMode | undefined) => Object.keys(CLAUDE_MODES).find((id) => CLAUDE_MODES[id] === name);
 
@@ -578,11 +579,30 @@ const startsFree = ({ hasCheckpoint, modeId }: Pick<Work, 'hasCheckpoint' | 'mod
 /** In these modes every command asks, also in the sandbox. */
 const ASKS_COMMANDS = new Set(['ask', 'plan']);
 
+/**
+ * Modes that an organisation turned off with managed settings, by the name Puffin gives them. The SDK reads
+ * those as `claude` does, without starting it: the managed file, the profile of the computer, and what was
+ * fetched from the organisation the last time. `given` is for a test, in place of those.
+ */
+export async function modesTurnedOffByOrganisation(folder: string, given?: Record<string, unknown>): Promise<string[]> {
+  // Without the settings of the user and of projects: those are not of the organisation.
+  const { effective } = await resolveSettings({ cwd: folder, settingSources: [], ...(given && { managedSettingsOverride: given }) });
+  return [
+    ...(effective.disableAutoMode === 'disable' || effective.permissions?.disableAutoMode === 'disable' ? ['auto'] : []),
+    ...(effective.permissions?.disableBypassPermissionsMode === 'disable' ? ['full'] : []),
+  ];
+}
+
 /** What `claude` offers this user. */
 const modelsOf = (program: ClaudeProgram, dataFolder: string, process: (pid: number) => void) =>
   askClaude(program, dataFolder, process, async (session): Promise<{ models: AgentModel[]; names: Map<string, string>; subscription: Subscription | undefined; hasKey: boolean }> => {
     const [found, subscription, { tokenSource = 'none', apiKeySource = 'none' }] = await Promise.all([session.supportedModels(), subscriptionOf(session), session.accountInfo()]);
-    const off = modesTurnedOff(program.env).map((modeId) => ({ modeId, reason: 'You turned this off in your Claude settings.' }));
+    // `claude` holds to it itself. This is only to say why, so a failure takes nothing away.
+    const byOrganisation = await modesTurnedOffByOrganisation(dataFolder).catch((error: unknown) => (logFault('looking what the organisation turned off in Claude Code', error), [] as string[]));
+    const off = [
+      ...byOrganisation.map((modeId) => ({ modeId, reason: 'Your organisation turned this off for Claude Code.' })),
+      ...modesTurnedOff(program.env).filter((modeId) => !byOrganisation.includes(modeId)).map((modeId) => ({ modeId, reason: 'You turned this off in your Claude settings.' })),
+    ];
     const withoutAuto: AgentModel['withoutModes'] = off.some(({ modeId }) => modeId === 'auto') ? [] : [{ modeId: 'auto', reason: 'Claude Code does not offer Auto for this model.' }];
     const models = found.map((model) => ({
       id: model.value,

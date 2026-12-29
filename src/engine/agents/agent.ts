@@ -3,6 +3,7 @@ import type { GitRequest } from '../git-tool.ts';
 import type { PushRequest } from '../push.ts';
 import type { AgentTool } from '../../plugin-api/index.ts';
 import type { Access, Agent, AgentMode, ChangedFile, PlanItem, QuestionItem, Specialist, StepItem, Usage } from '../../protocol/index.ts';
+import type { Wish } from '../fit.ts';
 
 /** What the engine asks of an agent. There is one of these per kind of agent. */
 export interface AgentAdapter {
@@ -18,6 +19,8 @@ export interface AgentAdapter {
   readonly needsPdfText?: boolean;
   /** Nobody knows whether it takes the words of other agents for those of the user when it judges by itself. */
   mixesVoices?: boolean;
+  /** A turn that began in Auto goes on with less asking than the new mode until it ends, also after the user left Auto. */
+  keepsAutoToTurnEnd?: boolean;
   /** It says with `got` that it read the prompt too. For the others, the first sign of work says so. */
   readonly saysWhatItRead?: boolean;
   /** How it has to start something that goes on after its turn, in words for the agent. Without it, as in IN_BACKGROUND. */
@@ -150,6 +153,8 @@ export interface Plan {
   tasks: { title: string; text: string; /** For the user, in a few words: why this worker. */ why?: string | undefined; worker: string; after: string[] }[];
   /** Who looks at all of it at the end. Without them it is the Reviewer, when that one is on. */
   reviewers?: { specialist: string; why?: string | undefined }[] | undefined;
+  /** Another model or effort than the setting for some of the workers and reviewers, by their names. Never for one who is at work already. */
+  fit?: (Wish & { who: string })[] | undefined;
   /** With which the user asked for a team, exactly as they wrote it. Then it is not refused because one agent is enough. */
   userWords?: string | null | undefined;
 }
@@ -169,8 +174,8 @@ export interface TaskChange {
  */
 export interface TeamCalls {
   role: 'none' | 'lead' | 'worker' | 'reviewer';
-  /** That can be in a plan. */
-  specialists: Pick<Specialist, 'name' | 'line' | 'mayChange'>[];
+  /** That can be in a plan. `has` says in words for the agent which model and effort one gets now, and which the lead can ask for. */
+  specialists: (Pick<Specialist, 'name' | 'line' | 'mayChange'> & { has?: string | undefined })[];
   /** The agent proposes a team only when the user asked for one. */
   onlyAsked: boolean;
   /** A plan starts without a question, because the user chose that for this chat. */

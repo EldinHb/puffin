@@ -3,7 +3,7 @@ import { WRITE_PULLS } from '../../src/plugins/git/contract.ts';
 import { Agent, emptyState, nextState, ResultItem, Task, TeamItem, type ChatState, type Item, type Team } from '../../src/protocol/index.ts';
 import { broughtBy, lookOf, membersOf, peopleBefore } from '../../src/ui/team/members.ts';
 import { redBefore, proposalWaits, teamNotes } from '../../src/ui/team/notes.ts';
-import { namesOf, otherwise, sameMaker, unpriced, whyNotMode, withAgent, type Choice } from '../../src/ui/team/plan.ts';
+import { approvedMode, backTo, fitOf, fitWords, fullWords, namesOf, nobodyHas, otherSentences, otherwise, startsIn, worksIn, sameMaker, unpriced, whyNotMode, withAgent, type Choice } from '../../src/ui/team/plan.ts';
 import { aChat, aTurn } from '../records.ts';
 
 let boardOf: typeof import('../../src/ui/plugins/board/cards.ts').boardOf;
@@ -14,17 +14,17 @@ beforeAll(async () => {
   ({ boardOf } = await import('../../src/ui/plugins/board/cards.ts'));
 });
 
-const mode = (kind: 'ask' | 'edits' | 'auto', more = {}) => ({ id: kind, name: { ask: 'Careful', edits: 'Edits', auto: 'Auto' }[kind], kind, description: '', ...more });
+const mode = (kind: 'ask' | 'edits' | 'auto' | 'full', more = {}) => ({ id: kind, name: { ask: 'Careful', edits: 'Edits', auto: 'Auto', full: 'All' }[kind], kind, description: '', ...more });
 const agent = (id: string, more: object) => Agent.parse({ id, name: id, defaultModelId: null, problem: null, ...more });
 const model = (id: string, more = {}) => ({ id, name: id, efforts: [{ id: 'low', name: 'Low' }], defaultEffortId: 'low', ...more });
-const one = agent('One', { models: [model('m')], modes: [mode('ask'), mode('edits'), mode('auto', { notForWorkers: 'It would judge wrong.' })] });
+const one = agent('One', { models: [model('m')], modes: [mode('ask'), mode('edits'), mode('auto', { workersWarning: 'It may judge wrong.' })] });
 const two = agent('Two', { models: [model('n', { hasPrice: false, efforts: [], defaultEffortId: null })], modes: [mode('ask'), mode('auto')] });
 const given = (name: string, { id, models }: Agent): Choice => ({ name, agentId: id, modelId: models[0]!.id, effortId: 'low' });
 
 test('a way of asking is there as soon as one worker can have it, and who gets something else is named', () => {
-  expect(whyNotMode([one, two], [given('B', two)], 'edits')).toBe('None of these agents can work in this way.');
+  expect(whyNotMode([one, two], [given('B', two)], 'edits')).toBe('Two does not have Accept edits.');
   expect(whyNotMode([one, two], [given('A', one), given('B', two)], 'edits')).toBeNull();
-  expect(otherwise([one, two], [given('A', one), given('B', two)], 'edits')).toEqual(['B works in Careful, because Two has no Accept edits here.']);
+  expect(otherwise([one, two], [given('A', one), given('B', two)], 'edits')).toEqual(['Accept edits is not there for B, so it gets Ask. Two does not have Accept edits.']);
 });
 
 test('another agent brings a model and an effort of its own, and says when a limit does not count it', () => {
@@ -142,4 +142,71 @@ test('a result of a team says what is not in it, not reviewed, and still open', 
   const found = [{ text: 'It still works', round: 2, isSolved: false }];
   expect(notes('done', task('links', { takenInAt: 3, reviewedAt: 4, findings: found }), review)).toEqual(['The reviewer found something that is still open: “It still works”.']);
   expect(notes('done', task('links', { takenInAt: 3 }))).toEqual([]);
+});
+
+const effort = (id: string) => ({ id, name: id.charAt(0).toUpperCase() + id.slice(1) });
+const big = model('big', { name: 'Big 2', efforts: [effort('medium'), effort('high')], defaultEffortId: 'medium' });
+const small = model('small', { name: 'Small 1', efforts: [], defaultEffortId: null });
+const ada = agent('Ada', { models: [big, small], modes: [] });
+const usual = { modelId: 'small', effortId: null };
+const chose = { name: 'Backend', specialistId: 'backend', agentId: 'Ada', modelId: 'big', effortId: 'high', isReviewer: false, fit: { why: 'strangers could get in.', usual } };
+
+test('the line says what of the setting the lead chose otherwise, and why, with one full stop', () => {
+  expect(fitWords([ada], chose, chose.fit, 'gives')).toBe('Your agent chose this model and effort: strangers could get in. The setting gives Small 1.');
+  const effortOnly = { why: 'only three short texts', usual: { modelId: 'big', effortId: 'medium' } };
+  expect(fitWords([ada], chose, effortOnly, 'gave')).toBe('Your agent chose this effort: only three short texts. The setting gave Medium.');
+  expect(fitWords([ada], { ...chose, effortId: null }, effortOnly, 'gives')).toContain('this effort');
+  expect(fitWords([ada], { ...chose, modelId: 'small', effortId: null }, { why: 'small', usual: { modelId: 'big', effortId: 'high' } }, 'gives')).toBe('Your agent chose this model and effort: small. The setting gives Big 2, High.');
+  // The model of the setting is gone, so there is nothing to name.
+  expect(fitWords([ada], chose, { why: 'hard', usual: { modelId: 'old', effortId: 'high' } }, 'gives')).toBe('Your agent chose this model: hard.');
+});
+
+test('the reason counts only for exactly what the lead chose', () => {
+  expect(fitOf(chose, { ...chose })).toBe(chose.fit);
+  for (const other of [{ specialistId: 'frontend' }, { agentId: 'Bo' }, { modelId: 'small' }, { effortId: 'medium' }]) expect(fitOf(chose, { ...chose, ...other })).toBeUndefined();
+});
+
+test('one row of the menu goes to the setting and back, as long as that can be chosen', () => {
+  expect(backTo([ada], [], chose, chose)).toMatchObject({ text: 'Back to the setting', sub: 'Small 1', choice: { agentId: 'Ada', ...usual } });
+  expect(backTo([ada], [], chose, { ...chose, ...usual })).toMatchObject({ text: 'Back to what your agent chose', sub: 'Big 2, High', choice: { modelId: 'big', effortId: 'high' } });
+  // Something else again is the user's own, and can still go to the setting.
+  expect(backTo([ada], [], chose, { ...chose, effortId: 'medium' })?.text).toBe('Back to the setting');
+  expect(backTo([ada], [], chose, { ...chose, specialistId: 'frontend' })).toBeNull();
+  expect(backTo([ada], [{ agentId: 'Ada' }], chose, chose)).toBeNull();
+  expect(backTo([agent('Ada', { models: [big], modes: [] })], [], chose, chose)).toBeNull();
+  expect(backTo([ada], [], { ...chose, fit: undefined }, chose)).toBeNull();
+});
+
+const wide = agent('Wide', { models: [model('w')], modes: [mode('ask'), mode('edits'), mode('auto'), mode('full')] });
+
+test('what an agent lacks goes to Accept edits and never to Auto, in one sentence for all with the same reason', () => {
+  const all = [given('A', one), given('B', one), given('C', wide)];
+  expect(otherwise([one, wide], all, 'full')).toEqual(['Full access is not there for A and B, so they get Accept edits. One does not have Full access.']);
+  expect(otherSentences('auto', [{ name: 'A', mode: 'edits', why: 'No.' }, { name: 'B', mode: 'ask', why: 'No.' }])).toEqual(['Auto is not there for A, so it gets Accept edits. No.', 'Auto is not there for B, so it gets Ask. No.']);
+  expect(whyNotMode([one, wide], [given('A', one)], 'full')).toBe('One does not have Full access.');
+  expect(whyNotMode([one, wide], all, 'full')).toBeNull();
+  // In Settings there is no plan: grey only when nobody here has it.
+  expect(nobodyHas([one, two], 'full')).toBe('One does not have Full access.');
+  expect(nobodyHas([one, two, wide], 'full')).toBeNull();
+  // One that is not on this computer has no models. It does not count as one that can.
+  const missing = agent('Missing', { models: [], modes: [], problem: { code: 'agent-not-installed', message: 'It is not installed.', fix: 'Install it.' } });
+  expect(nobodyHas([one, missing], 'full')).toBe('One does not have Full access.');
+  expect(nobodyHas([missing], 'full')).toBeNull();
+});
+
+test('a plan from before the user could choose starts in Accept edits, and never says that the team had Auto', () => {
+  const before = { id: 'i', chatId: 'c', turnId: 't', number: 1, createdAt: 1, kind: 'team', note: '', tasks: [], withoutAgents: [], suggestedLimit: 10, workers: [], mode: 'auto' };
+  expect(startsIn(TeamItem.parse({ ...before, state: 'open', answer: null }).mode)).toBe('edits');
+  expect(approvedMode(TeamItem.parse({ ...before, state: 'answered', answer: { isStarted: true, text: null } }))).toBeUndefined();
+  expect(approvedMode(TeamItem.parse({ ...before, state: 'answered', answer: { isStarted: true, text: null, mode: 'auto' } }))).toBe('auto');
+});
+
+test('a team starts careful, and what is wider is said with the names of who has it', () => {
+  expect(['ask', 'edits', 'plan', 'auto', 'full', undefined].map(startsIn)).toEqual(['ask', 'edits', 'edits', 'edits', 'edits', 'edits']);
+  expect(worksIn('full', null)).toBe('They work in Full access and ask nothing, also not before a push.');
+  expect(worksIn('full', ['Backend'])).toBe('Backend works in Full access and asks nothing, also not before a push.');
+  expect(worksIn('auto', ['A', 'B'])).toBe('A and B work in Auto: another model judges what they do, and not you.');
+  expect(fullWords(null)).toMatch(/^Everyone who changes files will do anything/);
+  expect(fullWords({ where: 'a new chat' })).toMatch(/^When your agent starts a team by itself in a new chat, everyone who changes files will do anything/);
+  expect(fullWords({ builder: 'Backend' })).toBe('Backend will do anything without asking, also push, post under your name and change files outside its own copy. Puffin cannot take back what it does outside its copy.');
 });

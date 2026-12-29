@@ -1,14 +1,16 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { TabProps } from '../../../plugin-api/index.ts';
 import { FULL_ACCESS, type Run, type Schedule } from '../../../plugins/schedules/contract.ts';
 import { ProblemError, repositoriesOf, toProblem, type Problem } from '../../../protocol/index.ts';
 import { openChat } from '../../chat/actions.ts';
-import { agentItems, Chip, effortItems, effortName, modelItems } from '../../chat/Composer.tsx';
+import { agentItems, Chip, effortItems, modelItems } from '../../chat/Composer.tsx';
+import { effortName } from '../../chat/models.ts';
 import { limitChoices, limitItems, limitName, whyNoLimit } from '../../chat/limit.ts';
 import { MODE_ICONS, modeItems, modesFor } from '../../chat/modes.ts';
 import { Notice } from '../../chat/Notice.tsx';
 import { runStatus } from '../../chat/runs.ts';
 import { engineState, useEngine } from '../../client.ts';
+import { AskFull } from '../../components/AskFull.tsx';
 import { Field } from '../../components/Field.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { Switch } from '../../components/Switch.tsx';
@@ -279,6 +281,7 @@ function With({ schedule, now, change }: { schedule: Schedule; now: Written; cha
           </span>
           {asksForFull ? (
             <AskFull
+              text={FULL_ACCESS}
               onYes={() => {
                 change({ modeId: asksForFull }, true);
                 closeAsk();
@@ -296,26 +299,6 @@ function With({ schedule, now, change }: { schedule: Schedule; now: Written; cha
         </Chip>
       </Field>
     </>
-  );
-}
-
-function AskFull({ onYes, onNo }: { onYes: () => void; onNo: () => void }) {
-  const why = useId();
-  const no = useRef<HTMLButtonElement>(null);
-  // The careful answer has the focus.
-  useEffect(() => no.current?.focus(), []);
-  return (
-    <div className="fullask" role="group" aria-label="Full access">
-      <p id={why}>{FULL_ACCESS}</p>
-      <div className="row">
-        <button type="button" className="tonal" aria-describedby={why} onClick={onYes}>
-          Use Full access
-        </button>
-        <button ref={no} type="button" className="text" aria-describedby={why} onClick={onNo}>
-          Leave it as it is
-        </button>
-      </div>
-    </div>
   );
 }
 

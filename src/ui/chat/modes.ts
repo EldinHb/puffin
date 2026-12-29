@@ -1,4 +1,5 @@
 import type { Agent, AgentMode } from '../../protocol/index.ts';
+import { ASKS, type TeamMode } from '../team/plan.ts';
 import type { IconName } from '../icons/icons.ts';
 import type { MenuItem } from '../shell/state.ts';
 
@@ -56,3 +57,7 @@ export const modeItems = (all: ModeChoice[], nowId: string | null, pick: (mode: 
     cannot: mode.cannot,
     run: () => pick(mode),
   }));
+
+/** How much a team asks, with the icons of the modes. `cannot` says why one is grey. */
+export const askItems = (now: TeamMode, pick: (mode: TeamMode) => void, cannot: (mode: TeamMode) => string | null): MenuItem[] =>
+  (Object.keys(ASKS) as TeamMode[]).map((mode) => ({ text: ASKS[mode].name, sub: ASKS[mode].description, icon: MODE_ICONS[mode], checked: mode === now, cannot: cannot(mode), run: () => pick(mode) }));

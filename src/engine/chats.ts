@@ -13,6 +13,8 @@ import {
   withoutKeys,
   waitsForUser,
   withSpecialistsOf,
+  workerMode,
+  TEAM_FULL_ACCESS,
   MOST_FILES,
   MOST_IN_VIEW,
   type ChangedFile,
@@ -73,7 +75,7 @@ import { Results, titleFrom } from './results.ts';
 import { isTooOld, newId, type Store } from './store.ts';
 import { aboutBefore } from './take-over.ts';
 import type { play, StageTurn } from './stage.ts';
-import type { Specialists } from './specialists.ts';
+import { checkWorkersMode, type Specialists } from './specialists.ts';
 import { memoryInWords, memoryOf } from './memory.ts';
 import { aboutLook, howItWorks, Looks, onlyReads, whyNotAsked, type LookTurn } from './looks.ts';
 import { fromAgents, Teams, TIMES } from './teams.ts';
@@ -718,6 +720,11 @@ export class Chats {
     const { projectId, agentId, modelId, effortId, modeId, limit, text } = params;
     const list = this.listFor(params);
     this.checkList(list);
+    const withSpecialists = params.withSpecialists ?? this.specialists?.withSpecialists ?? 'ask';
+    checkWorkersMode(withSpecialists, params.workersMode, this.specialists?.workersMode, params.agreesToFull);
+    // What the user chose for all new chats was chosen for their own work, and not for that of others.
+    const ofSettings = withSpecialists === 'itself' && !ofOthers ? this.specialists?.workersMode : null;
+    const workersMode = params.workersMode === undefined ? ofSettings : params.workersMode;
     const now = Date.now();
     const chat: Chat = {
       id: newId(),
@@ -732,7 +739,8 @@ export class Chats {
       repositories: list.map((one) => ({ ...one, worktree: null, ...(ofOthers && { ofOthers }) })),
       worksInFolder: false,
       limit: limit ?? null,
-      withSpecialists: params.withSpecialists ?? this.specialists?.withSpecialists ?? 'ask',
+      withSpecialists,
+      ...(workersMode && { workersMode }),
       used: null,
       rewoundAt: null,
       removedAt: null,
@@ -751,9 +759,10 @@ export class Chats {
     checkTogether(this.store, list);
   }
 
-  async updateChat({ chatId, title, modelId, effortId, modeId, limit, withSpecialists, repositories }: Params<'updateChat'>) {
+  async updateChat({ chatId, title, modelId, effortId, modeId, limit, withSpecialists, workersMode, agreesToFull, repositories }: Params<'updateChat'>) {
     const chat = this.chat(chatId);
-    if (modeId !== undefined || repositories) checkIsOfUser(chat);
+    if (modeId !== undefined || workersMode !== undefined || repositories) checkIsOfUser(chat);
+    checkWorkersMode(withSpecialists ?? withSpecialistsOf(chat), workersMode, chat.workersMode, agreesToFull);
     const choice: Partial<Chat> =
       modelId === undefined && effortId === undefined
         ? {}
@@ -768,6 +777,9 @@ export class Chats {
     if (choice.modeId && choice.modeId !== chat.modeId) await this.running.get(chatId)?.setMode?.(choice.modeId);
     if (limit !== undefined) choice.limit = limit;
     if (withSpecialists !== undefined) choice.withSpecialists = withSpecialists;
+    if (workersMode !== undefined) choice.workersMode = workersMode ?? undefined;
+    // It does not come back by itself when “By itself” is chosen again.
+    if (withSpecialists !== undefined && withSpecialists !== 'itself') choice.workersMode = undefined;
     const changed = { ...this.chat(chatId), ...choice };
     this.store.write(() => {
       this.store.putChat(changed);
@@ -1274,7 +1286,9 @@ export class Chats {
   private handedOver(chat: Chat, agent: Agent, choice: Pick<Chat, 'modelId' | 'effortId'>, { number }: Turn, knows: number): Chat {
     const { agentId, modelId, effortId } = chat;
     const before = this.agents.get(agentId)?.agent;
-    const modeId = this.sameMode(agent, choice.modelId, before?.modes.find(({ id }) => id === chat.modeId)?.kind);
+    const kind = before?.modes.find(({ id }) => id === chat.modeId)?.kind;
+    // Who works for a team gets no mode that the user did not choose for it: from Full access never Auto.
+    const modeId = chat.lead ? (workerMode(agent, choice.modelId, kind === undefined || kind === 'plan' ? 'ask' : kind)?.id ?? null) : this.sameMode(agent, choice.modelId, kind);
     const others = (chat.tookOver?.before ?? []).filter((one) => one.agentId !== agentId && one.agentId !== agent.id);
     return { ...chat, agentId: agent.id, ...choice, modeId, updatedAt: Date.now(), tookOver: { turn: number, knows, before: [...others, { agentId, name: before?.name ?? 'Another agent', modelId, effortId, turn: number }] } };
   }
@@ -1284,7 +1298,11 @@ export class Chats {
     const texts = this.store.items(chat.id).filter((item): item is TextItem => item.kind === 'text' && item.from === 'user');
     const unsent = this.store.prompt(chat.id) ?? '';
     const last = texts.filter(({ turnId }) => turnId === texts.at(-1)?.turnId).filter(({ text }) => !text || !unsent.includes(text));
-    return joined(last.map((item) => [...sourcesOf(item).map((one) => `(This began with ${nameOf(one)}, ${one.url}. You do not have its text.)`), withoutKeys(this.forAgent(chat, item))].filter(Boolean).join('\n'))) ?? undefined;
+    const words = (all: TextItem[]) => joined(all.map((item) => [...sourcesOf(item).map((one) => `(This began with ${nameOf(one)}, ${one.url}. You do not have its text.)`), withoutKeys(this.forAgent(chat, item))].filter(Boolean).join('\n')));
+    // What a team began a turn with is never the words of the user, and nobody else writes to someone in a team.
+    const isOfTeam = ({ byTeam }: TextItem) => byTeam === true || chat.lead !== undefined;
+    const ofTeam = words(last.filter(isOfTeam));
+    return joined([ofTeam === null ? null : (this.teams?.again(chat, ofTeam) ?? fromAgents(ofTeam)), words(last.filter((item) => !isOfTeam(item)))]) ?? undefined;
   }
 
   /** The user stops this agent, and with it the team that it leads. */
@@ -1369,8 +1387,37 @@ export class Chats {
     this.teams?.resume(chatId);
   }
 
+  /**
+   * Brings everyone of the team of this chat who is wider down to Accept edits. The chats first, so that a turn
+   * that begins meanwhile has it, and after Continue too; then the agents that are at work.
+   */
+  async letTeamAsk(chatId: string): Promise<{ later: string[] }> {
+    const { team } = this.chat(chatId);
+    if (!team || team.state === 'done') throw new ProblemError('too-late', 'This team is not at work any more.');
+    const lowered = (this.teams?.workers(chatId) ?? []).flatMap((worker) => {
+      const { agent, adapter } = this.agent(worker.agentId);
+      const before = agent.modes.find(({ id }) => id === worker.modeId);
+      if (before?.kind !== 'auto' && before?.kind !== 'full') return [];
+      // Every agent has one. Without any, it stays as it is, and the user hears nothing untrue.
+      const mode = workerMode(agent, worker.modelId, 'edits');
+      return mode ? [{ worker, mode, before, adapter }] : [];
+    });
+    this.store.write(() => lowered.forEach(({ worker, mode }) => this.store.putChat({ ...this.store.chat(worker.id)!, modeId: mode.id })));
+    const later = await Promise.all(lowered.map(async ({ worker, mode, before, adapter }) => {
+      const running = this.running.get(worker.id);
+      if (!running?.setMode) return [];
+      const isKept = await running.setMode(mode.id).then(() => before.kind === 'auto' && (adapter.keepsAutoToTurnEnd ?? false), (error: unknown) => {
+        logFault('making an agent of a team ask again', error);
+        return true;
+      });
+      return isKept ? [worker.title] : [];
+    }));
+    return { later: later.flat() };
+  }
+
   answerTeam(ask: AskId, answer: Params<'answerTeam'>['answer'], text: string | null) {
     const { item, resolve } = this.openItem(ask, 'team');
+    if (answer?.mode === 'full' && !answer.agreesToFull) throw new ProblemError('invalid', TEAM_FULL_ACCESS, 'Say that you agree, or choose another mode.');
     if (answer) this.teams!.check(item, answer);
     const lead = this.chat(item.chatId);
     if (answer?.limit != null && this.isAtLimit({ ...lead, limit: answer.limit })) throw new ProblemError('invalid', `This chat already used about $${this.usedOf(lead)!.dollars!.toFixed(2)}.`, 'Choose a higher limit.');
@@ -1378,7 +1425,7 @@ export class Chats {
       ? [`The user does not want more workers. ${this.teams!.goesOn(item.chatId)}`, ...(text ? [`They say: ${text}`] : [])].join('\n')
       : `The user does not want this team.${text ? ` They say: ${text}` : ' Go on alone.'}`;
     this.store.write(() => {
-      this.store.putItem({ ...item, state: 'answered', answer: { isStarted: answer !== null, text } });
+      this.store.putItem({ ...item, state: 'answered', answer: { isStarted: answer !== null, text, ...(answer && { mode: answer.mode }) } });
       if (!answer) return;
       const chat = this.chat(item.chatId);
       if (answer.limit !== undefined) this.store.putChat({ ...chat, limit: answer.limit });
@@ -1735,7 +1782,7 @@ export class Chats {
       this.store.keepSession(turn.id, chat.id);
       this.store.setPrompt(chat.id, prompt, isFirstOfUser);
       if (facts) forgetFacts(this.store, chat.id);
-      if (messages) this.deliver(turn, messages);
+      if (messages) this.deliver(turn, messages, startedBy === 'team');
       if (messageId) this.store.setReceived(messageId, chat.id);
     });
     void this.files?.tidy(chat.id).catch((error: unknown) => logFault('deleting files that the user took out', error));
@@ -2043,8 +2090,10 @@ export class Chats {
       if (notAsked) throw new ProblemError('invalid', notAsked, 'Copy the words with which they asked for it, or leave them out when they did not.');
       const isAsked = !!plan.userWords;
       if (!isAsked && isAlone() && calls.role === 'none') throw new ProblemError('invalid', 'In this chat you propose a team only when the user asks for one, and gives their words with it.', 'Do it yourself.');
-      const item: Omit<TeamItem, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'> = this.teams!.propose(this.store.chat(chat.id)!, plan, isAsked);
-      if (!item.isMore && this.startsItself(turn)) return this.beginByItself(turn, running, item);
+      // Once: what the lead may choose depends on whether the user sees a card first.
+      const startsItself = this.startsItself(turn);
+      const item: Omit<TeamItem, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'> = this.teams!.propose(this.store.chat(chat.id)!, plan, isAsked, startsItself);
+      if (!item.isMore && startsItself) return this.beginByItself(turn, running, item);
       return this.waitForUser<string>(turn, running, item);
     });
     // Nobody is there to stop it.
@@ -2063,10 +2112,11 @@ export class Chats {
   /** The same as a yes on the card, with everything as it was proposed. */
   private beginByItself(turn: Turn, running: RunningTurn, plan: Omit<TeamItem, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'>): string {
     running.stop.signal.throwIfAborted();
-    const mode = plan.mode === 'ask' ? 'ask' : 'edits';
-    const answer = { workers: plan.workers.map(({ name, agentId, modelId, effortId }) => ({ name, agentId, modelId, effortId })), mode, withReview: true } as const;
+    // What the user chose for this chat, and without that what the card would start at, which is never Auto or Full access.
+    const mode = this.store.chat(turn.chatId)!.workersMode ?? plan.mode;
+    const answer = { workers: plan.workers.map(({ name, agentId, modelId, effortId }) => ({ name, agentId, modelId, effortId })), mode, withReview: true };
     return this.store.write(() => {
-      const item = this.addItem(turn, { ...plan, mode, isByItself: true, state: 'answered', answer: { isStarted: true, text: null } }) as TeamItem;
+      const item = this.addItem(turn, { ...plan, isByItself: true, state: 'answered', answer: { isStarted: true, text: null, mode } }) as TeamItem;
       this.teams!.check(item, answer);
       return this.teams!.begin(this.store.chat(turn.chatId)!, item, answer);
     });
@@ -2122,7 +2172,7 @@ export class Chats {
   private around(turn: Turn, repositories: TurnRepository[], running: RunningTurn): Pick<TurnInput, 'about' | 'innerProjects'> {
     const chat = this.store.chat(turn.chatId)!;
     const innerProjects = this.innerIn(repositories, (id) => chat.lead?.isReviewer || this.isOfOthers(chat, id));
-    const about = [aboutCopies(chat, repositories, running, this.store.turns(chat.id).findLast(({ number }) => number < turn.number)?.targets), this.maySee(chat) ? aboutPrograms(this.programs.of(chat.id), this.agent(chat.agentId).adapter.leavesRunning ?? IN_BACKGROUND) : chat.lead?.isReviewer ? onlyReads(this.agent(chat.agentId).adapter.staysOnline) : 'What you leave running in the background is ended when your turn ends.', chat.byItself || chat.lead ? null : aboutAsks(this.store, chat), howItWorks(this.store.instructions(chat.id).at(-1)?.text), chat.tookOver ? aboutBefore(chat.tookOver, this.store.turns(chat.id), this.store.items(chat.id)) : null];
+    const about = [aboutCopies(chat, repositories, running, this.store.turns(chat.id).findLast(({ number }) => number < turn.number)?.targets), this.maySee(chat) ? aboutPrograms(this.programs.of(chat.id), this.agent(chat.agentId).adapter.leavesRunning ?? IN_BACKGROUND) : chat.lead?.isReviewer ? onlyReads(this.agent(chat.agentId).adapter.staysOnline) : 'What you leave running in the background is ended when your turn ends.', chat.byItself || chat.lead ? null : aboutAsks(this.store, chat), howItWorks(this.store.instructions(chat.id).at(-1)?.text), chat.tookOver ? aboutBefore(chat.tookOver, this.store.turns(chat.id), this.store.items(chat.id), chat.lead !== undefined) : null];
     return { about: about.filter((text) => text !== null).join('\n\n'), innerProjects };
   }
 
@@ -2371,13 +2421,13 @@ export class Chats {
   }
 
   /** Turns waiting messages into items of the turn. From here on they cannot be taken back. */
-  private deliver(turn: Turn, messages: WaitingMessage[]) {
+  private deliver(turn: Turn, messages: WaitingMessage[], byTeam = false) {
     this.store.write(() => {
       const chat = this.store.chat(turn.chatId)!;
       this.store.putChat({ ...chat, waiting: chat.waiting.filter((one) => !messages.some(({ id }) => id === one.id)) });
       for (const { id, text, files, source, sources, pointed, repliesTo } of messages) {
         this.store.forgetSaid(id);
-        this.addItem(turn, { kind: 'text', from: 'user', text, files: files && told(files, this.agentOf(chat)), source, sources, pointed, repliesTo });
+        this.addItem(turn, { kind: 'text', from: 'user', text, ...(byTeam && { byTeam }), files: files && told(files, this.agentOf(chat)), source, sources, pointed, repliesTo });
       }
     });
   }

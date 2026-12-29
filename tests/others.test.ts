@@ -125,3 +125,14 @@ test.each(['edits', 'ask', 'auto'])('in the mode %s a command that can run their
   for (const CommandLine of commands) await antigravity.before({ id: CommandLine, name: 'run_command', args: { CommandLine }, cwd: project, helper: null });
   expect(asked).toEqual(once);
 });
+
+test('what the user chose for the teams of all new chats does not count where the work is of others', async () => {
+  const { client, projectId, repositoryId, agent } = await ready();
+  await client.ask('setWithSpecialists', { withSpecialists: 'itself' });
+  await client.ask('setWorkersMode', { workersMode: 'full', agreesToFull: true });
+  const head = git('rev-parse', 'HEAD');
+  const chatId = await host.chats.start({ projectId, ...agent, repositories: [{ repositoryId, access: 'read' }], text: 'echo hello; exit', source }, { said: 'Look at it', ofOthers: { commit: head, base: head } });
+  await settled(client, chatId, 1);
+  expect(client.chat(chatId).chat).toMatchObject({ withSpecialists: 'itself', modeId: 'ask' });
+  expect(client.chat(chatId).chat.workersMode).toBeUndefined();
+});

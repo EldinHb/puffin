@@ -1,9 +1,12 @@
 import { beforeEach, expect, test } from 'vitest';
+import { z } from 'zod';
 import type { Plan, TeamCalls, TurnEvents, TurnInput } from '../src/engine/agents/agent.ts';
 import { FakeAgent } from '../src/engine/agents/fake.ts';
 import { withoutMarks } from '../src/engine/agents/fake-team.ts';
+import { atLimit } from '../src/engine/agents/subscription.ts';
+import { fitted, isAbove, isWithin, takeOver } from '../src/engine/fit.ts';
 import { ScriptedCopies } from '../src/engine/scripted-copies.ts';
-import { taskStatus, type Params, type TeamItem } from '../src/protocol/index.ts';
+import { taskStatus, type AgentModel, type Params, type TeamItem } from '../src/protocol/index.ts';
 import { agentThat, eventually, folder, naming, online, openTrusted, start, stop, type TestClient } from './engine-client.ts';
 
 // Who is in a plan, in which order, and what each of them begins with.
@@ -353,4 +356,277 @@ test('a reviewer of before, whose agent cannot be held to reading, waits for ano
   await client.ask('letOtherDo', { chatId: id, taskId: review.id, agentId, modelId: other, effortId });
   await isDone(client, id);
   expect(heardBy('Reviewer')[0]!.input.isLook).toBe(true);
+});
+
+// The lead fits model and effort to the task.
+
+const levels = (...ids: string[]) => ids.map((id) => ({ id, name: id }));
+const everyday = (id: string, efforts: string[], defaultEffortId: string | null): AgentModel => ({ id, name: 'Fake Codex Mini', efforts: levels(...efforts), defaultEffortId, hasPrice: false, withoutModes: [], strength: 'everyday' });
+/** As the others, with a choice of effort for the everyday model too, and such a model for Fake Codex. */
+async function withEfforts(ofCodex = everyday('fake-codex-mini', ['low', 'medium'], 'medium')) {
+  stop();
+  await start(0, agents.map((agent) => ({
+    ...agent,
+    describe: async (process: (pid: number) => void) => {
+      const found = await agent.describe(process);
+      const models = found.id === 'codex' ? [...found.models, ofCodex] : found.models.map((one) => (one.id === 'fake-small' ? { ...one, efforts: levels('low', 'medium', 'high'), defaultEffortId: 'medium' } : one));
+      return { ...found, models };
+    },
+  })), undefined, () => new ScriptedCopies(0));
+  const client = await online();
+  await eventually(() => expect(client.state.agents).toHaveLength(3));
+  return client;
+}
+type Wishes = NonNullable<Plan['fit']>;
+const two = { tasks: [task('Designer'), task('Frontend')] };
+const choices = ({ workers }: TeamItem) => workers.map(({ name, modelId, effortId, fit }) => [name, modelId, effortId, ...(fit ? [fit.why, fit.usual.modelId, fit.usual.effortId] : [])]);
+const low: Wishes = [
+  { who: 'designer', model: 'everyday', effort: 'low', why: 'three small screens' },
+  { who: 'Frontend', model: 'strong', effort: 'high', why: 'the hard part\u202E' },
+  { who: 'Reviewer', effort: 'medium', why: 'little to read' },
+];
+
+test('with a card the lead goes up and down, and the card says why and what the setting gives', async () => {
+  const client = await withEfforts();
+  const { id, card } = await propose(client, { ...two, fit: low });
+  const asked = [
+    ['Designer', 'fake-small', 'low', 'three small screens', 'fake-large', 'high'],
+    ['Frontend', 'fake-large', 'high', 'the hard part⟨U+202E⟩', 'fake-small', 'medium'],
+    ['Reviewer', 'fake-codex', 'medium', 'little to read', 'fake-codex', 'high'],
+  ];
+  expect(choices(card)).toEqual(asked);
+  await client.ask('answerTeam', yes(card));
+  await isDone(client, id);
+  expect(choices(cards(client, id)[0]!)).toEqual(asked);
+  for (const [name, modelId, effortId] of asked) expect(heardBy(name!)[0]!.input, name).toMatchObject({ modelId, effortId });
+});
+
+test('what is the same as the setting says nothing', async () => {
+  const client = await withEfforts();
+  const { card } = await propose(client, { ...two, fit: [{ who: 'Designer', model: 'strong', effort: 'high', why: 'as ever' }, { who: 'Frontend', why: 'as ever' }] });
+  expect(card.workers.filter(({ fit }) => fit)).toEqual([]);
+});
+
+test('after a yes the reason stays only with exactly the choice that it is about', async () => {
+  const client = await withEfforts();
+  const agreed = async (change: Record<string, Choice>) => {
+    const { id, card } = await propose(client, { ...two, fit: low });
+    await client.ask('answerTeam', yes(card, change));
+    await isDone(client, id);
+    return cards(client, id)[0]!.workers.map(({ fit }) => fit?.why.slice(0, 5));
+  };
+  expect(await agreed({ Designer: { effortId: 'medium' }, Frontend: { modelId: 'fake-small' }, Reviewer: { specialistId: 'security' } })).toEqual([undefined, undefined, undefined]);
+  expect(await agreed({ Frontend: { agentId: 'codex', modelId: 'fake-codex' } })).toEqual(['three', undefined, 'littl']);
+});
+
+test('each of two of the same kind has its own, by the name that the lead gave it', async () => {
+  const client = await withEfforts();
+  const { card } = await propose(client, { tasks: [task('Frontend 2', 'A'), task('Frontend', 'B')], fit: [{ who: 'Frontend 2', model: 'strong', why: 'A is hard' }, { who: 'frontend', effort: 'low', why: 'B is small' }] });
+  expect(card.tasks.map(({ title, worker }) => [title, worker])).toEqual([['A', 'Frontend'], ['B', 'Frontend 2']]);
+  expect(choices(card).slice(0, 2)).toEqual([['Frontend', 'fake-large', 'medium', 'A is hard', 'fake-small', 'medium'], ['Frontend 2', 'fake-small', 'low', 'B is small', 'fake-small', 'medium']]);
+});
+
+test('a reviewer of the same specialist as a worker has its own too', async () => {
+  const client = await withEfforts();
+  const { card } = await propose(client, { tasks: [task('Tester'), task('Backend')], reviewers: [{ specialist: 'Tester' }], fit: [{ who: 'Tester 2', effort: 'low', why: 'little to try' }, { who: 'Tester', effort: 'high', why: 'many cases' }] });
+  expect(card.workers.map(({ name, isReviewer, effortId }) => [name, isReviewer, effortId])).toEqual([['Tester', false, 'high'], ['Backend', false, 'high'], ['Tester 2', true, 'low']]);
+});
+
+test('what cannot be chosen is refused, with what there is', async () => {
+  const client = await online();
+  const why = 'it fits';
+  const refusal = (...fit: Wishes) => no(client, { ...two, fit });
+  expect(await refusal({ who: 'Poet', effort: 'low', why })).toBe('“Poet” in “fit” is not in this plan. There are: Designer, Frontend, Reviewer.');
+  expect(await refusal({ who: 'Designer', effort: 'low', why }, { who: 'designer', effort: 'medium', why })).toBe('Name designer once in “fit”.');
+  expect(await refusal({ who: 'Designer', effort: 'low', why: ' ' })).toContain('Say in a few words why Designer gets another model or effort');
+  expect(await refusal({ who: 'Designer', effort: 'low', why: 'x'.repeat(61) })).toBe('The reason for Designer has 61 characters, and 60 is the most.');
+  expect(await refusal({ who: 'Designer', effort: 'max', why })).toBe('Fake Large does not have the effort “max”. There is: low, medium or high.');
+  expect(await refusal({ who: 'Frontend', effort: 'low', why })).toBe('Fake Small has no choice of effort, so there is none to ask for. Leave effort out for Frontend.');
+  expect(await refusal({ who: 'Reviewer', model: 'everyday', why })).toBe('Fake Codex has no everyday model, so Reviewer keeps Fake Codex Model. Leave model out.');
+  // To a model without a choice of effort it has none any more.
+  const { card } = await propose(client, { ...two, fit: [{ who: 'Designer', model: 'everyday', why }] });
+  expect(choices(card)[0]).toEqual(['Designer', 'fake-small', null, why, 'fake-large', 'high']);
+});
+
+test('a model that the user chose stays, and the effort can still be another', async () => {
+  const client = await online();
+  const { name, line, text, mayChange, projectId, effortId } = client.state.specialists.find(({ id }) => id === 'designer')!;
+  await client.ask('saveSpecialist', { id: 'designer', specialist: { name, line, text, mayChange, projectId, effortId, agent: 'fake', model: 'fake-large' } });
+  expect(await no(client, { ...two, fit: [{ who: 'Designer', model: 'everyday', why: 'small' }] })).toBe('The user chose one model for Designer, so it gets no other. Leave model out. You can still ask for an effort.');
+  const { card } = await propose(client, { ...two, fit: [{ who: 'Designer', model: 'strong', effort: 'low', why: 'small' }] });
+  expect(choices(card)[0]).toEqual(['Designer', 'fake-large', 'low', 'small', 'fake-large', 'high']);
+});
+
+test('who takes over at a limit never has a stronger model or more effort than the member had', async () => {
+  for (const [ofCodex, wanted, stronger, more] of [
+    [everyday('fake-codex-mini', ['low', 'medium'], 'medium'), { agentId: 'codex', modelId: 'fake-codex-mini', effortId: 'low' }, 'fake-codex', 'medium'],
+    // It has no effort that low, so it is not offered. Antigravity has no choice of effort at all.
+    [everyday('fake-codex-mini', ['medium', 'high'], 'high'), { agentId: 'antigravity', modelId: 'fake-gemini', effortId: null }, 'fake-codex', 'medium'],
+  ] as const) {
+    const client = await withEfforts(ofCodex);
+    let turns = 0;
+    plays = { Designer: ({ team }) => {
+      if (!turns++) throw atLimit('Fake agent', '', Date.now() + 60 * 60_000);
+      team.handIn('Done.');
+    } };
+    const { id, card } = await propose(client, { ...two, fit: [{ who: 'Designer', model: 'everyday', effort: 'low', why: 'small' }] });
+    await client.ask('answerTeam', yes(card));
+    const waiting = () => client.chat(id).team?.tasks.find(({ waitsForAgent }) => waitsForAgent);
+    await eventually(() => expect(waiting()?.waitsForAgent?.instead).toMatchObject(wanted));
+    const choose = (modelId: string, effortId: string | null) => client.ask('letOtherDo', { chatId: id, taskId: waiting()!.id, agentId: 'codex', modelId, effortId });
+    await expect(choose(stronger, 'low')).rejects.toThrow('Fake Codex Model could be stronger, or work with more effort, than what Designer had.');
+    await expect(choose('fake-codex-mini', more)).rejects.toThrow('could be stronger, or work with more effort');
+    // Without an effort it would get the default of the model, which is higher.
+    await expect(choose('fake-codex-mini', null)).rejects.toThrow('could be stronger, or work with more effort');
+    const { agentId, modelId, effortId } = waiting()!.waitsForAgent!.instead!;
+    await client.ask('letOtherDo', { chatId: id, taskId: waiting()!.id, agentId, modelId, effortId });
+    await isDone(client, id);
+    const { input } = heardBy('Designer').at(-1)!;
+    expect(input).toMatchObject({ modelId: wanted.modelId, effortId: wanted.effortId });
+    // It has the words of the lead as such, and never as those of the user.
+    expect(input.prompt).toMatch(/^<teammate-message>\nYou are Designer in a team of agents\.[^]*Do Designer\.\n<\/teammate-message>$/);
+    expect(input.about).toContain('{"from":"agent","text":"Your task: Designer');
+    expect(input.about).not.toContain('{"from":"user"');
+    inputs = [];
+  }
+});
+
+test('a member with the default effort is taken over with the least, and not with the setting of its specialist', async () => {
+  const client = await withEfforts(everyday('fake-codex-mini', ['low', 'high'], null));
+  let turns = 0;
+  plays = { Designer: ({ team }) => {
+    if (!turns++) throw atLimit('Fake Codex', '', Date.now() + 60 * 60_000);
+    team.handIn('Done.');
+  } };
+  const { id, card } = await propose(client, two);
+  expect(client.state.specialists.find(({ id }) => id === 'designer')!.effortId).toBe('high');
+  await client.ask('answerTeam', yes(card, { Designer: { agentId: 'codex', modelId: 'fake-codex-mini', effortId: null } }));
+  const waiting = () => client.chat(id).team?.tasks.find(({ waitsForAgent }) => waitsForAgent);
+  await eventually(() => expect(waiting()?.waitsForAgent?.instead).toMatchObject({ agentId: 'fake', modelId: 'fake-small', effortId: 'low' }));
+  await expect(client.ask('letOtherDo', { chatId: id, taskId: waiting()!.id, agentId: 'fake', modelId: 'fake-small', effortId: 'high' })).rejects.toThrow('could be stronger, or work with more effort');
+  await client.ask('letOtherDo', { chatId: id, taskId: waiting()!.id, agentId: 'fake', modelId: 'fake-small', effortId: 'low' });
+  await isDone(client, id);
+  expect(heardBy('Designer').at(-1)!.input).toMatchObject({ modelId: 'fake-small', effortId: 'low' });
+});
+
+test('a low effort still holds after a model that has no choice of it', async () => {
+  const client = await withEfforts(everyday('fake-codex-mini', ['medium', 'high'], 'high'));
+  plays = { Designer: ({ input }) => {
+    throw atLimit(input.modelId === 'fake-gemini' ? 'Fake Antigravity' : 'Fake agent', '', Date.now() + 60 * 60_000);
+  } };
+  const { id, card } = await propose(client, { ...two, fit: [{ who: 'Designer', model: 'everyday', effort: 'low', why: 'small' }] });
+  await client.ask('answerTeam', yes(card));
+  const waiting = () => client.chat(id).team?.tasks.find(({ waitsForAgent }) => waitsForAgent);
+  await eventually(() => expect(waiting()?.waitsForAgent?.instead).toMatchObject({ agentId: 'antigravity', effortId: null }));
+  const to = (agentId: string, modelId: string, effortId: string | null) => client.ask('letOtherDo', { chatId: id, taskId: waiting()!.id, agentId, modelId, effortId });
+  await to('antigravity', 'fake-gemini', null);
+  await eventually(() => expect(waiting()?.waitsForAgent).toMatchObject({ agentName: 'Fake Antigravity', instead: { agentId: 'fake', modelId: 'fake-small', effortId: 'low' } }));
+  // Medium is the least that this one has, and more than it had before the model without a choice.
+  await expect(to('codex', 'fake-codex-mini', 'medium')).rejects.toThrow('could be stronger, or work with more effort');
+  await client.ask('stopTurn', { chatId: id });
+});
+
+test('more workers can have their own, and never the name of a reviewer who is there', async () => {
+  const client = await withEfforts();
+  let asked = false;
+  let answer: string | undefined;
+  plays = {
+    Backend: ({ team }) => (asked ? team.handIn('Done.') : ((asked = true), team.askLead('Who tries it?'))),
+    Lead: async ({ team, text }) => {
+      if (!text.includes('asks')) return;
+      const more = { reason: 'To try it.', tasks: [task('Tester', 'Try it')] };
+      await expect(team.propose({ ...more, fit: [{ who: 'Backend', effort: 'low', why: 'small' }] })).rejects.toThrow('Backend is at work already, so its model and effort stay as they are.');
+      answer = await team.propose({ ...more, fit: [{ who: 'Tester', model: 'strong', why: 'many cases' }] });
+      team.message({ to: ['Backend'], text: 'Tester tries it.', needsAnswer: true });
+    },
+  };
+  const { id, card } = await propose(client, { tasks: [task('Backend'), task('Frontend')], reviewers: [{ specialist: 'Tester' }] });
+  await client.ask('answerTeam', yes(card));
+  await eventually(() => expect(cards(client, id)).toHaveLength(2));
+  const more = cards(client, id)[1]!;
+  expect(choices(more)).toEqual([['Tester 2', 'fake-large', 'medium', 'many cases', 'fake-small', 'medium']]);
+  await client.ask('answerTeam', yes(more));
+  await isDone(client, id);
+  expect(answer).toContain('The user agreed. Tester 2 is fake');
+  expect(heardBy('Tester 2')[0]!.text).toContain('Your task: Try it');
+});
+
+test('the tool says what each has now, and every agent can take what it asks', async () => {
+  const client = await online();
+  const projectId = await openTrusted(client, folder);
+  const { chatId } = await client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: 'high', text: 'For a team.' });
+  await eventually(() => expect(client.chat(chatId).turns.at(-1)!.state).toBe('done'));
+  const tool = inputs[0]!.input.tools!.find(({ name }) => name === 'propose_team')!;
+  expect(tool.description).toContain('[Now: strong model; effort high, can be low, medium or high; as everyday: no choice of effort]');
+  expect(tool.description).toContain('[Now: everyday model; no choice of effort; as strong: can be low, medium or high]');
+  expect(tool.description).toContain('[Now: strong model; effort high, can be low, medium or high; no everyday model]'); // The reviewer, with another agent.
+  expect(z.toJSONSchema(z.object(tool.input), { io: 'input' })).toMatchObject({ properties: { fit: { type: 'array', items: { required: ['who', 'why'] } } } });
+});
+
+test('of what has no order nobody can say that it is less', () => {
+  for (const [effort, than] of [['low', 'low'], [null, null], ['ultra', 'ultra'], ['none', 'low'], ['xhigh', 'max']] as const) expect(isAbove(effort, than), `${effort} ${than}`).toBe(false);
+  for (const [effort, than] of [['max', 'xhigh'], ['low', null], [null, 'max'], ['ultra', 'max'], ['low', 'ultra']] as const) expect(isAbove(effort, than), `${effort} ${than}`).toBe(true);
+});
+
+test('one who takes over is never above what the member had, also where nobody can tell', () => {
+  const model = (id: string, strength: 'strong' | 'everyday' | undefined, efforts: string[] = ['high', 'low', 'medium']) => ({ ...everyday(id, efforts, 'high'), strength });
+  const agent = (...models: AgentModel[]) => ({ models });
+  const both = agent(model('big', 'strong'), model('small', 'everyday'), model('other', undefined));
+  expect(takeOver(both, { strength: 'strong', effortId: 'medium' })).toEqual({ modelId: 'big', effortId: 'medium' });
+  expect(takeOver(both, { strength: 'strong', effortId: 'max' })).toEqual({ modelId: 'big', effortId: 'high' });
+  expect(takeOver(both, { strength: 'everyday', effortId: 'high' })).toEqual({ modelId: 'small', effortId: 'high' });
+  // Of a model without a strength nobody knows where it stands: only the everyday one then.
+  expect(takeOver(both, { strength: undefined, effortId: 'high' })).toEqual({ modelId: 'small', effortId: 'high' });
+  // The strong one has no effort that low, and the everyday one has.
+  expect(takeOver(agent(model('big', 'strong', ['high']), model('small', 'everyday')), { strength: 'strong', effortId: 'low' })).toEqual({ modelId: 'small', effortId: 'low' });
+  // Nobody knows what it worked with: the least there is.
+  expect(takeOver(both, { strength: 'everyday', effortId: null })).toEqual({ modelId: 'small', effortId: 'low' });
+  expect(takeOver(agent(model('small', 'everyday', [])), { strength: 'everyday', effortId: 'low' })).toEqual({ modelId: 'small', effortId: null });
+  for (const [models, had] of [
+    [agent(model('big', 'strong')), { strength: 'everyday', effortId: 'high' }], // No everyday model.
+    [agent(model('other', undefined)), { strength: 'strong', effortId: 'high' }], // Nothing with a strength.
+    [agent(model('small', 'everyday', ['medium', 'high'])), { strength: 'everyday', effortId: 'low' }], // No effort that low.
+    [agent(model('small', 'everyday', ['ultra'])), { strength: 'everyday', effortId: 'low' }], // No order.
+  ] as const) expect(takeOver(models, had)).toBeNull();
+  expect(isWithin(model('other', undefined), 'low', { strength: 'strong', effortId: 'high' })).toBe(false);
+  expect(isWithin(model('small', 'everyday'), null, { strength: 'everyday', effortId: 'high' })).toBe(false);
+  expect(isWithin(model('small', 'everyday'), 'medium', { strength: 'everyday', effortId: null })).toBe(false);
+});
+
+test('where nobody is asked, a default that no one knows counts as more', () => {
+  // As Claude Code, which does not say what its default is.
+  const agent = { name: 'Claude Code', models: [{ ...everyday('opus', ['low', 'high'], null), name: 'Opus', strength: 'strong' as const }, { ...everyday('sonnet', ['low', 'high'], null), name: 'Sonnet' }] };
+  const fit = (effortId: string | null, wish: { model?: 'everyday'; effort?: string }, onlyDown = true) => fitted('Designer', { model: 'strong', effortId }, { modelId: 'opus', effortId }, agent, { ...wish, why: 'small' }, onlyDown);
+  expect(() => fit(null, { effort: 'low' })).toThrow('Puffin cannot tell whether that is more effort than Designer has now, and nobody is asked here, so it counts as more. Leave effort out.');
+  expect(fit(null, { effort: 'low' }, false)).toMatchObject({ modelId: 'opus', effortId: 'low' });
+  // Both keep the default of the agent, as the user set it.
+  expect(fit(null, { model: 'everyday' })).toMatchObject({ modelId: 'sonnet', effortId: null });
+  expect(fit('high', { model: 'everyday', effort: 'low' })).toMatchObject({ modelId: 'sonnet', effortId: 'low', fit: { usual: { modelId: 'opus', effortId: 'high' } } });
+});
+
+test('who takes over the lead after a turn of the team hears the team as the team, and the user as the user', async () => {
+  const client = await online();
+  let turns = 0;
+  let chatId = '';
+  plays = { Lead: async ({ text, events }) => {
+    if (turns++ || !text.includes('The team is done')) return;
+    await client.ask('sendMessage', { chatId, text: 'Keep it short.' });
+    await eventually(() => expect(events.takeMessages()).toEqual(['Keep it short.']));
+    events.got('Keep it short.');
+    throw atLimit('Fake agent', '', Date.now() + 60 * 60_000);
+  } };
+  const { id, card } = await propose(client, { tasks: [task('Backend'), task('Frontend')] });
+  chatId = id;
+  await client.ask('answerTeam', yes(card, {}, false));
+  await eventually(() => expect(client.chat(id).turns.at(-1)).toMatchObject({ state: 'failed', startedBy: 'team' }));
+  expect(await client.ask('goOnWith', { chats: [{ chatId: id, turnId: client.chat(id).turns.at(-1)!.id }], agentId: 'codex', modelId: null, effortId: null })).toEqual({ refused: [] });
+  await eventually(() => expect(heardBy('Lead')).toHaveLength(2));
+  const { prompt, about } = heardBy('Lead')[1]!.input;
+  // What the user wrote stands outside what the team wrote.
+  expect(prompt).toContain('Keep it short.');
+  expect(prompt!.replaceAll(/<teammate-message>[^]*?<\/teammate-message>/g, '')).not.toContain('The team is done');
+  expect(prompt!.replaceAll(/<teammate-message>[^]*?<\/teammate-message>/g, '')).toContain('Keep it short.');
+  expect(prompt).toContain('The team is done');
+  expect(about).toContain('{"from":"agent","text":"Backend says about');
+  expect(about).toContain('{"from":"user","text":"Keep it short."}');
 });

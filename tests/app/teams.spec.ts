@@ -3,6 +3,7 @@ import { expect, test, type Puffin } from './driver.ts';
 
 // A team from the plan in the chat to one result, played by the fake agent.
 
+const shots = process.env.PUFFIN_SHOTS;
 const plan = ({ page }: Puffin) => page.getByRole('region', { name: 'Plan for a team' });
 const card = ({ page }: Puffin) => page.getByRole('region', { name: 'The team' });
 const row = (puffin: Puffin, title: string) => card(puffin).locator('.task', { has: puffin.page.getByText(title, { exact: true }) });
@@ -49,7 +50,7 @@ test('the plan: who does what, how much they ask and the limit can be chosen, an
   await pick(/^Limit/, '$10');
   await expect(plan(garden)).toContainText('The prices of Fake Codex Model and Fake Small are not known, so a limit does not count them.');
   await plan(garden).getByRole('button', { name: /^How much they ask/ }).click();
-  await expect(page.getByRole('menuitemradio')).toHaveText([/^Ask/, /^Accept edits/]);
+  await expect(page.getByRole('menuitemradio')).toHaveText([/^Ask/, /^Accept edits/, /^Auto/, /^Full access/]);
   await page.keyboard.press('Escape');
   await pick(/^How much they ask/, /^Ask/);
   await plan(garden).getByRole('switch', { name: 'Review the work' }).click();
@@ -147,6 +148,19 @@ test('a team at work can get more workers: the card says so, has no review to ch
   await page.getByRole('button', { name: 'The team finished 5 tasks' }).click({ timeout: 40_000 });
   await page.getByRole('button', { name: /^Read what the agents say/ }).click();
   await expect(page.getByRole('region', { name: 'What the agents say' }).locator('.say', { hasText: 'Tester does the texts.' })).toContainText('Your agent answers');
+});
+
+test('more workers can come with a task for one who is there, who has nothing to choose', async ({ garden }) => {
+  const { page } = garden;
+  await begin(garden, 'Share it with a team: shared hands');
+  const more = page.getByRole('region', { name: 'Plan for more workers' });
+  await expect(more).toContainText('Tester joins the team, in a copy of its own. Frontend gets more to do too.', { timeout: 30_000 });
+  await expect(more.getByRole('button', { name: /Explain the button.*Frontend: knows the button/ })).toBeVisible();
+  await expect(more.getByRole('button', { name: /^Frontend: / })).toHaveCount(0);
+  await garden.asked();
+  await more.getByRole('button', { name: 'Add to the team' }).press('Enter');
+  await page.getByRole('button', { name: 'You added to the team: 2 tasks, 1 agent' }).press('Enter');
+  await expect(page.getByText(/^Frontend: knows the button · Fake/)).toBeVisible();
 });
 
 test('no to more workers leaves the team at work', async ({ garden }) => {
@@ -332,5 +346,104 @@ for (const part of ['plan', 'light mode', 'dark mode', 'ledger']) {
     await row(garden, 'Make the links').click();
     await garden.palette('open the board');
     await everywhere(part, (name) => garden.eachTab((at) => look(`${name}, tab ${at}`)));
+  });
+}
+
+test('wider than Accept edits only by name: the card says who gets less, and Full access takes one yes', async ({ garden }) => {
+  test.setTimeout(90_000);
+  const { page } = garden;
+  await garden.newChat();
+  await garden.send('Show: team plan');
+  await expect(plan(garden)).toBeVisible({ timeout: 20_000 });
+  const chip = plan(garden).getByRole('button', { name: /^How much they ask/ });
+  const choose = async (name: RegExp) => {
+    await garden.asked();
+    await chip.click();
+    await page.getByRole('menuitemradio', { name }).click();
+  };
+  const without = 'Auto is not there for Frontend and Tester, so they get Accept edits. Fake Small cannot judge by itself what is safe.';
+  await choose(/^Auto/);
+  await expect(chip).toHaveAccessibleName('How much they ask: Auto');
+  await expect(chip).toBeFocused();
+  await expect(plan(garden)).toContainText(without);
+
+  // The old mode counts until the yes, and a second Enter changes nothing.
+  const box = plan(garden).getByRole('group', { name: 'Full access' });
+  await choose(/^Full access/);
+  await expect(box).toContainText('Everyone who changes files will do anything without asking');
+  await expect(box.getByRole('button', { name: 'Leave it as it is' })).toBeFocused();
+  await expect(chip).toHaveAccessibleName('How much they ask: Auto');
+  await garden.settled();
+  if (shots) await page.screenshot({ path: `${shots}/plan-full-ask.png` });
+  await page.keyboard.press('Enter');
+  await expect(box).toHaveCount(0);
+  await expect(chip).toBeFocused();
+  await choose(/^Full access/);
+  await page.keyboard.press('Escape');
+  await expect(box).toHaveCount(0);
+  await choose(/^Full access/);
+  await choose(/^Ask/);
+  await expect(box).toHaveCount(0);
+  await choose(/^Full access/);
+  await box.getByRole('button', { name: 'Use Full access' }).click();
+  await expect(chip).toHaveAccessibleName('How much they ask: Full access');
+  await expect(chip).toBeFocused();
+  // A more careful choice takes the yes away.
+  await choose(/^Accept edits/);
+  await choose(/^Full access/);
+  await expect(box).toBeVisible();
+  await box.getByRole('button', { name: 'Use Full access' }).click();
+  await garden.settled();
+  if (shots) await page.screenshot({ path: `${shots}/plan-full.png` });
+
+  await garden.asked();
+  await plan(garden).getByRole('button', { name: 'Approve and start' }).click();
+  await expect(garden.view.getByRole('button', { name: 'You approved the plan: 5 tasks, 5 agents, Full access' })).toBeVisible();
+});
+
+for (const [scene, line] of [
+  ['team in full access', 'They work in Full access and ask nothing, also not before a push.'],
+  ['team in auto', 'Designer works in Auto: another model judges what it does, and not you.'],
+] as const) {
+  test(`${scene}: it can be seen all the time, and “Let them ask” ends it`, async ({ garden }) => {
+    test.setTimeout(90_000);
+    const { page } = garden;
+    await garden.newChat();
+    await garden.send(`Show: ${scene}`);
+    const isFull = scene === 'team in full access';
+    await expect(card(garden)).toContainText(line);
+    await expect(garden.view.getByRole('button', { name: `Started by itself: 5 tasks, 5 agents, ${isFull ? 'Full access' : 'Auto'}` })).toBeVisible();
+    const mode = garden.view.getByRole('button', { name: /^Mode: / });
+    await expect(mode).toHaveText(isFull ? 'Team: Full access' : 'Accept edits');
+    if (isFull) {
+      await expect(mode).toHaveAccessibleName('Mode: Accept edits. The team works in Full access');
+      await mode.click();
+      await expect(page.getByRole('menu', { name: 'Mode' })).toContainText('This is for your agent. The team works in Full access.');
+      await page.keyboard.press('Escape');
+    } else {
+      await garden.view.getByRole('button', { name: /^Started by itself/ }).click();
+      await expect(garden.view.locator('.fold-body')).toContainText(/Auto is not there for .+, so they get Accept edits\. Fake Small cannot judge/);
+      await garden.view.getByRole('button', { name: /^Started by itself/ }).click();
+    }
+    for (const theme of ['light mode', 'dark mode']) {
+      await garden.palette(theme);
+      for (const [width, height] of [[1440, 900], [520, 700]] as const) {
+        await garden.size(width, height);
+        await garden.settled();
+        expect.soft((await weakText(page)).weak, `${scene} ${theme} ${width}`).toEqual([]);
+        if (shots) await page.screenshot({ path: `${shots}/${scene} ${theme} ${width}.png` });
+      }
+    }
+    await garden.size(1440, 900);
+
+    await card(garden).getByRole('button', { name: /^Draw how sharing works/ }).click();
+    await expect(garden.view).toContainText(`· ${isFull ? 'Full access' : 'Auto'}`);
+    await garden.tab(`Show: ${scene}`).click();
+    await card(garden).getByRole('button', { name: 'Let them ask' }).press('Enter');
+    await expect(card(garden).getByRole('button', { name: 'Let them ask' })).toHaveCount(0);
+    await expect(card(garden)).not.toContainText(line);
+    await expect(card(garden)).toBeFocused();
+    await expect(page.locator('.snack')).toContainText('From the next step on they work in Accept edits.');
+    await expect(mode).toHaveText('Accept edits');
   });
 }

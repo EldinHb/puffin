@@ -15,6 +15,8 @@ export const ANOTHER = 'another';
 /** The model that an agent has for hard work, and the one for all else: `model.strength`. */
 export const Strength = z.enum(['strong', 'everyday']);
 export type Strength = z.infer<typeof Strength>;
+/** The ids of effort that have an order, from least to most. Of any other nobody knows where it stands. */
+export const EFFORTS = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 export const Specialist = z.object({
   /** Of Puffin’s own: "designer", "frontend", "backend", "tester", "reviewer" or "security". Of a plugin it has a slash in it. */
@@ -65,7 +67,7 @@ export const WHEN_SPECIALISTS = 'When may your agent bring in specialists?';
 export const WITH_SPECIALISTS: { id: WithSpecialists; name: string; about: string }[] = [
   { id: 'alone', name: 'Alone', about: 'Your agent does everything itself. It only brings in a specialist when you ask.' },
   { id: 'ask', name: 'Ask me first', about: 'A specialist may check something at any time, such as a designer who reads a screen. Before several agents start changing files, you see a plan and say yes or no.' },
-  { id: 'itself', name: 'By itself', about: 'The same, but they start without your yes. You can stop them. You still approve commands and accept the result.' },
+  { id: 'itself', name: 'By itself', about: 'The same, but they start without your yes. You can stop them, and you accept the result. You also choose how much they ask.' },
 ];
 /** Of a chat from before there was a choice. */
 export const withSpecialistsOf = ({ withSpecialists }: Pick<Chat, 'withSpecialists'>): WithSpecialists => withSpecialists ?? 'ask';

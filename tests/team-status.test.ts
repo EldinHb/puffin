@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { chatStatus, emptyState, nextState, Task, taskStatus, workerMode, type Agent, type ApprovalItem, type Chat, type ResultItem, type Team, type Turn } from '../src/protocol/index.ts';
+import { chatStatus, emptyState, nextState, Task, taskStatus, whyNotWorkerMode, workerMode, type Agent, type ApprovalItem, type Chat, type ResultItem, type Team, type Turn } from '../src/protocol/index.ts';
 import { aChat, aTurn } from './records.ts';
 
 // In which column a task is, and what it says there.
@@ -93,11 +93,17 @@ test('the chat says what its team does', () => {
   expect(says({ state: 'done', items: [result('open')] })).toBe('Ready to accept');
 });
 
-test('a worker gets the wanted mode, or the nearest that asks more, and never full access', () => {
+test('a worker gets the wanted mode, or one that asks more, and never Auto for Full access', () => {
   const mode = (kind: 'ask' | 'edits' | 'auto' | 'full', more = {}) => ({ id: kind, name: kind, kind, description: '', ...more });
-  const agent = (...modes: Agent['modes']) => ({ modes, models: [{ id: 'm', name: 'M', efforts: [], defaultEffortId: null, hasPrice: false, withoutModes: [{ modeId: 'edits', reason: 'No' }] }] });
-  expect(workerMode(agent(mode('ask'), mode('auto'), mode('full')), 'other', 'auto')?.id).toBe('auto');
-  expect(workerMode(agent(mode('ask'), mode('auto', { notForWorkers: 'No' })), 'other', 'auto')?.id).toBe('ask');
+  const agent = (...modes: Agent['modes']) => ({ name: 'One', modes, models: [{ id: 'm', name: 'M', efforts: [], defaultEffortId: null, hasPrice: false, withoutModes: [{ modeId: 'edits', reason: 'No' }, { modeId: 'full', reason: 'Off.' }] }] });
+  const all = agent(mode('ask'), mode('edits'), mode('auto', { workersWarning: 'Careful.' }), mode('full'));
+  expect((['ask', 'edits', 'auto', 'full'] as const).map((wanted) => workerMode(all, 'other', wanted)?.id)).toEqual(['ask', 'edits', 'auto', 'full']); // A warning is no ban.
+  expect(workerMode(all, 'm', 'full')?.id).toBe('ask'); // Not Auto, which this one has.
+  expect(workerMode(agent(mode('ask'), mode('edits'), mode('auto')), 'other', 'full')?.id).toBe('edits');
+  expect(workerMode(agent(mode('ask'), mode('edits'), mode('full')), 'other', 'auto')?.id).toBe('edits');
   expect(workerMode(agent(mode('ask'), mode('edits')), 'm', 'edits')?.id).toBe('ask');
   expect(workerMode(agent(mode('auto'), mode('full')), 'other', 'edits')).toBeNull();
+  expect(whyNotWorkerMode(all, 'other', 'full')).toBeNull();
+  expect(whyNotWorkerMode(all, 'm', 'full')).toBe('Off.');
+  expect(whyNotWorkerMode(agent(mode('ask')), 'other', 'full')).toBe('One does not have Full access.');
 });

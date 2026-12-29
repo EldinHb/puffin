@@ -11,6 +11,7 @@ import { dollars, duration, listed, withNames } from '../lib/text.ts';
 import type { Tab } from '../panes/workspace.ts';
 import { Instructions } from './Instructions.tsx';
 import { lookOf, openLook } from './open.ts';
+import { fitWords } from './plan.ts';
 import { lookOfSpecialist } from './specialists.ts';
 import { WorkOf } from './WorkOf.tsx';
 
@@ -72,7 +73,7 @@ function Answer({ item: { answer, remarks, changed } }: { item: LookItem }) {
 
 /** Why it was asked, and who did it with what. */
 function Facts({ item }: { item: LookItem }) {
-  const { why, note, startedAt, endedAt, usage } = item;
+  const { why, note, startedAt, endedAt, usage, fit } = item;
   const agents = useEngine((state) => state.agents);
   const agent = agents.find(({ id }) => id === item.agentId);
   const facts = [
@@ -84,6 +85,7 @@ function Facts({ item }: { item: LookItem }) {
     <div className="dim">
       {why && <p>Why your agent asked: {why}</p>}
       <p>{facts.join(' · ')}</p>
+      {fit && <p>{fitWords(agents, item, fit, 'gave')}</p>}
       {agent?.staysOnline && <p>{onlineWords(agent)}</p>}
       {note && <p>{note}</p>}
     </div>

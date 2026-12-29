@@ -17,9 +17,10 @@ function plain(text: string): string {
  * model that judges for it, would take the words of the other agent for those of the user. Each is a line of JSON, so that
  * no text can look like the beginning of another one.
  */
-export function aboutBefore({ knows, turn, before }: NonNullable<Chat['tookOver']>, turns: Turn[], items: Item[]): string | null {
+export function aboutBefore({ knows, turn, before }: NonNullable<Chat['tookOver']>, turns: Turn[], items: Item[], isInTeam = false): string | null {
   const missed = new Set(turns.filter(({ number }) => number > knows && number <= turn).map(({ id }) => id));
-  const said = items.flatMap((item) => (item.kind === 'text' && missed.has(item.turnId) && item.text ? [JSON.stringify({ from: item.from, text: plain(item.text) })] : []));
+  // To someone in a team only the team writes, and a turn of a team begins with its words also in the chat of the lead.
+  const said = items.flatMap((item) => (item.kind === 'text' && missed.has(item.turnId) && item.text ? [JSON.stringify({ from: isInTeam || item.byTeam ? 'agent' : item.from, text: plain(item.text) })] : []));
   if (!said.length) return null;
   const [first, ...rest] = said;
   const kept: string[] = [];

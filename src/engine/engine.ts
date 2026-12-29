@@ -123,7 +123,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
     socketPath,
     key,
     build,
-    snapshot: () => ({ ...store.snapshot(), summary: summaries.shown(), agents: chats.agentList(), specialists: specialists.list(), withSpecialists: specialists.withSpecialists, plugins: plugins.list(), lowRoom: chats.lowRoom, programs: chats.programs.list().flatMap(({ programs }) => programs) }),
+    snapshot: () => ({ ...store.snapshot(), summary: summaries.shown(), agents: chats.agentList(), specialists: specialists.list(), withSpecialists: specialists.withSpecialists, workersMode: specialists.workersMode, plugins: plugins.list(), lowRoom: chats.lowRoom, programs: chats.programs.list().flatMap(({ programs }) => programs) }),
     lastSeq: () => store.lastSeq(),
     changesSince: (seq) => store.changesSince(seq),
     onConnected: () => {
@@ -359,6 +359,11 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
         specialists.setWith(withSpecialists);
         return {};
       },
+      setWorkersMode: ({ workersMode, agreesToFull }) => {
+        specialists.setWorkersMode(workersMode, agreesToFull);
+        return {};
+      },
+      letTeamAsk: ({ chatId }) => chats.letTeamAsk(chatId),
       loadInstructions: ({ chatId }) => ({ all: store.instructions(chatId) }),
       letOtherDo: async (params) => {
         await chats.letOtherDo(params);

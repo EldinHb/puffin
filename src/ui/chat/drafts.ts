@@ -1,4 +1,4 @@
-import { Access, type Agent, type AgentModel, type ClientState, type Project, type ProjectRepository, WithSpecialists } from '../../protocol/index.ts';
+import { Access, WorkerMode, type Agent, type AgentModel, type ClientState, type Project, type ProjectRepository, WithSpecialists } from '../../protocol/index.ts';
 import { isRecord, isTextList, isTextRecord } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
 import { ownProjects } from '../lib/places.ts';
@@ -49,6 +49,8 @@ export interface Choice {
   stop: { at: number | null } | null;
   /** When its agent asks specialists. Of this one too: null is what the settings say. */
   withSpecialists: WithSpecialists | null;
+  /** How much the team asks, when it starts by itself. Without it: what the settings say. Null is not chosen, whatever those say. */
+  workersMode?: WorkerMode | null;
   /** The chat makes a plugin, new or from this one that is there. Its project comes with the first message. */
   studio: { from: string | null } | null;
 }
@@ -74,6 +76,7 @@ const readChoice = (saved: unknown): Choice | null => {
     repositories: Array.isArray(saved.repositories) && saved.repositories.length > 0 && saved.repositories.every(isInList) ? saved.repositories : null,
     stop: isRecord(saved.stop) && (saved.stop.at === null || isLimit(saved.stop.at)) ? { at: saved.stop.at as number | null } : null,
     withSpecialists: WithSpecialists.safeParse(saved.withSpecialists).data ?? null,
+    ...(saved.workersMode !== undefined && { workersMode: WorkerMode.safeParse(saved.workersMode).data ?? null }),
     studio: isRecord(saved.studio) ? { from: typeof saved.studio.from === 'string' ? saved.studio.from : null } : null,
   };
 };
@@ -92,7 +95,10 @@ export function choose(tabId: string, change: Partial<Choice>) {
   // Another project has repositories of its own.
   const next = { ...now, ...(change.projectId !== undefined && change.projectId !== now.projectId && { repositories: null }), ...change };
   choices.set((now) => ({ ...now, [tabId]: next }));
-  lastChoice.set((last) => ({ ...next, projectId: next.studio ? last.projectId : next.projectId, modeId: null, repositories: null, stop: null, withSpecialists: null, studio: null }));
+  // How much a team asks is of this one chat, and never of the next.
+  const kept = { ...next };
+  delete kept.workersMode;
+  lastChoice.set((last) => ({ ...kept, projectId: next.studio ? last.projectId : next.projectId, modeId: null, repositories: null, stop: null, withSpecialists: null, studio: null }));
 }
 
 /** Forgets a tab that is gone. */
@@ -115,6 +121,8 @@ export interface Start {
   limit: number | null;
   /** Null for what the settings say. */
   withSpecialists: WithSpecialists | null;
+  /** As in `Choice`. */
+  workersMode?: WorkerMode | null;
 }
 
 /** Turns a choice into what a chat can really start with. */
@@ -134,5 +142,6 @@ export function resolve({ projects, agents }: Pick<ClientState, 'projects' | 'ag
     repositories: (project?.id === choice.projectId && choice.repositories) || (project?.repositories ?? []),
     limit: choice.stop ? choice.stop.at : newChatLimit.get(),
     withSpecialists: choice.withSpecialists,
+    ...(choice.workersMode !== undefined && { workersMode: choice.workersMode }),
   };
 }

@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { MEANS_THEN, SIGNATURE, type PullRequest, type Thread, type Watch } from '../../../plugins/git/contract.ts';
 import { openChat } from '../../chat/actions.ts';
-import { agentItems, Chip, effortItems, effortName, modelItems } from '../../chat/Composer.tsx';
+import { agentItems, Chip, effortItems, modelItems } from '../../chat/Composer.tsx';
+import { effortName } from '../../chat/models.ts';
 import { lastChoice, resolve } from '../../chat/drafts.ts';
 import { limitChoices, limitItems, limitName, whyNoLimit } from '../../chat/limit.ts';
 import { Notice } from '../../chat/Notice.tsx';

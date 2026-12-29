@@ -14,7 +14,7 @@ export interface Hands {
 export const withoutMarks = (text: string) => text.replaceAll(/<\/?teammate-message>\n?/g, '').trim();
 
 /** What the workers do, by a word in the message of the user. docs/development.md lists them. */
-const PLAYS = ['asks the lead', 'asks the user', 'approval', 'overlap', 'red tests', 'message', 'forgets', 'breaks', 'uses up the limit', 'finding', 'slow', 'circle', 'new task', 'more hands'];
+const PLAYS = ['asks the lead', 'asks the user', 'approval', 'overlap', 'red tests', 'message', 'forgets', 'breaks', 'uses up the limit', 'finding', 'slow', 'circle', 'new task', 'more hands', 'shared hands'];
 
 const planFor = (prompt: string): Plan => {
   const plays = PLAYS.filter((word) => prompt.toLowerCase().includes(word));
@@ -70,8 +70,9 @@ export class FakeTeam {
         team.changeTasks({ add: [{ title: 'Explain it in the help', text: 'Write a page in the help about sharing.', worker: 'Frontend', after: [] }], drop: [], give: [] });
         text = 'Frontend does it now.';
       }
-      if (question.includes('more hands')) {
-        const answer = await team.propose({ reason: 'The texts are in five languages, and trying them is work for one more.', tasks: [{ title: 'Try the texts', text: 'Try the texts of the button in five languages.', why: 'five languages', worker: 'Tester', after: [] }] });
+      if (question.includes('more hands') || question.includes('shared hands')) {
+        const help = question.includes('shared hands') ? [{ title: 'Explain the button', text: 'Say in the help what the button does.', why: 'knows the button', worker: 'Frontend', after: [] }] : [];
+        const answer = await team.propose({ reason: 'The texts are in five languages, and trying them is work for one more.', tasks: [{ title: 'Try the texts', text: 'Try the texts of the button in five languages.', why: 'five languages', worker: 'Tester', after: [] }, ...help] });
         text = answer.startsWith('The user agreed') ? 'Tester does the texts.' : 'Do it alone.';
       }
       if (question.includes('the user')) {
@@ -118,8 +119,9 @@ export class FakeTeam {
       team.askLead('Nobody has the page in the help. Who writes it?');
       return say('I wait for the answer.');
     }
-    if (plays('more hands')) {
-      team.askLead('I need more hands for the texts. Can someone help?');
+    const isShared = plays('shared hands');
+    if (plays('more hands') || isShared) {
+      team.askLead(isShared ? 'I need shared hands: one more, and Frontend can take the help. Can that be?' : 'I need more hands for the texts. Can someone help?');
       return say('I wait for the answer.');
     }
     if (plays('message')) {

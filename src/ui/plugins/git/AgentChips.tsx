@@ -1,5 +1,6 @@
 import type { Chosen } from '../../../plugins/git/contract.ts';
-import { agentItems, Chip, effortItems, effortName, modelItems } from '../../chat/Composer.tsx';
+import { agentItems, Chip, effortItems, modelItems } from '../../chat/Composer.tsx';
+import { effortName } from '../../chat/models.ts';
 import { shortName } from '../../lib/text.ts';
 import { engineState, useEngine } from '../../client.ts';
 import { openMenu, type MenuItem } from '../../shell/state.ts';

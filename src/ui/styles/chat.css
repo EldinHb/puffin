@@ -62,7 +62,7 @@
 .composer .chip.repositories { flex: none; }
 .composer .chip > span { overflow: hidden; text-overflow: ellipsis; }
 /* Full access can be seen at once in every pane, and is no more than that. */
-.composer .mode.full { background: var(--bad-container); color: var(--on-bad-container); }
+.chip.full { background: var(--bad-container); color: var(--on-bad-container); }
 .chat:not(.new) .composer { display: flex; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 18px; }
 .chat:not(.new) .composer textarea { margin: 0 0 5px; min-height: 24px; font-size: inherit; flex: 1; min-width: 0; }
 .chat:not(.new) .composer .row { margin: 0; flex: none; max-width: 74%; }
@@ -85,6 +85,8 @@
 .content:not(.behind) .chat:not(.new) .composer.stacked .chips { container: chips / inline-size; }
 @container (max-width: 680px) { .content:not(.behind) .chat:not(.new) .composer .chips { container: chips / inline-size; } }
 .composer .model .ic:first-child, .composer .unit-short { display: none; }
+.composer .model.full .ic:first-child { display: block; }
+.composer .model > .teamof { flex: none; }
 .composer :is(.mode, .use, .eye) { flex: none; }
 @container chips (max-width: 580px) {
   .composer .unit { display: none; }

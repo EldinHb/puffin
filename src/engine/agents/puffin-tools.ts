@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { homedir } from 'node:os';
 import type { AgentTool, ToolAnswer } from '../../plugin-api/index.ts';
-import { ProblemError, toProblem } from '../../protocol/index.ts';
+import { ProblemError, Strength, toProblem } from '../../protocol/index.ts';
+import { fitWords, LONGEST_WHY } from '../fit.ts';
 import { GIT_ACTIONS } from '../git-tool.ts';
 import { logFault } from '../log.ts';
 import { isInside } from '../paths.ts';
@@ -140,7 +141,13 @@ export function teamTools(team: TeamCalls | null): PuffinTool[] {
     why: z.string().trim().max(60).optional().describe('For the user, in a few words: why this one does it.'),
     after: z.array(TEXT).default([]).describe('Titles of the tasks that have to be done before it can begin. As few as possible.'),
   })).default([]);
-  const list = (all: TeamCalls['specialists']) => all.map(({ name, line }) => `\n- ${name}: ${line}`).join('');
+  const list = (all: TeamCalls['specialists']) => all.map(({ name, line, has }) => `\n- ${name}: ${line}${has ? ` [Now: ${has}]` : ''}`).join('');
+  const fit = (onlyDown: boolean) => z.array(z.object({
+    who: TEXT.describe('The name of a worker or reviewer in this plan, as in its tasks. A reviewer of the same specialist as a worker has a 2 behind it.'),
+    model: Strength.nullish().describe('The strongest model of its agent, or the everyday one.'),
+    effort: z.string().trim().nullish().describe('One that the list says for it.'),
+    why: TEXT.max(LONGEST_WHY).describe('For the user, in a few words: why.'),
+  })).default([]).describe(`Another model or effort than one has, for one worker or reviewer and all its tasks. ${fitWords(onlyDown)}`);
   const builders = team.specialists.filter(({ mayChange }) => mayChange);
   const others = team.specialists.filter(({ mayChange }) => !mayChange);
   switch (team.role) {
@@ -157,9 +164,10 @@ export function teamTools(team: TeamCalls | null): PuffinTool[] {
           ...(others.length ? [`These only read, so they can only be reviewers:${list(others)}`] : []),
         ].join('\n'),
         {
-          reason: TEXT.describe('For the user, in one or two sentences: why this needs more than one. When they asked for a team and you alone would be done sooner, say that, and that a team costs several times as much. Who gets which agent and model is up to the user, on the card.'),
+          reason: TEXT.describe(`For the user, in one or two sentences: why this needs more than one. When they asked for a team and you alone would be done sooner, say that, and that a team costs several times as much. Which agent each one gets is not up to you${team.startsItself ? '' : ', and the user can change model and effort on the card'}.`),
           tasks: TASKS.describe('At most 8, for at most 4 who build. Tasks at the same time should not change the same files.'),
           reviewers: z.array(z.object({ specialist: TEXT, why: z.string().trim().max(60).optional().describe('For the user, in a few words.') })).default([]).describe('Who looks at all the work at the end, at most 2. Leave out for only the usual one. Add one for what it is good at, when something can really go wrong there.'),
+          fit: fit(team.startsItself),
           user_words: z.string().trim().nullable().default(null).describe('When the user asked for a team, a review or a specialist: the words with which they did, copied exactly.'),
         },
         ({ user_words: userWords, ...plan }) => team.propose({ ...plan, userWords }),
@@ -183,6 +191,7 @@ export function teamTools(team: TeamCalls | null): PuffinTool[] {
           {
             reason: TEXT.describe('For the user, in one or two sentences: why the team needs them.'),
             tasks: TASKS.describe('At least one for somebody who is not in the team yet: use the name of the specialist as worker, or such as “Frontend 2” for a second one. With those that are there, at most 4 who build.'),
+            fit: fit(false),
           },
           (plan) => team.propose(plan),
         ),

@@ -32,6 +32,7 @@
   .planrow > .task { flex-basis: 100%; }
   .planrow > :is(.chip, .again) { margin-left: 35px; }
   .planrow > .chip { max-width: calc(100% - 35px - 60px); }
+  .tasks .planrow > .chose { padding-left: 35px; }
 }
 .teamplan .chip { max-width: 100%; }
 .teamplan .warn { display: flex; gap: 6px; align-items: flex-start; color: var(--on-surface); }
@@ -41,6 +42,10 @@
   .teamplan form { flex-wrap: wrap; }
   .teamplan .input { flex-basis: 100%; }
 }
+
+.howmuch { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.howmuch p { display: flex; gap: 8px; }
+.howmuch .ic { width: 18px; height: 18px; flex: none; margin-top: 2px; }
 
 /* How much is done. The part that is, is a wave for as long as somebody works. */
 .wave { height: 10px; position: relative; background: linear-gradient(var(--surface-container-highest), var(--surface-container-highest)) center / 100% 3px no-repeat; }
