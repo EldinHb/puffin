@@ -217,13 +217,13 @@ function RepositorySettings({ repository, place, alone }: { repository: Reposito
         </p>
       ) : (
         <>
-          <Text label="Test command" of={name} hint="Runs after each turn that changed something. The result says how it went." placeholder="npm test" isCode value={test ?? ''} onSave={(text) => update({ test: text || null })} />
-          <Text label="Setup command" of={name} hint="Runs once in the copy that each new chat gets." placeholder="npm ci" isCode value={setup ?? ''} onSave={(text) => update({ setup: text || null })} />
+          <Text label="Test command" of={name} hint="Runs after each turn that changed something. The result says how it went. Empty runs nothing." placeholder="Such as npm test" isCode value={test ?? ''} onSave={(text) => update({ test: text || null })} />
+          <Text label="Setup command" of={name} hint="Runs once in the copy that each new chat gets. Empty runs nothing." placeholder="Such as npm ci" isCode value={setup ?? ''} onSave={(text) => update({ setup: text || null })} />
           <Text
             label="Files to copy"
             of={name}
             hint={`Files that git leaves out and that each new chat needs, with a comma between them.${missing && ` The last copy did not have ${missing}.`}`}
-            placeholder=".env"
+            placeholder="Such as .env"
             isCode
             value={copies.join(', ')}
             onSave={(text) => update({ copies: text.split(',').map((path) => path.trim()).filter(Boolean) })}
