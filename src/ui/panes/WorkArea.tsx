@@ -6,10 +6,11 @@ import { useEngine } from '../client.ts';
 import { Boundary, Broken } from '../components/Boundary.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { iconNamed } from '../icons/named.ts';
-import { focusInside, focusTab } from '../lib/focus.ts';
+import { focusInside, focusTab, panelElement } from '../lib/focus.ts';
 import { markSeen, useEntrance } from '../lib/motion.ts';
 import { useStore } from '../lib/store.ts';
 import { cx, sharedStart } from '../lib/text.ts';
+import { asksIn } from '../plugins/outside/panels.ts';
 import { pluginsOn } from '../plugins/registry.ts';
 import { openMenu, type MenuItem } from '../shell/state.ts';
 import { closeTab, kindOf, titleOf, useOfTab, useTitle } from '../tabs/kinds.tsx';
@@ -264,7 +265,9 @@ function TabRow({ tabs, active, withoutRoom }: { tabs: Tab[]; active: string; wi
 function TabHandle({ tab, row, isActive }: { tab: Tab; row: Tab[]; isActive: boolean }) {
   const title = useTitle(tab);
   const problem = useOfTab(tab, (kind, state) => kind.problem?.(tab.about, state));
-  const mark = useOfTab(tab, (kind) => kind.mark?.(tab.about));
+  const marked = useOfTab(tab, (kind) => kind.mark?.(tab.about));
+  const waits = useEngine(({ pluginAsks }) => asksIn(panelElement(tab.id), pluginAsks));
+  const mark = waits ? 'Needs your approval' : marked;
   const alike = useEngine(() => sharedStart(title, row.filter((one) => one !== tab).map(titleOf)));
 
   const closeThis = () => {

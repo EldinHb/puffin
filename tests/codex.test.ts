@@ -12,7 +12,7 @@ import { CodexGuard, type HookCall } from '../src/engine/agents/codex-guard.ts';
 import { instructionsFor, projectInstructions } from '../src/engine/agents/codex-instructions.ts';
 import { dollarsFor } from '../src/engine/agents/codex-program.ts';
 import { CodexReader } from '../src/engine/agents/codex-reader.ts';
-import type { TurnEvents } from '../src/engine/agents/agent.ts';
+import type { AgentAdapter, TurnEvents } from '../src/engine/agents/agent.ts';
 import type { ProblemError } from '../src/protocol/index.ts';
 import { HOOK_KEY, hookCommand, signed, startTurnServer } from '../src/engine/agents/turn-server.ts';
 import { whatFolderBrings } from '../src/engine/folder.ts';
@@ -406,4 +406,10 @@ test('a limit of the subscription and one of the account are told from a service
   expect(problem('usageLimitExceeded')).not.toHaveProperty('until');
   expect(problem('sessionBudgetExceeded')).toMatchObject({ code: 'agent-at-limit', fix: expect.stringContaining('OpenAI account') as string });
   expect(problem('rateLimitExceeded', 5)).toMatchObject({ code: 'agent-failed' });
+});
+
+test('no plugin can ask it something, because its model always has a tool that changes files', () => {
+  const agent: AgentAdapter = new CodexAgent(folder);
+  expect(agent.answer).toBeUndefined();
+  expect(agent.cannotAnswer).toContain('changes files');
 });

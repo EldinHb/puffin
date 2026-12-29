@@ -3,6 +3,7 @@ import type { CallParams, CallResult, SomeChat } from '../plugin-api/index.ts';
 import type { core } from '../plugin-api/index.ts';
 import { onlyAsks, PRODUCT, ProblemError, sendsAsUser, visible, waitsForUser, withoutKeys, type Chat, type FieldValue, type From, type Manifest, type Place } from '../protocol/index.ts';
 import type { PluginAccounts } from './plugin-accounts.ts';
+import type { PanelAsker } from './plugin-asks.ts';
 import type { PluginChoices } from './plugin-choices.ts';
 import type { Bounds, Sender } from './plugin-code.ts';
 import type { PluginKeys } from './plugin-keys.ts';
@@ -11,7 +12,13 @@ import type { Gate } from './plugin-gate.ts';
 import type { Store } from './store.ts';
 
 type Core = typeof core;
-type Asker = { from: From; manifest: Manifest; gate: Gate; /** Its code without a screen, and not a panel in which the user is. */ isCode: boolean; bounds: Bounds; sender: Sender | null; stopped: AbortSignal };
+type Asker = { from: From; manifest: Manifest; gate: Gate; /** Its code without a screen, and not a panel in which the user is. */ isCode: boolean; bounds: Bounds; sender: Sender | null; /** Null for its code. */ panel: PanelOf | null; stopped: AbortSignal };
+/** The panel that asks, as the app says it. */
+export interface PanelOf {
+  id: string;
+  /** Calls it when the connection of the app is lost. Returns what takes that away. */
+  onLost(end: () => void): () => void;
+}
 type Given<K extends keyof Core['calls']> = CallParams<Core, K>;
 
 /** What the rest of the engine does for it. */
@@ -22,6 +29,7 @@ export interface CoreAround {
   keys: PluginKeys;
   accounts: PluginAccounts;
   choices: PluginChoices;
+  ask(given: Given<'ask'>, asker: PanelAsker): Promise<{ text: string }>;
   /** For its code. That of a panel, the app says. */
   notice(pluginId: string, text: string): void;
 }
@@ -143,6 +151,11 @@ export class PluginCore {
       this.isWithUser(asker);
       if (chatId !== null) this.chatOf(chatId, asker);
       return {};
+    },
+    ask: (given, asker) => {
+      this.isWithUser(asker);
+      const { from, manifest, sender, panel, stopped } = asker;
+      return this.around.ask(given, { from, manifest, panelId: panel?.id ?? null, byUser: sender?.by === 'user', stopped, onLost: (end) => panel?.onLost(end) ?? (() => {}) });
     },
     notify: ({ text }, { from, manifest, isCode }) => {
       const since = Date.now() - AN_HOUR;

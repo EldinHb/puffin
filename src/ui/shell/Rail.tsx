@@ -1,9 +1,11 @@
 import type { KeyboardEvent } from 'react';
+import { useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { inbox } from '../inbox/inbox.ts';
 import { drawNow } from '../lib/focus.ts';
 import { useStore } from '../lib/store.ts';
 import { cx } from '../lib/text.ts';
+import { asksIn } from '../plugins/outside/panels.ts';
 import { Badge, useBadge } from '../plugins/outside/slots.tsx';
 import { chooseCategory, remember, useCategories, type Category } from './state.ts';
 
@@ -33,7 +35,9 @@ export function Rail() {
 function CategoryButton({ category: { id, name, icon }, isChosen, isOpen }: { category: Category; isChosen: boolean; isOpen: boolean }) {
   const count = useStore(inbox, (now) => (id === 'inbox' ? now.count : 0));
   const badge = useBadge(id);
-  const says = count ? `${count} waiting for you` : badge && (badge.text || 'marked by its plugin');
+  // A panel in a closed sidebar is not in view. In one that is open the question is.
+  const waits = useEngine(({ pluginAsks }) => isChosen && !isOpen && asksIn(document.getElementById('side'), pluginAsks));
+  const says = waits ? 'needs your approval' : count ? `${count} waiting for you` : badge && (badge.text || 'marked by its plugin');
   return (
     <button
       type="button"
@@ -56,7 +60,12 @@ function CategoryButton({ category: { id, name, icon }, isChosen, isOpen }: { ca
           {count > 99 ? '99+' : count}
         </span>
       )}
-      {!count && badge && <Badge badge={badge} />}
+      {waits && (
+        <span className="badge" aria-hidden="true">
+          !
+        </span>
+      )}
+      {!count && !waits && badge && <Badge badge={badge} />}
     </button>
   );
 }

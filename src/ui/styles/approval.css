@@ -19,6 +19,8 @@
   font: 14px/1.5 system-ui, sans-serif;
   font-variation-settings: normal;
   letter-spacing: normal;
+  word-spacing: normal;
+  text-transform: none;
   scrollbar-color: var(--soft) transparent;
   text-align: left;
 }
@@ -67,6 +69,12 @@
 .approval .held .ic { flex: none; width: 18px; height: 18px; margin-top: 2px; color: var(--go); }
 .merging > .answers button { max-width: 100%; padding-block: 6px; overflow-wrap: anywhere; }
 .foot > .trust { margin-block: 14px 8px; }
+
+/* The question of a panel to an agent, in the place of the panel. In a small pane the text gives way first, so that the answers stay. */
+.panelquestion { position: absolute; inset: 0; display: flex; padding: 8px; }
+.panelquestion > .approval { display: flex; flex-direction: column; width: min(560px, 100%); max-height: 100%; margin: auto; overflow: auto; overflow-wrap: anywhere; }
+.panelquestion > .approval > * { flex: none; }
+.panelquestion > .approval > pre { flex: 0 1 auto; min-height: 58px; max-height: 260px; overflow: auto; padding: 8px 12px; border-radius: 8px; background: var(--well); }
 
 /* What a plugin wants, in the middle of the window. */
 .rights { position: fixed; inset: 0; margin: auto; width: min(540px, calc(100vw - 40px)); max-height: min(720px, calc(100vh - 40px)); overflow: auto; border: 0; box-shadow: 0 10px 44px #0006; }

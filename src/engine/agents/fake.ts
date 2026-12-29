@@ -10,7 +10,7 @@ import { spawnRecorded } from '../leftovers.ts';
 import type { ScriptedCopies } from '../scripted-copies.ts';
 import { FakeTeam, withoutMarks } from './fake-team.ts';
 import { atLimit } from './subscription.ts';
-import { ADDRESS_REASON, MODES, SENDS_REASON, type AgentAdapter, type Step, type TurnEvents, type TurnInput } from './agent.ts';
+import { ADDRESS_REASON, MODES, SENDS_REASON, type AgentAdapter, type Answered, type Ask, type Step, type TurnEvents, type TurnInput } from './agent.ts';
 
 /** While a file with this name is in the data folder, where the engine runs, nobody is signed in. */
 const SIGNED_OUT = 'signed-out';
@@ -89,7 +89,7 @@ export class FakeAgent implements AgentAdapter {
   /** The time between two words, in milliseconds. */
   constructor(
     private readonly pace = 15,
-    private readonly id: keyof typeof KINDS = 'fake',
+    readonly id: keyof typeof KINDS = 'fake',
     private readonly copies?: ScriptedCopies,
   ) {}
 
@@ -99,6 +99,22 @@ export class FakeAgent implements AgentAdapter {
   }
 
   readonly onlyLooks = true;
+
+  /** As the real ones: only the first can be closed off. */
+  get cannotAnswer() {
+    return this.id === 'fake' ? undefined : 'always gives its model tools';
+  }
+
+  /** Plays the answer to a panel, by a word in the text: "slow" waits until it is stopped, and "limit" is at its limit. */
+  get answer() {
+    if (this.id !== 'fake') return undefined;
+    return async ({ text, modelId, most, signal }: Ask): Promise<Answered> => {
+      await sleep(text.includes('slow') ? 10 * 60_000 : this.pace * 20, undefined, { signal });
+      if (text.includes('limit')) throw atLimit(KINDS.fake.name, 'You reached your limit.', Date.now() + 90 * 60_000);
+      const words = `The fake agent read ${text.length} characters, and has nothing to add.`;
+      return { text: words.slice(0, most), usage: { inputTokens: 400, cachedTokens: 0, outputTokens: 20, dollars: modelId === 'fake-large' ? 0.01 : null } };
+    };
+  }
 
   get mixesVoices() {
     return this.id === 'antigravity';

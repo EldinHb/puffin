@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { accountFaults, ClientId, FillValue, isKnownApp, mayBePlain, PluginOrigin, ProblemError, stampOf, ToolChoice, type Account, type Manifest } from '../protocol/index.ts';
+import { accountFaults, addsOf, askedBy, ClientId, FillValue, isKnownApp, mayBePlain, PluginOrigin, ProblemError, stampOf, ToolChoice, type Account, type Manifest } from '../protocol/index.ts';
 import type { Chosen } from './sign-in.ts';
 import type { Store } from './store.ts';
 
@@ -11,9 +11,13 @@ const Kept = z.object({
   origin: PluginOrigin,
   tools: z.record(z.string(), z.object({ choice: ToolChoice, /** What it was chosen for. */ stamp: z.string() })),
   accounts: z.record(z.string(), z.object({ filled: z.record(z.string(), z.string()), isPlain: z.boolean() })),
+  /** The user chose that its panels ask an agent without asking them first. Not there while they are asked, which is how it begins. */
+  asksFreely: z.object({ /** What it was chosen for. */ stamp: z.string() }).optional(),
 });
 type Kept = z.infer<typeof Kept>;
 
+/** All that the user read before they agreed: rights, sites, keys, accounts and words. */
+const allOf = (manifest: Manifest) => JSON.stringify([manifest.permissions, manifest.keys, manifest.accounts, manifest.description, addsOf(manifest, null)]);
 /** With an update these go back: they were for what the tool could do then. The others only make it ask more. */
 const GOES_BACK: ToolChoice[] = ['never', 'once'];
 
@@ -32,6 +36,15 @@ export class PluginChoices {
     const { tools, ...rest } = this.of(manifest.id) ?? { origin, accounts: {}, tools: {} };
     const others = Object.fromEntries(Object.entries(tools).filter(([one]) => one !== name));
     this.put(manifest.id, { ...rest, tools: choice === 'mode' ? others : { ...others, [name]: { choice, stamp: stampOf(manifest, tool) } } });
+  }
+
+  /** Whether the user is asked before each question to an agent. */
+  asksFirst = (pluginId: string): boolean => !this.of(pluginId)?.asksFreely;
+
+  setAsksFirst(manifest: Manifest, origin: PluginOrigin, asksFirst: boolean) {
+    if (!askedBy(manifest.permissions).has('agents:ask')) throw new ProblemError('invalid', `${manifest.name} cannot ask an agent.`);
+    const kept = this.of(manifest.id) ?? { origin, accounts: {}, tools: {} };
+    this.put(manifest.id, { ...kept, asksFreely: asksFirst ? undefined : { stamp: allOf(manifest) } });
   }
 
   account(pluginId: string, { id }: Account): { filled: Record<string, string>; isPlain: boolean } {
@@ -60,7 +73,7 @@ export class PluginChoices {
   }
 
   /** Another version is in use, or the same after a start. What was chosen for something else does not count any more. */
-  settle(manifest: Manifest, origin: PluginOrigin) {
+  settle(manifest: Manifest, origin: PluginOrigin, isRemoved = false) {
     const kept = this.of(manifest.id);
     if (!kept) return;
     if (kept.origin.kind !== origin.kind || kept.origin.address !== origin.address) return this.forget(manifest.id);
@@ -74,7 +87,9 @@ export class PluginChoices {
       const filled = Object.fromEntries(Object.entries(had.filled).filter(([id]) => (id === 'client' ? account.client === undefined : account.fill.some((one) => one.id === id))));
       return [[account.id, { filled, isPlain: had.isPlain && mayBePlain(account) }]];
     }));
-    const next = { ...kept, tools, accounts };
+    const { asksFreely, ...rest } = kept;
+    // Also when the user removed it and can still bring it back: then it asks first again.
+    const next: Kept = { ...rest, tools, accounts, ...(!isRemoved && asksFreely?.stamp === allOf(manifest) && { asksFreely }) };
     if (JSON.stringify(next) !== JSON.stringify(kept)) this.put(manifest.id, next);
   }
 

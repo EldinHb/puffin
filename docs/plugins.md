@@ -74,12 +74,13 @@ Asked in the fixed window of the prototype, answered over a channel that no plug
 | `network`, with hosts | Talk to api.example.com | Exact names, no `*`. The engine asks, over HTTPS and without your sign-ins. The address that it really connects to is never a private one. A redirect is checked again and never goes to another host. Of its own headers only harmless ones go along, so no `Authorization` or `Cookie`. A key that you gave for it is added by Puffin (section 12). 20 s and 5 MB at most. It does not go through the proxy of a company |
 | `commands`, exactly | Run `npm run size` | In a chat's copy while its agent rests, in the strict sandbox for work alone: it sees only the copy and programs, and no network. 10 minutes, one at a time. What it changed comes on the open card, and a step names the plugin, the command and, when there are more, the repository. When nobody knows what it changed, that counts as changed. Without an open card the chat says that the next result has it |
 | `agents:tools`, `agents:words` | Give agents tools; give agents instructions | Section 4 |
+| `agents:ask` | Ask your agent something from its panel. That uses your subscription, and the text goes to the maker of that agent | Only text goes, and only text comes back. You are asked each time, until you turn that off. Section 14 |
 | `notify` | Send you notifications | |
 
-- **Together they can be more.** Reading files or chats with a host is a consent of its own, marked: “Can send files of your project to api.example.com”.
+- **Together they can be more.** Reading files or chats with a host is a consent of its own, marked: “Can send files of your project to api.example.com”. With `agents:ask` the maker of your agent is such a place too.
 - **Checked in the engine at every call,** by the `permission` in the contract. `null` stays never. **What is open is one list** (`src/engine/plugin-gate.ts`): a call that is not in it is refused, also when its contract names a right, and a test fails until somebody decided. The list says which paths a call reads, changes or lists; those are checked as asked and at the end of all links, and again with every value that is sent. Answers lose the names that were not agreed to. A link to GitHub is refused, only a number of the project's own repository counts.
-- **What Puffin itself offers** is in `src/plugin-api/core.ts`: where the panel is open, what the plugin keeps (5 MB), its project's chats, their texts without what looks like a key, a draft, a notification, a site, a command, its slots. A draft and copying only count for a panel while the user is in it, and slots only for code.
-- **Never, and so without a name:** sign-ins, seeing a key, approving, accepting, sending a message, committing, pushing, posting, the terminal, the pages of the browser, modes, spending, other plugins and their data.
+- **What Puffin itself offers** is in `src/plugin-api/core.ts`: where the panel is open, what the plugin keeps (5 MB), its project's chats, their texts without what looks like a key, a draft, a question to an agent, a notification, a site, a command, its slots. A draft, copying and asking an agent only count for a panel while the user is in it, and slots only for code.
+- **Never, and so without a name:** sign-ins, seeing a key, approving, accepting, sending a message in a chat, committing, pushing, posting, the terminal, the pages of the browser, modes, setting a limit for spending, whether you are asked before it asks an agent, other plugins and their data. A question to an agent (section 14) is no message in a chat: that agent has no tools and knows nothing of your chats. It does use your subscription.
 - **The clipboard.** A page can write there after any click, and could swap a command that you copied. A panel cannot: Puffin's own script in it, in every frame, stops each such try before the page hears of it (`src/app/panels/preload.ts`). What you copy with Command C or the menu, the app takes from the panel and writes itself. A plugin has the call `copy` of Puffin, up to 5 s after you clicked or typed in its panel, and Puffin says “Copied by <plugin>”.
 - **What is left:** in its own box a panel can draw anything, also something that looks like an approval. The bar above it is Puffin's and names the plugin, no real approval is ever in a plugin's tab, and Puffin never asks for a password. A plugin can also misuse a right that it has.
 
@@ -154,8 +155,8 @@ On the page of the plugin each tool has one of these choices. It holds in every 
 
 ## 7. The promise of the API
 
-- `"api": 1`, and `"needs": "1.3"` for what came later. Within 1, things are only added. What must go keeps working for a year, and the checker says so before.
-- All public shapes are written to one file in the repository. A test fails when something in it disappears or changes.
+- `"api": 1`, and `"needs": "1.4"` for what came later. Within 1, things are only added. What must go keeps working for a year, and the checker says so before.
+- All public shapes are written to one file in the repository, `tests/plugin-api.json`. `tests/plugin-api.test.ts` fails when something in it disappears or changes, and when something new does not raise the version.
 - **Built-in plugins use the same manifest, contract, rights and slots.** Ledger becomes an ordinary theme folder. **Exceptions:** they draw with React in the window, because the editor and terminal have to be fast; their own `null` calls; most of `Host` (moving the user's files, pushing, working alone, starting chats); the tools `browser_*`; and the items for GitHub in the Inbox; and `waits`, with which their half in the engine says what waits outside a chat.
 
 ## 8. Contract, tables, window
@@ -169,7 +170,7 @@ On the page of the plugin each tool has one of these choices. It holds in every 
   - `keys`: section 12.
   - `code`: a .js file. `slots`: a badge on a category, or a line at the reply box or on a result, with the tab that it `opens`. A command with `runs` is done by the code.
   - `agent`: `tools` (name, title, description, `onlyReads`, `input`), `skills` (an .md file and when to read it), `prompts` and `specialists`. `needs` is there. `permissions` also takes a right with its paths, hosts or commands.
-- **Requests:** `lookAtPlugin` (folder or address, gives a proposal with its hash), `installPlugin` (that hash, and what was agreed), `usePluginVersion`, `removePlugin` with undo, `lookForUpdates`, `startStudio`, `showPlugins` (the projects on the screen), `runPluginCommand`, `leaveOutPlugins`. `callPlugin` and `watchPlugin` get `from`, which the window fills in by the port. `Plugin` also tells origin, versions, rights and what is wrong.
+- **Requests:** `lookAtPlugin` (folder or address, gives a proposal with its hash), `installPlugin` (that hash, and what was agreed), `usePluginVersion`, `removePlugin` with undo, `lookForUpdates`, `startStudio`, `showPlugins` (the projects on the screen), `runPluginCommand`, `leaveOutPlugins`, and for section 14 `setPluginAsksFirst`, `answerPluginAsk`, `stopPluginAsk` and `panelClosed`. `callPlugin` and `watchPlugin` get `from`, which the window fills in by the port, and `panelId` when a panel asks. `Plugin` also tells origin, versions, rights and what is wrong.
 - **Tables:** `plugin_version` (id, hash, origin, commit, manifest, rights agreed, when) and `plugin_data` (version, copy of its data). Which version is in use, and a plugin's own data, stay where they are. `chat.studio` holds the id.
 - **From the window:** the panel host with name bar and focus guard; the list and page of Plugins; the window with rights; slots, parts and layout; the preview; Appearance from data. **From the app:** the address `puffin-panel:`, the blocks on network and lookups, and ending a process. The fake engine plays all of it.
 
@@ -440,3 +441,77 @@ Against a sign-in server of our own, on this computer. It takes exactly the requ
 1. **The address to come back to has the sign-in site in it:** yes, with the exception for Microsoft above, if the security reviewer agrees.
 2. **`token` on another site than `authorize`:** yes, clearly marked in the window with rights.
 3. **Ask each time in Accept edits and Auto when the account can send or change something:** yes. In doubt about a scope it counts as changing. Full access stays free, and what only reads asks once per chat. A tool can say that it only fetches, and then asks once per chat too, because Puffin holds it to that.
+
+## 14. Asking an agent
+
+A panel can ask your agent something and use the answer, such as a short version of a long talk. It needs the right `agents:ask`, and `"needs": "1.4"`.
+
+`puffin.call('puffin', 'ask', { text, strength })` gives `{ text }`. `text` has 1 to 20,000 characters. `strength` is `everyday` (at first) or `strong`. It needs no chat, and nothing of it appears in one.
+
+### Who answers
+
+**The agent of your last chat, or the first one that is there, and never another one in its place:** its maker is the one that you chose. It has nothing but the text. A prompt cannot hold an agent to that, so the options of its program have to. **Tried** with the installed programs against a server of our own that plays the model, so that we could read all that was sent:
+
+| | Can it be closed off? |
+| --- | --- |
+| **Claude Code** 2.1.358 | **Yes, except for one thing.** `tools: []` alone is not enough: `claude` itself reads each `@/path` in the text and sends that file along. With `--restricted`, and its variables for attachments, instructions and memory, it does not. A version that does not know `--restricted` does not start. No settings of yours go along, but how you sign in. Puffin also reads what `claude` says that it has, and refuses the answer when that is a tool, a server or a plugin. **What stays:** it tells its model the email address that you signed in with, see “What is left” |
+| **Codex** 0.177.4 | **No, so it is not used.** With every feature off its model still gets `apply_patch` and `tool_search`, your own `AGENTS.md`, and each skill that the text names with `$` |
+| **Antigravity** 1.6.4 | **No, so it is not used.** Its model always gets all 15 tools, also those for commands, files and the web, and your `GEMINI.md` |
+
+When your agent is Codex or Antigravity, the plugin gets a problem that says so, and which agent can be asked. `cannotAnswer` in an adapter has the reason, and without `answer` there nothing can reach it.
+
+It gets a fixed instruction of Puffin, and then the text, marked as the words of a plugin. Its folder is new and empty, and goes away after it. Each question is a new process, so nothing is remembered. Only text comes back, at most 50,000 characters, without what looks like a key and with what cannot be seen written out.
+
+### You are asked first
+
+**At first Puffin asks you before each question.** The engine holds it, and nothing goes to an agent before your yes. You see the plugin, the agent, the model and the full text exactly as it is sent, also signs that cannot be seen. A yes counts once.
+
+- **While it is open that panel can do nothing else:** each other call gets `busy`.
+- **After a no** the plugin hears so, and cannot ask again for 5 seconds.
+- **It goes away** when the panel closes, the window is lost, or the plugin is turned off, updated or removed. A yes that comes later does nothing. The text is only in memory, never in the database.
+
+**You can turn that off for a plugin,** on its page. Then each question still needs a click or key of yours in that panel in the last 5 seconds, one for each, as in “Sending needs you” (section 13). All limits stay.
+
+- **Only you can,** with a request of the window. No plugin, panel, tool or agent can set it, read it or suggest it. `plugin.json` has no field for it, and the checker refuses one.
+- **It is on again** after an update that changes the rights, hosts, accounts, keys or words of the plugin, when the same id comes from another place, and after the plugin was removed, also when it comes back with Undo.
+
+### Limits
+
+- Only a panel in which you are. Never code without a screen, a tool or a command.
+- One at a time for each plugin, 20 an hour (one that gets a no counts too, and turning it off and on does not begin anew), two minutes each.
+- It ends when the panel closes, the plugin is turned off or updated, or you stop it.
+- When your subscription is at its limit nothing is asked, and Puffin looks again after your yes.
+- **What it used** is kept for each plugin and stands on its page. A limit in dollars belongs to a chat in Puffin, and there is no chat here, so none of those counts for it.
+- **The record of what was done** has who asked, when, whether you said yes or it went by itself after your click, and how many characters went. Never the text.
+
+In the Studio `ask` only gives what `example.json` has, so a preview never reaches an agent. The checker says when code without a screen uses it.
+
+### Attacks
+
+| Attack | What stops it |
+| --- | --- |
+| The text tells the agent to read a file, run something or open a site | It has no tools, and a call that the model makes up is refused. `@/path`, `/command` and `$skill` do nothing |
+| The text names a file so that the program itself sends it | `--restricted` and the variable for attachments. Always looked at in `tests/claude.test.ts`, and with the real program in `tests/real/plugin-asks.spec.ts` |
+| It asks for your instructions, memory, servers or an earlier question | None of them is there |
+| It shows you another text than it sends | The engine makes both from the same one, and the panel has no part in the question |
+| It hides words with signs that cannot be seen | They are written out, in what you see and in what is sent |
+| It asks again and again until you say yes | 5 seconds after a no, 20 an hour, one at a time |
+| It goes on in the panel while you read, so that you click on something else | All its calls are refused as long as the question is open |
+| It uses up your subscription | The limits above, and with the question off a click for each |
+| Its code, or an agent through a tool of it, asks | Refused in the engine: only the app knows a panel, and says which one |
+| It clicks in its own panel | A click that a page makes itself does not count |
+| An update that quietly wants more | The question is on again |
+| The answer has a key or gives orders | Keys are taken out. The answer goes to the panel only, as text |
+
+### What is left
+
+- **The email address of your sign-in.** `claude` tells its model that address, and nothing in it turns that off. Puffin takes it out of the answer, also with other signs between the letters. That is a filter and not a lock: a model that is asked to write it backwards or in a code of its own gets it past. An empty settings folder would hide it, but then a renewed sign-in could be lost and you would be signed out. A plugin without `network` has no way to send it on.
+- **You read the text, or you do not.** A long one with something of your chats in the middle goes to the maker of the agent when you say yes.
+- **With the question off, a click says that you did something, and not what.** The panel can ask something else than its button says, once for each click. The record says how long it was.
+- **The answer can be wrong,** or do what the text in the question tells it: a plugin that lets it read words of others gets an answer that those can steer. It has no tools to do harm with, but the panel shows it to you.
+- **An update that only changes the code** leaves the question off when you turned it off.
+- **A new version of `claude`** can add something by itself that we do not know yet. The test with the real program is there for that.
+
+### Tests
+
+`tests/plugin-asks.test.ts` plays all of the above with the fake agent. `tests/claude.test.ts` has every option that reaches Claude Code, so that whoever adds one has to look at it. `tests/app/plugin-sending.spec.ts` clicks in a real panel. `tests/real/plugin-asks.spec.ts` starts the installed `claude` against a model of our own on this computer, with files, instructions, servers and hooks planted around it, and reads all that it sends. **Nothing goes to Anthropic.**

@@ -94,7 +94,7 @@ button.place.copy:hover { box-shadow: inset 0 0 0 1px currentColor; }
 #side section > h3.ticks > .icon { margin: 0; }
 #side .ticks > .icon .ic { width: 18px; }
 .tick { flex: none; display: grid; place-items: center; width: 32px; min-height: 28px; }
-#side section > h3 > span:first-child { padding-left: 12px; }
+#side section:where(:not(.approval)) > h3 > span:first-child { padding-left: 12px; }
 .tick input { width: 16px; height: 16px; margin: 0; accent-color: var(--primary); }
 .gitfile { display: flex; align-items: center; }
 .gitfile .item { flex: 1; min-width: 0; padding-left: 4px; }
@@ -200,6 +200,7 @@ button.place.copy:hover { box-shadow: inset 0 0 0 1px currentColor; }
 .webbody { flex: 1; min-height: 0; position: relative; display: flex; margin: 0 8px 8px; border-radius: calc(var(--r-pane) - 6px); overflow: hidden; }
 .webbody .still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: left top; }
 .webbody .still:not([src]) { visibility: hidden; }
+.webbody.asked > .still { opacity: .3; }
 /* Over the address and not over the page, which would lie on top of it. */
 .webbar .hint {
   position: absolute;
@@ -252,6 +253,7 @@ button.place.copy:hover { box-shadow: inset 0 0 0 1px currentColor; }
 .panelbar b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--on-surface); }
 .panelbar small { flex: 1 0 auto; }
 .panelbar button { flex: none; }
+.panelbar .asking { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #side > .sidepanel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .sidepanel .webbody { margin: 0; }
 .startpanel { flex: 1; align-self: stretch; min-height: 160px; display: flex; flex-direction: column; }

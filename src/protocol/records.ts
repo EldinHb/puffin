@@ -1275,11 +1275,11 @@ export const Done = z.object({
   id,
   at: time,
   /**
-   * Others see all of these but the last two, under the name of the user: see `isForOthers`. "link": added to the text of a pull request which others belong to it. "review": posted
+   * Others see all of these but the last three, under the name of the user: see `isForOthers`. "link": added to the text of a pull request which others belong to it. "review": posted
    * comments. "command": a command of an agent that sends something, as far as Puffin can read it, and that did not fail. The list cannot be complete: say so where it is shown (`NOT_ALL`). "send": a plugin sent something to a service with an account or key of the user; `about` says which plugin and where. "reply": the user answered in a thread. "answer": an agent did. "run": a schedule ran. "read": an agent reviewed a
-   * pull request, and nothing was posted.
+   * pull request, and nothing was posted. "ask": the panel of a plugin asked an agent something; `about` says which plugin and agent, and never what.
    */
-  what: z.enum(['push', 'open', 'link', 'reply', 'answer', 'solve', 'reopen', 'ask-review', 'review', 'approve', 'merge', 'command', 'send', 'run', 'read']),
+  what: z.enum(['push', 'open', 'link', 'reply', 'answer', 'solve', 'reopen', 'ask-review', 'review', 'approve', 'merge', 'command', 'send', 'run', 'read', 'ask']),
   /** "itself": nobody was asked about this one. "yes": after a yes to exactly this. "user": the user did it themselves. Only the first counts as done without them. */
   by: z.enum(['itself', 'yes', 'user']),
   /** With its name at that time, because it can be removed since. */
@@ -1299,7 +1299,7 @@ export const Done = z.object({
 export type Done = z.infer<typeof Done>;
 /** Below the list of what others can see. */
 export const NOT_ALL = 'A script or a tool of an MCP server can also send something. Puffin cannot always see that.';
-export const isForOthers = ({ what }: Done) => what !== 'run' && what !== 'read';
+export const isForOthers = ({ what }: Done) => !['run', 'read', 'ask'].includes(what);
 
 /** Such as 09:00, on the clock where the user is. */
 export const ClockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Write the time as 09:00.');

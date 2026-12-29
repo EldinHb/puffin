@@ -55,6 +55,12 @@ export function checkedSettings(env: Record<string, string>, projectSettings: st
   return check(readOwn(env, 'settings.json') || '{}', projectSettings);
 }
 
+/** Only how the user signs in: for a question that gets nothing else of them. */
+export function signInSettings(env: Record<string, string>): Json {
+  const own = parse(readOwn(env, 'settings.json') || '{}', 'settings.json');
+  return Object.fromEntries([...FROM_USER, 'env'].flatMap((key) => (own[key] === undefined ? [] : [[key, own[key]]])));
+}
+
 /** Only what a project says. The user can still turn all hooks off. */
 export function projectSettings(env: Record<string, string>, texts: string[]): CheckedSettings {
   return check(JSON.stringify({ disableAllHooks: hasNoHooks(env) }), texts);
@@ -165,11 +171,21 @@ export function serversIn(files: string[]): Record<string, Json> {
  * with the user's settings; the ones for this project alone and those of their account it does read.
  */
 export function ownServers(env: Record<string, string>, folder: string): Record<string, Json> {
-  const text = readFile(join(env.CLAUDE_CONFIG_DIR || homedir(), '.claude.json'));
-  const all = text ? parse(text, 'your .claude.json') : {};
+  const all = ownRecord(env);
   const here = object(object(all.projects)[folder]);
   const others = [...Object.keys(object(here.mcpServers)), ...texts(here.disabledMcpServers)];
   return Object.fromEntries(Object.entries(object(all.mcpServers)).flatMap(([name, server]) => (others.includes(name) ? [] : [[name, object(server)]])));
+}
+
+function ownRecord(env: Record<string, string>): Json {
+  const text = readFile(join(env.CLAUDE_CONFIG_DIR || homedir(), '.claude.json'));
+  return text ? parse(text, 'your .claude.json') : {};
+}
+
+/** The address of who is signed in, which `claude` tells its model. */
+export function ownEmail(env: Record<string, string>): string | undefined {
+  const { emailAddress } = object(ownRecord(env).oauthAccount);
+  return typeof emailAddress === 'string' ? emailAddress : undefined;
 }
 
 /** What is in the settings of a project and only counts in those of the user. Names only: a value can be a secret. */

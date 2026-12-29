@@ -104,8 +104,9 @@ body.right.noside { grid-template-columns: var(--rail) minmax(0, 1fr) 0; }
 .sidehead { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 4px 10px 12px; min-height: 48px; }
 .sidehead .tonal { min-height: 30px; padding: 0 12px 0 8px; }
 .sidehead .ic { width: 18px; height: 18px; }
-#side section { margin-bottom: 12px; }
-#side section > h3 {
+/* Not those of the question of a panel, which looks the same wherever it stands. */
+#side section:where(:not(.approval)) { margin-bottom: 12px; }
+#side section:where(:not(.approval)) > h3 {
   font-family: var(--font);
   font-size: var(--t-small);
   font-weight: 600;

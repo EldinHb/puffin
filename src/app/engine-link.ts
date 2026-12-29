@@ -19,7 +19,7 @@ import { withoutOutside } from './starts.ts';
 export type LinkEvent = EngineMessage | { type: 'open' } | { type: 'offline' | 'stuck'; problem: Problem | null };
 
 /** What the app itself asks of the engine. */
-type Asked = 'callPlugin' | 'watchPlugin' | 'unwatchPlugin' | 'pluginFailed' | 'leaveOutPlugins' | 'bindPluginKey' | 'putPluginKey' | 'closedPluginKeys' | 'openPluginKeys' | 'beginPluginSignIn' | 'answerPluginSignIn' | 'cancelPluginSignIn' | 'closedPluginAccounts' | 'openPluginAccounts';
+type Asked = 'callPlugin' | 'watchPlugin' | 'unwatchPlugin' | 'pluginFailed' | 'panelClosed' | 'leaveOutPlugins' | 'bindPluginKey' | 'putPluginKey' | 'closedPluginKeys' | 'openPluginKeys' | 'beginPluginSignIn' | 'answerPluginSignIn' | 'cancelPluginSignIn' | 'closedPluginAccounts' | 'openPluginAccounts';
 
 const WORK = 'app:work';
 /** For the page that says to go back, in milliseconds. */

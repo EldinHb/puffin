@@ -252,6 +252,7 @@ export class Previews {
         return {};
       }
       if (['copy', 'draft', 'notify', 'show'].includes(name)) return {}; // Nothing of it happens in a preview.
+      if (name === 'ask' && isCode) throw no('Only a panel can ask an agent, while the user is in it.');
       if (name === 'fetch') this.mayFetch(manifest, given as { url: string; key: string | null; account: string | null }, bounds);
       if (name === 'run' && !askedBy(manifest.permissions).get('commands')?.has((given as { command: string }).command)) throw no('This command is not in plugin.json.', 'Name it in "permissions", exactly as it is run.');
     }

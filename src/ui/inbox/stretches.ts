@@ -89,6 +89,8 @@ const GROUPS: { what: What; icon: IconName; text: (count: number) => string }[] 
   { what: 'reopen', icon: 'undo', text: (count) => `Opened ${plural(count, 'thread')} again` },
   { what: 'ask-review', icon: 'visibility', text: (count) => `Asked for ${plural(count, 'review')}` },
   { what: 'command', icon: 'terminal', text: (count) => `Ran ${plural(count, 'command')} that ${count === 1 ? 'sends' : 'send'} something` },
+  { what: 'send', icon: 'extension', text: (count) => `Plugins sent ${plural(count, 'thing')} for you` },
+  { what: 'ask', icon: 'extension', text: (count) => `Plugins asked an agent ${count === 1 ? 'once' : `${count} times`}` },
   { what: 'read', icon: 'visibility', text: (count) => `Reviewed ${pulls(count)}, and posted nothing` },
   { what: 'run', icon: 'schedule', text: (count) => `${plural(count, 'scheduled run')} went well` },
 ];

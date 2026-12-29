@@ -14,6 +14,7 @@ import {
   type SDKRateLimitInfo,
   type SDKMessage,
   type SDKResultMessage,
+  type SDKSystemMessage,
   type SDKUserMessage,
   resolveSettings,
 } from '@anthropic-ai/claude-agent-sdk';
@@ -33,14 +34,14 @@ import { namesKeptPlace, otherKeptPlaces } from '../kept.ts';
 import { isInside, realPath } from '../paths.ts';
 import { inRoom, secretNames, type Alone } from '../private.ts';
 import { changesIn, changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool, worksIn } from '../risks.ts';
-import { ADDRESS_REASON, MODES, OTHERS_REASON, SENDS_REASON, THEIRS_REASON, type AgentAdapter, type Always, type TurnEvents, type TurnInput, type TurnRepository } from './agent.ts';
+import { ADDRESS_REASON, MODES, OTHERS_REASON, SENDS_REASON, THEIRS_REASON, type AgentAdapter, type Always, type Answered, type Ask, type TurnEvents, type TurnInput, type TurnRepository } from './agent.ts';
 import { NOT_ALONE } from './agent-guard.ts';
 import { whatItDoes } from './codex-commands.ts';
 import { gatherExtras, noExtras, removeOldExtras, type Extras } from './claude-extras.ts';
 import { checkVersion, findClaude, isSignedIn, notSignedIn, withoutPushKeys, type ClaudeProgram } from './claude-program.ts';
 import { hookScripts, hooksIn } from './claude-hooks.ts';
 import { isAllowed, placedRules, placeOf, skipsCheck } from './claude-rules.ts';
-import { besideInstructions, checkedSettings, leftOutInstructions, modesTurnedOff, ownInstructions, ownServers, projectSettings, serversIn, settingsFolder } from './claude-settings.ts';
+import { besideInstructions, checkedSettings, leftOutInstructions, modesTurnedOff, ownEmail, ownInstructions, ownServers, projectSettings, serversIn, settingsFolder, signInSettings } from './claude-settings.ts';
 import {
   ADD_TOOL, approvalDetail, asksItself, changedFile, describeTool, GIT_TOOL, helperName, hostOf, isProposal, leavesFolder, MESSAGE_TOOL, outputOf, pathOf, PUSH_TOOL, ruleInWords, ruleText, reaches, readsKeys, type ToolInput,
 } from './claude-tools.ts';
@@ -90,6 +91,7 @@ const claudeMode = (id: string): PermissionMode => CLAUDE_MODES[id] ?? 'default'
 const modeNamed = (name: PermissionMode | undefined) => Object.keys(CLAUDE_MODES).find((id) => CLAUDE_MODES[id] === name);
 
 export class ClaudeAgent implements AgentAdapter {
+  readonly id = 'claude';
   readonly worksAlone = true;
   readonly onlyLooks = true;
   /** What `claude` calls its models, by the name that the model has for itself and by the one to choose it with. */
@@ -140,6 +142,8 @@ export class ClaudeAgent implements AgentAdapter {
       extras.remove();
     }
   }
+
+  answer = (ask: Ask) => answerSealed(ask);
 
   async run(turn: TurnInput, events: TurnEvents) {
     const mode = new Mode(turn.modeId ?? 'edits');
@@ -637,6 +641,112 @@ async function askClaude<T>(program: ClaudeProgram, dataFolder: string, process:
   } finally {
     clearTimeout(timer);
     messages.end();
+    session.close();
+  }
+}
+
+// ---- One question, with nothing but the model ----
+
+/** What `claude` adds to a message by itself: files that the text names, instructions, memory, and the folder and system of the user. */
+const NOT_FOR_IT = ['ATTACHMENTS', 'FILE_MENTIONS', 'CLAUDE_MDS', 'AUTO_MEMORY', 'ORG_MEMORY', 'ENVIRONMENT_INFO'];
+
+/**
+ * What closes `claude` off for a question of a plugin. `tools: []` alone is not enough: without `restricted`, and without the variable
+ * for attachments, `claude` itself reads each `@/path` in the text and sends that file along. A version that does not know
+ * `restricted` does not start. Tried with 2.1.358: tests/real/plugin-asks.spec.ts.
+ */
+export function sealedOptions({ path, env }: ClaudeProgram, { instruction, modelId, folder }: Pick<Ask, 'instruction' | 'modelId' | 'folder'>, process: (pid: number) => void): Options {
+  const settings = signInSettings(env);
+  return {
+    pathToClaudeCodeExecutable: path,
+    cwd: folder,
+    env: { ...env, ...Object.fromEntries(NOT_FOR_IT.map((name) => [`CLAUDE_CODE_DISABLE_${name}`, '1'])), ENABLE_CLAUDEAI_MCP_SERVERS: 'false', CLAUDE_CODE_MAX_OUTPUT_TOKENS: '20000', CLAUDE_CODE_MAX_RETRIES: '2' },
+    model: modelId,
+    systemPrompt: instruction,
+    tools: [],
+    mcpServers: {},
+    strictMcpConfig: true,
+    plugins: [],
+    skills: [],
+    settingSources: [],
+    extraArgs: { restricted: null, 'disable-slash-commands': null },
+    settingsDelivery: 'initialize',
+    settings: { ...settings, hooks: {}, disableAllHooks: true, autoMemoryEnabled: false },
+    permissionMode: 'dontAsk',
+    canUseTool: () => Promise.resolve({ behavior: 'deny', message: 'There are no tools here.' }),
+    maxTurns: 1,
+    persistSession: false,
+    title: 'Puffin', // Or it asks a model for one.
+    spawnClaudeCodeProcess: ({ command, args, cwd, env: given, signal }) => spawnRecorded(command, args, { cwd, env: given, signal }, process),
+  };
+}
+
+/** What `claude` says that it has. Null when that is nothing. Parts of `claude` itself are plugins too, and give its model nothing here. */
+export function openIn({ tools, mcp_servers, plugins }: Pick<SDKSystemMessage, 'tools' | 'mcp_servers' | 'plugins'>): string | null {
+  const added = plugins.filter(({ path }) => path !== 'builtin');
+  const all = [...tools.map((name) => `the tool ${name}`), ...mcp_servers.map(({ name }) => `the server ${name}`), ...added.map(({ name }) => `the plugin ${name}`)];
+  return all.length ? all.join(', ') : null;
+}
+
+/**
+ * `claude` tells its model the email address of who is signed in, and nothing turns that off. So it is taken out of the answer, also with
+ * other signs between the letters. When the question has it, the plugin knows it already. A model can still write it in a way that is not known here.
+ */
+export function withoutEmail(answer: string, email: string | undefined, question: string): string {
+  if (!email || question.toLowerCase().includes(email.toLowerCase())) return answer;
+  const between = '(?:[^\\p{L}\\p{N}]|\\bat\\b|\\bdot\\b){0,8}';
+  return answer.replace(new RegExp((email.match(/[\p{L}\p{N}]/gu) ?? []).join(between), 'giu'), '(your email address)');
+}
+
+async function answerSealed(ask: Ask): Promise<Answered> {
+  const program = await findClaude();
+  await checkVersion(program);
+  ask.signal.throwIfAborted();
+  const { promise: isOver, resolve: over } = Promise.withResolvers<void>();
+  async function* prompt(): AsyncGenerator<SDKUserMessage> {
+    yield { type: 'user', message: { role: 'user', content: ask.text }, parent_tool_use_id: null };
+    await isOver;
+  }
+  const session = query({ prompt: prompt(), options: sealedOptions(program, ask, ask.process) });
+  const stop = () => session.close();
+  ask.signal.addEventListener('abort', stop, { once: true });
+  let text = '';
+  let isChecked = false;
+  let full: { until: number | null } | null = null;
+  try {
+    for await (const message of session) {
+      if (message.type === 'system' && message.subtype === 'init') {
+        const open = openIn(message);
+        if (open) throw new ProblemError('agent-unavailable', `Claude Code did not close itself off: it still has ${open}. So Puffin does not use its answer.`, 'Look for an update of Puffin.');
+        isChecked = true;
+      } else if (message.type === 'rate_limit_event') {
+        const { status, resetsAt } = message.rate_limit_info;
+        if (status === 'rejected') full = { until: resetsAt === undefined ? null : resetsAt * 1000 };
+      } else if (message.type === 'assistant') {
+        const said = message.message.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('');
+        // An answer that is too long is cut off, and what there is of it counts.
+        if (message.error && message.error !== 'max_output_tokens') {
+          const { code, message: why, until } = problemFor(message.error, said, full).problem;
+          throw new ProblemError(code, why, code === 'agent-not-signed-in' ? 'Run `claude` in a terminal and sign in there.' : 'Try it again later.', until);
+        }
+        if (!message.error) text += said;
+        if (!isChecked) throw new ProblemError('agent-unavailable', 'Claude Code did not say what it can do, so Puffin does not use its answer.');
+      } else if (message.type === 'result') {
+        if (!text) throw new ProblemError('agent-failed', 'Claude Code gave no answer.', 'Try it again.');
+        const { dollars, inputTokens, cachedTokens, outputTokens } = totalsOf(message.modelUsage, message.total_cost_usd);
+        const { email } = await session.accountInfo(); // Without an answer to this one there is none at all.
+        const answer = [email, ownEmail(program.env)].reduce<string>((left, one) => withoutEmail(left, one, ask.text), text);
+        return { text: answer.slice(0, ask.most), usage: { inputTokens, cachedTokens, outputTokens, dollars } };
+      }
+    }
+    ask.signal.throwIfAborted();
+    throw new ProblemError('agent-failed', 'Claude Code stopped before it answered.', 'Try it again.');
+  } catch (error) {
+    ask.signal.throwIfAborted();
+    throw error;
+  } finally {
+    ask.signal.removeEventListener('abort', stop);
+    over();
     session.close();
   }
 }

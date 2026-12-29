@@ -6,7 +6,36 @@ import type { Access, Agent, AgentMode, ChangedFile, PlanItem, QuestionItem, Spe
 import type { Wish } from '../fit.ts';
 
 /** What the engine asks of an agent. There is one of these per kind of agent. */
+/** One question without a chat, for `AgentAdapter.answer`. */
+export interface Ask {
+  /** Of Puffin. */
+  instruction: string;
+  /** What is asked. Words of somebody else than the user. */
+  text: string;
+  modelId: string;
+  /** Empty, and only for this question. */
+  folder: string;
+  /** In characters. What comes after that is left out. */
+  most: number;
+  signal: AbortSignal;
+  process: (pid: number) => void;
+}
+export interface Answered {
+  text: string;
+  /** Null when it does not say. */
+  usage: Usage | null;
+}
+
 export interface AgentAdapter {
+  /** As in `describe`. */
+  readonly id?: string;
+  /**
+   * Answers one question with nothing but its model: no tools at all, no files, sites, servers, skills or instructions of the user or a
+   * project, and no memory. What holds it to that are the options of the program, and never a prompt. Without this, no plugin can ask it.
+   */
+  readonly answer?: (ask: Ask) => Promise<Answered>;
+  /** Why there is no `answer`, after its name: "still lets its model change files". */
+  readonly cannotAnswer?: string;
   /** It can hold to `TurnInput.isAlone`. Without it no chat that Puffin runs by itself gets this agent. */
   worksAlone?: boolean;
   /** It can hold to `TurnInput.isLook`. Without it no specialist looks with this agent. */

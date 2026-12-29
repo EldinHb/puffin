@@ -42,6 +42,7 @@ export function lookAtCode(manifest: Manifest, files: Map<string, Buffer>, contr
       const one = all.get(key);
       if (!one) warn(where, `There is no “${key}” for plugins. ${id === CORE || !all.has(`${CORE}.${name}`) ? 'studio_docs has the list, under “calls”.' : `Do you mean “${CORE}.${name}”?`}`);
       else if (one.way !== way) warn(where, `“${key}” goes with puffin.${one.way} and not with puffin.${way}.`);
+      if (key === `${CORE}.ask` && path === manifest.code) warn(where, `“${key}” only works in a panel, while the user is in it. Code without a screen and tools are refused.`);
       if (one?.way === way && !ANSWERED.includes(key)) asked.add(key);
       if (!one?.permission) continue;
       used.add(one.permission);
@@ -63,6 +64,6 @@ export function lookAtCode(manifest: Manifest, files: Map<string, Buffer>, contr
   const answers = answersOf(files);
   const missing = [...asked].filter((key) => !answers.includes(key));
   if (missing.length) warn(EXAMPLE, `It has no made-up answer for ${missing.join(', ')}, so nobody can see in the preview whether that works and how it looks.`);
-  for (const right of has.keys()) if (!right.startsWith('agents:') && !used.has(right)) warn('plugin.json: permissions', `No code here seems to use “${right}”. Leave it out when you do not need it: the user reads each right before installing.`);
+  for (const right of has.keys()) if (!['agents:tools', 'agents:words'].includes(right) && !used.has(right)) warn('plugin.json: permissions', `No code here seems to use “${right}”. Leave it out when you do not need it: the user reads each right before installing.`);
   return [...findings.values()];
 }

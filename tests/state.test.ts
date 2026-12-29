@@ -9,6 +9,7 @@ import {
   type Change,
   type Chat,
   type ClientState,
+  type PluginAsk,
   type ResultItem,
   type Snapshot,
   type TextItem,
@@ -115,6 +116,14 @@ test('a lost connection keeps what is on screen, and reconnecting goes on from t
   const back = nextState(offline, { type: 'welcome', seq: 9, snapshot: null });
   expect(back).toMatchObject({ connection: 'online', problem: null });
   expect(back.chats).toBe(online.chats);
+});
+
+test('questions of plugins to an agent are only there while the engine is', () => {
+  const question: PluginAsk = { id: 'q', pluginId: 'guest', panelId: 'p', pluginName: 'Guest', text: 'Moss?', agentId: 'fake', agentName: 'Fake', modelId: 'm', modelName: 'M', state: 'asks', since: 1 };
+  const asked = nextState(start(), { type: 'plugin-asks', asks: [question] });
+  expect(asked.pluginAsks).toEqual([question]);
+  expect(nextState(asked, { type: 'offline', problem: null }).pluginAsks).toEqual([]);
+  expect(nextState(asked, { type: 'welcome', seq: 0, snapshot: snapshot() }).pluginAsks).toEqual([]);
 });
 
 test('lines are put together from any pieces', () => {

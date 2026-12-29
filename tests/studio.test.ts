@@ -65,6 +65,18 @@ test('what is wrong in the code is said, and what is right is not', () => {
   expect(said([], { 'a.html': '<script src="https://cdn.example.com/x.js"></script>', 'a.js': `fetch('https://api.example.com')` })).toEqual([expect.stringContaining('https://cdn.example.com/x.js'), expect.stringContaining('The fetch of the browser')]);
 });
 
+test('asking an agent is for a panel, with its right and a made-up answer', () => {
+  const said = (permissions: unknown[], all: Record<string, string>) => lookAtCode(manifest({ permissions, code: 'main.js' }), code(all), contracts).map(({ where, message }) => `${where}: ${message}`);
+  const asks = `puffin.call('puffin', 'ask', { text: 'Moss?' })`;
+  const example = '{"answers":[{"ask":"puffin.ask","gives":{"text":"Green."}}]}';
+  expect(said(['agents:ask'], { 'a.js': asks, 'main.js': '', 'example.json': example })).toEqual([]);
+  expect(said(['agents:ask'], { 'a.js': asks, 'main.js': '' })).toEqual([expect.stringContaining('It has no made-up answer for puffin.ask')]);
+  expect(said([], { 'a.js': asks, 'main.js': '', 'example.json': example })).toEqual([expect.stringContaining('needs the right “agents:ask”')]);
+  expect(said(['agents:ask'], { 'a.js': '', 'main.js': '' })).toEqual([expect.stringContaining('No code here seems to use “agents:ask”')]);
+  expect(said(['agents:ask'], { 'main.js': asks, 'example.json': example })).toEqual([expect.stringContaining('main.js: “puffin.ask” only works in a panel')]);
+  expect(docsOf('calls', 'puffin.ask', contracts)).toContain('It needs the right “agents:ask”');
+});
+
 test('made-up answers have to be as real ones', () => {
   const said = (text: string) => checkExample(code({ 'example.json': text }), contracts).map(({ message }) => message);
   expect(said('{"answers":[{"ask":"git.log","gives":{"commits":[],"next":null}}]}')).toEqual([]);
@@ -208,6 +220,12 @@ describe('a plugin that is made in Puffin', () => {
     await eventually(() => expect(seen.at(-1)).toMatchObject({ hash: good, findings: [{ level: 'error' }] }));
     writeFileSync(join(repository.folder, 'plugin.json'), text);
     await eventually(() => expect(seen.at(-1)!.findings.filter(({ level }) => level === 'error')).toEqual([]));
+
+    // An agent is asked nothing.
+    edit(repository.folder, { needs: '1.4', permissions: ['chats:read', 'agents:ask'] });
+    writeFileSync(join(repository.folder, 'example.json'), JSON.stringify({ answers: [{ ask: 'puffin.ask', gives: { text: 'made up' } }] }));
+    await eventually(async () => expect(await ask('puffin', 'ask', { text: 'Moss?' })).toEqual({ text: 'made up' }));
+    expect(client.state.pluginAsks).toEqual([]);
 
     // No key or account goes along here, and what would be refused later is refused here too.
     edit(repository.folder, {

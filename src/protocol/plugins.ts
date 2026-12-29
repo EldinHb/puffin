@@ -3,7 +3,7 @@ import { Account, GivenAccount, ToolChoice } from './accounts.ts';
 import { isHost } from './hosts.ts';
 import { Theme } from './look.ts';
 import { Problem } from './problem.ts';
-import { Source } from './records.ts';
+import { Source, Usage } from './records.ts';
 import { visible } from './visible.ts';
 
 const id = z.string().min(1);
@@ -22,9 +22,9 @@ export type Place = z.infer<typeof Place>;
 /**
  * What a plugin may use of others. A built-in category offers its calls under these names, and Puffin
  * checks them at every call. What an outside plugin can never get has no name here: approvals, the Inbox,
- * spending, a terminal, a push, and anything that is posted.
+ * a limit for spending, a terminal, a push, and anything that is posted.
  */
-export const Permission = z.enum(['files:read', 'files:write', 'git:read', 'git:write', 'github:read', 'chats:status', 'chats:read', 'chats:draft', 'network', 'commands', 'agents:tools', 'agents:words', 'notify']);
+export const Permission = z.enum(['files:read', 'files:write', 'git:read', 'git:write', 'github:read', 'chats:status', 'chats:read', 'chats:draft', 'network', 'commands', 'agents:tools', 'agents:words', 'agents:ask', 'notify']);
 export type Permission = z.infer<typeof Permission>;
 
 /** On one line, and nothing in it that cannot be seen. */
@@ -198,7 +198,7 @@ export type Manifest = z.infer<typeof Manifest>;
 export const stampOf = ({ permissions, keys, accounts }: Manifest, tool: PluginTool) => JSON.stringify([tool, permissions, keys, accounts]);
 
 /** Of what an outside plugin can use. The first number is `api`. Within it things are only added. */
-export const PLUGIN_API = '1.3';
+export const PLUGIN_API = '1.4';
 
 /**
  * A plugin from outside that asks something of Puffin or of another plugin, with exactly which version, and the project
@@ -256,12 +256,39 @@ export const Outside = z.object({
   accounts: z.record(z.string(), GivenAccount).default({}),
   /** What the user chose for its tools, by name. "mode" for one that is not in here. */
   tools: z.record(z.string(), ToolChoice).default({}),
+  /** Whether the user is asked before each question of its panels to an agent. Only means something with the right `agents:ask`. Set it with `setPluginAsksFirst`. */
+  asksFirst: z.boolean().default(true),
+  /** What its questions to agents used, since it was installed. Null when it never asked one. */
+  asked: z.object({ count: z.number(), usage: Usage }).nullable().default(null),
   /** What its slots show now, in the projects that `showPlugins` named. */
   shown: z.array(Shown).default([]),
   /** The user removed it. `undoRemovePlugin` brings it back with its data, until no days are left. Days on which Puffin ran. */
   removed: z.object({ daysLeft: z.number() }).nullable(),
 });
 export type Outside = z.infer<typeof Outside>;
+
+/**
+ * A panel of a plugin asks an agent something, with the call `ask`. All that are open come in one message, and are in
+ * `ClientState.pluginAsks`. There is one at most for each plugin.
+ */
+export const PluginAsk = z.object({
+  /** For `answerPluginAsk` and `stopPluginAsk`. */
+  id,
+  pluginId: id,
+  /** The one of `PanelResult<'open'>`. Until the user answered, every other call of this panel is refused. */
+  panelId: id,
+  pluginName: z.string(),
+  /** Exactly what the agent gets of the plugin. Show all of it as plain text: the plugin wrote it, and not the user. */
+  text: z.string(),
+  agentId: id,
+  agentName: z.string(),
+  modelId: id,
+  modelName: z.string(),
+  /** "asks": nothing went to the agent, and the user says yes or no. "works": the agent answers, and the user can stop it. */
+  state: z.enum(['asks', 'works']),
+  since: z.number(),
+});
+export type PluginAsk = z.infer<typeof PluginAsk>;
 
 /** What Puffin found when the user let it look at a plugin. Nothing of it is installed, and nothing of it ran. */
 export const PluginProposal = z.object({

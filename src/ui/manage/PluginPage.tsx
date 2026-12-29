@@ -19,6 +19,7 @@ import { say } from '../shell/state.ts';
 import { AccountOf } from './AccountOf.tsx';
 import { AddPlugin } from './AddPlugin.tsx';
 import { AddsList } from './AddsList.tsx';
+import { AsksAgent } from './AsksAgent.tsx';
 import { Found } from './Found.tsx';
 import { KeyOf } from './KeyOf.tsx';
 import { ADD, iconOf, turn } from './manage.ts';
@@ -96,6 +97,7 @@ function About({ plugin }: { plugin: Plugin }) {
       {outside && !outside.problem && !isRemoved && manifest.keys.map((one) => <KeyOf key={one.id} plugin={plugin} wanted={one} />)}
       {outside && !outside.problem && !isRemoved && manifest.accounts.map((one) => <AccountOf key={one.id} plugin={plugin} account={one} />)}
       {outside && !outside.problem && !isRemoved && <ToolChoices plugin={plugin} />}
+      {outside && !outside.problem && !isRemoved && <AsksAgent plugin={plugin} />}
       {outside ? <FromOutside plugin={plugin} outside={outside} isMade={isMade} /> : <p className="dim">Comes with Puffin.</p>}
       {isAsked && (
         <Confirm

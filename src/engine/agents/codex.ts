@@ -108,6 +108,9 @@ const IN_BACK = /(?<![&>|<\\])&(?![&>\d])/;
 const ENDS_WITH_COMMAND = 'Codex ends everything that a command puts in the background with `&` as soon as that command returns, also with `nohup`. If it has to go on, run it again as an ordinary command and leave its session open. Do not say that it runs before you saw that it answers.';
 
 export class CodexAgent implements AgentAdapter {
+  readonly id = 'codex';
+  /** Tried with 0.177.4, with everything off that can be turned off: `apply_patch` and `tool_search` stay, and so do the AGENTS.md of the user and each skill that the text names. */
+  readonly cannotAnswer = 'always gives its model a tool that changes files, and your own instructions';
   readonly worksAlone = true;
   readonly onlyLooks = true;
   /** It ends everything in the group of a command when that returns. Only what is still going on in a session lives on. */

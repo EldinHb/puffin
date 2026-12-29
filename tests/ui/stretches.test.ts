@@ -29,6 +29,10 @@ test('what was done is in one stretch, and in the oldest it has its day too', ()
   expect(groupsOf([did(1, 'run'), did(2, 'push'), did(3, 'push'), did(4, 'answer')]).map(({ text }) => text)).toEqual(['Pushed 2 times', 'Answered 1 comment', '1 scheduled run went well']);
 });
 
+test('what plugins sent and asked is there too', () => {
+  expect(groupsOf([did(1, 'send'), did(2, 'ask'), did(3, 'ask')]).map(({ text }) => text)).toEqual(['Plugins sent 1 thing for you', 'Plugins asked an agent 2 times']);
+});
+
 test('a summary says what waits and what was done, and nothing when there is neither', () => {
   expect(summaryNotice(3, 15)).toEqual({ title: '3 things need you', text: '15 things were done without you' });
   expect(summaryNotice(0, 1)).toEqual({ title: 'Nothing needs you', text: '1 thing was done without you' });

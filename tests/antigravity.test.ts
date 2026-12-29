@@ -8,7 +8,7 @@ import { readModels, usageOf } from '../src/engine/agents/antigravity-program.ts
 import { isAllowed, ruleAbout, userRules } from '../src/engine/agents/antigravity-rules.ts';
 import { AntigravityReader } from '../src/engine/agents/antigravity-reader.ts';
 import { AntigravityAgent } from '../src/engine/agents/antigravity.ts';
-import type { Step, TurnEvents, TurnInput } from '../src/engine/agents/agent.ts';
+import type { AgentAdapter, Step, TurnEvents, TurnInput } from '../src/engine/agents/agent.ts';
 import type { GivenFiles } from '../src/engine/agents/given-files.ts';
 import { projectInstructions } from '../src/engine/agents/codex-instructions.ts';
 import { readSettings, whatFolderBrings } from '../src/engine/folder.ts';
@@ -476,4 +476,10 @@ test('the rules come from all places where Antigravity keeps them', () => {
   put('config/projects/broken.json', '{');
   expect(userRules(folder)).toEqual({ hasAllow: true, allow: ['command(x)'], deny: ['command(a)', 'command(b)', 'command(c)'], denyElsewhere: ['command(d)'], ask: ['command(q)'] });
   expect(userRules(join(folder, 'nothing'))).toEqual({ hasAllow: false, allow: [], deny: [], denyElsewhere: [], ask: [] });
+});
+
+test('no plugin can ask it something, because its model always has all its tools', () => {
+  const agent: AgentAdapter = new AntigravityAgent(folder);
+  expect(agent.answer).toBeUndefined();
+  expect(agent.cannotAnswer).toContain('all its tools');
 });

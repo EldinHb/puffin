@@ -81,7 +81,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
   await chats.start(agents);
   const keys = new PluginKeys(join(folder, 'plugin-keys.json'));
   const accounts = new PluginAccounts(join(folder, 'plugin-accounts.json'), askTokens);
-  const plugins = new Plugins(store, chats, moves, builtIn, kept, keys, accounts);
+  const plugins = new Plugins(store, chats, moves, builtIn, kept, keys, accounts, agents, (asks) => server.tell({ type: 'plugin-asks', asks }));
   queue.onDone = plugins.acted;
   chats.onSignedIn = plugins.signedIn;
   chats.onOther = plugins.withOther;
@@ -126,7 +126,9 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
     snapshot: () => ({ ...store.snapshot(), summary: summaries.shown(), agents: chats.agentList(), specialists: specialists.list(), withSpecialists: specialists.withSpecialists, workersMode: specialists.workersMode, plugins: plugins.list(), lowRoom: chats.lowRoom, programs: chats.programs.list().flatMap(({ programs }) => programs) }),
     lastSeq: () => store.lastSeq(),
     changesSince: (seq) => store.changesSince(seq),
-    onConnected: () => {
+    onConnected: (send) => {
+      const asks = plugins.asks.list();
+      if (asks.length) send({ type: 'plugin-asks', asks });
       branchRecords.acted();
       if (Date.now() - agentsCheckedAt < AGENT_CHECK) return;
       agentsCheckedAt = Date.now();
@@ -396,6 +398,22 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
         plugins.setTool(pluginId, tool, choice, hash);
         return {};
       },
+      setPluginAsksFirst: ({ pluginId, hash, asksFirst }) => {
+        plugins.setAsksFirst(pluginId, asksFirst, hash);
+        return {};
+      },
+      answerPluginAsk: ({ askId, allowed }) => {
+        plugins.asks.answer(askId, allowed);
+        return {};
+      },
+      stopPluginAsk: ({ askId }) => {
+        plugins.asks.stop(askId);
+        return {};
+      },
+      panelClosed: ({ panelId }) => {
+        plugins.asks.closed(panelId);
+        return {};
+      },
       setPluginAccount: ({ pluginId, accountId, hash, filled, isPlain }) => {
         plugins.setAccount(pluginId, accountId, filled, isPlain, hash);
         return {};
@@ -455,7 +473,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
         return {};
       },
       loadPluginFont: async ({ pluginId, hash, file }) => ({ data: isPreview(pluginId) ? previews.font(pluginId, hash, file) : await outside.font(pluginId, hash, file) }),
-      callPlugin: async ({ pluginId, name, params, from, byUser }) => {
+      callPlugin: async ({ pluginId, name, params, from, byUser, panelId }, { watches }) => {
         // A preview never gets to what is real.
         if (from && isPreview(from.pluginId)) return { value: await previews.call(pluginId, name, params, from) };
         if (pluginId === STUDIO && name === 'did' && !from) {
@@ -463,7 +481,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
           previews.did(id, did);
           return { value: {} };
         }
-        return { value: await plugins.call(pluginId, name, params, from, byUser) };
+        return { value: await plugins.call(pluginId, name, params, from, byUser, panelId === undefined ? null : { id: panelId, watches }) };
       },
       watchPlugin: async ({ watchId, ...what }, { send, watches }) => {
         const { from } = what;

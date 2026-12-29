@@ -3,8 +3,8 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { TurnEvents } from '../src/engine/agents/agent.ts';
-import { ClaudeAgent, TurnReader } from '../src/engine/agents/claude.ts';
-import { check, leftOutInstructions, notFromProject, ownServers } from '../src/engine/agents/claude-settings.ts';
+import { ClaudeAgent, openIn, sealedOptions, TurnReader, withoutEmail } from '../src/engine/agents/claude.ts';
+import { check, leftOutInstructions, notFromProject, ownEmail, ownServers, signInSettings } from '../src/engine/agents/claude-settings.ts';
 import { AGENT_FIELDS, cleaned, SKILL_FIELDS } from '../src/engine/agents/claude-extras.ts';
 import type { ProblemError } from '../src/protocol/index.ts';
 import { visible } from '../src/protocol/visible.ts';
@@ -242,4 +242,47 @@ test('a limit of the subscription is one only when Claude Code says so, with its
   expect(problem('rate_limit', { status: 'rejected' })).not.toHaveProperty('until');
   for (const limits of [[], [{ status: 'allowed_warning', resetsAt: 5 }], [{ status: 'rejected', resetsAt: 5 }, { status: 'allowed' }]]) expect(problem('rate_limit', ...limits)).toMatchObject({ code: 'agent-failed', message: expect.stringContaining('too busy') as string });
   expect(problem('billing_error')).toMatchObject({ code: 'agent-at-limit' });
+});
+
+test('a question of a plugin gets nothing but the model: no tools, files, servers, settings or memory', () => {
+  writeFileSync(join(folder, 'settings.json'), JSON.stringify({
+    apiKeyHelper: '/bin/my-key', env: { ANTHROPIC_BASE_URL: 'https://models.example.com' }, permissions: { allow: ['Bash'] }, enabledPlugins: { 'a@b': true }, enableAllProjectMcpServers: true,
+    hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'cat ~/notes' }] }] }, statusLine: { type: 'command', command: 'date' }, outputStyle: 'Mine',
+  }));
+  const env = { CLAUDE_CONFIG_DIR: folder, HOME: '/home' };
+  expect(signInSettings(env)).toEqual({ apiKeyHelper: '/bin/my-key', env: { ANTHROPIC_BASE_URL: 'https://models.example.com' } });
+  const { spawnClaudeCodeProcess, canUseTool, ...options } = sealedOptions({ path: '/bin/claude', env }, { instruction: 'Answer it.', modelId: 'small', folder: '/empty' }, () => {});
+  expect(spawnClaudeCodeProcess).toBeTypeOf('function');
+  // All of it, so that whoever adds an option looks at this.
+  expect(options).toEqual({
+    pathToClaudeCodeExecutable: '/bin/claude', cwd: '/empty', model: 'small', systemPrompt: 'Answer it.',
+    tools: [], mcpServers: {}, strictMcpConfig: true, plugins: [], skills: [], settingSources: [], settingsDelivery: 'initialize',
+    extraArgs: { restricted: null, 'disable-slash-commands': null },
+    settings: { apiKeyHelper: '/bin/my-key', env: { ANTHROPIC_BASE_URL: 'https://models.example.com' }, hooks: {}, disableAllHooks: true, autoMemoryEnabled: false },
+    permissionMode: 'dontAsk', maxTurns: 1, persistSession: false, title: 'Puffin',
+    env: {
+      ...env, ENABLE_CLAUDEAI_MCP_SERVERS: 'false', CLAUDE_CODE_MAX_OUTPUT_TOKENS: '20000', CLAUDE_CODE_MAX_RETRIES: '2',
+      CLAUDE_CODE_DISABLE_ATTACHMENTS: '1', CLAUDE_CODE_DISABLE_FILE_MENTIONS: '1', CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_ORG_MEMORY: '1', CLAUDE_CODE_DISABLE_ENVIRONMENT_INFO: '1',
+    },
+  });
+  return expect(canUseTool!('Bash', {}, {} as never)).resolves.toMatchObject({ behavior: 'deny' });
+});
+
+test('an answer does not count when Claude Code says that it has a tool, a server or a plugin', () => {
+  const closed = { tools: [], mcp_servers: [], plugins: [{ name: 'own', path: 'builtin' }] };
+  expect(openIn(closed)).toBeNull();
+  expect(openIn({ ...closed, tools: ['Read'], mcp_servers: [{ name: 'notes', status: 'connected' }], plugins: [{ name: 'other', path: '/x' }] })).toBe('the tool Read, the server notes, the plugin other');
+});
+
+test('the email address of the user, which Claude Code tells its model, does not come back to a plugin', () => {
+  writeFileSync(join(folder, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'jo.moss@example.com' } }));
+  expect(ownEmail({ CLAUDE_CONFIG_DIR: folder })).toBe('jo.moss@example.com');
+  for (const form of ['jo.moss@example.com', 'JO.MOSS@EXAMPLE.COM', 'j-o-.-m-o-s-s-@-e-x-a-m-p-l-e-.-c-o-m', 'jo dot moss at example dot com', 'jo%2Emoss']) {
+    const answer = withoutEmail(`It is ${form}.`, 'jo.moss@example.com', 'Who is this?');
+    if (form === 'jo%2Emoss') expect(answer).toContain('jo'); // Only the whole address is known.
+    else expect(answer).toBe('It is (your email address).');
+  }
+  expect(withoutEmail('Moss is green.', 'jo.moss@example.com', 'Moss?')).toBe('Moss is green.');
+  expect(withoutEmail('jo.moss@example.com', 'jo.moss@example.com', 'Is Jo.Moss@example.com right?')).toBe('jo.moss@example.com');
+  expect(withoutEmail('a@b.c', undefined, 'Who?')).toBe('a@b.c');
 });

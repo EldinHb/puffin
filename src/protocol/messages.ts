@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ToolChoice } from './accounts.ts';
-import { FieldValue, From, Plugin, PluginKey, PluginProposal } from './plugins.ts';
+import { FieldValue, From, Plugin, PluginAsk, PluginKey, PluginProposal } from './plugins.ts';
 import { Problem } from './problem.ts';
 import { Access, Agent, AgentMessage, Attachment, Brought, ChangedFile, Chat, ClockTime, Done, FileDiff, Item, Kept, KeptInView, Later, LowRoom, MOST_FILES, MOST_LINKS, Pointed, Program, Project, ProjectRepository, Prompt, Repository, Source, Summary, Task, Turn, WorkerMode } from './records.ts';
 import { LARGEST_PASTED, fileSize } from './sizes.ts';
@@ -453,6 +453,17 @@ export const requests = {
   /** Whether agents have to ask before they use this tool of a plugin. Only after the user chose it. `hash` is the version that they have in view. */
   setPluginTool: { params: z.strictObject({ pluginId: id, hash: id, tool: id, choice: ToolChoice }), result: nothing },
   /**
+   * Whether the user is asked before each question of this plugin to an agent: `outside.asksFirst`. Only after a click of the user.
+   * `hash` is the version that they have in view. An update that wants more, or says something else, sets it to true again.
+   */
+  setPluginAsksFirst: { params: z.strictObject({ pluginId: id, hash: id, asksFirst: z.boolean() }), result: nothing },
+  /** The answer of the user to a `PluginAsk` that "asks". Yes is for this one alone. Refused with "already-answered" when it is gone. */
+  answerPluginAsk: { params: z.strictObject({ askId: id, allowed: z.boolean() }), result: nothing },
+  /** The user stops one that "works". Nothing happens when it is over. */
+  stopPluginAsk: { params: z.strictObject({ askId: id }), result: nothing },
+  /** For the app: this panel is gone, and what it asked ends. */
+  panelClosed: { params: z.strictObject({ panelId: id }), result: nothing },
+  /**
    * What the user fills in for one of `manifest.accounts`: each of its `fill`, and "client" when the plugin names none. An empty one
    * is left out. `isPlain`: their app only has `http://localhost`; only when `mayBePlain`. A change signs out.
    */
@@ -501,12 +512,12 @@ export const requests = {
   removePlugin: { params: z.strictObject({ pluginId: id, isForGood: z.boolean().default(false) }), result: nothing },
   undoRemovePlugin: { params: z.strictObject({ pluginId: id }), result: nothing },
   /** What `name` takes and gives is in the contract of the plugin. Refused with "plugin-off" when it is not on. */
-  callPlugin: { params: z.strictObject({ pluginId: id, name: id, params: z.unknown(), from: From.optional(), /** The user clicked or typed in this panel for it, just now. Only the app knows that. */ byUser: z.boolean().optional() }), result: z.object({ value: z.unknown() }) },
+  callPlugin: { params: z.strictObject({ pluginId: id, name: id, params: z.unknown(), from: From.optional(), /** The user clicked or typed in this panel for it, just now. Only the app knows that. */ byUser: z.boolean().optional(), /** The panel that asks. The app fills it in too. */ panelId: id.optional() }), result: z.object({ value: z.unknown() }) },
   /**
    * Follows a topic of a plugin; its values come as "plugin" messages with this `watchId`, made by the
    * window. It ends with the connection. After a new one, ask again: the first value is complete.
    */
-  watchPlugin: { params: z.strictObject({ watchId: id, pluginId: id, topic: id, params: z.unknown(), from: From.optional() }), result: nothing },
+  watchPlugin: { params: z.strictObject({ watchId: id, pluginId: id, topic: id, params: z.unknown(), from: From.optional(), /** As in `callPlugin`. */ panelId: id.optional() }), result: nothing },
   unwatchPlugin: { params: z.strictObject({ watchId: id }), result: nothing },
   /** Send true each time the user comes back to the window: what follows the disk looks again at once. While it is hidden, nothing looks by itself. */
   setInView: { params: z.strictObject({ isInView: z.boolean() }), result: nothing },
@@ -632,6 +643,8 @@ export const EngineMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('chat'), chatId: id, turns: z.array(Turn), items: z.array(Item) }),
   /** Other branches, or in another state, than the last `loadBranches` for this chat said. Not numbered and not kept: ask again without `looks`. Only for chats that some window asked about. */
   z.object({ type: z.literal('branches'), chatId: id }),
+  /** All questions of plugins to agents that are open now, each time that one comes, goes or is answered. Not numbered and not kept, so that no text of them is stored. */
+  z.object({ type: z.literal('plugin-asks'), asks: z.array(PluginAsk) }),
   /** Sent after loadMessages. */
   z.object({ type: z.literal('messages'), chatId: id, messages: z.array(AgentMessage) }),
   z.object({

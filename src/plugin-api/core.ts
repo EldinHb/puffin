@@ -1,9 +1,11 @@
 import { z } from 'zod';
-import { FieldValue, Place } from '../protocol/index.ts';
+import { FieldValue, Place, Strength } from '../protocol/index.ts';
 import { contract } from './contract.ts';
 
 const id = z.string().min(1);
 const nothing = z.object({});
+/** In characters, of one question to an agent. */
+export const MOST_TO_ASK = 20_000;
 /** With `!` begins what Puffin itself keeps of a plugin, such as its settings. */
 const Key = z.string().min(1).max(100).refine((key) => !key.startsWith('!'), 'This name cannot begin with “!”.');
 
@@ -36,6 +38,17 @@ export const core = contract({
     messages: { permission: 'chats:read', params: z.strictObject({ chatId: id }), result: z.object({ messages: z.array(z.object({ from: z.enum(['user', 'agent']), text: z.string(), at: z.number() })) }) },
     /** Adds text to the reply box of a chat, or of a new one. The user sends it. Only from a panel in which the user is. */
     draft: { permission: 'chats:draft', params: z.strictObject({ chatId: id.nullable(), text: z.string().trim().min(1).max(20_000) }), result: nothing },
+    /**
+     * Asks the agent of the user one thing, and gives its answer. It belongs to no chat. The agent has only this text: no tools, files,
+     * sites or memory of an earlier question. Only from a panel in which the user is, one at a time, 20 in an hour and two minutes for
+     * each. The user reads the text and says yes first, unless they turned that off for this plugin. Then it needs a click or key of
+     * the user in the panel, one for each. Until they answered, every other call of the panel is refused with "busy".
+     */
+    ask: {
+      permission: 'agents:ask',
+      params: z.strictObject({ text: z.string().min(1).max(MOST_TO_ASK).refine((text) => text.trim() !== '', 'This is empty.'), /** "strong" is for what is hard, and uses more of the subscription. */ strength: Strength.default('everyday') }),
+      result: z.object({ /** 50,000 characters at most. What looks like a key is hidden. */ text: z.string() }),
+    },
     /** Puts text on the clipboard, right after a click or key of the user in the panel. Puffin says that this plugin did it. There is no other way to write there. */
     copy: { permission: null, params: z.strictObject({ text: z.string().min(1).max(1_000_000) }), result: nothing },
     /** At most five in an hour. The name of the plugin comes first. */

@@ -1,5 +1,5 @@
 {
-  "version": 27,
+  "version": 28,
   "values": {
     "Change(agent).agent.models[].strength": "everyday | strong",
     "Change(agent).agent.modes[].kind": "ask | auto | edits | full | plan",
@@ -98,7 +98,7 @@
     "Change(chat-restored).workers[].workersMode": "ask | auto | edits | full",
     "Change(done).done.by": "itself | user | yes",
     "Change(done).done.source.kind": "issue | pull-request",
-    "Change(done).done.what": "answer | approve | ask-review | command | link | merge | open | push | read | reopen | reply | review | run | send | solve",
+    "Change(done).done.what": "answer | approve | ask | ask-review | command | link | merge | open | push | read | reopen | reply | review | run | send | solve",
     "Change(done).type": "done",
     "Change(item).type": "item",
     "Change(later).type": "later",
@@ -113,7 +113,7 @@
     "Change(plugin).plugin.manifest.commands[].runs": "true",
     "Change(plugin).plugin.manifest.layout.density": "compact | roomy | standard",
     "Change(plugin).plugin.manifest.layout.sidebar": "left | right",
-    "Change(plugin).plugin.manifest.permissions[]": "agents:tools | agents:words | chats:draft | chats:read | chats:status | commands | files:read | files:write | git:read | git:write | github:read | network | notify",
+    "Change(plugin).plugin.manifest.permissions[]": "agents:ask | agents:tools | agents:words | chats:draft | chats:read | chats:status | commands | files:read | files:write | git:read | git:write | github:read | network | notify",
     "Change(plugin).plugin.manifest.permissions[].right": "commands | files:read | files:write | network",
     "Change(plugin).plugin.manifest.replaces[].screen": "board | files | git | search | start",
     "Change(plugin).plugin.manifest.settings[](choice).type": "choice",

@@ -28,12 +28,22 @@ function sayStatus() {
   before = now;
 }
 
+let asked = new Set<string>();
+
+/** Reads out that a panel waits for an answer, also when nothing of it is in view. */
+function sayAsks() {
+  const open = engineState().pluginAsks.filter(({ state }) => state === 'asks');
+  for (const { id, pluginName, agentName } of open) if (!asked.has(id)) say(`The plugin ${pluginName} asks to use ${agentName}. Answer it in its panel.`);
+  asked = new Set(open.map(({ id }) => id));
+}
+
 /** Keeps the window in step with the engine. */
 export function followEngine() {
   setBlankTest(isUntouched);
   const follow = () => {
     closeGone();
     sayStatus();
+    sayAsks();
   };
   follow();
   subscribe(follow);

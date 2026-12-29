@@ -24,6 +24,7 @@ const TEXTS: [Permission, string][] = [
   ['network', 'Talk to these sites'],
   ['files:read', 'Read these files in the project you use it in'],
   ['chats:read', 'Read what is said in your chats'],
+  ['agents:ask', 'Ask your agent something from its panel. That uses your subscription, and the text goes to the maker of that agent'],
   ['agents:words', 'Give your agents instructions'],
   ['agents:tools', 'Give your agents tools'],
   ['git:write', 'Choose what goes in a commit, without making one'],
@@ -34,7 +35,9 @@ const TEXTS: [Permission, string][] = [
   ['notify', 'Send you notifications'],
 ];
 
-/** What can leave the computer when there is a site to send it to. */
+/** To whom a question to an agent goes. */
+const MAKER = 'the maker of your agent';
+/** What can leave the computer when there is a site to send it to, or an agent to ask. */
 const SENDS: [Permission, string][] = [
   ['files:read', 'files of your project'],
   ['chats:read', 'what is said in your chats'],
@@ -42,6 +45,7 @@ const SENDS: [Permission, string][] = [
   ['github:read', 'issues and pull requests, also private ones'],
   ['commands', 'what these commands print'],
   ['agents:tools', 'what your agents give its tools'],
+  ['agents:ask', 'what an agent answers it'],
 ];
 
 /** Files that often hold keys or passwords. Only the exact name gives one of these to a plugin. */
@@ -97,9 +101,12 @@ export function rightsOf(manifest: Asks, before: Asks | null): RightLine[] {
     const items = [...which].map((one) => ({ text: id.startsWith('files:') ? inWords(one) : one, isNew: isNew(id, one) }));
     return [{ id, text, isNew: isNew(id) || items.some((one) => one.isNew), isMarked: id.startsWith('files:') && [...which].some((one) => HOLDS_KEYS.test(one)), items }];
   });
-  const sends = [...(now.get('network') ?? [])].flatMap((host) =>
-    SENDS.filter(([name]) => canSend(name, manifest)).map(([name, what]) => ({ text: `${what} to ${host}`, isNew: (before !== null && !canSend(name, before)) || isNew('network', host) })),
-  );
+  const isNewTo = (name: Permission) => before !== null && !canSend(name, before);
+  const sends = [
+    ...[...(now.get('network') ?? [])].flatMap((host) => SENDS.filter(([name]) => canSend(name, manifest)).map(([name, what]) => ({ text: `${what} to ${host}`, isNew: isNewTo(name) || isNew('network', host) }))),
+    // What it puts in a question. The answer comes from there.
+    ...(now.has('agents:ask') ? SENDS.filter(([name]) => name !== 'agents:ask' && canSend(name, manifest)).map(([name, what]) => ({ text: `${what} to ${MAKER}`, isNew: isNewTo(name) || isNew('agents:ask') })) : []),
+  ];
   const marked: RightLine[] = sends.length ? [{ id: 'sends', text: 'Together these let it send', isNew: sends.some((one) => one.isNew), isMarked: true, items: sends }] : [];
   const known = before && [...sitesOf(before).values()];
   const sites = [...sitesOf(manifest)].map(([text, way]) => ({ text, isNew: known !== null && !known.includes(way) }));

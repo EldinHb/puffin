@@ -1,7 +1,7 @@
 import type { BridgeEvent } from './bridge.ts';
 import type { Change, Snapshot } from './messages.ts';
 import type { Problem } from './problem.ts';
-import type { Plugin } from './plugins.ts';
+import type { Plugin, PluginAsk } from './plugins.ts';
 import type { Agent, AgentMessage, ApprovalItem, AskItem, Chat, Item, Later, LimitItem, LowRoom, Program, Project, Prompt, PullRequestItem, QuestionItem, Repository, ResultItem, ReviewItem, Summary, Task, Turn, Usage, WatchItem, WorkerMode } from './records.ts';
 import type { Specialist, WithSpecialists } from './specialists.ts';
 import { isSeenLater, statusOf, testsOf, waitWords, type Status } from './status.ts';
@@ -39,6 +39,8 @@ export interface ClientState {
   repositories: Repository[];
   agents: Agent[];
   plugins: Plugin[];
+  /** What panels of plugins ask an agent now: those that wait for a yes, and those that an agent answers. */
+  pluginAsks: PluginAsk[];
   prompts: Prompt[];
   /** In the order of the page. For a lead: `specialistsFor`. */
   specialists: Specialist[];
@@ -63,6 +65,7 @@ export const emptyState: ClientState = {
   repositories: [],
   agents: [],
   plugins: [],
+  pluginAsks: [],
   prompts: [],
   specialists: [],
   withSpecialists: 'ask',
@@ -76,13 +79,13 @@ export const emptyState: ClientState = {
 export function nextState(state: ClientState, event: BridgeEvent): ClientState {
   switch (event.type) {
     case 'offline':
-      return { ...state, connection: state.connection === 'connecting' ? 'connecting' : 'offline', problem: event.problem };
+      return { ...state, connection: state.connection === 'connecting' ? 'connecting' : 'offline', problem: event.problem, pluginAsks: [] }; // The engine withdraws them too.
     case 'stuck':
       return { ...state, problem: event.problem };
     case 'refused':
-      return { ...state, connection: 'offline', problem: event.problem };
+      return { ...state, connection: 'offline', problem: event.problem, pluginAsks: [] };
     case 'welcome':
-      return { ...(event.snapshot ? fromSnapshot(event.snapshot) : state), connection: 'online', problem: null };
+      return { ...(event.snapshot ? fromSnapshot(event.snapshot) : state), connection: 'online', problem: null, pluginAsks: [] }; // Those that are open come right after.
     case 'chat':
       return updateChat(state, event.chatId, (chat) => ({
         ...chat,
@@ -94,6 +97,8 @@ export function nextState(state: ClientState, event: BridgeEvent): ClientState {
       return updateTeam(state, event.chatId, (team) => ({ ...team, messages: event.messages }));
     case 'change':
       return applyChange(state, event.change);
+    case 'plugin-asks':
+      return { ...state, pluginAsks: event.asks };
     case 'plugin':
     case 'plugin-ended':
     case 'branches':

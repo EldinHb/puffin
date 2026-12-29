@@ -33,6 +33,13 @@ test('reading together with a site is a line of its own, marked and first', () =
   expect(lines([files('.env', 'docs/x.md')], null)).toEqual(['files:read MARKED: .env, which often holds keys, docs/x.md']);
 });
 
+test('asking an agent says whose subscription it is and to whom the text goes, also what the plugin can read', () => {
+  expect(rightsOf(manifest(['agents:ask']), null).map(({ text }) => text)).toEqual(['Ask your agent something from its panel. That uses your subscription, and the text goes to the maker of that agent']);
+  expect(lines(['agents:ask', 'chats:read', net('a.example.com')], null)[0]).toBe('sends MARKED: what is said in your chats to a.example.com, what an agent answers it to a.example.com, what is said in your chats to the maker of your agent');
+  // Who could read the chats already now also gives them to an agent.
+  expect(lines(['agents:ask', 'chats:read'], ['chats:read'])[0]).toBe('sends NEW MARKED: what is said in your chats to the maker of your agent NEW');
+});
+
 test('an update asks again for every site, path, command, right or thing in the app that was not agreed, and for nothing else', () => {
   const had = [files('a.json'), net('a.example.com')];
   const before = manifest(had);

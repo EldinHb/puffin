@@ -31,6 +31,8 @@ export interface Showing {
   isThere: boolean;
   /** An agent uses it. */
   isBusy: boolean;
+  /** Puffin draws something of its own in its place. */
+  isUnder?: boolean;
 }
 
 export class Stage {
@@ -109,8 +111,8 @@ export class Stage {
         this.look();
       }, REST);
     }
-    const { isInView, isThere } = this.showing;
-    const isWanted = isInView && isThere && this.isAtRest && width > 0 && height > 0 && !moving.get() && !drag.get() && !this.isCovered(x, y, width, height) && !this.isCutOff(x + width);
+    const { isInView, isThere, isUnder } = this.showing;
+    const isWanted = isInView && isThere && !isUnder && this.isAtRest && width > 0 && height > 0 && !moving.get() && !drag.get() && !this.isCovered(x, y, width, height) && !this.isCutOff(x + width);
     if (isWanted === this.isShown) return;
     this.isShown = isWanted;
     const round = ++this.round;

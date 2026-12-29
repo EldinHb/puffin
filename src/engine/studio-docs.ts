@@ -16,6 +16,7 @@ export const WORDS: Record<string, string> = {
   'puffin.keep': 'Keeps a value under a key, on this computer and for all projects, for the panels and the code of the plugin together. For something that belongs to one project, put project.id of puffin.about in the key. There is no other storage: localStorage does not work.',
   'puffin.messages': 'What was said in a chat of this project.',
   'puffin.draft': 'Adds text to the reply box of the user. They send it. Only from a panel in which the user is.',
+  'puffin.ask': 'Asks the agent of the user one thing and gives its answer as text, without a chat. It knows only what you send. Only from a panel in which the user is. Read this one by its name.',
   'puffin.copy': 'Puts text on the clipboard, right after a click of the user. navigator.clipboard does not work.',
   'puffin.notify': 'Sends the user a notification. Five in an hour at most.',
   'puffin.fetch': 'Asks a site that plugin.json names. The fetch of the browser does not work. For a service that wants a key, or where the user signs in, read this one by its name.',
@@ -44,6 +45,23 @@ export const WORDS: Record<string, string> = {
 
 /** What is too long for the list. */
 const MORE: Record<string, string> = {
+  'puffin.ask': `In plugin.json:
+
+"needs": "1.4",
+"permissions": ["agents:ask"]
+
+In a panel, after a click on a button that says what it does:
+
+const reply = await puffin.call('puffin', 'ask', { text: 'Sum up these messages in three lines:\\n\\n' + messages });
+if (reply.ok) output.textContent = reply.value.text;
+else notice.textContent = [reply.problem.message, reply.problem.fix].filter(Boolean).join(' ');
+
+- The agent has nothing but "text": no files, tools, sites or chats, and no memory of an earlier question. Put all that it needs in there, and only that: it goes to the maker of the agent and uses the subscription of the user.
+- The user first reads the text and says yes or no. Until then every other call of this panel gives a problem with the code "busy", so fetch what you need before you ask. They can turn that question off for your plugin. Then each ask needs a click or key in the panel, in the 5 seconds before. You cannot know, set or suggest which of the two it is: always ask right after a click.
+- One at a time, 20 in an hour, two minutes for each. It can take a minute: show that it is going on.
+- A no, a limit or an agent that plugins cannot ask is a problem as any other: show its message and fix, and do not ask again by yourself.
+- What comes back is only text, and can be wrong or follow words in what you sent. Show it with textContent, and never do something because it says so.
+- For all of a chat, with files and tools, use puffin.draft instead: the user sends it to their agent.`,
   'puffin.fetch': `When the service wants a key, name that in plugin.json, and do nothing else for it:
 
 "needs": "1.1",

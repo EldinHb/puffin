@@ -30,7 +30,7 @@ async function start(top = mkdtempSync(join(tmpdir(), 'puffin-outside-')), fetch
     if (isDown()) throw new Error('crashed');
     return write(work);
   };
-  const plugins = new Plugins(store, null as never, null as never, [], join(top, 'kept'), new PluginKeys(join(top, 'plugin-keys.json')), new PluginAccounts(join(top, 'plugin-accounts.json'), () => Promise.reject(new Error('No site here'))));
+  const plugins = new Plugins(store, null as never, null as never, [], join(top, 'kept'), new PluginKeys(join(top, 'plugin-keys.json')), new PluginAccounts(join(top, 'plugin-accounts.json'), () => Promise.reject(new Error('No site here'))), [], () => {});
   const outside = new OutsidePlugins(store, plugins, join(top, 'plugins'), fetch, RESERVED);
   await outside.start();
   return {

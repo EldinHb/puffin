@@ -1,4 +1,4 @@
-import { ProblemError, type PanelEvent, type PanelMethod, type PanelParams, type PanelResult, type Plugin } from '../../../protocol/index.ts';
+import { ProblemError, type PanelEvent, type PanelMethod, type PanelParams, type PanelResult, type Plugin, type PluginAsk } from '../../../protocol/index.ts';
 import { engineState, onPluginNotice } from '../../client.ts';
 import { openNewChat } from '../../chat/actions.ts';
 import { addFromPlugin } from '../../chat/drafts.ts';
@@ -33,6 +33,9 @@ export interface Shown {
 
 /** The panels that are open, by the id that the app gave them. */
 export const shown = new Map<string, Shown>();
+
+/** Whether a panel in this part of the window waits for an answer. */
+export const asksIn = (place: HTMLElement | null, asks: PluginAsk[]) => asks.some(({ panelId, state }) => state === 'asks' && !!place?.contains(shown.get(panelId)?.element ?? null));
 
 export const nameOfPlugin = (pluginId: string) => engineState().plugins.find(({ id }) => id === pluginId)?.manifest.name ?? 'A plugin';
 

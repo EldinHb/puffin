@@ -51,7 +51,8 @@ export interface ServerOptions {
   /** Null when they are not all there any more. */
   changesSince: (seq: number) => NumberedChange[] | null;
   /** A window connected. */
-  onConnected: () => void;
+  /** `send` is to this window alone. */
+  onConnected: (send: (message: EngineMessage) => void) => void;
   /** An app of another version wants this engine to make room. */
   onReplaced: () => void;
   onDamaged: () => void;
@@ -97,7 +98,7 @@ export class EngineServer {
   }
 
   /** To all windows, not numbered and not kept. */
-  tell(message: Extract<EngineMessage, { type: 'branches' }>) {
+  tell(message: Extract<EngineMessage, { type: 'branches' | 'plugin-asks' }>) {
     for (const socket of this.followers) send(socket, message);
   }
 
@@ -158,7 +159,7 @@ export class EngineServer {
     send(socket, { type: 'welcome', seq, snapshot: changes ? null : this.options.snapshot() });
     for (const change of changes ?? []) send(socket, { type: 'change', ...change });
     this.followers.add(socket);
-    this.options.onConnected();
+    this.options.onConnected((message) => send(socket, message));
   }
 
   private async answer(socket: Socket, message: unknown) {

@@ -42,6 +42,7 @@ export function checkPlugin({ files, fault }: PluginFiles, reserved: { id: strin
     checkAdds(manifest, files, say);
     checkAgent(manifest, files, say);
     checkKeys(manifest, say);
+    checkNeeds(manifest, say);
     checkAccounts(manifest, say);
     checkRights(manifest, (where, message) => say('error', where, message));
   }
@@ -242,6 +243,11 @@ function checkRights({ permissions }: Manifest, fault: Fault) {
 const NOT_FOR_KEYS = /^(host|connection|keep-alive|content-.*|transfer-encoding|te|trailer|upgrade|expect|cookie2?|set-cookie|origin|referer|user-agent|accept.*|via|forwarded|range|if-.*|date|sec-.*|proxy-.*|x-(forwarded|real|original|http-method|rewrite|host).*)$/;
 /** A field for a key that the plugin itself would read. */
 const ASKS_KEY = /\b(api[\s_-]?key|access[\s_-]?key|token|secret|password|passphrase|credentials?)\b/i;
+
+/** The rights that came later. The older ones have no number. */
+function checkNeeds({ permissions, needs }: Manifest, say: (level: Finding['level'], where: string, message: string) => void) {
+  if (askedBy(permissions).has('agents:ask') && !/^1\.([4-9]|\d\d)/.test(needs ?? '')) say('warning', 'plugin.json: needs', `Say "needs": "1.4", because asking an agent came with that. An older ${PRODUCT} then says so.`);
+}
 
 function checkKeys({ keys, permissions, settings, needs }: Manifest, say: (level: Finding['level'], where: string, message: string) => void) {
   const fault = (where: string, message: string) => say('error', `plugin.json: keys.${where}`, message);

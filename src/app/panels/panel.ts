@@ -57,6 +57,8 @@ export class Panel {
   private readonly asking: NodeJS.Timeout;
   private hasEnded = false;
   private calls = 0;
+  /** It asked an agent something, which ends with it. */
+  private hasAsked = false;
   private left = BURST;
   /** What ends each thing that it follows, by the number that its preload gave. Null while it is starting. */
   private readonly followed = new Map<number, (() => void) | null>();
@@ -130,6 +132,7 @@ export class Panel {
     clearInterval(this.asking);
     for (const stop of this.followed.values()) stop?.();
     this.followed.clear();
+    if (this.hasAsked) void this.engine()?.ask('panelClosed', { panelId: this.id }).catch(() => {}); // Without a connection the engine knows.
     if (this.page.isDestroyed()) return;
     // One that is busy without end would go on for seconds.
     this.page.forcefullyCrashRenderer();
@@ -175,10 +178,13 @@ export class Panel {
     if (isDraft && !this.isOfUser) throw new ProblemError('no-access', 'A plugin can only put text in your reply box while you use its panel.');
     const isCopy = isReal && pluginId === CORE && name === 'copy';
     if (isCopy && (!this.isOfUser || Date.now() - this.usedAt > USED)) throw new ProblemError('no-access', 'A plugin can only copy something right after you clicked or typed in its panel.');
+    const isAsk = isReal && pluginId === CORE && name === 'ask';
+    if (isAsk && !this.isOfUser) throw new ProblemError('no-access', 'A plugin can only ask an agent while you use its panel.');
     // The engine refuses what is not of the user, with the reason. Its own code cannot send for a panel, so a click counts for this request alone.
-    const byUser = isReal && pluginId === CORE && name === 'fetch' && sendsAsUser((params ?? {})) && this.isOfUser && this.sentFor !== this.usedAt && Date.now() - this.usedAt <= USED;
+    const byUser = (isAsk || (isReal && pluginId === CORE && name === 'fetch' && sendsAsUser((params ?? {})))) && this.isOfUser && this.sentFor !== this.usedAt && Date.now() - this.usedAt <= USED;
     if (byUser) this.sentFor = this.usedAt;
-    const { value } = await engine.ask('callPlugin', { pluginId, name, params, from: this.from, ...(byUser && { byUser }) });
+    this.hasAsked ||= isAsk;
+    const { value } = await engine.ask('callPlugin', { pluginId, name, params, from: this.from, panelId: this.id, ...(byUser && { byUser }) });
     if (isCopy) {
       await clipboard.writeText((params as { text: string }).text);
       this.around.tell({ type: 'copied' });
@@ -195,7 +201,7 @@ export class Panel {
       if (this.followed.has(number) && !this.page.isDestroyed()) this.page.send(name, number, value);
     };
     try {
-      const stop = await engine.watch({ pluginId, topic, params, from: this.from }, (value) => send('value', value), (problem) => {
+      const stop = await engine.watch({ pluginId, topic, params, from: this.from, panelId: this.id }, (value) => send('value', value), (problem) => {
         send('over', problem);
         this.followed.delete(number);
       });

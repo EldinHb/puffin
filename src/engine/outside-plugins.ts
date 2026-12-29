@@ -352,6 +352,8 @@ export class OutsidePlugins {
       keys: {},
       accounts: {},
       tools: {},
+      asksFirst: true,
+      asked: null,
       shown: [],
       removed,
     };

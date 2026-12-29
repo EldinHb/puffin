@@ -54,6 +54,19 @@ test('another byte or name is another plugin, and what belongs to git or the Fin
   expect((await read()).hash).toBe(hash);
 });
 
+test('a plugin that asks an agent needs 1.4, and cannot say anything about the question before it', async () => {
+  for (const needs of [undefined, '1.3']) {
+    manifest({ permissions: ['agents:ask'], needs });
+    expect(await wrong()).toMatch(/^warning plugin.json: needs: Say "needs": "1.4", because asking an agent came with that/);
+  }
+  manifest({ permissions: ['agents:ask'], needs: '1.4' });
+  expect(await wrong()).toBe('');
+  for (const field of ['asksFirst', 'asksFreely']) {
+    manifest({ permissions: ['agents:ask'], needs: '1.4', [field]: false });
+    expect(await wrong()).toBe(`error plugin.json: Puffin does not know “${field}” here.`);
+  }
+});
+
 test('what is wrong is said with its place, and what to do', async () => {
   expect(await wrong()).toBe('error plugin.json: This file is missing. It says what the plugin is.');
   put({ 'plugin.json': '{ "id": ' });

@@ -1,8 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { toProblem, type Plugin, type Problem } from '../../../protocol/index.ts';
+import { toProblem, type Plugin, type PluginAsk, type Problem } from '../../../protocol/index.ts';
+import { request, useEngine } from '../../client.ts';
 import { Icon } from '../../components/Icon.tsx';
+import { cx } from '../../lib/text.ts';
 import { iconOf, turn } from '../../manage/manage.ts';
 import { Stage } from '../stage.ts';
+import { AskQuestion } from './AskQuestion.tsx';
 import { askPanel, shown, tellPanel, type PanelPlace } from './panels.ts';
 
 /** Where the user has it open. All that it can ask is about this. */
@@ -30,15 +33,32 @@ interface PanelProps {
 /** A screen of a plugin from outside, below a bar that is always Puffin's. */
 export function Panel({ plugin, children, ...rest }: PanelProps) {
   const { name } = plugin.manifest;
+  const [panelId, setPanelId] = useState<string | null>(null);
+  const ask = useAskOf(panelId);
+  const stop = (ask: PluginAsk, button: HTMLElement) => {
+    button.closest('.webview')!.querySelector<HTMLElement>('.webbody')!.focus(); // The button goes away with what it stops.
+    // One that just ended is not there to stop.
+    request('stopPluginAsk', { askId: ask.id }).catch(() => {});
+  };
   return (
     <div className="webview">
       <div className="panelbar">
         <Icon name={iconOf(plugin.manifest)} />
         <b dir="auto">{name}</b>
         <small>Plugin</small>
+        {ask?.state === 'works' && (
+          <>
+            <span className="asking" role="status">
+              {ask.agentName} is answering…
+            </span>
+            <button type="button" className="text" onClick={({ currentTarget }) => stop(ask, currentTarget)}>
+              Stop
+            </button>
+          </>
+        )}
         {children}
       </div>
-      <PanelView pluginId={plugin.id} hash={plugin.outside!.hash} name={name} {...rest}>
+      <PanelView pluginId={plugin.id} hash={plugin.outside!.hash} name={name} onPanel={setPanelId} {...rest}>
         <button type="button" className="text" onClick={() => void turn(plugin, false)}>
           Turn off
         </button>
@@ -46,6 +66,8 @@ export function Panel({ plugin, children, ...rest }: PanelProps) {
     </div>
   );
 }
+
+const useAskOf = (panelId: string | null) => useEngine(({ pluginAsks }) => pluginAsks.find((one) => one.panelId === panelId));
 
 interface PanelViewProps extends Omit<PanelProps, 'plugin'> {
   pluginId: string;
@@ -57,12 +79,14 @@ interface PanelViewProps extends Omit<PanelProps, 'plugin'> {
   isWaiting?: boolean;
   /** It is there, or it never will be. */
   onThere?: () => void;
+  /** Which one the app opened, or null when it is gone. */
+  onPanel?: (panelId: string | null) => void;
   /** Beside "Reload", when it ended. */
   children?: ReactNode;
 }
 
 /** The screen itself. It is a view of the app, which lies over this. */
-export function PanelView({ pluginId, hash, name, file, origin: { projectId, chatId }, text = null, isInView, opens = null, isBeside, isOther = false, isWaiting = false, onThere, children }: PanelViewProps) {
+export function PanelView({ pluginId, hash, name, file, origin: { projectId, chatId }, text = null, isInView, opens = null, isBeside, isOther = false, isWaiting = false, onThere, onPanel, children }: PanelViewProps) {
   const element = useRef<HTMLDivElement>(null);
   const picture = useRef<HTMLImageElement>(null);
   const stage = useRef<Stage | null>(null);
@@ -77,6 +101,10 @@ export function PanelView({ pluginId, hash, name, file, origin: { projectId, cha
   // Each takes room, so one that nobody looked at does not begin. After that it stays as it is.
   const [wasInView, setWasInView] = useState(isInView);
   if (isInView && !wasInView) setWasInView(true);
+  const ask = useAskOf(panelId);
+  const isAsking = ask?.state === 'asks';
+  const asking = useRef(isAsking);
+  useEffect(() => onPanel?.(panelId), [onPanel, panelId]);
 
   useEffect(() => {
     if (!wasInView) return;
@@ -117,7 +145,7 @@ export function PanelView({ pluginId, hash, name, file, origin: { projectId, cha
   useLayoutEffect(() => {
     if (!panelId) return;
     const own = (stage.current = new Stage({ place: (at) => tellPanel('place', { panelId, at }), still: async () => (await askPanel('still', { panelId })).picture }, element.current!, picture.current!));
-    own.set({ isInView: inView.current, isThere: true, isBusy: false });
+    own.set({ isInView: inView.current, isThere: true, isBusy: false, isUnder: asking.current });
     return () => {
       own.end();
       stage.current = null;
@@ -125,8 +153,13 @@ export function PanelView({ pluginId, hash, name, file, origin: { projectId, cha
   }, [panelId]);
   useLayoutEffect(() => {
     inView.current = isSeen;
-    stage.current?.set({ isInView: isSeen, isThere: true, isBusy: false });
-  }, [isSeen]);
+    asking.current = isAsking;
+    stage.current?.set({ isInView: isSeen, isThere: true, isBusy: false, isUnder: isAsking });
+  }, [isSeen, isAsking]);
+  // For what stands behind the question, also when nobody saw it go.
+  useEffect(() => {
+    if (isAsking) stage.current?.changed();
+  }, [isAsking]);
   useEffect(() => {
     there.current = onThere;
   }, [onThere]);
@@ -145,14 +178,15 @@ export function PanelView({ pluginId, hash, name, file, origin: { projectId, cha
     element.current!.focus();
   };
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== 'Enter' || event.target !== event.currentTarget || !panelId) return;
+    if (event.key !== 'Enter' || event.target !== event.currentTarget || !panelId || isAsking) return;
     event.preventDefault();
     tellPanel('focus', { panelId });
   };
 
   return (
-    <div ref={element} className="webbody" role="group" aria-label={panelId ? `${name}. Enter goes into it.` : name} aria-busy={wasInView && !panelId && !problem} tabIndex={problem ? -1 : 0} data-first={(!problem && !isBeside) || undefined} onKeyDown={onKeyDown}>
+    <div ref={element} className={cx('webbody', isAsking && 'asked')} role="group" aria-label={panelId && !isAsking ? `${name}. Enter goes into it.` : name} aria-busy={wasInView && !panelId && !problem} tabIndex={problem || isAsking ? -1 : 0} data-first={(!problem && !isBeside && !isAsking) || undefined} onKeyDown={onKeyDown}>
       <img ref={picture} className="still" alt="" hidden={!panelId} />
+      {isAsking && <AskQuestion key={ask.id} ask={ask} isInView={isSeen} panel={element} />}
       {problem && (
         <div className="empty" role="alert">
           <h2>{problem.message}</h2>

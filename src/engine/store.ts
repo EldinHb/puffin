@@ -158,6 +158,8 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   '',
   // Nothing is different in the tables. Workers of a team can ask as little as in Full access, and an older app does not know that word.
   '',
+  // Nothing is different in the tables. A plugin can have the right to ask an agent, and the record of what was done says when it did.
+  '',
 ];
 
 /** An app with a lower one does not open the database. See "What an older version can read" in docs/development.md. */

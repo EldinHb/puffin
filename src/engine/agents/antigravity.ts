@@ -81,6 +81,9 @@ interface HookInput {
 }
 
 export class AntigravityAgent implements AgentAdapter {
+  readonly id = 'antigravity';
+  /** Tried with 1.6.4: nothing takes a tool away. Our hook can refuse one, but the model still has them, and the GEMINI.md of the user. */
+  readonly cannotAnswer = 'always gives its model all its tools, and your own instructions';
   readonly seesVideo = true;
   readonly mixesVoices = true;
   readonly saysWhatItRead = true;
