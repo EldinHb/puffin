@@ -43,28 +43,39 @@ export function watch(home: Home, ask: () => void, onChange: (isStuck: boolean) 
   };
 }
 
-/** Ends the engine at once, also one that does not listen any more. */
-export async function endEngine(home: Home) {
-  const pid = await enginePid(home);
-  if (pid === null) return;
+/** Ends this engine at once, also one that does not listen any more. */
+export async function endEngine(home: Home, pid: number) {
+  if (!(await isEngine(home, pid))) return;
   host.end(pid);
-  while ((await enginePid(home)) !== null) await sleep(50);
+  while (await isEngine(home, pid)) await sleep(50); // Only this one: another can be starting in its place.
 }
 
-/** Null when the process with the number that the engine wrote down is not an engine of this data folder. */
-async function enginePid(home: Home): Promise<number | null> {
+/** Null when nobody can be sure which process is the engine of this data folder. */
+export async function enginePid(home: Home): Promise<number | null> {
+  const written = writtenPid(home);
+  if (written !== null && (await isEngine(home, written))) return written;
+  // One of an earlier version only writes it down when it is ready. It has the lock already. Whoever else has that file
+  // open can be the one that holds it, so then nobody knows.
+  const [holder, ...others] = ((await host.openedBy(join(home.folder, 'engine.lock'))) ?? []).filter((pid) => pid !== process.pid);
+  return holder !== undefined && !others.length && (await isEngine(home, holder)) ? holder : null;
+}
+
+function writtenPid(home: Home): number | null {
   try {
     const pid = Number(readFileSync(join(home.folder, 'engine.pid'), 'utf8'));
-    if (!Number.isInteger(pid) || pid <= 1) return null;
-    const command = await host.commandOf(pid);
-    return command?.includes('engine.js') && command.includes(home.socketPath) ? pid : null;
+    return Number.isInteger(pid) && pid > 1 ? pid : null;
   } catch {
     return null;
   }
 }
 
+async function isEngine(home: Home, pid: number) {
+  const command = await host.commandOf(pid);
+  return command !== null && command.includes('engine.js') && command.includes(home.socketPath);
+}
+
 /** How much it used until now. Null when it is not there. */
-export async function processorTime(home: Home): Promise<string | null> {
+async function processorTime(home: Home): Promise<string | null> {
   const pid = await enginePid(home);
   return pid === null ? null : host.processorTime(pid);
 }

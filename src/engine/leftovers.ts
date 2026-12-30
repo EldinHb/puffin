@@ -372,10 +372,13 @@ export async function endLeftBehind(store: Store, stay: AgentProcess[] = []) {
   const staying = new Set(stay.map(keyOf));
   const records = store.processes().filter((one) => !staying.has(keyOf(one)));
   const marked = await markedWith(records.flatMap(({ mark }) => (mark && !stay.some((one) => one.mark === mark) ? mark : []))).catch((error: unknown) => (logFault('looking for processes', error), []));
-  const known = new Set(records.map(keyOf));
-  const others = marked.filter((one) => !known.has(keyOf(one)));
+  // One can have become another program just before the crash. Then it goes on under what it is now.
+  const exactly = (one: AgentProcess) => `${keyOf(one)} ${one.group} ${one.program}`;
+  const known = new Set(records.map(exactly));
+  const others = marked.filter((one) => !known.has(exactly(one)) && !staying.has(keyOf(one)));
+  const renewed = new Set(others.map(keyOf));
   store.write(() => others.forEach((one) => store.addProcess(one)));
-  await endProcesses(store, [...records, ...others], stay);
+  await endProcesses(store, [...records.filter((one) => !renewed.has(keyOf(one))), ...others], stay);
 }
 
 /** Ends these processes with everything in their groups, but for a group with something that has to stay, and forgets each one only when it is gone. */

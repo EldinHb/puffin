@@ -345,6 +345,20 @@ test('a command that nobody saw, and whose agent is gone, is ended with the turn
   store.close();
 });
 
+test('one that became another program just before a crash is ended by the next engine', async () => {
+  const store = new Store(mkdtempSync(join(folder, 'became-')));
+  vi.useFakeTimers({ toFake: ['setInterval'] });
+  const child = spawnRecorded(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {}, (pid) => void new ProcessTree(store, pid));
+  vi.useRealTimers();
+  const pid = child.pid!;
+  const { program } = store.processes()[0]!;
+  await eventually(() => expect(identify(pid)?.program).not.toBe(program));
+  await endLeftBehind(store);
+  expect(isAlive(pid)).toBe(false);
+  expect(store.processes()).toEqual([]);
+  store.close();
+});
+
 test('an agent that is killed is looked at first, so also a program of macOS that it just started is ended', async () => {
   const store = new Store(mkdtempSync(join(folder, 'killed-')));
   const { tree, leader, pid } = await unseen(store, ['/bin/sleep', '42'], false);

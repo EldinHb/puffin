@@ -8,7 +8,7 @@ import { host } from '../platform/index.ts';
 import { ProblemError, type Problem } from '../protocol/index.ts';
 import { withoutNodeSettings } from '../system/node-settings.ts';
 import { startProblem } from '../system/problems.ts';
-import { endEngine, processorTime } from './engine-process.ts';
+import { endEngine, enginePid } from './engine-process.ts';
 import type { Home } from './home.ts';
 
 // Finds the engine, or starts it. There is one for each data folder: it holds a lock from before it is ready until it
@@ -30,11 +30,18 @@ const NOT_READY: Problem = {
   message: 'Puffin is still getting ready.',
   fix: 'It puts things in order from last time. It opens by itself, so you do not have to do anything.',
 };
-const HANGS_AT_START: Problem = { code: 'engine-hangs', message: 'Puffin does not get ready.', fix: 'The engine has started and does nothing. Restart it to try again.' };
-const TAKES_LONG: Problem = {
+const RESTART_OR_WAIT = 'Waiting a little longer can be enough. Or restart the engine, then it begins again.';
+const HANGS_AT_START: Problem = {
   code: 'engine-hangs',
+  message: 'Puffin is not ready yet, and nothing seems to happen.',
+  fix: `It can be waiting for your disk or for another program. ${RESTART_OR_WAIT}`,
+};
+const TAKES_LONG: Problem = { code: 'engine-hangs', message: 'Getting ready takes much longer than usual.', fix: RESTART_OR_WAIT };
+/** Nothing is ended on a guess, so then there is no button. */
+const TAKES_LONG_ELSEWHERE: Problem = {
+  code: 'offline',
   message: 'Getting ready takes much longer than usual.',
-  fix: 'Puffin is still busy with it. Wait a little longer, or restart the engine. Then it begins again.',
+  fix: 'Something else uses the data of Puffin, and Puffin cannot tell for certain what it is. It opens as soon as that is done. If it stays like this, restart your computer.',
 };
 
 export const didNotStart = (home: Home): Problem => ({
@@ -55,13 +62,14 @@ const isRunning = (engine: ChildProcess | null) => engine?.pid !== undefined && 
  */
 export async function connectOrStart(home: Home, stopped: AbortSignal, onWait: (problem: Problem, isStuck: boolean) => void, start: (home: Home) => ChildProcess = startEngine): Promise<Socket | null> {
   let told: Problem | null = null;
-  const tell = (problem: Problem) => problem !== told && onWait((told = problem), problem !== NOT_READY);
+  const tell = (problem: Problem) => problem !== told && onWait((told = problem), problem.code === 'engine-hangs');
   // They count what this was awake for, because a computer can sleep.
   let waited = 0;
   let still = 0;
   let sinceLook = 0;
-  let last = Date.now();
+  let last = performance.now(); // The clock of the computer can be set back.
   let used: string | null = null;
+  let isFound = false;
   /** The one that this started or waited for. Only when that one ended, there is a reason to tell. */
   let engine = isRunning(started) ? started : null;
   while (!stopped.aborted) {
@@ -79,19 +87,21 @@ export async function connectOrStart(home: Home, stopped: AbortSignal, onWait: (
       if (told) tell(NOT_READY);
     }
 
-    const passed = Math.min(Date.now() - last, 1000);
-    last = Date.now();
+    const passed = Math.min(performance.now() - last, 1000);
+    last = performance.now();
     waited += passed;
     still += passed;
     sinceLook += passed;
     if (sinceLook >= 1000) {
       sinceLook = 0;
-      const uses = await processorTime(home);
+      const pid = await enginePid(home);
+      isFound = pid !== null;
+      const uses = pid === null ? null : await host.processorTimeOfAll(pid); // It can wait for a git that it started.
       if (uses === null || uses !== used) still = 0; // Who cannot be found is not called still.
       used = uses;
     }
     if (still >= START_TIMES.still) tell(HANGS_AT_START);
-    else if (waited >= START_TIMES.long) tell(TAKES_LONG);
+    else if (waited >= START_TIMES.long) tell(isFound || isRunning(engine) ? TAKES_LONG : TAKES_LONG_ELSEWHERE);
     else if (waited >= START_TIMES.slow) tell(NOT_READY);
     await sleep(START_TIMES.look);
   }
@@ -100,9 +110,12 @@ export async function connectOrStart(home: Home, stopped: AbortSignal, onWait: (
 
 /** Ends the engine at once, also one that is not ready yet. */
 export async function endStarting(home: Home) {
-  ended = started;
-  await endEngine(home);
-  if (isRunning(started)) host.end(started!.pid!); // It did not come as far as writing down who it is.
+  // As soon as it is gone, `connectOrStart` starts another in its place. That one stays.
+  const mine = isRunning(started) ? started : null;
+  ended = mine;
+  const pid = await enginePid(home);
+  if (pid !== null && (started === mine || pid !== started?.pid)) await endEngine(home, pid);
+  if (mine && isRunning(mine)) host.end(mine.pid!); // It did not come as far as writing down who it is.
 }
 
 /** Whether an engine has this data folder. It asks for a moment, and never waits. */

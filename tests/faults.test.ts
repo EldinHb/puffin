@@ -207,10 +207,10 @@ test('an engine that stands still is noticed within seconds, and one that is bus
     expect(still.heard).toEqual([true, false]);
     await new Promise((resolve) => setTimeout(resolve, 2000));
     expect(busy.heard).toEqual([]);
-    await endEngine(still.home);
+    await endEngine(still.home, still.engine.pid!);
     await eventually(() => expect(still.engine.signalCode).toBe('SIGKILL'));
     // The number of a process that is not our engine is left alone.
-    await endEngine({ ...busy.home, socketPath: '/another/engine.sock' });
+    await endEngine({ ...busy.home, socketPath: '/another/engine.sock' }, busy.engine.pid!);
     expect(busy.engine.signalCode).toBeNull();
   } finally {
     for (const { engine, life } of [still, busy]) {

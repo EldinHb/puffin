@@ -280,6 +280,10 @@ export interface Host {
   commandOf(pid: number): Promise<string | null>;
   /** Another text when it used more. Null when nobody can tell. */
   processorTime(pid: number): Promise<string | null>;
+  /** The same for this one together with all that came from it. */
+  processorTimeOfAll(pid: number): Promise<string | null>;
+  /** Everything of this user that has the file open. Null when nobody can tell. */
+  openedBy(path: string): Promise<number[] | null>;
   /** At once, also one that does not listen any more. */
   end(pid: number): void;
 }

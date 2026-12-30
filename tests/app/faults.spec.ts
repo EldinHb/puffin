@@ -149,7 +149,7 @@ test('an engine that is not ready yet is waited for, and one that never gets rea
     const title = puffin.page.getByRole('heading');
     await expect(title).toHaveText('Puffin is still getting ready.', { timeout: 8000 });
     await expect(puffin.page.getByRole('button', { name: 'Restart the engine' })).toHaveCount(0);
-    await expect(title).toHaveText('Puffin does not get ready.', { timeout: 20_000 });
+    await expect(title).toHaveText('Puffin is not ready yet, and nothing seems to happen.', { timeout: 20_000 });
     const log = join(puffin.home, 'engine.log');
     expect(existsSync(log) ? readFileSync(log, 'utf8') : '').toBe(''); // No other engine tried.
     expect(slow.exitCode).toBeNull();
