@@ -36,9 +36,9 @@ Brief -> Plan -> Build -> Check -> Accept.
 
 ## Permissions (decided after the user's first try)
 - Puffin works like Claude Code in the user's terminal, with their own logins, rules and tools.
-- Each chat has a mode: Ask, Accept edits, Plan, Auto or Full access.
+- Each chat has a mode: Ask, Accept edits, Plan, Auto or Full access. Auto is the agent's own: its own check decides what runs, and Puffin adds no question to it (decided by the user); only the browser asks once for each site where the user signed in, as in Full access. Who has no Auto of its own is offered **Auto with Puffin's safeguards**, a mode of its own that says so, with safeguards that the user can turn off one by one.
 - The sandbox is a choice per project, off by default.
-- The agents of a team ask at most as much less as the user chose by name: Ask, Accept edits, Auto or Full access (decided by the user, knowing the risks in `docs/teams.md` section 7). Never because of the mode of the lead, and never by an agent.
+- The agents of a team ask at most as much less as the user chose by name: Ask, Accept edits, Auto, Auto with Puffin's safeguards or Full access (decided by the user, knowing the risks in `docs/teams.md` section 7). Never because of the mode of the lead, and never by an agent.
 
 ## Board
 The kanban board is a view of these same tasks, not a second system.

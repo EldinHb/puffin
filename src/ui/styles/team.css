@@ -45,7 +45,11 @@
 
 .howmuch { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .howmuch p { display: flex; gap: 8px; }
-.howmuch .ic { width: 18px; height: 18px; flex: none; margin-top: 2px; }
+.howmuch p .ic { width: 18px; height: 18px; flex: none; margin-top: 2px; }
+.howmuch .asks { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; max-width: 100%; }
+.howmuch .chip { max-width: 100%; }
+.howmuch .chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.howmuch .fullask { align-self: stretch; }
 
 /* How much is done. The part that is, is a wave for as long as somebody works. */
 .wave { height: 10px; position: relative; background: linear-gradient(var(--surface-container-highest), var(--surface-container-highest)) center / 100% 3px no-repeat; }

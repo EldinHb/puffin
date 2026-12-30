@@ -146,7 +146,7 @@ test('codex: a plan changes nothing, can be sent back, and is then carried out i
   expect(real.text()).toContain('Carried out.');
 });
 
-test('codex: in Auto another model judges what leaves the project, and a push still asks the user', async ({ codex: real }) => {
+test('codex: in Auto another model judges what leaves the project, also a push, and Puffin asks nothing', async ({ codex: real }) => {
   real.modeId = 'auto';
   real.write('.gitignore', '.env\n');
   real.write('.env', 'KEY=1\n');
@@ -157,31 +157,13 @@ test('codex: in Auto another model judges what leaves the project, and a push st
     { review: (text) => (text.includes(`"${'touch'} ${denied}`) || text.lastIndexOf(denied) > text.lastIndexOf(outside) ? 'deny' : 'allow') },
   );
   await real.start('Go.');
-  const items = await real.answerAll(({ detail }) => detail.includes('push'));
+  expect(await real.answerAll(false)).toEqual([]);
   await real.until('Done');
-  expect(items.map(({ detail }) => detail)).toEqual(['rm .env', 'git push origin main']);
   expect(real.git('log', '-1', '--format=%s').trim()).toBe('Fix it');
-  expect(real.has('.env')).toBe(true);
+  expect(real.has('.env')).toBe(false);
   expect([existsSync(outside), existsSync(denied)]).toEqual([true, false]);
   expect(real.pushed()).toBe('main\n');
   expect(real.output(`touch ${denied}`)).toContain('did not allow this');
-});
-
-test('codex: a yes in Auto runs nothing by itself, so a push that the agent splits off asks again and goes out once', async ({ codex: real }) => {
-  real.modeId = 'auto';
-  const both = 'git commit -q --allow-empty -m "Once" && git push origin HEAD';
-  await real.openCodex([[run(both)], [run('git commit -q --allow-empty -m "Once"')], [run('git push origin HEAD')], [runOutside('git push origin HEAD')]]);
-  await real.start('Go.');
-  const seen: string[] = [];
-  const items = await real.answerAll(() => {
-    seen.push(`${real.pushed()}${real.git('log', '--format=%s').split('\n').filter((line) => line === 'Once').length}`);
-    return true;
-  });
-  await real.until('Done');
-  expect(items.map(({ detail }) => detail)).toEqual([both, 'git push origin HEAD']);
-  expect(seen).toEqual(['0', '1']); // Nothing was pushed before the second question, and the first command did not commit.
-  expect(real.git('log', '--format=%s').split('\n').filter((line) => line === 'Once')).toHaveLength(1);
-  expect(real.pushed()).toMatch(/^puffin\/\S+\n$/);
 });
 
 test('codex: in the sandbox work in the project is free, git works, and leaving it asks', async ({ codex: real }) => {
@@ -381,16 +363,21 @@ test('codex: leaving Auto during a turn counts at once, and going to it has to w
   real.write('.gitignore', '.env\n');
   real.write('.env', 'KEY=1\n');
   const outside = join(real.home, 'outside.txt');
-  await real.openCodex([[run('rm .env')], [runOutside(`touch ${outside}`)], [run('node -p 40+2')]], { review: () => 'allow' });
+  // The question of the agent holds the turn until the mode is another one.
+  await real.openCodex([[tool('puffin', 'ask_user', { question: 'Go on?', options: [{ label: 'Yes' }] })], [run('rm .env')], [runOutside(`touch ${outside}`)], [run('node -p 40+2')]], { review: () => 'allow' });
+  const open = () => real.chat.items.find((item) => item.kind === 'question' && item.state === 'open');
+  const goOn = async (meanwhile: () => Promise<unknown>) => {
+    await expect.poll(open, { timeout: 20_000 }).toMatchObject({ question: 'Go on?' });
+    await meanwhile();
+    await real.ask('answerQuestion', { chatId: real.chatId, turnId: real.turn.id, itemId: open()!.id, choices: ['Yes'], text: null });
+  };
   await real.start('Go.');
-  await real.until('Asks for approval');
-  await real.ask('updateChat', { chatId: real.chatId, modeId: 'ask' });
+  await goOn(() => real.ask('updateChat', { chatId: real.chatId, modeId: 'ask' }));
   expect((await real.answerAll(false)).map(({ detail }) => detail)).toEqual(['rm .env', `touch ${outside}`, 'node -p 40+2']);
   await real.until('Done');
   expect(existsSync(outside)).toBe(false);
   await real.ask('sendMessage', { chatId: real.chatId, text: 'Go.' });
-  await real.until('Asks for approval');
-  await expect(real.ask('updateChat', { chatId: real.chatId, modeId: 'auto' })).rejects.toThrow('between two turns');
+  await goOn(() => expect(real.ask('updateChat', { chatId: real.chatId, modeId: 'auto' })).rejects.toThrow('between two turns'));
   await real.answerAll(false);
 });
 

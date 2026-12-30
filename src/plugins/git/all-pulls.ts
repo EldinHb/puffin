@@ -80,6 +80,10 @@ export interface ByRules {
   mergeOf(facts: Facts): { merge?: Merge; asks: boolean; /** "Not this one". */ isLeft: boolean; /** Puffin does it now, so it does not wait for the user. */ isGoing: boolean; problem: AnyPull['problem'] } | null;
   /** Why one that is ready cannot be merged now. Null when nothing is known, and undefined while GitHub is asked for the first time. */
   blockedOf(facts: Facts): string | null | undefined;
+  /** Of one of the user's own. Null when nothing is known. */
+  autoOf(facts: Facts): AnyPull['autoMerge'] | null;
+  /** Puffin merges one there by itself because the user turned that on for it, so it has to look also when agents are off. */
+  hasAuto(repositoryId: string): boolean;
   /** When Puffin merged it by itself. */
   mergedAt(url: string): number | null;
 }
@@ -179,8 +183,11 @@ export class AllPulls {
     this.lookNow();
   }
 
+  /** Puffin has something to do there without the user. */
+  private isLookedAfter = (repositoryId: string) => this.settingsOf(repositoryId).isOn || this.byRules.hasAuto(repositoryId);
+
   /** The engine stays for this, also when all windows are closed. */
-  running = (): string[] => (this.tools.host.repositories().some(({ id }) => this.settingsOf(id).isOn) ? ['looking after pull requests'] : []);
+  running = (): string[] => (this.tools.host.repositories().some(({ id }) => this.isLookedAfter(id)) ? ['looking after pull requests'] : []);
 
   /** Of the repositories in this project that no other one has. */
   private onlyIn(projectId: string): string[] {
@@ -203,7 +210,8 @@ export class AllPulls {
       // Merging is a choice of its own: with "Nothing" for all of their own they can still be asked about it.
       const facts = one.isMine && one.status.is === 'to-merge' ? this.find(one.source.url)?.facts : undefined;
       const ready = facts && this.byRules.mergeOf(facts);
-      if (!isOn || ((one.isMine ? one.own?.does : reviews) === 'nothing' && !(ready?.asks && ready.merge))) return [];
+      // Where agents are off, only a merge that the user turned on for this one can need them.
+      if (!isOn ? !(facts && one.autoMerge?.isOn && one.autoMerge.by === 'puffin') : ((one.isMine ? one.own?.does : reviews) === 'nothing' && !(ready?.asks && ready.merge))) return [];
       if (facts && (ready?.isGoing || this.byRules.blockedOf(facts) === undefined)) return []; // Not ready before GitHub says so.
       return waitOf(one, projectOf(projects, one.repositoryId)?.id ?? null) ?? [];
     }));
@@ -211,7 +219,7 @@ export class AllPulls {
 
   /** One for all repositories in which agents are on, because one sign-in is enough. */
   waiting(): PluginWait[] {
-    const [first] = [...this.places.values()].filter(({ repositoryId, signedOutAt }) => signedOutAt !== undefined && this.settingsOf(repositoryId).isOn).sort((a, b) => a.signedOutAt! - b.signedOutAt!);
+    const [first] = [...this.places.values()].filter(({ repositoryId, signedOutAt }) => signedOutAt !== undefined && this.isLookedAfter(repositoryId)).sort((a, b) => a.signedOutAt! - b.signedOutAt!);
     const { problem } = first?.wrong ?? {};
     if (!first || !problem) return [];
     return [{ id: 'sign-in', version: problem.message, since: first.signedOutAt!, projectId: null, title: 'Sign in to GitHub again', about: 'Pull requests wait until then', problem, note: 'The agents that work on pull requests wait until then. Nothing that came in is lost.', opens: null }];
@@ -263,7 +271,7 @@ export class AllPulls {
     return Math.max(10, Math.min(this.paces.on, ...next));
   }
 
-  private isWanted = ({ repositoryId }: Pick<Place, 'repositoryId'>) => this.followers.size > 0 || this.settingsOf(repositoryId).isOn;
+  private isWanted = ({ repositoryId }: Pick<Place, 'repositoryId'>) => this.followers.size > 0 || this.isLookedAfter(repositoryId);
 
   private async addressOf(repositoryId: string): Promise<Address | null> {
     const known = this.addresses.get(repositoryId);
@@ -317,7 +325,7 @@ export class AllPulls {
       const answer = found.repositories[index];
       for (const one of same) {
         const before = one.lookedAt;
-        Object.assign(one, { login: found.login, lookedAt: now, signedOutAt: undefined, nextAt: next(one, now + (this.settingsOf(one.repositoryId).isOn ? this.paces.on : this.paces.seen)) });
+        Object.assign(one, { login: found.login, lookedAt: now, signedOutAt: undefined, nextAt: next(one, now + (this.isLookedAfter(one.repositoryId) ? this.paces.on : this.paces.seen)) });
         if (!answer) {
           one.wrong = { is: 'other', until: null, problem: { code: 'not-found', message: `GitHub has no repository ${named(one.at)}, or does not show it to your account.`, fix: 'Look at the address with `git remote -v`, and with `gh auth status` which account is signed in.' } };
           continue;
@@ -342,7 +350,7 @@ export class AllPulls {
       if (state !== 'MERGED' && state !== 'CLOSED') continue;
       const is = state === 'MERGED' ? 'merged' : 'closed';
       const at = is === 'merged' ? this.byRules.mergedAt(one.url) : null;
-      this.finish({ ...this.shown(place, one), status: at === null ? { is } : { is: 'merged', at }, state: is, merge: undefined, problem: null, since: Date.now() });
+      this.finish({ ...this.shown(place, one), status: at === null ? { is } : { is: 'merged', at }, state: is, merge: undefined, autoMerge: undefined, problem: null, since: Date.now() });
       for (const worker of this.workers) worker.gone?.(place, one, is);
     }
     return gone.filter((_, index) => now[index]?.state === 'OPEN').map(asOf);
@@ -426,6 +434,7 @@ export class AllPulls {
     const merge = isReady || known?.merge?.stops.every(({ isForUser }) => isForUser) ? known?.merge : undefined;
     const before = isMine && this.workers.map((worker) => worker.beforeOf?.(url)).find((one) => one);
     const blocked = isMine && work.status.is === 'to-merge' && !ready?.isLeft ? this.byRules.blockedOf(facts) : null;
+    const autoMerge = this.byRules.autoOf(facts);
     const doing = ready ? { ...work, status: ready.isLeft ? { is: 'left-ready' as const } : work.status, problem: ready.problem ?? work.problem } : work;
     const home = doing.chat ? null : this.homeOf(url);
     const chat = doing.chat ?? (home ? { chatId: home, turnId: null, itemId: null } : null);
@@ -435,7 +444,7 @@ export class AllPulls {
     this.changedAt.set(url, { is: doing.status.is, at: since });
     return {
       source: { kind: 'pull-request', url, repository, number, title }, repositoryId, author, isMine, isDraft, state: 'open', branch, base, updatedAt, head, lines, files, review, checks, openComments: openThreads, asksYou,
-      ...doing, chat, since, own: isMine ? this.ownOf(url, settings) : null, ...(asOf && { asOf }), ...(stops && { stops }), ...(merge && { merge }), ...(before && { before }), ...(blocked && { blocked }),
+      ...doing, chat, since, own: isMine ? this.ownOf(url, settings) : null, ...(asOf && { asOf }), ...(stops && { stops }), ...(merge && { merge }), ...(autoMerge && { autoMerge }), ...(before && { before }), ...(blocked && { blocked }),
     };
   }
 }

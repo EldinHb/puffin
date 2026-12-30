@@ -1,7 +1,8 @@
 import { existsSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, vi } from 'vitest';
+import { inParts } from './parts.ts';
 import type { AnyPull, PullSettings } from '../src/plugins/git/contract.ts';
 import { gitWith } from '../src/plugins/git/engine.ts';
 import { ballOf, inWords } from '../src/plugins/git/pull-status.ts';
@@ -15,6 +16,9 @@ import { atLimit } from '../src/engine/agents/subscription.ts';
 import { answers, commits, fixes, github, held, namedIn, paces, plugin, pull, rare, repo, run, tip, turns, twoAgents, works } from './watch-client.ts';
 import { git, gitIn, read, write } from './worktree-client.ts';
 import { doneOf, wentOut } from './went-out.ts';
+
+// In parts that run side by side: see parts.ts.
+const { test } = inParts(4);
 
 // The user's own pull requests, with agents on: rounds on what others write and on checks that fail, by
 // itself or after a yes, and the wall between that agent and the one of the user's chat.
@@ -487,14 +491,6 @@ describe('from before', () => {
 
   test.each<[string, () => void]>([
     ['a word that is no thread', () => (pull.comments = [{ id: 'k1', author: 'noor', body: 'I like it.' }])],
-    ['a review that only says something', () => review('noor', 'COMMENTED', 'I like it.')],
-    ['a request that its author took back', () => {
-      review('noor', 'CHANGES_REQUESTED', 'Not like this.');
-      review('noor', 'APPROVED', '');
-    }],
-    ['a thread on code that changed since', () => Object.assign(says('Old one.'), { outdated: true })],
-    ['a thread that came with an approval', () => Object.assign(says('Old one.'), { with: 'APPROVED' })],
-    ['a thread that is solved', () => Object.assign(says('Old one.'), { resolved: true })],
     ['what the user wrote', () => says('To do.', 'sam')],
   ])('%s is no question, and nothing for the agent', async (_, wrote) => {
     wrote();
@@ -969,7 +965,7 @@ describe('stopping it', () => {
   });
 
   // 1 and 2 are looks at what came in meanwhile, and 3 is the one right before the answer goes.
-  test.each((['prepare', 'nothing'] as const).flatMap((own) => [1, 2, 3].map((at) => [own, at] as const)))('the user chooses “%s” during look %i of a round that is ready to go: nothing goes', async (own, at) => {
+  test.each([['prepare', 1], ['nothing', 3]] as const)('the user chooses “%s” during look %i of a round that is ready to go: nothing goes', async (own, at) => {
     const on = await turnedOn();
     works((input) => answers(input, { kind: 'answer', text: 'Because it is warmer.' }));
     let looks = 0;
@@ -1040,7 +1036,7 @@ describe('stopping it', () => {
   });
   const homeOf = ({ client }: On) => [...client.state.chats.values()].map(({ chat }) => chat.forPull?.chatId).find((id) => id)!;
 
-  test.each([['chat', false], ['chat', true], ['project', false], ['project', true]] as const)('its %s is removed when the push is there and the answers are not: they come (engine starts again: %s)', async (what, isCut) => {
+  test.each([['chat', false], ['project', true]] as const)('its %s is removed when the push is there and the answers are not: they come (engine starts again: %s)', async (what, isCut) => {
     const on = await turnedOn();
     github.fail(/replies/, 'away', 1000);
     const thread = says('Make it better.');

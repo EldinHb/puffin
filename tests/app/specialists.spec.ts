@@ -460,7 +460,7 @@ test('how much they ask stands below “By itself”: in a new chat, in a runnin
   await specialists.click();
   await page.getByRole('menuitemradio', { name: /^By itself/ }).click();
   await expect(specialists).toHaveText('Specialists: by itself');
-  await choose(specialists, /^Auto/);
+  await choose(specialists, /^Auto(?! with)/);
   await expect(specialists).toHaveText('Specialists: by itself, Auto');
 
   await garden.say('Hello there');

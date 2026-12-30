@@ -22,6 +22,8 @@ export interface StageTurn {
   ask(item: NewTeamItem): Promise<string>;
   /** Starts a team as after a yes. */
   begin(item: TeamItem, answer: Yes): void;
+  /** As “Let them ask” on the card of the team. */
+  letAsk(): Promise<unknown>;
 }
 
 const MINUTE = 60_000;
@@ -69,6 +71,8 @@ const SCENES: Record<string, (on: StageTurn) => Promise<void>> = {
   },
   'team in full access': (on) => atWorkIn(on, 'full'),
   'team in auto': (on) => atWorkIn(on, 'auto'),
+  // After the click that can be taken back.
+  'team after let them ask': (on) => atWorkIn(on, 'full', () => on.letAsk()),
   'team at a limit': async (on) => {
     const { store, chat } = on;
     startByItself(on);
@@ -95,14 +99,21 @@ const SCENES: Record<string, (on: StageTurn) => Promise<void>> = {
 };
 
 /** Started by itself and wider than Accept edits, with one at work. In Auto, one that builds has a model without it. */
-async function atWorkIn(on: StageTurn, mode: 'auto' | 'full') {
+async function atWorkIn(on: StageTurn, mode: 'auto' | 'full', then?: () => Promise<unknown>) {
   startByItself(on, mode);
   const { store, chat } = on;
   const task = store.tasks(chat.id).find((one) => one.title === DRAW && one.droppedAt === null)!;
   store.putTask({ ...task, startedAt: Date.now() - MINUTE });
   const worker = store.chat(task.workerId)!;
   store.putChat({ ...worker, lead: { ...worker.lead!, taskId: task.id } });
-  work(on, task.workerId, 'working');
+  const turnId = work(on, task.workerId, 'working');
+  // No program runs for this one, so Stop has to be told to it here.
+  on.signal.addEventListener('abort', () => {
+    const turn = store.turns(task.workerId).find((one) => one.id === turnId)!;
+    store.putTurn({ ...turn, state: 'stopped', stoppedBy: 'user', endedAt: Date.now() });
+    for (const item of store.items(task.workerId)) if (item.kind === 'step' && item.state === 'working') store.putItem({ ...item, state: 'done' });
+  });
+  await then?.();
   await stay(on);
 }
 

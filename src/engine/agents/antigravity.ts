@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -11,10 +11,11 @@ import { killAfterLook, spawnRecorded } from '../leftovers.ts';
 import { logFault } from '../log.ts';
 import { realPath } from '../paths.ts';
 import { sightOf } from '../private.ts';
-import { IN_BACKGROUND, MODES, type AgentAdapter, type TurnEvents, type TurnInput, type TurnRepository } from './agent.ts';
+import { HAS_OWN_AUTO, IN_BACKGROUND, MODES, unstopped, type AgentAdapter, type TurnEvents, type TurnInput, type TurnRepository } from './agent.ts';
 import { REFUSED } from './agent-guard.ts';
 import { antigravityFiles, antigravityHome, antigravitySettings, hasConversation, hooksFor, notAsTrusted, userSettings } from './antigravity-files.ts';
-import { AntigravityGuard, type AgyCall } from './antigravity-guard.ts';
+import { AntigravityGuard, translated, type AgyCall } from './antigravity-guard.ts';
+import { canEndEarly } from './codex-commands.ts';
 import { checkAntigravity, findAntigravity, listModels, notSignedIn, readModels, TESTED } from './antigravity-program.ts';
 import { checkHook, type Subject } from './hook-check.ts';
 import { userRules } from './antigravity-rules.ts';
@@ -40,6 +41,11 @@ const MESSAGE_RULE = 'Before you end a turn in which you changed files, propose 
 /** While it only looks: see `inWall`. */
 const LOOK_RULES = 'You work inside Puffin, and only look. Use read_file, and run_command for commands that read files or git, with whole paths. Everything else is refused, so do not try it another way.';
 const NOT_ALLOWED = `${REFUSED} Go on without it, or say what you need.`;
+const WROTE_JUST_NOW = 'The user wrote something just now. Read it first, and then go on with your work.';
+const endsEarly = (call: AgyCall, cwd: string) => {
+  const { tool, input } = translated(call);
+  return tool === 'Bash' ? canEndEarly(String(input.command), cwd) : tool === 'Read' || tool === 'WebSearch';
+};
 /** What `agy acp` says with -32000 when nobody is signed in. It uses that number for other faults too. */
 const NO_LOGIN = /authentication required|not (signed|logged) in/i;
 /** How long Antigravity gets to stop. */
@@ -49,10 +55,11 @@ const DESCRIPTIONS: Record<string, string> = {
   ask: 'Asks before edits and commands, unless they only read or a rule allows them. The allow rules in your own Antigravity settings count too, but only for commands and MCP tools. Searching the web does not ask.',
   edits: 'Changes project files without asking if you can get them back, also with simple commands such as rm and cp. Other commands ask.',
   plan: 'Reads and makes a plan. Edits are refused, and commands that can change something ask. Searching the web does not ask.',
-  auto: 'Another model of Antigravity judges commands, and not you. Those with git or `gh` run outside its sandbox. What surely pushes or posts, and what no checkpoint has, still asks you. Not every account has this.',
+  auto: 'Another model of Antigravity judges commands, and not you. Those with git or `gh` run outside its sandbox. Puffin asks nothing of its own, also not before a push or a post; only the browser asks, once for each site where you signed in. Not every account has this.',
   full: 'Asks nothing, also not before a push or a change to your own folder. Only the browser asks, once for each site where you signed in. Use it only where nothing can be lost.',
 };
-const AGY_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]!, onlyBetweenTurns: mode.id === 'auto', ...(mode.id === 'auto' && { workersWarning: 'Nobody knows whether Antigravity judges by what your agent says as if you said it.' }) }));
+const NO_AUTO = { modeId: 'auto', reason: 'Antigravity has no Auto for your account.' };
+const AGY_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id] ?? mode.description, onlyBetweenTurns: mode.id === 'auto', ...(mode.id === 'auto' && { workersWarning: 'Nobody knows whether Antigravity judges by what your agent says as if you said it.' }) }));
 
 /** This file is in the folder of the turn as long as it is in Auto. */
 const IN_AUTO = 'auto';
@@ -81,6 +88,7 @@ interface HookInput {
 }
 
 export class AntigravityAgent implements AgentAdapter {
+  readonly takesNow = true;
   readonly id = 'antigravity';
   /** Tried with 1.6.4: nothing takes a tool away. Our hook can refuse one, but the model still has them, and the GEMINI.md of the user. */
   readonly cannotAnswer = 'always gives its model all its tools, and your own instructions';
@@ -98,6 +106,16 @@ export class AntigravityAgent implements AgentAdapter {
   /** With our hook, a folder for each turn. */
   private readonly hooksFolder: string;
 
+  /** Is there when the last conversation said that the account has no Auto. */
+  private get withoutAuto() {
+    return join(this.dataFolder, 'antigravity-without-auto');
+  }
+
+  private noteAuto(hasAuto: boolean) {
+    if (hasAuto) rmSync(this.withoutAuto, { force: true });
+    else writeFileSync(this.withoutAuto, '', { mode: 0o600 });
+  }
+
   /** Puffin's data folder, which no agent may see. */
   constructor(private readonly dataFolder: string) {
     this.hooksFolder = join(dataFolder, 'antigravity');
@@ -110,7 +128,8 @@ export class AntigravityAgent implements AgentAdapter {
       const program = await findAntigravity();
       agent.warnings = await checkAntigravity(program);
       const list = await listModels(program);
-      agent.models = withStrength('antigravity', readModels(list));
+      const without = existsSync(this.withoutAuto) ? NO_AUTO : HAS_OWN_AUTO;
+      agent.models = withStrength('antigravity', readModels(list).map((model) => ({ ...model, withoutModes: [without] })));
       this.modelNames = new Map(agent.models.map(({ id, name }) => [id, name]));
       // The settings have the name with the effort, as it is in the list.
       const { model } = userSettings();
@@ -143,7 +162,7 @@ export class AntigravityAgent implements AgentAdapter {
     const places = await placesOf(turn);
     turn.signal.throwIfAborted();
     const room = turn.isLook ? await mkdtemp(join(realPath(tmpdir()), 'puffin-look-')) : null;
-    run = new AntigravityTurn(program, turn, events, places, this.dataFolder, join(this.hooksFolder, randomBytes(8).toString('hex')), modeId, this.modelNames.get(turn.modelId) ?? turn.modelId, room);
+    run = new AntigravityTurn(program, turn, events, places, this.dataFolder, join(this.hooksFolder, randomBytes(8).toString('hex')), modeId, this.modelNames.get(turn.modelId) ?? turn.modelId, room, (hasAuto) => this.noteAuto(hasAuto));
     try {
       await run.work();
     } finally {
@@ -236,7 +255,6 @@ class AntigravityTurn {
   private readonly beside: string[];
   private readonly guard: AntigravityGuard;
   private readonly reader: AntigravityReader;
-  private readonly hasProjectHooks: boolean;
   private readonly scripts: string[];
   /** Not every account has it. */
   private hasAuto = false;
@@ -263,6 +281,10 @@ class AntigravityTurn {
   private latest: Promise<{ stopReason: string }> | null = null;
   /** The user said no to a question of Antigravity itself, which ends its work. */
   private wasRefused = false;
+  /** By call: tools that may be at work now, also in the background, and whether each can be ended at any moment. */
+  private readonly atWork = new Map<string, boolean>();
+  /** What the user did not want to wait with. It goes as soon as Antigravity ended what it was doing. */
+  private cut: Said | null = null;
   private kill: () => Promise<void> = () => Promise.resolve();
   private readonly tools: PuffinTool[];
 
@@ -277,17 +299,19 @@ class AntigravityTurn {
     modelName: string,
     /** Where it starts when it only looks: a folder with nothing in it. In that of the project it would start the hooks and servers there. */
     private readonly room: string | null,
+    /** Only a conversation says whether this account has Auto. */
+    private readonly foundAuto: (hasAuto: boolean) => void,
   ) {
     [this.repository] = turn.repositories;
     const { folder } = this.repository;
     this.beside = turn.repositories.slice(1).map((one) => one.folder);
     const { hasAllow, ...rulesOfUser } = userRules();
     const letsGo = ['always-proceed', 'proceed-in-sandbox'].includes(userSettings().toolPermission ?? '');
-    this.hasProjectHooks = room === null && [...antigravityFiles(folder).keys()].some((path) => /hooks\.json$|plugin/.test(path));
-    const allowRules = this.hasProjectHooks ? 'rewritten' : !letsGo && hasAllow ? 'count' : 'none';
+    const hasProjectHooks = room === null && [...antigravityFiles(folder).keys()].some((path) => /hooks\.json$|plugin/.test(path));
+    const allowRules = hasProjectHooks ? 'rewritten' : !letsGo && hasAllow ? 'count' : 'none';
     this.tools = folder === this.repository.origin ? (turn.tools ?? []) : [...(turn.tools ?? []), ...copyTools(events, turn, (added) => this.takeIn(added))];
     this.scripts = room === null ? turn.repositories.flatMap(this.scriptsIn) : [];
-    this.guard = new AntigravityGuard({ repositories: turn.repositories, sandbox: false, places, hookScripts: this.scripts, hasToken: false, isLook: turn.isLook, files: turn.files }, dataFolder, modeId, events, allowRules, rulesOfUser, (conversation) => this.reader.helperName(conversation));
+    this.guard = new AntigravityGuard({ repositories: turn.repositories, sandbox: false, places, hookScripts: this.scripts, hasToken: false, isLook: turn.isLook, unattended: turn.unattended, files: turn.files, isSafeguardOn: turn.isSafeguardOn }, dataFolder, modeId, events, allowRules, rulesOfUser, (conversation) => this.reader.helperName(conversation));
     this.reader = new AntigravityReader(folder, this.beside, events, turn.modelId, modelName, this.guard.isNote);
   }
 
@@ -310,7 +334,6 @@ class AntigravityTurn {
 
   async work() {
     const { signal } = this.turn;
-    if (this.guard.modeId === 'auto') this.checkAuto();
     this.server = await startTurnServer(this.tools, (input) => this.onHook(input as unknown as HookInput));
     this.writeHooks();
     const args = ['acp', '--add-dir', join(this.hookFolder, 'puffin-hooks')];
@@ -400,10 +423,6 @@ class AntigravityTurn {
     this.nowIn(this.guard.modeId);
   }
 
-  private checkAuto() {
-    if (this.hasProjectHooks) throw new ProblemError('agent-unavailable', 'This project has hooks of its own for Antigravity. They can change a command after Puffin looked at it, and in Auto nobody would see that.', 'Choose another mode, then choose Continue.');
-  }
-
   /** Starts the conversation or goes on with it. */
   private async open() {
     const { folder } = this.repository;
@@ -431,6 +450,7 @@ class AntigravityTurn {
     await this.peer.call('session/set_config_option', { sessionId: this.sessionId, configId: 'model', value: modelId });
     if (effortId) await this.peer.call('session/set_config_option', { sessionId: this.sessionId, configId: 'thought_level', value: effortId });
     this.hasAuto = session.modes.availableModes.some(({ id }) => id === 'auto');
+    this.foundAuto(this.hasAuto);
     await this.setMode(this.guard.modeId);
   }
 
@@ -442,7 +462,7 @@ class AntigravityTurn {
 
   /** Of its own modes we use those that change how it works. What asks is decided by our guard. */
   private async setMode(id: string) {
-    if (id === 'auto' && !this.hasAuto) throw new ProblemError('agent-unavailable', 'Antigravity has no Auto for your account.', 'Choose another mode, then choose Continue.');
+    if (id === 'auto' && !this.hasAuto) throw new ProblemError('agent-unavailable', NO_AUTO.reason, 'Choose “Auto with Puffin’s safeguards” or another mode, then choose Continue.');
     await this.peer.call('session/set_mode', { sessionId: this.sessionId, modeId: id === 'plan' || id === 'auto' ? id : 'default' });
   }
 
@@ -462,7 +482,6 @@ class AntigravityTurn {
         if (answer.text) ofUser.push(answer.text);
         if (answer.modeId === null) texts.push(answer.text ?? 'I do not agree with the plan yet. Change it.');
         else {
-          if (answer.modeId === 'auto') this.checkAuto();
           await this.setMode(answer.modeId);
           this.nowIn(answer.modeId);
           this.events.mode(answer.modeId);
@@ -478,6 +497,21 @@ class AntigravityTurn {
     }
   }
 
+  /**
+   * A second message never cuts anything off: it goes in when its model is asked the next time. So to be there at once it has to be
+   * cancelled first, which ends all that it has at work, also in the background, and its helper agents. That is only done when each of
+   * those only reads or waits. Otherwise it gets the message as soon as it can by itself.
+   */
+  async hurry() {
+    if (this.turn.signal.aborted || !this.latest || this.cut) return; // They go with what it is sent next.
+    const messages = this.events.takeMessages();
+    if (!messages.length) return;
+    if (this.busyHelpers.size || ![...this.atWork.values()].every(Boolean)) return this.say({ text: messages.join('\n\n'), ofUser: messages });
+    this.cut = { text: unstopped(messages).join('\n\n'), ofUser: messages };
+    await this.events.findStarted();
+    if (this.cut) this.peer.tell('session/cancel', { sessionId: this.sessionId });
+  }
+
   private say(said: Said) {
     const { text } = said;
     this.isLeft = false;
@@ -489,7 +523,10 @@ class AntigravityTurn {
       this.isWaiting = false;
       this.onTheirWay.splice(this.onTheirWay.indexOf(said), 1);
       this.unheard.push(said);
-      return this.peer.call('session/prompt', { sessionId: this.sessionId, prompt });
+      const answer = this.peer.call<{ stopReason: string }>('session/prompt', { sessionId: this.sessionId, prompt });
+      // Only now that it was sent the prompt: a message must not get ahead of that.
+      this.events.onNow({ stopsHelper: false, send: () => void this.hurry().catch((error: unknown) => logFault('giving Antigravity a message at once', error)) });
+      return answer;
     });
     this.latest.catch(() => {}); // Another one can take its place before anyone looks.
   }
@@ -520,6 +557,14 @@ class AntigravityTurn {
       if (stopReason === 'cancelled' && this.turn.signal.aborted) this.heard();
       // Told before it looked, the message would count as read, and Continue would not send it again.
       if (this.hasToldSession) this.tellSession();
+      // Ended to give it a message, or it was done just then.
+      if (this.cut && !this.turn.signal.aborted) {
+        const said = this.cut;
+        this.cut = null;
+        this.atWork.clear();
+        this.say(said);
+        continue;
+      }
       // After Stop, each message has its own answer, and the last one tells whether that is in its memory.
       if (waited !== this.latest && this.turn.signal.aborted) continue;
       this.reader.ended(waited === this.latest ? stopReason : 'end_turn', this.turn.signal.aborted);
@@ -555,6 +600,7 @@ class AntigravityTurn {
     // Its own hook runs first, so without that nothing has looked at what it does.
     if (isWork && !this.isGuarded) return this.stopUnguarded();
     if (toolCallId && status === 'completed' && !this.guard.seenCall(bareId(toolCallId))) return this.stopUnguarded();
+    if (toolCallId && (status === 'completed' || status === 'failed')) this.atWork.delete(bareId(toolCallId));
     const { messageId } = this.reader;
     this.reader.update(update);
     if (this.reader.messageId === messageId) return;
@@ -594,17 +640,20 @@ class AntigravityTurn {
     const call: AgyCall = { ...toolCall, id: bareId(toolCall.id), cwd: cwd ?? '', helper: conversationId === rootConversationId ? null : conversationId };
     if (hookEventName === 'PostToolUse') {
       if (call.name === 'invoke_subagent') this.reader.helperStarted(call, JSON.stringify(result ?? ''));
-      // Between two steps is the moment that the agent can take a message.
-      const messages = this.latest && !this.turn.signal.aborted ? this.events.takeMessages() : [];
+      // Between two steps is the moment that the agent can take a message. Not inside a helper agent: the agent itself reads it
+      // only after the helper is done, and until then the user can still take it back.
+      const messages = this.latest && !this.cut && !call.helper && !this.turn.signal.aborted ? this.events.takeMessages() : [];
       if (messages.length) this.say({ text: messages.join('\n\n'), ofUser: messages });
       return {};
     }
+    if (this.cut) return { decision: 'deny', reason: WROTE_JUST_NOW };
     this.reader.start(call);
     const answer = await this.guard.before(call);
     if (answer.do === 'refuse') {
       this.reader.refused(call.id, answer.reason);
       return { decision: 'deny', reason: answer.reason };
     }
+    this.atWork.set(call.id, endsEarly(call, cwd ?? this.where));
     return { ...(answer.do !== 'judge' && { decision: answer.do }), ...(answer.outside && { overwrite: { BypassSandbox: true } }) };
   }
 

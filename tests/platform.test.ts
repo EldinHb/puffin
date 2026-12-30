@@ -38,7 +38,7 @@ const STILL: Record<string, number> = {
   'src/engine/main.ts': 1,
   'src/engine/own-repository.ts': 2,
   'src/engine/plugin-inside.ts': 2,
-  'src/engine/risks.ts': 2,
+  'src/engine/risks.ts': 1,
   'src/engine/scripted-copies.ts': 1,
   'src/engine/shell.ts': 1,
   'src/engine/take.ts': 7,

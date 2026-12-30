@@ -10,11 +10,14 @@ interface Entry {
 /** What the reviewing model of Codex says in Auto, when it is asked. */
 export type Review = (request: string) => 'allow' | 'deny';
 
+/** The model began, and thinks on for as long as `codex` waits. */
+export const THINKS = { thinks: true } as const;
+
 /**
  * Takes the place of the model for the real `codex`, as scripted-model.ts does for `claude`. An error
  * is what the server answers instead, such as a limit that is reached.
  */
-export async function scriptedCodex(script: (asked: Asked) => Call[] | string | null | { status: number; error: object; headers?: Record<string, string> }, review: Review = () => 'deny') {
+export async function scriptedCodex(script: (asked: Asked) => Call[] | string | null | typeof THINKS | { status: number; error: object; headers?: Record<string, string> }, review: Review = () => 'deny') {
   const requests: string[] = [];
   let count = 0;
   const server = createServer((request, response) => {
@@ -29,6 +32,10 @@ export async function scriptedCodex(script: (asked: Asked) => Call[] | string | 
       const outcome = format?.format ? review(asked.text) : null;
       const next = outcome ? JSON.stringify({ risk_level: outcome === 'deny' ? 'high' : 'low', user_authorization: 'low', outcome, rationale: 'As the test says.' }) : script(asked);
       if (next === null) return;
+      if (typeof next === 'object' && 'thinks' in next) {
+        response.writeHead(200, { 'content-type': 'text/event-stream' });
+        return response.write(`data: ${JSON.stringify({ type: 'response.created', response: { id: `resp_${++count}`, model } })}\n\n`);
+      }
       if (typeof next === 'object' && 'status' in next) return response.writeHead(next.status, { 'content-type': 'application/json', ...next.headers }).end(JSON.stringify({ error: next.error }));
 
       const id = `resp_${++count}`;

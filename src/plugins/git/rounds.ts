@@ -133,6 +133,8 @@ export interface Kept {
   branch: string;
   /** Whose pull request it is. With another account nothing happens. */
   account: string;
+  /** GitHub merges it by itself, as it said last. */
+  mergesItself?: boolean;
   signature: string | null;
   mostRounds: number;
   /** What the user chose, to add when they let it go on. */
@@ -141,6 +143,8 @@ export interface Kept {
   alsoFrom: string[];
   /** By the id of a comment, the hash of its text: dealt with, or not to be dealt with. */
   seen: Record<string, string>;
+  /** The same for what came with an approval and about which the user themselves decided. Before that Puffin does not merge by itself. */
+  decided?: Record<string, string>;
   /** The same for old comments that the user wants to have worked on. They count, whoever wrote them. */
   ticked: Record<string, string>;
   /** By name, whoever does not count and of whom the user knows it. */
@@ -222,6 +226,8 @@ export const isOpen = (item: { kind: string; state?: unknown } | undefined) => i
 export const LEFT = 'left';
 export const LEFT_OLDER = 'left-older';
 export const isCheck = (id: string) => id.startsWith('check:');
+/** Nothing to work on: it is solved, or only thanks that the user did not choose. */
+export const isOver = (one: Kept, talk: Talk) => isSolved(one, talk) || (talk.isThanks && !talk.said.some(({ id }) => one.ticked[id] !== undefined));
 /** Not when it was Puffin that solved it: then what somebody writes in it says that it is not. */
 export const isSolved = ({ own }: Kept, { id, isResolved }: Talk) => isResolved && !own?.solved.includes(id);
 export const noAgent = () => new ProblemError('agent-unavailable', 'No agent on this computer can do this.', 'Install Claude Code or Codex and sign in to it.');

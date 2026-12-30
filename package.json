@@ -13,9 +13,12 @@
     "dev": "PUFFIN_HOME=${PUFFIN_HOME:-.puffin-dev} electron-vite dev",
     "start": "electron-vite build --logLevel warn && electron .",
     "build": "electron-vite build",
-    "check": "tsc -p tsconfig.node.json && tsc -p tsconfig.ui.json && tsc -p tsconfig.tests.json && eslint .",
+    "check": "node --experimental-strip-types scripts/check.ts",
     "test": "vitest run",
-    "test:app": "electron-vite build --logLevel warn && playwright test",
+    "test:changed": "node --experimental-strip-types scripts/test-changed.ts",
+    "test:whole": "node --experimental-strip-types scripts/test-whole.ts",
+    "test:app": "node --experimental-strip-types scripts/test-app.ts",
+    "test:app:changed": "node --experimental-strip-types scripts/test-app-changed.ts",
     "test:real": "electron-vite build --logLevel warn && playwright test --config playwright.real.config.ts"
   },
   "dependencies": {

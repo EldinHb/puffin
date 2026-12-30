@@ -11,7 +11,7 @@ import { commitUrl, IsPaused, NoRoom, sourceOf, Unsure, type About } from './out
 import type { Facts } from './pull-facts.ts';
 import { heldBy, sendsRound, watchedThere } from './pull-status.ts';
 import {
-  asShown, branchIn, checksOf, commentsOf, commitOf, describe, errandOf, fewOf, hashOf, ifRefused, instructionsFor, isCheck, isOpen, isSolved, isBegun, isHalf, isUnsent, KEY, LEFT, LEFT_OLDER, MARK, markOf, marksIn, messageFrom, newRound, noAgent, notOfAgent, notPlain, placeOf, placesIn, refFor, shown, threadsOf, unitOf, WHY, wordOf,
+  asShown, branchIn, checksOf, commentsOf, commitOf, describe, errandOf, fewOf, hashOf, ifRefused, instructionsFor, isCheck, isOpen, isOver, isSolved, isBegun, isHalf, isUnsent, KEY, LEFT, LEFT_OLDER, MARK, markOf, marksIn, messageFrom, newRound, noAgent, notOfAgent, notPlain, placeOf, placesIn, refFor, shown, threadsOf, unitOf, WHY, wordOf,
   type Before, type Kept, type Kind, type OwnPull, type Part, type Round, type Unit, type Why,
 } from './rounds.ts';
 import { askAboutKeys, keyIn, sensitiveIn } from './sensitive.ts';
@@ -91,6 +91,8 @@ export class Watching {
   private readonly all = new Map<string, Kept>();
   /** By address: what it works on now. */
   private readonly busy = new Set<string>();
+  /** By address: of these the list saw something new that was not read yet. Each time it is another object. */
+  private readonly unread = new Map<string, object>();
   private readonly followers = new Set<() => void>();
   private readonly installation: string;
   private readonly stopping = new AbortController();
@@ -252,6 +254,7 @@ export class Watching {
 
   private named(one: Kept, own: OwnPull | undefined, sends: { number: number; text: string | null }[]) {
     const round = one.round!;
+    this.decided(one, round.units);
     const left = sends.flatMap(({ number, text }) => (text === null ? [number] : []));
     round.answers = round.answers.flatMap((it) => (left.includes(it.number) ? [] : [{ ...it, text: sends.find(({ number }) => number === it.number)?.text ?? it.text }]));
     round.leftOut = left;
@@ -363,6 +366,24 @@ export class Watching {
     if (item?.kind === 'watch') return { ...about, status: { is: 'stopped', why: item.why } };
     // What the agent answered waits for the others. Only what the user took on is theirs.
     return { ...about, status: byGitHub({ ...facts, openThreads: own.left.filter((id) => !isCheck(id)).length }) };
+  }
+
+  /** What of an agent a merge at this moment would leave behind, for the user. */
+  leftBy(url: string): string | null {
+    const one = this.all.get(url);
+    if (!one || one.hasEnded || (one.own && !this.goesOn(one))) return null;
+    const { round, card } = one;
+    // Until it has read what is new, nobody can tell that nothing there is for it. "quiet": it waits until nobody writes any more.
+    if (!card) return round || one.quiet || this.unread.has(url) ? 'An agent is not done with what came in.' : null;
+    if (!round || !sendsRound(card.why)) return 'The agent stopped, and waits for you.';
+    if (commitOf(round)) return 'A change of the agent waits for your yes, and is not in it.';
+    const { length } = round.answers.filter(({ number }) => unitOf(round, number).kind !== 'check');
+    return length === 1 ? 'The answer of the agent waits for your yes.' : length ? 'The answers of the agent wait for your yes.' : 'The agent is done, and waits for your yes.';
+  }
+
+  isDecided = (url: string, id: string, hash: string) => this.all.get(url)?.decided?.[id] === hash;
+  private decided(one: Kept, units: Unit[]) {
+    for (const { kind, parts } of units) if (kind === 'review') one.decided = { ...one.decided, ...Object.fromEntries(parts.map(({ id, hash }) => [id, hash])) };
   }
 
   /** What was there before agents were on, and waits for a yes or a no. */
@@ -479,7 +500,7 @@ export class Watching {
         kind: 'round', source, round: one.rounds + 1, comments: commentsOf(round.units), threads: threadsOf(round.units), ...(own && { mostRounds: one.mostRounds, workId: one.chatId, checks: checksOf(round.units), problem: one.problem, isPaused: this.isHeldByPause(round), holdsChat: this.holdsChat(one) }), files: round.work?.files ?? [], tests: round.tests, commit: commitOf(round),
         pushed: round.push === 'done' && round.work ? { commit: round.work.commit, branch: one.branch, at: round.pushedAt! } : null,
         answers: round.answers.filter(({ number }) => unitOf(round, number).kind !== 'check').map(({ number, text }) => ({ commentId: unitOf(round, number).parts.at(-1)!.id, text: (own || one.asksFirst) && !round.sent[number] ? text : signed(text, signature), url: round.sent[number]?.url ?? null, isResolved: round.sent[number]?.isResolved ?? false })),
-        askedAgain: Object.entries(round.askAgain ?? {}).flatMap(([login, isDone]) => (isDone ? [login] : [])), state: card?.why === 'ready' ? 'ready' : card || one.hasEnded ? 'stopped' : round.phase === 'sending' ? 'sending' : 'working',
+        askedAgain: Object.entries(round.askAgain ?? {}).flatMap(([login, isDone]) => (isDone ? [login] : [])), state: card?.why === 'ready' && !one.hasEnded ? 'ready' : card || one.hasEnded ? 'stopped' : round.phase === 'sending' ? 'sending' : 'working',
       });
     }
     if (card && !host.chats.item(card.id)) put(card.id, { kind: 'watch', source, why: card.why, text: card.text, note: card.note, comments: commentsOf(card.units), threads: threadsOf(card.units), ...(own && { checks: checksOf(card.units) }), ...(round && sendsRound(card.why) && { roundId: round.itemId }), ...(card.asksFor && { asksFor: card.asksFor }), state: 'open' });
@@ -541,6 +562,7 @@ export class Watching {
     for (const one of due) if (!isSmall(one)) this.kick(one);
     const byHost = Map.groupBy(due.filter(isSmall), ({ at }) => at.host);
     await Promise.all([...byHost.values()].map(async (some) => {
+      const news = some.map((one) => this.unread.get(one.source.url));
       const found = await askShort(this.tools.github, some).catch((error: unknown) => error as Error);
       if (this.stopping.signal.aborted) return;
       for (const [index, one] of some.entries()) {
@@ -552,6 +574,7 @@ export class Watching {
           Object.assign(one, { lookedAt: Date.now(), problem: null, troubles: 0 });
           this.wait(one);
           this.save(one);
+          this.read(one.source.url, news[index]);
         }
       }
     }));
@@ -563,11 +586,13 @@ export class Watching {
     if (this.busy.has(url)) return;
     this.busy.add(url);
     this.tools.goOn((async () => {
+      const news = this.unread.get(url);
       try {
         while (!one.hasEnded && !one.card && (await this.step(one))) {
           if (one.problem) Object.assign(one, { problem: null, troubles: 0 });
           this.save(one);
         }
+        this.read(url, news);
       } catch (error) {
         if (error instanceof IsPaused) this.heldBack(one);
         else if (error instanceof NoRoom) Object.assign(one, { problem: null, nextAt: Date.now() + this.paces.tick }); // What is stored is what there was before this try.
@@ -703,6 +728,13 @@ export class Watching {
     one.nextAt = now + (one.own ? this.paces.full : this.paces.short * (now - one.eventAt < HOUR ? 1 : 5));
   }
 
+  /** What was new when it began to look is read now, so that holds up no merge any more. */
+  private read(url: string, news: object | undefined) {
+    if (!news || this.unread.get(url) !== news || this.stopping.signal.aborted) return; // Or something newer came meanwhile.
+    this.unread.delete(url);
+    this.list().changed();
+  }
+
   /** One thing. False when there is nothing more to do now. */
   private step(one: Kept): Promise<boolean> | boolean {
     if (one.own) return this.stepOwn(one, one.own);
@@ -725,6 +757,7 @@ export class Watching {
     const askedAt = Date.now();
     const pull = await askFull(this.tools.github, one.at, one.number);
     if (one.own && isJustBefore(askedAt, pull)) one.own.facts = ''; // So the next look at the list comes back to it.
+    one.mergesItself = pull.mergesItself;
     if (pull.login !== one.account) throw new SignInNeeded(`\`gh\` is signed in as ${pull.login}, and this pull request is of ${one.account}.`, `Run \`gh auth switch --user ${one.account}\` in a terminal. Puffin notices it by itself.`);
     return pull;
   }
@@ -785,7 +818,7 @@ export class Watching {
     const units: Unit[] = [];
     const strangers = new Map<string, { talk: Talk; parts: Part[] }[]>();
     for (const talk of pull.talks) {
-      if (isSolved(one, talk)) continue;
+      if (isOver(one, talk)) continue;
       const isOwnWord = (it: Written) => it.isMine && !MARK.test(it.raw);
       const last = talk.said.findLastIndex(isOwnWord);
       const parts: Part[] = [];
@@ -851,7 +884,7 @@ export class Watching {
     const isStill = ({ talkId, parts, check }: Unit) => {
       if (check) return one.ticked[talkId] !== undefined || parts[0]!.hash === pull.head;
       const talk = pull.talks.find(({ id }) => id === talkId);
-      return talk && !isSolved(one, talk) && parts.every((part) => talk.said.some(({ id, hash }) => id === part.id && hash === part.hash));
+      return talk && !isOver(one, talk) && parts.every((part) => talk.said.some(({ id, hash }) => id === part.id && hash === part.hash));
     };
     round.units = round.units.filter(isStill);
     round.answers = []; // Of the work before this. One of a point that is gone could not be shown.
@@ -983,7 +1016,7 @@ export class Watching {
       if (one.round !== round) return false;
       if (await this.joins(one, round)) return true;
     }
-    if (this.does(one) === 'prepare') return this.ask(one, 'ready', ['The work and the answers are there. Nothing goes out before you say yes.', warning].filter(Boolean).join(' '));
+    if (this.does(one) === 'prepare') return this.ask(one, 'ready', ['The work and the answers are there. Nothing goes out before you say yes.', one.mergesItself && round.work && 'GitHub merges this pull request by itself, so this change could go in without a look of anybody else.', warning].filter(Boolean).join(' '));
     if (warning) return this.ask(one, 'sensitive', `${warning} When you go on, it is sent as it is now.`);
     round.phase = 'sending';
     return true;
@@ -997,9 +1030,12 @@ export class Watching {
       return false;
     }
     // Hours can have gone by since the work was looked at: a pause, sleep, or a yes that came late.
-    if (!one.own && isUnsent(round) && (await this.full(one)).state !== 'OPEN') {
-      this.finish(one);
-      return false;
+    if (!one.own && isUnsent(round)) {
+      const { state } = await this.full(one);
+      if (state !== 'OPEN' && !canStillGo(round, state)) {
+        this.finish(one);
+        return false;
+      }
     }
     if (one.own && isUnsent(round) && (await this.joins(one, round))) return true;
     if (isUnsent(round) && this.does(one) === 'prepare' && !round.isYes) {
@@ -1194,7 +1230,14 @@ export class Watching {
       const { url, isMine } = facts;
       if (!isMine) continue;
       let one = this.all.get(url);
-      if (one && !one.own && !one.hasEnded) continue; // A watch of its own takes care of it.
+      if (one && !one.own && !one.hasEnded) {
+        // A watch of its own takes care of it. What is new it reads at once, so that no merge goes ahead of that.
+        if (!one.round && !one.card && one.short && Date.parse(one.short.updatedAt) !== facts.updatedAt) {
+          this.unread.set(url, {});
+          one.nextAt = 0;
+        }
+        continue;
+      }
       if (!one?.own) {
         one = this.newOwn(facts, repositoryId, at, login!);
         if (!this.mayWork(one)) continue;
@@ -1215,13 +1258,25 @@ export class Watching {
       if (own.facts === now) continue;
       own.facts = now;
       if (one.card) this.lookAgain(one, own, one.card);
-      else if (!one.round) one.nextAt = 0;
+      else if (!one.round) {
+        this.unread.set(url, {});
+        one.nextAt = 0;
+      }
     }
     // Merged or closed, or further down than the list goes.
     for (const one of this.all.values()) if (one.own && one.repositoryId === repositoryId && !pulls.some(({ url }) => url === one.source.url)) {
       if (one.card) this.lookAgain(one, one.own, one.card);
       else if (!one.round) one.nextAt = 0;
     }
+    this.later(0);
+  }
+
+  /** Nobody has to answer a card of what is merged or closed. Of the list of all, "seen" does it. */
+  gone(_: Place, { url }: Facts) {
+    const one = this.all.get(url);
+    if (!one || one.own || one.hasEnded) return;
+    if (one.card) return this.finish(one);
+    if (!one.round) one.nextAt = 0;
     this.later(0);
   }
 
@@ -1258,10 +1313,15 @@ export class Watching {
   });
 
   private does = (one: Kept): Own => {
+    const does = this.chosen(one);
+    // Where GitHub merges by itself, a commit can go in as soon as it is there. Somebody has to look at it before that.
+    return does === 'by-itself' && one.mergesItself && one.round?.work ? 'prepare' : does;
+  };
+  private chosen(one: Kept): Own {
     if (!one.own) return one.asksFirst ? 'prepare' : 'by-itself';
     const settings = this.list().settingsOf(one.repositoryId);
     return settings.isOn ? this.list().ownOf(one.source.url, settings).does : 'nothing';
-  };
+  }
   private mayWork = (one: Kept) => this.does(one) !== 'nothing';
   /** Also when the user turned it off: a round of which a part is there already is finished. */
   private goesOn = (one: Kept) => this.mayWork(one) || (one.round?.phase === 'sending' && !isUnsent(one.round));
@@ -1468,7 +1528,7 @@ export class Watching {
   private async isAsItWas(one: Kept, unit: Unit, pull?: Pull): Promise<boolean> {
     if (unit.kind === 'check') return true;
     const talk = (pull ?? (await this.full(one))).talks.find(({ id }) => id === unit.talkId);
-    if (!talk || isSolved(one, talk) || !unit.parts.every(({ id, hash }) => talk.said.some((it) => it.id === id && it.hash === hash))) return false;
+    if (!talk || isOver(one, talk) || !unit.parts.every(({ id, hash }) => talk.said.some((it) => it.id === id && it.hash === hash))) return false;
     const last = talk.said.findIndex(({ id }) => id === unit.parts.at(-1)!.id);
     return !talk.said.slice(last + 1).some(({ isMine, raw }) => isMine && !MARK.test(raw));
   }
@@ -1480,6 +1540,7 @@ export class Watching {
   private async joins(one: Kept, round: Round, card: Kept['card'] = null): Promise<boolean> {
     const pull = await this.full(one);
     const { chats } = this.tools.host;
+    if (one.round === round && canStillGo(round, pull.state)) return false;
     if (pull.state !== 'OPEN') {
       this.finish(one);
       return true;
@@ -1564,6 +1625,7 @@ export class Watching {
   /** These are for the user, or for nobody. The round goes on with the others. */
   private leave(one: Kept, units: Unit[], isForUser = true) {
     const { round, own } = one;
+    if (isForUser) this.decided(one, units);
     for (const { talkId, parts, kind, check } of units) {
       for (const { id, hash } of parts) one.seen[id] = kind === 'check' ? (check!.isOlder ? LEFT_OLDER : LEFT) : hash;
       if (isForUser && own) own.left = [...new Set([...own.left, talkId])];
@@ -1665,6 +1727,9 @@ export class Watching {
     }];
   }
 }
+
+/** After a yes, answers can go to one that is merged since. A commit cannot come in any more, and its answers would say that it did. */
+const canStillGo = (round: Round, state: Pull['state']) => state === 'MERGED' && round.isYes === true && !round.work;
 
 /** Such as "Claude Code, Haiku". */
 function nameIn(host: Tools['host'], { agentId, modelId }: Pick<Chosen, 'agentId' | 'modelId'>): string {

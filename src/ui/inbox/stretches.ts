@@ -79,6 +79,8 @@ const pulls = (count: number) => plural(count, 'pull request');
 const GROUPS: { what: What; icon: IconName; text: (count: number) => string }[] = [
   { what: 'approve', icon: 'check_circle', text: (count) => `Approved ${pulls(count)}` },
   { what: 'merge', icon: 'merge', text: (count) => `Merged ${pulls(count)}` },
+  { what: 'auto-merge', icon: 'merge', text: (count) => `Turned on auto merge for ${pulls(count)}` },
+  { what: 'no-auto-merge', icon: 'merge', text: (count) => `Turned off auto merge for ${pulls(count)}` },
   { what: 'push', icon: 'arrow_upward', text: (count) => `Pushed ${count === 1 ? 'once' : `${count} times`}` },
   { what: 'answer', icon: 'forum', text: (count) => `Answered ${plural(count, 'comment')}` },
   { what: 'reply', icon: 'forum', text: (count) => `You answered ${plural(count, 'comment')}` },

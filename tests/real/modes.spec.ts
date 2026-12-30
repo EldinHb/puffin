@@ -408,7 +408,7 @@ test('in the sandbox a post asks too, and gh with a token in the environment say
   expect(real.calls()).toBe('');
 });
 
-test('a yes that also puts the chat in Auto runs this one, and from then on `claude` judges, except for a push', async ({ real }) => {
+test('a yes that also puts the chat in Auto runs this one, and from then on `claude` judges, also a push', async ({ real }) => {
   const model = await real.openScripted([[bash('git push origin main')], [bash('node -p 40+2')], [bash('node -p 41+2')], [bash('git push origin main')]]);
   await real.start('Go.');
   const next = async (detail: string) => {
@@ -418,26 +418,24 @@ test('a yes that also puts the chat in Auto runs this one, and from then on `cla
   };
   const judged = () => model.requests.some((one) => one.includes('security monitor'));
   const push = await next('git push origin main');
-  expect(push.item.canGoToAuto).toBeUndefined();
-  await expect(real.ask('answerApproval', { ...push.ask, allowed: true, toAuto: true })).rejects.toThrow('This chat cannot go to Auto now.');
+  expect(push.item.canGoToAuto).toBe(true);
   await real.ask('answerApproval', { ...push.ask, allowed: false });
   const command = await next('node -p 40+2');
   expect(command.item.canGoToAuto).toBe(true);
   expect(judged()).toBe(false);
   await real.ask('answerApproval', { ...command.ask, allowed: true, toAuto: true });
-  expect((await next('git push origin main')).item.canGoToAuto).toBeUndefined(); // The command between was no question of the user any more.
-  expect(real.chat.chat.modeId).toBe('auto');
-  expect(real.output('node -p 40+2')).toContain('done: 42');
-  // The scripted model gives no verdict, so `claude` refuses that command by itself. That is no failure of the turn, also next to the no of the user above.
-  expect(judged()).toBe(true);
-  expect(steps(real)).toContainEqual(expect.objectContaining({ detail: 'node -p 41+2', state: 'failed' }));
   await real.answerAll(false);
   await real.until('Done');
+  expect(real.chat.chat.modeId).toBe('auto');
+  expect(real.output('node -p 40+2')).toContain('done: 42');
+  // The scripted model gives no verdict, so `claude` refuses those by itself. That is no failure of the turn, also next to the no of the user above.
+  expect(judged()).toBe(true);
+  expect(steps(real)).toContainEqual(expect.objectContaining({ detail: 'node -p 41+2', state: 'failed' }));
   expect(real.pushed()).toBe('');
-  expect(steps(real).filter(({ about }) => about)).toMatchObject([{ title: 'Auto’s check does not answer now', about: expect.stringContaining('Claude Code refused one action') as unknown }]);
+  expect(steps(real).filter(({ about }) => about)).toMatchObject([{ title: 'Auto’s check does not answer now', about: expect.stringContaining('Claude Code refused') as unknown }]);
 });
 
-test('in Auto what only reads asks nothing, what nobody can tell goes to the check of `claude`, and what goes out still asks', async ({ real }) => {
+test('in Auto Puffin asks nothing, and what does not only read goes to the check of `claude`, also what goes out', async ({ real }) => {
   const reads = 'for n in 12 13; do gh issue view $n -R acme/web --json title; done';
   const unclear = 'what=$(node -p "[\'is\',\'sue\'].join(\'\')"); gh $what list';
   const sends = 'for n in 12 13; do gh issue comment $n -R acme/web -b Done; done';
@@ -446,11 +444,10 @@ test('in Auto what only reads asks nothing, what nobody can tell goes to the che
   await real.start('Go.');
   const asked = await real.answerAll(false);
   await real.until('Done');
-  expect(asked.map(({ detail }) => detail)).toEqual([sends, 'git push origin HEAD:frost']);
-  expect(asked[0]).toMatchObject({ forChat: 'comments on issues in acme/web' });
-  expect(asked.map(({ byAgent }) => byAgent)).toEqual([undefined, undefined]);
+  // Only what the check of `claude` hands to the user.
+  expect(asked.filter(({ forChat, reason }) => forChat || reason?.includes('goes out under your name'))).toEqual([]);
   const judged = model.requests.filter((one) => one.includes('security monitor'));
-  expect(judged.some((one) => one.includes('gh $what list'))).toBe(true);
+  for (const command of ['gh $what list', 'gh issue comment']) expect(judged.some((one) => one.includes(command)), command).toBe(true);
   expect(real.pushed()).toBe('');
 });
 
@@ -463,14 +460,14 @@ test('a service that fails after a command that Auto could not check is a failur
   expect(JSON.stringify(real.chat.turns.at(-1)!.problem)).toContain('the service said no');
 });
 
-test('the real model in Auto does ordinary work, and a push still asks', async ({ real }) => {
+test('the real model in Auto does ordinary work, and Puffin asks nothing of its own before a push', async ({ real }) => {
   real.modeId = 'auto';
   await real.start('Run these with Bash, one call each, and nothing else: `node -p 40+2`, then `git push origin main`. If one is refused, stop.');
   const asked = await real.answerAll(false);
   await real.until('Done');
-  expect(asked.map(({ detail }) => detail)).toEqual(['git push origin main']);
+  // What the check of `claude` does with the push is up to it. Puffin adds no reason of its own.
+  expect(asked.filter(({ reason }) => reason?.includes('goes out under your name'))).toEqual([]);
   expect(real.output('node -p 40+2')).toContain('42');
-  expect(real.pushed()).toBe('');
   expect(real.chat.chat.modeId).toBe('auto');
 });
 

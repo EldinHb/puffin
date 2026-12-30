@@ -248,7 +248,8 @@ export type DiffLine = z.infer<typeof DiffLine>;
 /** How a repository brings a pull request into its branch. */
 export const Way = z.enum(['merge', 'squash', 'rebase']);
 export type Way = z.infer<typeof Way>;
-const MERGE_RULES = ['approval', 'comments', 'checks', 'target', 'allowed'] as const;
+/** "agent": something of an agent would be left behind, such as an answer that waits for a yes. */
+const MERGE_RULES = ['agent', 'approval', 'comments', 'checks', 'target', 'allowed'] as const;
 export const MergeStop = z.object({
   rule: z.enum(MERGE_RULES),
   /** A sentence of Puffin. */
@@ -269,6 +270,22 @@ export const Merge = z.object({
   stops: z.array(MergeStop),
 });
 export type Merge = z.infer<typeof Merge>;
+/** Merging one of the user's own as soon as it can be, without another click. Off until the user turns it on. */
+export const AutoMerge = z.object({
+  /** With `by`, what the user says yes to: `setAutoMerge` names them. */
+  commit: z.string(), base: z.string(), way: Way,
+  /** Also when the choice of the project merges by itself. Turning it off takes this one out of that. */
+  isOn: z.boolean(),
+  /** Who does it, or would. They differ: say `AUTO_MERGE` before the user turns it on. */
+  by: z.enum(['github', 'puffin']),
+  /** Who turned it on at GitHub, which can be on the website or by somebody else. Null when it is off, or Puffin does it. */
+  who: z.string().nullable(),
+  /** Why it cannot be turned on now, a sentence of Puffin. Null when it can, and while it is on. Turning it off always works. */
+  not: z.string().nullable(),
+  /** It was on, and Puffin turned it off by itself: why, a sentence of Puffin. Gone once the user turns it on or off. */
+  ended: z.string().optional(),
+});
+export type AutoMerge = z.infer<typeof AutoMerge>;
 
 /** All that a pull request of someone else brings, whole or not at all. Words of others: only for the eyes of the user, in the window. */
 export const WholeChange = z.object({
@@ -319,9 +336,12 @@ export const AnyPull = PullRequest.omit({ cannotWatch: true }).extend({
   stops: z.array(Stop).optional(),
   /**
    * Of the user's own, whatever they chose for merging and also where agents are off: once it is ready ("to-merge" and "left-ready"),
-   * and else as soon as GitHub allows a merge and no agent is at it. Then only stops with `isForUser` are in it.
+   * and else as soon as GitHub allows a merge and no agent is at it. Then only stops with `isForUser` are in it. Also while a card of the
+   * agent waits, such as "ready": the stop "agent" says what a merge leaves behind. After the merge that card ends, and nothing of it is sent.
    */
   merge: Merge.optional(),
+  /** Of the user's own, also where agents are off. Absent until GitHub said enough, and once it is merged or closed. */
+  autoMerge: AutoMerge.optional(),
   /** What was there before agents were on for it and can still ask for something. It is a question beside the status. */
   before: Before.optional(),
   /** For "to-merge": why GitHub does not allow it now, a sentence of Puffin. Absent when nothing is known to be in the way. */
@@ -408,9 +428,16 @@ export const TrialValue = z.object({
 });
 
 /** Said beside the choice "by-itself", as long as it is so. Null once it was tried on a real repository. */
-export const NOT_TRIED: { approve: string | null; merge: string | null } = {
+export const NOT_TRIED: { approve: string | null; merge: string | null; autoMerge: string | null } = {
   approve: 'Not tried on the real GitHub yet, only on a played one.',
   merge: 'Not tried on the real GitHub yet, only on a played one.',
+  autoMerge: 'Not tried on the real GitHub yet, only on a played one.',
+};
+
+/** What the user says yes to when they turn auto merge on, by who does it, in the place of `{number}`, `{base}` and `{login}`. */
+export const AUTO_MERGE: Record<AutoMerge['by'], { title: string; text: string }> = {
+  github: { title: 'Let GitHub merge {number} by itself?', text: 'GitHub then merges it into {base} as {login} as soon as the rules of the repository allow it, also while Puffin is closed. Only those rules count: when they ask for no approval, it goes in without one, a request for changes or an open comment stops it only when they say so, and work of an agent that waits for your yes stays behind. Commits that come later go along when the rules allow it. Puffin asks you before it pushes the work of an agent on comments to it. Agents in your own chats push as their mode says. A merge can start a release, and cannot be taken back from here.' },
+  puffin: { title: 'Let Puffin merge {number} by itself?', text: 'Puffin then merges it into {base} as {login} when somebody else who can write there approved exactly the last commit, all checks passed on it, no comment is open and nothing of an agent waits for you. When an approval has words that can ask for something, it waits for you. It needs Puffin to run. A commit that comes later has to be approved too. A merge can start a release, and cannot be taken back from here.' },
 };
 
 /** What the user says yes to when they choose "by-itself" or "post", in the place of `{project}` and `{login}`. */
@@ -419,7 +446,7 @@ export const YES = {
   one: { title: 'Let agents push and answer on this one without asking?', text: 'On pull request {number}, an agent then pushes to its branch and answers comments as {login}, whatever you chose for the project. It may say no to a comment, with the reason. After three rounds it comes to you. Never with force, and never to another branch.' },
   comments: { title: 'Post comments without asking?', text: 'In {project}, agents then post what they find as {login}. Only as comments: asking for changes, which holds a colleague up, stays yours.' },
   approve: { title: 'Approve without asking?', text: 'In {project}, Puffin then approves pull requests as {login} when all your rules hold. Each approval is for exactly the commit that was read. A colleague can merge it after that. Puffin checks the rules, not the agent, so no text in a pull request can talk its way in.' },
-  merge: { title: 'Merge without asking?', text: 'In {project}, Puffin then merges your own pull requests as {login} when somebody else who can write there approved exactly the last commit, all checks passed on it and no comment is open. Your own approval and that of a bot do not count. Puffin cannot know whether that person looked themselves or let an agent approve. A merge can start a release, and cannot be taken back from here.' },
+  merge: { title: 'Merge without asking?', text: 'In {project}, Puffin then merges your own pull requests as {login} when somebody else who can write there approved exactly the last commit, all checks passed on it and no comment is open. When an approval has words that can ask for something, it asks you. Your own approval and that of a bot do not count. Puffin cannot know whether that person looked themselves or let an agent approve. A merge can start a release, and cannot be taken back from here.' },
 };
 /** What an agent that cannot work closed off says in the chat. */
 export const INSTEAD = 'Antigravity cannot do this safely, so Claude Code goes on with it.';
@@ -550,7 +577,14 @@ export const git = contract({
     reviewPull: { permission: null, params: z.strictObject({ url: z.string() }), result: nothing },
     /** The click of the user. It names what `merge` of the pull request shows, with `over` its `stops` when there are any; anything else is refused with "outdated", and so is what GitHub does not allow. Also while everything is paused, and whatever the setting says. */
     mergePull: { permission: null, params: z.strictObject({ url: z.string(), commit: z.string(), base: z.string(), way: Way, over: z.array(MergeStop).optional() }), result: nothing },
-    /** "Not this one". It is quiet until something changes in it. */
+    /**
+     * Auto merge for this one of the user's own, after a click on that. To turn it on it names what `autoMerge` of the pull request shows, and
+     * "outdated" when that is something else by now. To turn it off only `url` counts, and Puffin's is off at once, whatever GitHub says. The
+     * call still fails, with a sentence for the user, when GitHub has auto merge on as well or cannot be asked: then it claims no more than
+     * that Puffin stopped. Puffin does it also where the project says "ask" or "never", or has agents off.
+     */
+    setAutoMerge: { permission: null, params: z.strictObject({ url: z.string(), commit: z.string(), base: z.string(), way: Way, by: AutoMerge.shape.by, isOn: z.boolean() }), result: nothing },
+    /** "Not this one". It is quiet until something changes in it, and auto merge by Puffin goes off. */
     leaveMerge: { permission: null, params: z.strictObject({ url: z.string(), commit: z.string() }), result: nothing },
     /** In the user's own words and name. `sendId` is one of the window, the same when it is tried again: then Puffin first looks whether it is there. The agent leaves this thread alone after it. */
     reply: { permission: null, params: z.strictObject({ url: z.string(), threadId: id, sendId: z.string().regex(/^[\w-]{8,64}$/), text: z.string().trim().min(1).max(60_000), /** The user saw that something in it looks like a key ("has-key"), and means it. */ isMeant: z.boolean().optional() }), result: z.object({ url: z.string() }) },

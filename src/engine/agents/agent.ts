@@ -2,7 +2,7 @@ import type { GivenFiles } from './given-files.ts';
 import type { GitRequest } from '../git-tool.ts';
 import type { PushRequest } from '../push.ts';
 import type { AgentTool } from '../../plugin-api/index.ts';
-import type { Access, Agent, AgentMode, ChangedFile, PlanItem, QuestionItem, Specialist, StepItem, Usage } from '../../protocol/index.ts';
+import type { Access, Agent, AgentMode, AgentModel, ChangedFile, PlanItem, QuestionItem, SafeguardId, Specialist, StepItem, Usage } from '../../protocol/index.ts';
 import type { Wish } from '../fit.ts';
 
 /** What the engine asks of an agent. There is one of these per kind of agent. */
@@ -50,10 +50,17 @@ export interface AgentAdapter {
   mixesVoices?: boolean;
   /** A turn that began in Auto goes on with less asking than the new mode until it ends, also after the user left Auto. */
   keepsAutoToTurnEnd?: boolean;
+  /** A message can be given to it at any moment of a turn: it says how with `TurnEvents.onNow`. */
+  readonly takesNow?: boolean;
   /** It says with `got` that it read the prompt too. For the others, the first sign of work says so. */
   readonly saysWhatItRead?: boolean;
   /** How it has to start something that goes on after its turn, in words for the agent. Without it, as in IN_BACKGROUND. */
   leavesRunning?: string;
+  /**
+   * The modes that the user or their organisation turned off, read now. A chat can have one that was chosen
+   * before: it is not used any more, also when the agent itself would not notice.
+   */
+  turnedOff?(): Promise<AgentModel['withoutModes']>;
   /** What is on this computer: the models, or the problem that makes it unusable. */
   describe(process: (pid: number) => void): Promise<Agent>;
   /**
@@ -85,9 +92,17 @@ export const MODES: AgentMode[] = [
   { id: 'ask', name: 'Ask', kind: 'ask', description: 'Asks before edits and commands, unless they only read or a rule allows them.' },
   { id: 'edits', name: 'Accept edits', kind: 'edits', description: 'Changes project files without asking if you can get them back. Outside the sandbox, most commands ask.' },
   { id: 'plan', name: 'Plan', kind: 'plan', description: 'Reads and makes a plan. Changes nothing until you agree.' },
-  { id: 'auto', name: 'Auto', kind: 'auto', description: 'Judges by itself what is safe, and asks about the rest.' },
+  { id: 'auto', name: 'Auto', kind: 'auto', description: 'Judges by itself what is safe, and asks about the rest. Puffin adds no question of its own; only the browser asks, once for each site where you signed in.' },
+  { id: 'guarded', name: 'Auto with Puffin’s safeguards', kind: 'guarded', description: 'No model judges here: Puffin’s fixed rules do. What a safeguard is about asks you, the rest runs. You choose the safeguards in Settings.' },
   { id: 'full', name: 'Full access', kind: 'full', description: 'Asks nothing, also not before a push or a change to your own folder. Only the browser asks, once for each site where you signed in. Use it only where nothing can be lost.' },
 ];
+
+/**
+ * The mode with Puffin's safeguards is only for who has no Auto of their own: an adapter says in `withoutModes`
+ * of a model why it is not there. Never beside an Auto of the agent, and never where that was turned off.
+ */
+export const HAS_OWN_AUTO = { modeId: 'guarded', reason: 'This has an Auto of its own.' };
+export const AUTO_TURNED_OFF = { modeId: 'guarded', reason: 'Auto is turned off for you, and this would be a way around that.' };
 
 /** One repository of the chat, as the agent gets it. Its settings and rules count only for work in its folder. */
 export interface TurnRepository {
@@ -117,7 +132,7 @@ export interface TurnRepository {
   servers: string[];
   /** What the user allowed this agent for good here. */
   allowRules: string[];
-  /** What the user allowed it only in this chat, while it is in Auto (`chat-choice.ts`). Not for the agent itself. Without it nothing can be allowed so: a worker of a team, and a chat that Puffin runs. */
+  /** What the user allowed it only in this chat, while that is in Auto with Puffin's safeguards (`chat-choice.ts`). Not for the agent itself. Without it nothing can be allowed so: a worker of a team, and a chat that Puffin runs. */
   chatRules?: string[];
 }
 
@@ -151,6 +166,8 @@ export interface TurnInput {
   opened?: string[];
   /** The user may not be there to answer: a turn alone, one of a worker, and a run of a schedule. What asks waits all the same, but nothing asks that could also go another way. */
   nobodyAnswers?: boolean;
+  /** Puffin began the work, so nobody is there who chose its mode for now: Puffin's own data stays closed, also in Auto and Full access. */
+  unattended?: boolean;
   /** What the user gave with messages in this chat. The words of a message name each file; `namedIn` has what the agent gets with them. */
   files?: GivenFiles;
   /** Tools for this turn from elsewhere in Puffin, also those of `team`. They only propose something, speak in the team, or ask by themselves. */
@@ -159,6 +176,8 @@ export interface TurnInput {
   effortId: string | null;
   /** The mode to begin in, of the ones the agent named. `events.onMode` tells of another one. */
   modeId: string | null;
+  /** For the mode "guarded": which of Puffin's safeguards are on, asked again at each call. Without it all are. */
+  isSafeguardOn?: (id: SafeguardId) => boolean;
   /** What `session` was last told in this chat, so that the agent remembers what was said. */
   session: string | null;
   /**
@@ -229,10 +248,20 @@ export interface Always {
   onChosen(): void;
 }
 
-export type Step = Pick<StepItem, 'action' | 'title' | 'detail' | 'output' | 'state' | 'picture' | 'about'> & { note?: string | null; helper?: string | null };
+export type Step = Pick<StepItem, 'action' | 'title' | 'detail' | 'output' | 'state' | 'picture' | 'about'> & { note?: string | null; helper?: string | null; /** A helper agent is at work until this step is done. */ isHelper?: boolean };
 export type Question = Pick<QuestionItem, 'question' | 'options' | 'multiple'>;
 export type PlanAnswer = NonNullable<PlanItem['answer']>;
 export type Answer = NonNullable<QuestionItem['answer']>;
+
+/**
+ * Said after what the user did not want to wait with, so that the cut is not taken for a stop. It goes by what the user wrote, and
+ * never after words of another agent, which it would make the user's own.
+ */
+export const UNSTOPPED = '(Puffin: the user sent the message above without stopping you. Anything that was cut off for it was cut off only so that you get it at once. Go on with your work, and take it along.)';
+export function unstopped(texts: string[]): string[] {
+  const at = texts.findLastIndex((text) => !text.startsWith('<teammate-message>'));
+  return at < 0 ? texts : texts.toSpliced(at + 1, 0, UNSTOPPED);
+}
 
 /** What an agent tells the engine during a turn. Keys are the agent's own, and only need to be unique in the turn. */
 export interface TurnEvents {
@@ -315,6 +344,13 @@ export interface TurnEvents {
    * turn is done. An agent that cannot take messages during a turn never calls this; they are sent when the turn ends.
    */
   takeMessages(): string[];
+  /**
+   * For an agent with `takesNow`: how to give it a message at any moment. Call it as soon as that works, when the agent has its
+   * prompt: a message must not get ahead of that. Until then the window says that the message goes after this step. `send` runs when the user wants what waits to be there now. It calls `takeMessages` as soon as the agent
+   * can be given them, and lets the agent go on in the same turn. `stops` is what the engine saw that may be ended for it; an adapter
+   * never ends a command that writes, whatever it says, and gives the message as early as it then can.
+   */
+  onNow(now: { /** Helper agents can be ended for it without leaving a command half done. */ stopsHelper: boolean; send: (stops: 'command' | 'helper' | null) => void }): void;
   /**
    * The agent has this in its memory now: one text of `takeMessages`, the words of the user with a plan, or the prompt.
    * What it does not have when the turn breaks off goes along with what is sent next, also after a crash, and the chat

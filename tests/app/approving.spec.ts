@@ -286,8 +286,9 @@ test('what only Puffin would wait for can be gone over, after a second question 
   await expect(before).toContainText('GitHub allows it. But:A comment is still open.');
   await expect(card(garden)).toHaveCount(0);
   const anyway = before.getByRole('button', { name: 'Merge anyway' });
-  await expect(anyway).toHaveClass('tonal');
-  await expect(view.getByRole('button', { name: 'Start a chat about this' })).toHaveClass('filled');
+  // It is approved, so merging comes first.
+  await expect(anyway).toHaveClass('filled');
+  await expect(view.getByRole('button', { name: 'Start a chat about this' })).toHaveClass('tonal');
   await both(garden, 'in the way');
 
   // The first click asks. The second of a double one, and an Enter, say no yes to what came.
@@ -313,7 +314,8 @@ test('what only Puffin would wait for can be gone over, after a second question 
   writeFileSync(file(garden, 'github-protected'), '');
   await page.evaluate(() => (window as unknown as { merge: HTMLElement }).merge.click());
   await expect(view.getByRole('region', { name: 'Pull request 36 cannot be merged yet' })).toContainText('The rules of the repository do not allow it yet.');
-  await expect(view.getByRole('button', { name: /^Merge/ })).toHaveCount(0);
+  // Nothing merges it now. Merging by itself, once the rules allow it, stays on offer.
+  await expect(view.getByRole('button', { name: /^Merge(?! by itself)/ })).toHaveCount(0);
   rmSync(file(garden, 'github-protected'));
 
   await garden.asked(before);

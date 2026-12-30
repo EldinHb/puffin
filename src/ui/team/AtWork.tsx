@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { progressOf, type TextItem } from '../../protocol/index.ts';
 import { attempt } from '../chat/actions.ts';
 import { MODE_ICONS } from '../chat/modes.ts';
@@ -8,14 +8,16 @@ import { Notice } from '../chat/Notice.tsx';
 import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { AgentMark } from '../components/Mark.tsx';
-import { listed, plural, withNames } from '../lib/text.ts';
-import { showSnack } from '../shell/state.ts';
+import { cx, listed, plural, withNames } from '../lib/text.ts';
+import { hadWords, laterFor, letAsk, pickTeamModes, howTheyAsk, teamModeIcon, undoLetAsk } from './asking.ts';
 import { AtLimit } from './AtLimit.tsx';
 import { useMade } from './follow.ts';
 import { rowOf, widerIn, type TaskRow } from './members.ts';
 import { redBefore, proposalWaits } from './notes.ts';
 import { openAgents, openTask } from './open.ts';
-import { worksIn, type WiderMode } from './plan.ts';
+import { ASKS, worksIn, type WiderMode, laterWords } from './plan.ts';
+import { TeamFull } from './TeamFull.tsx';
+import { useStore } from '../lib/store.ts';
 
 /** How the team does, for as long as it is the last one of the chat. A line once it is done. */
 export function AtWork({ chatId, itemId }: { chatId: string; itemId: string }) {
@@ -23,10 +25,10 @@ export function AtWork({ chatId, itemId }: { chatId: string; itemId: string }) {
   const now = useMade((state) => {
     const lead = state.chats.get(chatId);
     if (!lead || lead.chat.team?.itemId !== itemId) return null;
-    return { state: lead.chat.team.state, messages: lead.chat.team.messages, asks: widerIn(lead, state.agents), red: redBefore(lead, state.repositories), review: proposalWaits(lead), ...progressOf(lead), rows: (lead.team?.tasks ?? []).map((task) => rowOf(lead, task)) };
+    return { state: lead.chat.team.state, messages: lead.chat.team.messages, asks: widerIn(lead, state.agents), mode: howTheyAsk(lead, state.agents), red: redBefore(lead, state.repositories), review: proposalWaits(lead), ...progressOf(lead), rows: (lead.team?.tasks ?? []).map((task) => rowOf(lead, task)) };
   });
   if (!now) return null;
-  const { state, messages, asks, red, review, done, all, rows } = now;
+  const { state, messages, asks, mode, red, review, done, all, rows } = now;
   const list = <Tasks chatId={chatId} rows={rows} />;
   const talk = messages > 0 && (
     <button type="button" className="tonal" onClick={() => openAgents(chatId)}>
@@ -56,7 +58,7 @@ export function AtWork({ chatId, itemId }: { chatId: string; itemId: string }) {
         {done} of {plural(all, 'task')} done
       </h3>
       <Progress done={done} all={all} isMoving={state === 'working'} />
-      <HowMuch chatId={chatId} asks={asks} />
+      <HowMuch chatId={chatId} asks={asks} mode={mode} />
       {list}
       {red && <p className="dim">{red}</p>}
       {review && <p className="dim">{review}</p>}
@@ -65,42 +67,69 @@ export function AtWork({ chatId, itemId }: { chatId: string; itemId: string }) {
   );
 }
 
-/** What those do that are wider than Accept edits, for as long as the team is not done, and the way back. */
-function HowMuch({ chatId, asks: { builders, wider } }: { chatId: string; asks: ReturnType<typeof widerIn> }) {
-  if (!wider.length) return null;
-  const letAsk = async (button: HTMLElement) => {
+/** How much they ask, for as long as the team is not done, and the ways to change it. */
+function HowMuch({ chatId, asks: { builders, wider }, mode: { builders: all, kinds, others, before } }: { chatId: string; asks: ReturnType<typeof widerIn>; mode: ReturnType<typeof howTheyAsk> }) {
+  const [hint, undoHint] = [useId(), useId()];
+  const later = useStore(laterFor, (now) => now[chatId]);
+  const stillLater = later && laterWords(later, all);
+  if (!all.length) return null;
+  const words = listed(kinds.map((one) => ASKS[one].name));
+  const down = async (button: HTMLElement) => {
     const card = button.closest('section');
-    let later: string[] = [];
-    if (!(await attempt(chatId, async () => ({ later } = await request('letTeamAsk', { chatId }))))) return;
-    showSnack(askedWords(wider.map((one) => one.name), later));
-    card?.focus({ preventScroll: true }); // The button goes away.
+    if (await letAsk(chatId, wider.length)) card?.focus({ preventScroll: true }); // The button goes away.
+  };
+  const back = (button: HTMLElement) => {
+    const chip = button.closest('section')!.querySelector<HTMLElement>('[data-asks]')!;
+    const hadFull = before!.workers.some((one) => one.mode === 'full');
+    if (!hadFull) chip.focus();
+    undoLetAsk(chatId, 'card', button, hadFull, chip);
   };
   return (
     <div className="howmuch">
-      {(['full', 'auto'] satisfies WiderMode[]).map((mode) => {
-        const names = wider.filter((one) => one.mode === mode).map((one) => one.name);
+      <div className="asks">
+        <span>How much they ask</span>
+        <button type="button" data-asks className={cx('chip', kinds.includes('full') && 'full')} aria-haspopup="menu" aria-label={`How much they ask: ${words}`} data-tip={kinds.length === 1 ? ASKS[kinds[0]!].description : 'Not the same for all of them. Choose one for all.'} onClick={(event) => pickTeamModes(chatId, event.currentTarget, 'card')}>
+          <Icon name={teamModeIcon(kinds)} />
+          <span>{words}</span>
+          <Icon name="keyboard_arrow_down" />
+        </button>
+      </div>
+      {(['full', 'auto', 'guarded'] satisfies WiderMode[]).map((one) => {
+        const names = wider.filter((worker) => worker.mode === one).map((worker) => worker.name);
         return (
           names.length > 0 && (
-            <p key={mode}>
-              <Icon name={MODE_ICONS[mode]} />
-              <span>{worksIn(mode, names.length === builders ? null : names)}</span>
+            <p key={one}>
+              <Icon name={MODE_ICONS[one]} />
+              <span>{worksIn(one, names.length === builders ? null : names)}</span>
             </p>
           )
         );
       })}
-      <button type="button" className="tonal" onClick={(event) => void letAsk(event.currentTarget)}>
-        Let them ask
-      </button>
+      {others.length > 0 && <p className="dim">{others.join(' ')}</p>}
+      {stillLater && <p className="dim">{stillLater}</p>}
+      <TeamFull chatId={chatId} at="card" />
+      {wider.length > 0 && (
+        <>
+          <p className="dim" id={hint}>
+            “Let them ask” moves everyone in Auto, with Puffin’s safeguards or not, or in Full access to Accept edits. You can undo it.
+          </p>
+          <button type="button" className="tonal" aria-describedby={hint} data-tip="Everyone in Auto or Full access goes to Accept edits, also with safeguards" onClick={(event) => void down(event.currentTarget)}>
+            Let them ask
+          </button>
+        </>
+      )}
+      {before && (
+        <>
+          <p className="dim" id={undoHint}>
+            Before “Let them ask”, {hadWords(all, before.workers)}
+          </p>
+          <button type="button" className="tonal" aria-describedby={undoHint} data-tip="Each gets again what it had" onClick={(event) => back(event.currentTarget)}>
+            Undo “Let them ask”
+          </button>
+        </>
+      )}
     </div>
   );
-}
-
-/** `later` are those for whom it counts only after the turn that runs now. */
-function askedWords(wider: string[], later: string[]): string {
-  if (!later.length) return 'From the next step on they work in Accept edits.';
-  const [work, their] = later.length === 1 ? ['works', 'its'] : ['work', 'their'];
-  if (later.length < wider.length) return `From the next step on they work in Accept edits, but ${listed(later)} only from ${their} next turn.`;
-  return `${listed(later)} ${work} in Accept edits from ${their} next turn. Until then ${their} commands still run unasked.`;
 }
 
 const Progress = ({ done, all, isMoving }: { done: number; all: number; isMoving: boolean }) => (

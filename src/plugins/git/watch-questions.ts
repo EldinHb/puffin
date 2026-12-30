@@ -3,6 +3,7 @@ import { ProblemError, visible } from '../../protocol/index.ts';
 import type { Said } from './contract.ts';
 import { named, type Address, type GitHub } from './github.ts';
 import { noRepository } from './questions.ts';
+import { asksNothing } from './thanks.ts';
 
 // What watching asks of GitHub, and what it makes of the answers. Nothing in here changes something there.
 
@@ -16,7 +17,7 @@ const PAGE = 'pageInfo { hasNextPage endCursor }';
 
 export const WATCH_QUESTIONS = {
   full: `query Full($owner: String!, $name: String!, $number: Int!, $threads: String, $comments: String, $reviews: String) { viewer { login } repository(owner: $owner, name: $name) { nameWithOwner
-    pullRequest(number: $number) { number url title state updatedAt headRefName headRefOid baseRefName viewerDidAuthor headRepository { nameWithOwner }
+    pullRequest(number: $number) { number url title state updatedAt headRefName headRefOid baseRefName viewerDidAuthor autoMergeRequest { enabledAt } isInMergeQueue headRepository { nameWithOwner }
       reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login } } } }
       reviewThreads(first: 50, after: $threads) { ${PAGE} nodes { id isResolved isOutdated viewerCanResolve path line originalLine start: comments(first: 1) { nodes { ${COMMENT} databaseId state pullRequestReview { state } } } comments(last: 60) { totalCount nodes { ${COMMENT} databaseId state } } } }
       comments(first: 100, after: $comments) { ${PAGE} nodes { ${COMMENT} } }
@@ -77,6 +78,8 @@ interface PullNode {
   headRefOid: string;
   baseRefName: string;
   viewerDidAuthor: boolean;
+  autoMergeRequest: object | null;
+  isInMergeQueue: boolean;
   headRepository: { nameWithOwner: string } | null;
   reviewRequests: { nodes: ({ requestedReviewer: { login?: string } | null } | null)[] } | null;
   reviewThreads: Page<ThreadNode>;
@@ -109,6 +112,8 @@ export interface Talk {
   canResolve: boolean;
   /** It can still ask for something: a thread on code as it is now that did not come with an approval, or a request for changes that its author did not take back. */
   isAsking: boolean;
+  /** Said with an approval, and only thanks or praise. It starts nothing. One that was taken back since, such as by a new commit, still asks for nothing. */
+  isThanks: boolean;
   /** Oldest first. The first one began it. */
   said: Written[];
   /** How many came after the first one that are not here. */
@@ -127,6 +132,8 @@ export interface Pull {
   head: string;
   base: string;
   isMine: boolean;
+  /** GitHub merges it by itself, so a commit that Puffin pushes can go in without a look of anybody. */
+  mergesItself: boolean;
   /** Null when that repository is gone. */
   from: string | null;
   /** Whom GitHub has to ask for a review at this moment. */
@@ -141,10 +148,13 @@ export type Short = Pick<PullNode, 'updatedAt' | 'state' | 'headRefOid'> & Parti
 export const nameOf = ({ login, isBot }: Said['author']) => (isBot && !login.endsWith('[bot]') ? `${login}[bot]` : login);
 
 const person = (one: Person | null): Said['author'] => ({ login: one?.login ?? 'ghost', isBot: one !== null && one.__typename !== 'User' });
+/** Of a text on GitHub. After an edit it is another one. */
+export const hashOfText = (body: string) => createHash('sha256').update(body).digest('hex').slice(0, 16);
+export const readable = (body: string) => visible(body.replace(/\r\n?/g, '\n').trim()).slice(0, LONGEST);
 const written = (one: CommentNode): Written => ({
-  id: one.id, hash: createHash('sha256').update(one.body).digest('hex').slice(0, 16), author: person(one.author), editor: one.lastEditedAt ? person(one.editor) : null,
+  id: one.id, hash: hashOfText(one.body), author: person(one.author), editor: one.lastEditedAt ? person(one.editor) : null,
   isMine: one.viewerDidAuthor, at: Date.parse(one.createdAt), raw: one.body, url: one.url,
-  text: visible(one.body.replace(/\r\n?/g, '\n').trim()).slice(0, LONGEST),
+  text: readable(one.body),
 });
 
 export async function askFull(github: GitHub, at: Address, number: number): Promise<Pull> {
@@ -155,25 +165,26 @@ export async function askFull(github: GitHub, at: Address, number: number): Prom
     if (!repository) throw noRepository(at);
     const one = repository.pullRequest;
     if (!one) throw new ProblemError('not-found', `${named(at)} has no pull request ${number}.`);
-    const plain = { path: null, line: null, isResolved: false, canResolve: false, isAsking: false, more: 0, replyTo: null };
+    const plain = { path: null, line: null, isResolved: false, canResolve: false, isAsking: false, isThanks: false, more: 0, replyTo: null };
     for (const thread of one.reviewThreads.nodes) {
       // What the user did not send yet is not said yet.
       const all = [...new Map([...(thread?.start.nodes ?? []), ...(thread?.comments.nodes ?? [])].flatMap((it) => (it ? [[it.id, it]] : []))).values()];
       const said = all.filter(({ state }) => state !== 'PENDING');
-      if (thread && said.length) talks.push({ kind: 'thread', id: thread.id, path: thread.path, line: thread.line ?? thread.originalLine, isResolved: thread.isResolved, canResolve: thread.viewerCanResolve, isAsking: !thread.isResolved && !thread.isOutdated && thread.start.nodes[0]?.pullRequestReview?.state !== 'APPROVED', said: said.map(written), more: Math.max(0, thread.comments.totalCount - all.length), replyTo: said[0]!.databaseId });
+      if (thread && said.length) talks.push({ kind: 'thread', id: thread.id, path: thread.path, line: thread.line ?? thread.originalLine, isResolved: thread.isResolved, canResolve: thread.viewerCanResolve, isAsking: !thread.isResolved && !thread.isOutdated && thread.start.nodes[0]?.pullRequestReview?.state !== 'APPROVED', isThanks: false, said: said.map(written), more: Math.max(0, thread.comments.totalCount - all.length), replyTo: said[0]!.databaseId });
     }
     for (const it of one.comments.nodes) if (it) talks.push({ kind: 'comment', id: it.id, ...plain, said: [written(it)] });
     for (const it of one.reviews.nodes) if (it?.submittedAt) {
       // The last yes or no of somebody is what counts of them.
       if (['APPROVED', 'CHANGES_REQUESTED'].includes(it.state)) for (const talk of talks) if (talk.kind === 'review' && talk.said[0]!.author.login === person(it.author).login) talk.isAsking = false;
-      if (it.body.trim()) talks.push({ kind: 'review', id: it.id, ...plain, isAsking: it.state === 'CHANGES_REQUESTED', said: [written(it)] });
+      const words = written(it);
+      if (it.body.trim()) talks.push({ kind: 'review', id: it.id, ...plain, isAsking: it.state === 'CHANGES_REQUESTED', isThanks: ['APPROVED', 'DISMISSED'].includes(it.state) && asksNothing(words.text, viewer.login), said: [words] });
     }
     const lists = { threads: one.reviewThreads, comments: one.comments, reviews: one.reviews };
     for (const name of ['threads', 'comments', 'reviews'] as const) after[name] = lists[name].pageInfo.endCursor ?? after[name];
     if (!Object.values(lists).some(({ pageInfo }) => pageInfo.hasNextPage)) {
       return {
         repository: repository.nameWithOwner, number: one.number, url: one.url, title: visible(one.title.replace(/\s+/g, ' ').trim()), state: one.state, updatedAt: one.updatedAt, branch: one.headRefName, head: one.headRefOid,
-        base: one.baseRefName, isMine: one.viewerDidAuthor, from: one.headRepository?.nameWithOwner ?? null, asked: (one.reviewRequests?.nodes ?? []).flatMap((it) => it?.requestedReviewer?.login ?? []), talks, login: viewer.login,
+        base: one.baseRefName, isMine: one.viewerDidAuthor, mergesItself: one.autoMergeRequest !== null || one.isInMergeQueue, from: one.headRepository?.nameWithOwner ?? null, asked: (one.reviewRequests?.nodes ?? []).flatMap((it) => it?.requestedReviewer?.login ?? []), talks, login: viewer.login,
       };
     }
     if (page === MOST_PAGES) throw new ProblemError('invalid', 'This pull request has more comments than Puffin reads.', 'Look at it on the website.');

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
@@ -49,10 +49,14 @@ export interface Pull {
   decision?: string;
   /** GitHub merges it by itself once it is approved. */
   mergesItself?: boolean;
+  /** The same, with who turned it on and how it will merge. */
+  auto?: { by: string; way: string } | null;
   /** How GitHub calls whether it can be merged. "CLEAN" without it. */
   mergeState?: string;
   /** When it got another branch to go into. */
   baseChangedAt?: string;
+  /** The name of the last time that it was opened again. */
+  reopened?: string;
   mergedBy?: string;
   /** The commit that it became, and how. */
   merged?: { oid: string; way: string };
@@ -91,6 +95,8 @@ export interface Repo {
   isBehind?: boolean;
   ways?: ('MERGE' | 'SQUASH' | 'REBASE')[];
   hasQueue?: boolean;
+  /** Pull requests can be merged by GitHub itself there. */
+  allowsAuto?: boolean;
   /** What the user may do there, when it is less than writing. */
   permission?: string;
   /** Numbers of open ones that are further down than Puffin reads. */
@@ -100,6 +106,16 @@ export interface Repo {
 
 /** What happens instead of the next answer to this kind of request. "lost": it is done, and nobody hears it. */
 type Fault = { at: RegExp; how: 'lost' | 'away' | { status: number; body: object } | /** An answer that nobody expects. */ { says: object } | 'signed-out'; times: number };
+
+/**
+ * The commit of a branch in a repository, read from its files. Every answer asks this for every pull
+ * request, and a git for each would hold up the engine, which runs in the same process.
+ */
+function branchIn(repository: string, branch: string) {
+  const text = (path: string) => (existsSync(join(repository, path)) ? readFileSync(join(repository, path), 'utf8') : '');
+  const ref = `refs/heads/${branch}`;
+  return text(ref).trim() || text('packed-refs').split('\n').find((line) => line.endsWith(` ${ref}`))?.split(' ')[0];
+}
 
 const person = (login: string) => ({ login, __typename: login.endsWith('[bot]') ? 'Bot' : 'User' });
 const STATES: Record<string, string> = { APPROVE: 'APPROVED', REQUEST_CHANGES: 'CHANGES_REQUESTED', COMMENT: 'COMMENTED' };
@@ -228,6 +244,19 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
       found.resolved = name === 'Resolve';
       return done({ data: { [name === 'Resolve' ? 'resolveReviewThread' : 'unresolveReviewThread']: { thread: { id: thread, isResolved: found.resolved } } } });
     }
+    if (name === 'AutoMerge' || name === 'NoAutoMerge') {
+      const { id, way, head } = given as unknown as { id: string; way: string; head: string };
+      const [at, repo, pull] = [...this.repos].flatMap(([at, repo]) => repo.pulls.filter(({ number }) => `PR_${number}` === id).map((pull) => [at, repo, pull] as const))[0]!;
+      const no = (message: string) => ({ code: 1, output: JSON.stringify({ data: { [name]: null }, errors: [{ type: 'UNPROCESSABLE', message }] }), said: `gh: ${message}\n` });
+      if (pull.state !== 'OPEN') return no('Pull request is closed');
+      if (name === 'AutoMerge') {
+        if (!repo.allowsAuto) return no('Pull request Auto merge is not allowed for this repository');
+        if (head !== this.headOf(pull)) return no(`Expected head sha was ${head}`);
+        if (['CLEAN', 'HAS_HOOKS', 'UNSTABLE'].includes(pull.mergeState ?? 'CLEAN')) return no('Pull request is in clean status');
+      }
+      Object.assign(pull, { mergesItself: false, auto: name === 'AutoMerge' ? { by: this.me, way } : null });
+      return done({ data: { [name]: { pullRequest: { url: urlOf(at, pull) } } } });
+    }
     if (name === 'Short') {
       const some = given as unknown as Record<string, string | number>;
       const count = Object.keys(some).length / 3;
@@ -257,8 +286,8 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
       case 'Now': {
         const ways = repo.ways ?? ['SQUASH'];
         return done({ data: { viewer: { login: this.me }, repository: {
-          nameWithOwner: at, defaultBranchRef: { name: 'main' }, viewerPermission: repo.permission ?? 'WRITE', viewerDefaultMergeMethod: 'SQUASH', mergeCommitAllowed: ways.includes('MERGE'), squashMergeAllowed: ways.includes('SQUASH'), rebaseMergeAllowed: ways.includes('REBASE'),
-          pullRequest: pull ? { ...this.about(at, pull), mergeStateStatus: pull.mergeState ?? 'CLEAN', isMergeQueueEnabled: repo.hasQueue ?? false, mergedBy: pull.mergedBy ? { login: pull.mergedBy } : null, mergeCommit: pull.merged ?? null, timelineItems: { nodes: pull.baseChangedAt ? [{ createdAt: pull.baseChangedAt }] : [] } } : null,
+          nameWithOwner: at, defaultBranchRef: { name: 'main' }, viewerPermission: repo.permission ?? 'WRITE', viewerDefaultMergeMethod: 'SQUASH', autoMergeAllowed: repo.allowsAuto ?? false, mergeCommitAllowed: ways.includes('MERGE'), squashMergeAllowed: ways.includes('SQUASH'), rebaseMergeAllowed: ways.includes('REBASE'),
+          pullRequest: pull ? { ...this.about(at, pull), mergeStateStatus: pull.mergeState ?? 'CLEAN', isMergeQueueEnabled: repo.hasQueue ?? false, mergedBy: pull.mergedBy ? { login: pull.mergedBy } : null, mergeCommit: pull.merged ?? null, words: { nodes: pull.reviews.filter(({ event, dismissed }) => event === 'APPROVE' && !dismissed).map(({ url, body, author }) => ({ id: pull.verdicts?.find((it) => it.author === author && it.body === body)?.id ?? url, state: 'APPROVED', body, author: { login: author } })) }, timelineItems: { nodes: pull.baseChangedAt ? [{ createdAt: pull.baseChangedAt }] : [] }, reopened: { nodes: pull.reopened ? [{ id: pull.reopened }] : [] } } : null,
         } } });
       }
       case 'One': return answer({ issueOrPullRequest: this.findables(at).find(({ number }) => number === given.number) ?? null });
@@ -323,11 +352,12 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
   }
 
   private about = (at: string, one: Pull) => ({
-    number: one.number, url: urlOf(at, one), title: one.title, isDraft: one.draft, state: one.state, createdAt: one.at ?? AT, updatedAt: this.changedAt(one), headRefName: one.head, headRefOid: this.headOf(one), baseRefName: one.base, additions: 3, deletions: 1, changedFiles: 2,
-    viewerDidAuthor: one.author === this.me, reviewDecision: one.decision ?? null, isInMergeQueue: false, author: person(one.author), headRepository: { nameWithOwner: one.from }, autoMergeRequest: one.mergesItself ? { enabledAt: AT } : null, assignees: { nodes: [] },
+    id: `PR_${one.number}`, number: one.number, url: urlOf(at, one), title: one.title, isDraft: one.draft, state: one.state, createdAt: one.at ?? AT, updatedAt: this.changedAt(one), headRefName: one.head, headRefOid: this.headOf(one), baseRefName: one.base, additions: 3, deletions: 1, changedFiles: 2,
+    viewerDidAuthor: one.author === this.me, reviewDecision: one.decision ?? null, isInMergeQueue: false, author: person(one.author), headRepository: { nameWithOwner: one.from }, autoMergeRequest: this.autoOf(one), assignees: { nodes: [] },
     reviewRequests: { nodes: (one.asked ?? []).map((name) => ({ requestedReviewer: name.startsWith('@') ? { __typename: 'Team', slug: name.slice(1) } : person(name) })) }, viewerLatestReview: this.repos.get(at)!.isBehind ? null : this.yoursIn(one), latestOpinionatedReviews: { pageInfo: { hasNextPage: false }, nodes: one.reviews.filter(({ event, author, dismissed }, index) => !(author === this.me && this.repos.get(at)!.isBehind) && event !== 'COMMENT' && !dismissed && !one.reviews.slice(index + 1).some((it) => it.author === author && it.event !== 'COMMENT')).map(({ author, event, commit, at: when }) => ({ state: STATES[event], submittedAt: when ?? AT, authorCanPushToRepository: !this.repos.get(at)!.strangers?.includes(author), author: person(author), commit: { oid: commit } })) },
     reviewThreads: { pageInfo: { hasNextPage: false }, nodes: (one.threads ?? []).map(({ resolved }) => ({ isResolved: resolved })) }, commits: { nodes: [{ commit: { oid: this.headOf(one), statusCheckRollup: this.stateOf(one) } }] },
   });
+  private autoOf = ({ auto, mergesItself }: Pull) => (auto || mergesItself ? { enabledAt: AT, enabledBy: person(auto?.by ?? 'noor'), mergeMethod: auto?.way ?? 'SQUASH' } : null);
   private yoursIn = ({ reviews }: Pull) => {
     const mine = reviews.findLast(({ author }) => author === this.me);
     return mine ? { state: stateOf(mine), submittedAt: mine.at ?? new Date().toISOString(), url: mine.url, body: mine.body, commit: { oid: mine.commit } } : null;
@@ -348,7 +378,7 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
   }) } } : null });
 
   readonly resolved: string[] = [];
-  private headOf = ({ from, head, headOid }: Pull) => gitIn(this.repos.get(from)!.git, 'for-each-ref', '--format=%(objectname)', `refs/heads/${head}`) || headOid;
+  private headOf = ({ from, head, headOid }: Pull) => branchIn(this.repos.get(from)!.git, head) ?? headOid;
   /** Another one as soon as anything is different. */
   private changedAt = (one: Pull) => (this.moment ?? new Date(Date.parse(AT) - parseInt(createHash('sha256').update(JSON.stringify([one, this.headOf(one)])).digest('hex').slice(0, 9), 16))).toISOString();
 
@@ -359,7 +389,7 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
     const page = (nodes: object[]) => ({ pageInfo: { hasNextPage: false, endCursor: null }, nodes });
     const remark = (kind: string) => ({ id, author, body, editor, at: when }: Remark) => ({ id, databaseId: Number(id.replace(/\D/g, '')), body, url: `${urlOf(at, one)}#${kind}${id.replace(/\D/g, '')}`, createdAt: when ?? AT, lastEditedAt: editor ? AT : null, viewerDidAuthor: author === this.me, author: person(author), editor: editor ? person(editor) : null });
     return {
-      number: one.number, url: urlOf(at, one), title: one.title, state: one.state, updatedAt: this.changedAt(one), headRefName: one.head, headRefOid: this.headOf(one), baseRefName: one.base, viewerDidAuthor: one.author === this.me, headRepository: { nameWithOwner: one.from },
+      number: one.number, url: urlOf(at, one), title: one.title, state: one.state, updatedAt: this.changedAt(one), headRefName: one.head, headRefOid: this.headOf(one), baseRefName: one.base, viewerDidAuthor: one.author === this.me, autoMergeRequest: this.autoOf(one), isInMergeQueue: false, headRepository: { nameWithOwner: one.from },
       reviewRequests: { nodes: (one.asked ?? []).map((login) => ({ requestedReviewer: { login } })) },
       reviewThreads: page((one.threads ?? []).map((thread) => ({ id: thread.id, isResolved: thread.resolved, isOutdated: thread.outdated ?? false, viewerCanResolve: true, path: thread.path, line: thread.line, originalLine: thread.line, ...this.within(thread.comments.map((it) => ({ ...remark('discussion_r')(it), state: 'SUBMITTED', pullRequestReview: { state: thread.with ?? 'COMMENTED' } }))) }))),
       comments: page((one.comments ?? []).map(remark('issuecomment-'))),

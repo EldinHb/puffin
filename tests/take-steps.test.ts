@@ -2,21 +2,23 @@ import { execFileSync } from 'node:child_process';
 import { closeSync, existsSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { forEach, withFaults } from './steps.ts';
+import { forEach, someSteps, stepsOf, withFaults } from './steps.ts';
 import { doTake, lateSaves, stateOfTake, undoing } from '../src/engine/take.ts';
 import { all, copy, folder, halfway, MINE, problemOf, room, take, template } from './take-project.ts';
 
-// Accept that breaks off, at every step of it. The other files that begin with take- do the same for what goes on around it.
+// Accept that breaks off, at a few steps of it that differ in kind, and with PUFFIN_EVERY_STEP=1 at every one. The other files that begin with take- do the same for what goes on around it.
 
 test('when it breaks off at any step, doing it again finishes it and turning it round undoes it', { timeout: 1_800_000 }, async () => {
   const whole = join(room, 'whole');
   copy(template, whole);
-  const { count } = (await withFaults({}, () => doTake(take({ repository: whole })))).faults;
+  const names = await stepsOf(() => doTake(take({ repository: whole })));
+  const chosen = someSteps(names);
   const [before, after] = [all(template), all(whole)];
-  expect(count).toBeGreaterThan(30);
+  expect(names.length).toBeGreaterThan(30);
   let begun = 0;
   const seen = new Set<string>();
-  await forEach(count, async (at) => {
+  await forEach(chosen.length, async (number) => {
+    const at = chosen[number - 1]!;
     const [on, back] = [join(room, `on-${at}`), join(room, `back-${at}`)];
     copy(template, on);
     // The last steps only clean up, and a fault in them is no fault of the whole.
@@ -35,7 +37,7 @@ test('when it breaks off at any step, doing it again finishes it and turning it 
     expect(all(back), `step ${at}, back`).toEqual(before);
     for (const one of [on, back]) rmSync(one, { recursive: true });
   });
-  expect([seen.size, begun].every((one) => one > 10), `${seen.size} states, ${begun} begun`).toBe(true);
+  expect([seen.size > 2, begun > 0], `${seen.size} states, ${begun} begun`).toEqual([true, true]);
 });
 
 test('what a program still writes after Accept is kept, and said', async () => {

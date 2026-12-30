@@ -63,6 +63,8 @@ export interface ToolTurn {
   signal: AbortSignal;
   /** At this moment, because the user can change it. */
   mode(): AgentMode['kind'];
+  /** With Puffin’s safeguards: whether the one about posts and other things that go out is on. */
+  asksAboutPosts(): boolean;
   /** An agent started it, and not a person. */
   isWorker: boolean;
   /** Every command of this agent runs in the sandbox. */
@@ -220,8 +222,10 @@ export interface Host {
     /** What the user opened for the agent and its tests in a chat that Puffin runs by itself. Rejects with a ProblemError for what cannot be, such as the whole home folder. */
     openFor(chatId: string, places: string[]): Promise<void>;
     stop(chatId: string): void;
-    /** Lets the agent do something that the user asked with a button. Refused while it works. */
-    ask(chatId: string, text: string): void;
+    /** Lets the agent do something that the user asked with a button. Refused while it works. At the limit of the chat it waits, as `waiting` of the chat shows with this `messageId`. */
+    ask(chatId: string, text: string, messageId?: string): void;
+    /** Whether the user took this message of `ask` back before the agent had it. Also after a restart. */
+    tookBack(messageId: string): boolean;
     /** Asks this agent now whether somebody is signed in. Null when somebody is, and otherwise what it says. What starts an agent by itself asks this first, and starts nothing while it says no. */
     signedOut(agentId: string): Promise<Problem | null>;
     /** What the agent says while it takes no more with this model, as far as Puffin knows. `until` is when that is over, when it says so; without it, ask again in a few minutes: it is null when it is time for a try. Nobody is asked. */
@@ -230,8 +234,8 @@ export interface Host {
     hasRoom(agentId: string): boolean;
     /** Whether this turn failed because nobody was signed in, before the agent did anything. False when that is not known. */
     didNothing(turnId: string): boolean;
-    /** The last turn, once no agent is working in the chat, and its team is done or stopped. Also after a restart. */
-    afterTurn(chatId: string): Promise<Turn>;
+    /** The last turn, once no agent is working in the chat, and its team is done or stopped. Also after a restart. With the `messageId` of `ask`, not before that message had its turn or was taken back. */
+    afterTurn(chatId: string, messageId?: string): Promise<Turn>;
     /** An item in the last turn of the chat, such as a draft that waits for the user. Returns its id. With an `id` that is there already, nothing happens. */
     addItem(chatId: string, item: NewItem, id?: string): string;
     changeItem(itemId: string, change: Partial<Item>): void;

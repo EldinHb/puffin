@@ -15,16 +15,25 @@ export interface Asked {
   isKnown: boolean;
   /** The user said yes to clicking here in this turn. */
   hasActed: boolean;
+  /** With Puffin’s safeguards: whether the one about posts is on. Not there counts as on. */
+  asksAboutPosts?: boolean;
 }
 
 /** "site": ask whether it may be there. "act": ask whether it may click. "script": ask about this script. "own": only on an own server, and no question changes that. */
 export type Verdict = 'yes' | 'site' | 'act' | 'script' | 'plans' | 'worker' | 'own';
 
-export function decide({ mode, isWorker, what, isOwn, isSignedIn, isKnown, hasActed }: Asked): Verdict {
+/**
+ * The mode of the table. The agent’s own Auto judges each call itself before it comes here, so Puffin asks what it
+ * asks in Full access. With Puffin’s safeguards, what can post on a page is as with Accept edits while that one is on.
+ */
+export const inTable = (mode: AgentMode['kind'], asksAboutPosts = true): AgentMode['kind'] => (mode === 'auto' ? 'full' : mode === 'guarded' ? (asksAboutPosts ? 'edits' : 'full') : mode);
+
+export function decide({ mode: chosen, asksAboutPosts, isWorker, what, isOwn, isSignedIn, isKnown, hasActed }: Asked): Verdict {
+  const mode = inTable(chosen, asksAboutPosts);
   if (what === 'debug' || what === 'script') {
     if (isWorker) return 'worker';
     if (!isOwn) return 'own';
-    if (what === 'debug' || mode === 'edits' || mode === 'auto' || mode === 'full') return 'yes';
+    if (what === 'debug' || mode === 'edits' || mode === 'full') return 'yes';
     return mode === 'plan' ? 'plans' : 'script';
   }
   const isAct = what === 'act';
@@ -33,7 +42,7 @@ export function decide({ mode, isWorker, what, isOwn, isSignedIn, isKnown, hasAc
   if (!isOwn && !isKnown && (isWorker || isSignedIn || mode !== 'full')) return 'site';
   if (!isAct || hasActed || mode === 'full') return 'yes';
   // Only a mode that we know to be freer than that asks less.
-  const isFree = (mode === 'edits' || mode === 'auto') && (isOwn || !isSignedIn);
+  const isFree = mode === 'edits' && (isOwn || !isSignedIn);
   return isFree ? 'yes' : 'act';
 }
 
@@ -43,7 +52,7 @@ export interface Yes {
 }
 
 /** The same table for the app, which sees where the page is. What is not in here it asks about. */
-export function mayOf(turn: Pick<Asked, 'mode' | 'isWorker'> & { isInSandbox: boolean }, known: Yes[], own: ReadonlySet<string>, acted: ReadonlySet<string>, /** Where the user said yes to this very script. */ scripted: ReadonlySet<string>): May {
+export function mayOf(turn: Pick<Asked, 'mode' | 'isWorker' | 'asksAboutPosts'> & { isInSandbox: boolean }, known: Yes[], own: ReadonlySet<string>, acted: ReadonlySet<string>, /** Where the user said yes to this very script. */ scripted: ReadonlySet<string>): May {
   const sites = new Set([...known.map(({ site }) => site), ...own]);
   const allowed = (what: Asked['what']) =>
     [...sites].flatMap((site) => {

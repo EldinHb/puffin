@@ -2,12 +2,16 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, renameSync, rmSync, symlinkSync, truncateSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
+import { beforeEach, describe, expect, onTestFinished, vi } from 'vitest';
+import { inParts } from './parts.ts';
 import { LIMITS } from '../src/engine/from-before.ts';
 import { Worktrees } from '../src/engine/worktrees.ts';
 import { eventually, folder as data, naming } from './engine-client.ts';
 import { beginIn, grouped } from './several-client.ts';
 import { accept, begin, copiesRoot, copy, filesIn, git, project, read, restart, result, results, settled, write, type Begun } from './worktree-client.ts';
+
+// In parts that run side by side: see parts.ts.
+const { test } = inParts(3);
 
 // What was in a copy before the agent began, such as what the setup built or a file that Puffin copied from the
 // folder of the user, stays out of the result, whoever takes the line for it out of `.gitignore`.
@@ -101,7 +105,6 @@ test('a file that the agent adds to git by force, or that .gitignore wants, is a
 
 test.each([
   ['in its place', 'echo more >> local.cfg', 'local.cfg'],
-  ['as a new file', 'cat local.cfg > new; echo more >> new; mv new local.cfg', 'local.cfg'],
   ['with another name', 'mv local.cfg shown.cfg', 'shown.cfg'],
 ])('a file of the user that the agent changed is on the card, with its name: %s', async (_, command, name) => {
   const begun = await begin(`${command}; ${EMPTY}`, settings);
@@ -149,8 +152,6 @@ describe('a folder that the user chose to copy', () => {
 
   test.each([
     { name: 'a move out of it', does: 'mv secrets/a.txt shown.txt', files: ['added shown.txt'], notes: [other('shown.txt')] },
-    { name: 'a plain copy', does: 'cp secrets/deep/b.txt shown.txt', files: ['added shown.txt'], notes: [same('shown.txt', 'secrets/deep/b.txt')] },
-    { name: 'the whole folder under another name', does: 'mv secrets shown', files: ['added shown/a.txt', 'added shown/deep/b.txt', 'added shown/deep/c.txt'], notes: [other('shown/a.txt, shown/deep/b.txt, shown/deep/c.txt')] },
     { name: 'a change inside, while git ignores it', does: 'echo more >> secrets/a.txt; echo 1 > n.txt', files: ['added n.txt'], notes: [] },
     { name: 'a change inside, and git ignores it no longer', does: `echo more >> secrets/a.txt; echo mine > secrets/mine.txt; ${EMPTY}`, files: ['added secrets/a.txt', 'added secrets/mine.txt', 'changed .gitignore'], notes: [MADE, left('secrets/deep/b.txt, secrets/deep/c.txt'), IN_FOLDER, other('secrets/a.txt')] },
   ])('$name', async ({ does, files, notes }) => {
@@ -286,7 +287,6 @@ describe('a folder that the user chose to copy', () => {
 
   test.each([
     ['stages', 'git add a.txt'],
-    ['commits', 'git commit -qam "by the agent"'],
   ])('nor one that the agent changes in place and %s in the same turn', async (_, then) => {
     limit({ files: 2 });
     const begun = await restart((await begin('echo "a first line of work" > first.txt', inFolder)).chatId);

@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import type { CallParams, Host } from '../../plugin-api/index.ts';
 import { ProblemError, type Problem, type ReviewItem, type WatchItem } from '../../protocol/index.ts';
 import { Followers } from '../followers.ts';
-import { asKept, Merge, MOST_ROUNDS, settingsIn, type PullSettings, WentBack, PullsForAll, type AnyPull, type Chosen, type git as contract, type Own, type PullPlace, type Watch } from './contract.ts';
+import { asKept, type AutoMerge, Merge, MOST_ROUNDS, settingsIn, type PullSettings, WentBack, PullsForAll, type AnyPull, type Chosen, type git as contract, type Own, type PullPlace, type Watch } from './contract.ts';
 import { fakeTrial } from './fake-trial.ts';
 import { Otherwise } from './outward.ts';
 import { asReviewed, backOf, waitOf, type PullStatus } from './pull-status.ts';
@@ -29,12 +29,16 @@ const NEWER = 'github-newer';
 export const headOf = (number: number) => `${number}${existsSync(NEWER) ? 'ca5cade' : 'c0ffee'}`;
 /** What of the merge is something else now, as JSON. */
 const MOVED = 'github-moved';
+/** While a file with this name is in the data folder, somebody approved number 52 with words that can ask for something. With agents on, an answer waits for a yes there, and the merge is offered beside it. */
+export const WORDS = 'github-approved-words';
+/** While a file with this name is in the data folder, somebody turned on auto merge for number 37 on the website. */
+const AUTO = 'github-auto-merge';
 const HOUR = 60 * 60 * 1000;
 
 type Given = Pick<AnyPull, 'source' | 'author' | 'isMine' | 'isDraft'> & { status: PullStatus; checks?: AnyPull['checks']; review?: AnyPull['review']; before?: AnyPull['before']; asOf?: number };
 
 /** Plays the list of all pull requests: every status once, and what the calls change. */
-export function fakePulls({ host, me, list, problem, watchOf, reviewOf, cardOf, saidIn, begin }: {
+export function fakePulls({ host, me, list, problem, watchOf, reviewOf, cardOf, saidIn, begin, dropCard }: {
   host: Host; me: string; list: () => Given[]; problem: () => Problem | null; watchOf: (url: string) => (Watch & { workId?: string; isMerged?: boolean; isLeft?: boolean }) | undefined; cardOf: (url: string) => WatchItem | undefined;
   /** The review that the user began, while it is written or waits. */
   reviewOf: (number: number) => { chatId: string; commit: string; item: ReviewItem | null } | null;
@@ -42,6 +46,8 @@ export function fakePulls({ host, me, list, problem, watchOf, reviewOf, cardOf, 
   saidIn: (number: number) => string[];
   /** An agent works on what is there now. */
   begin: (url: string, repositoryId: string, asksFirst: boolean) => void;
+  /** It is merged, so nobody has to answer. */
+  dropCard: (url: string) => void;
 }) {
   const settingsOf = (repositoryId: string) => settingsIn(host.store.get(`pulls:${repositoryId}`));
   const trial = fakeTrial(host, me);
@@ -51,6 +57,8 @@ export function fakePulls({ host, me, list, problem, watchOf, reviewOf, cardOf, 
   const taken = new Map<string, boolean>();
   const reviewed = new Map<string, PullStatus>();
   const merged = new Map<string, PullStatus>();
+  /** Null: turned off. */
+  const auto = new Map<string, Pick<AutoMerge, 'by' | 'who'> | null>();
   const leftReady = new Set<string>();
   const approved = new Set<string>();
   const solved = new Map<string, boolean>();
@@ -67,17 +75,17 @@ export function fakePulls({ host, me, list, problem, watchOf, reviewOf, cardOf, 
   const BLOCKED = 'The rules of the repository do not allow it yet.';
   const mergeOf = ({ number }: { number: number }) => ({ commit: `${number}c0ffee`, base: 'main', way: 'squash' as const, approvedBy: ['noor'], ...(number === 36 && existsSync(MOVED) && (JSON.parse(readFileSync(MOVED, 'utf8')) as Partial<Merge>)), stops: existsSync(PROTECTED) ? [{ rule: 'allowed' as const, why: BLOCKED, about: null }] : existsSync(OPEN) ? [{ rule: 'comments' as const, why: 'A comment is still open.', about: null, isForUser: true }] : [] });
   /** What an agent does by itself needs it to be on. */
-  const statusOf = ({ source: { url, number }, isMine, status }: Given, { isOn, approve }: PullSettings): PullStatus => {
+  const statusOf = ({ source: { url, number }, isMine, status, review: said }: Given, { isOn, approve }: PullSettings): PullStatus => {
     const watch = watchOf(url);
     const card = cardOf(url);
+    if (merged.has(url)) return merged.get(url)!;
     if (watch?.state === 'working') return { is: 'works', comments: saidIn(number).length, who: [...new Set(saidIn(number))], checks: 0, round: watch.rounds, of: MOST_ROUNDS };
     if (watch?.state === 'sending') return { is: 'sends' };
     if (watch?.state === 'needs-you' && card) return card.why === 'ready' ? { is: 'ready' } : card.why === 'left' ? { is: 'left', who: card.comments.map(({ author }) => author) } : { is: 'stopped', why: card.why };
     if (watch?.isMerged) return { is: 'merged' };
-    if (watch?.workId && watch.state === 'watching') return watch.isLeft ? { is: 'comments', comments: saidIn(number).length } : { is: 'waits-review', who: ['noor'] };
+    if (watch?.workId && watch.state === 'watching') return watch.isLeft ? { is: 'comments', comments: saidIn(number).length } : said === 'approved' ? { is: leftReady.has(url) ? 'left-ready' : 'to-merge' } : { is: 'waits-review', who: ['noor'] };
     if (taken.get(url)) return { is: isPaused() ? 'paused' : 'turn' };
     const played = reviewed.get(url) ?? status;
-    if (merged.has(url)) return merged.get(url)!;
     const review = reviewOf(number);
     if (review) return review.item ? asReviewed(review.item) : { is: 'reviews' };
     if (played.is === 'to-merge' && leftReady.has(url)) return { is: 'left-ready' };
@@ -89,6 +97,25 @@ export function fakePulls({ host, me, list, problem, watchOf, reviewOf, cardOf, 
     if (isOn || reviewed.has(url)) return played;
     if (isMine) return isAtWork || number === 43 || played.is === 'left' || played.is === 'ready' ? { is: 'comments', comments: 2 } : played;
     return isAtWork || played.is === 'reviewed' || played.is === 'changed-often' ? { is: 'asks-review' } : played;
+  };
+  /** Beside a card of the agent, GitHub would merge one that is approved all the same. */
+  const mergeNow = (one: Given, settings: PullSettings): Merge | undefined => {
+    const { is } = statusOf(one, settings);
+    const merge = Merge.parse(mergeOf(one.source));
+    if (is === 'to-merge' || is === 'left-ready') return merge;
+    return one.isMine && one.review === 'approved' && is === 'ready' ? { ...merge, stops: [{ rule: 'agent', why: 'The answer of the agent waits for your yes.', about: null, isForUser: true }, ...merge.stops] } : undefined;
+  };
+  /** Number 37 waits for its checks, so GitHub can do it. In number 48 the user may not merge, and in number 36 nothing is in the way any more. The others are for Puffin. */
+  const autoOf = (one: Given, settings: PullSettings): AutoMerge => {
+    const { number, url } = one.source;
+    const { commit, base, way } = mergeOf(one.source);
+    const by = number === 37 ? 'github' : 'puffin';
+    const on = auto.get(url) ?? (number === 37 && existsSync(AUTO) && !auto.has(url) ? { by, who: 'kim' } : null);
+    // With agents on and merging by itself, Puffin does it anyway, until the user turns it off for this one.
+    const isByProject = settings.isOn && settings.merge === 'by-itself' && !auto.has(url) && !leftReady.has(url);
+    if (!on && isByProject) return { commit, base, way, isOn: true, by: 'puffin', who: null, not: null };
+    const not = number === 48 ? 'The repository does not allow you to merge it.' : mergeNow(one, settings)?.stops.length === 0 ? 'Nothing is in the way, so you can merge it now.' : null;
+    return { commit, base, way, ...(on ? { isOn: true, ...on, not: null } : { isOn: false, by, who: null, not }) };
   };
   const value = () => {
     const repositories = host.repositories().slice(0, 1);
@@ -109,7 +136,7 @@ export function fakePulls({ host, me, list, problem, watchOf, reviewOf, cardOf, 
           source, author, isMine, isDraft, checks, review, repositoryId: id, status: statusOf(one, settings), state: statusOf(one, settings).is === 'merged' ? 'merged' : 'open', branch: `work-${number}`, base: 'main', updatedAt: began - number * 60_000 + (existsSync(REPLIED) ? 1 : 0), head: isMine ? mergeOf(source).commit : headOf(number),
           openComments: ['to-merge', 'left-ready', 'merged'].includes(statusOf(one, settings).is) ? 0 : 1, lines: { added: number, removed: number % 7 }, files: 1 + (number % 4), asksYou: !isMine && one.status.is !== 'posted', since: began - number * 60_000, problem: watch?.problem ?? null,
           chat: watch ? { chatId: watch.chatId, turnId: card?.turnId ?? null, itemId: card?.id ?? null } : begun && { chatId: begun.chatId, turnId: begun.item?.turnId ?? null, itemId: begun.item?.id ?? null }, ...(begun && begun.commit !== headOf(number) && { isOfEarlier: true }), workId: watch?.workId ?? null, own: isMine ? { does: own.get(url)?.does ?? settings.own, isChosen: own.get(url)?.does !== undefined, agent: own.get(url)?.agent ?? null } : null, ...(stops && { stops }), ...(asOf && { asOf }),
-          ...(before && settings.isOn && !watch && !taken.has(url) && { before }), ...(isMine && ['to-merge', 'left-ready'].includes(statusOf(one, settings).is) && { merge: Merge.parse(mergeOf(one.source)) }), ...(statusOf(one, settings).is === 'to-merge' && settings.isOn && existsSync(PROTECTED) && { blocked: BLOCKED }),
+          ...(before && settings.isOn && !watch && !taken.has(url) && { before }), ...(isMine && mergeNow(one, settings) && { merge: mergeNow(one, settings) }), ...(isMine && statusOf(one, settings).is !== 'merged' && { autoMerge: autoOf(one, settings) }), ...(statusOf(one, settings).is === 'to-merge' && settings.isOn && existsSync(PROTECTED) && { blocked: BLOCKED }),
         };
       })),
     };
@@ -147,11 +174,12 @@ export function fakePulls({ host, me, list, problem, watchOf, reviewOf, cardOf, 
     }
   };
   const MERGED = ['noor approved exactly this commit.', 'All checks passed on it, and no comment was open.', 'It went into main, as one commit.', `It went out as ${me}.`];
-  const record = (what: 'approve' | 'merge', repositoryId: string, { url, number, repository }: Given['source'], by: 'itself' | 'yes', facts: string[]) =>
-    host.did({ id: `${what}:${url}`, what, by, projectId: projectOf(host.projects(), repositoryId)?.id ?? null, chatId: null, source: { kind: 'pull-request', url, repository, number, title: `Pull request ${number}` }, url, commit: mergeOf({ number }).commit, facts });
+  const record = (what: 'approve' | 'merge' | 'auto-merge' | 'no-auto-merge', repositoryId: string, { url, number, repository }: Given['source'], by: 'itself' | 'yes', facts: string[]) =>
+    host.did({ id: `${what}:${url}${what.endsWith('auto-merge') ? `:${Date.now()}` : ''}`, what, by, projectId: projectOf(host.projects(), repositoryId)?.id ?? null, chatId: null, source: { kind: 'pull-request', url, repository, number, title: `Pull request ${number}` }, url, commit: mergeOf({ number }).commit, facts });
   /** What waits for its turn. */
   const goOnWith = () => {
     if (isPaused()) return;
+    for (const { source } of existsSync(WORDS) ? list() : []) if (source.number === 52 && !merged.has(source.url)) taken.set(source.url, true);
     for (const { id } of host.repositories().slice(0, 1)) for (const [url, isYes] of taken) {
       const { isOn, own: usual } = settingsOf(id);
       const does = own.get(url)?.does ?? usual;
@@ -180,11 +208,12 @@ export function fakePulls({ host, me, list, problem, watchOf, reviewOf, cardOf, 
     changed();
     return {};
   };
-  type Calls = 'mergePull' | 'leaveMerge' | 'setRules' | 'setPulls' | 'setPullsForAll' | 'setPull' | 'pausePulls' | 'takeBefore' | 'reviewPull' | 'reply' | 'solve';
+  type Calls = 'mergePull' | 'setAutoMerge' | 'leaveMerge' | 'setRules' | 'setPulls' | 'setPullsForAll' | 'setPull' | 'pausePulls' | 'takeBefore' | 'reviewPull' | 'reply' | 'solve';
   const calls: { [K in Calls]: (params: CallParams<typeof contract, K>) => K extends 'reply' ? Promise<{ url: string }> : Record<string, never> } = {
     setPulls: ({ repositoryId, ...change }) => {
       host.store.write({ [`pulls:${repositoryId}`]: asKept(host.store.get(`pulls:${repositoryId}`), change), ...(change.approve && { [`back:${repositoryId}`]: undefined }) });
       goByItself();
+      goOnWith();
       return done();
     },
     setRules: ({ repositoryId, ...change }) => {
@@ -219,11 +248,28 @@ export function fakePulls({ host, me, list, problem, watchOf, reviewOf, cardOf, 
       const there = pull?.merge;
       if (!there || !there.stops.every((stop) => stop.isForUser && over.some(({ why }) => why === stop.why)) || there.commit !== commit || there.base !== base || there.way !== way) throw lookAgain();
       merged.set(url, { is: 'merged' });
+      dropCard(url);
       record('merge', pull.repositoryId, pull.source, 'yes', MERGED);
+      return done();
+    },
+    setAutoMerge: ({ url, commit, base, way, by, isOn }) => {
+      known(url);
+      const pull = value().pulls.find(({ source }) => source.url === url);
+      const there = pull?.autoMerge;
+      if (!there) throw lookAgain();
+      if (isOn) {
+        if (there.not) throw new ProblemError('invalid', there.not);
+        if (there.commit !== commit || there.base !== base || there.way !== way || there.by !== by) throw lookAgain();
+      }
+      if (there.isOn === isOn) return done();
+      if (there.by === 'github' && wrong()) throw new ProblemError('github-unavailable', 'GitHub did not answer.', 'Look whether you are online, then try again.');
+      auto.set(url, isOn ? { by, who: by === 'github' ? me : null } : null);
+      if (there.by === 'github') record(isOn ? 'auto-merge' : 'no-auto-merge', pull.repositoryId, pull.source, 'yes', [isOn ? 'GitHub merges it into main, as one commit, once the rules of the repository allow it.' : 'GitHub does not merge it by itself any more.', `It went out as ${me}.`]);
       return done();
     },
     leaveMerge: ({ url }) => {
       known(url);
+      auto.delete(url);
       leftReady.add(url);
       return done();
     },

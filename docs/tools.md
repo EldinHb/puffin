@@ -218,7 +218,7 @@ We assume that a comment can talk the agent into anything, so what it *can do* i
 - **Keys in the log of a check** are taken out before the agent gets it (`withoutKeys`).
 - **What the user sends by hand** is checked in the same way: a reply, a review, the title and text of a pull request, the answers that they changed, and the messages of the commits that go along. It is refused with "has-key", and goes when they say that they mean it (`isMeant`). When an agent asks to push, the question says it.
 - The push starts no hook of the project.
-- Merging, force, another branch and another pull request do not exist in the code.
+- The agent has no way to merge, to force, or to reach another branch or pull request. Merging is Puffin's and the user's, below.
 
 **What is left:** someone with write access can ask for bad code, and the agent may write it. It lands on a branch that people still review, and never merges. The key check can be evaded by writing a key in another way; that the agent cannot see the user's keys is what we rely on. A program that starts to listen on this computer while the tests run, or one of another user above port 1024, can be reached by them. Tests that need a browser or another service of macOS do not work in this sandbox.
 
@@ -275,10 +275,34 @@ Both are off until the user turns them on for a project, after a yes. Until then
 - **A review that the user asked for, or decided about,** is never approved by itself.
 - **Back to the trial.** When the rules change, before the new ones count. When somebody asks for changes in something that Puffin approved, at the latest when it is merged or closed. And when it is taken back: Puffin reads the messages of what came into the default branch after it, as the button of GitHub and `git revert` write them. One that was undone in other words is not noticed. When more than 2,000 commits came in, Puffin cannot read them all, and it goes back too. And when somebody dismisses the approval, unless GitHub did that because of a new commit, as a repository can choose: then nobody disagreed. When GitHub does not say who it was, it counts as a no. Of each approval this happens once.
 - **Who counts for a merge:** a person who can write there, not the author, not the user and no bot, who approved the last commit, after it got the branch that it goes into now. A request for changes of anybody stops it.
-- **The click of the user** works whatever that choice is, with agents off and while everything is paused, as soon as GitHub allows it. What only Puffin would wait for (no approval that counts, an open comment, a check that need not pass) has `isForUser` in `stops`. The yes names each of those as the user saw them, in `over`. When something else is in the way at the last question, nothing is merged. The record says what the user went over.
+- **The click of the user** works whatever that choice is, with agents off and while everything is paused, as soon as GitHub allows it. What only Puffin would wait for (no approval that counts, an open comment, a check that need not pass) has `isForUser` in `stops`. The yes names each of those as the user saw them, in `over`. When something else is in the way at the last question, nothing is merged. The record says what the user went over. So it is also while a round of an agent waits for the user: the merge is offered beside the card, with a stop `agent` that says what of it would stay behind. The merge ends that card. Nothing more goes out, except answers that the user said yes to already; a commit cannot go to what is merged.
 - **Never around a rule.** Only when GitHub says that nothing is in the way (`CLEAN` or `HAS_HOOKS`), so an owner who may go around a rule does not do so here. Not when GitHub merges it by itself, nor where the branch has a merge queue. When GitHub refuses, it comes to the user with the reason, and is tried again only when something is different.
 - **An unsure merge** that turns out to be done by somebody else, closed, or passed by another commit is over: the record says so if it said “not known”, and otherwise has nothing of it.
 - **What is left:** between the last question and the act is a moment. Another commit in it cannot be merged. But GitHub takes an approval of an older commit, so such a pull request can look approved, and is then “Changed after the approval”. And when the target branch or a rule changes in that same moment, it is not seen.
+
+### An approval with words
+- **Thanks and praise ask for nothing** (`thanks.ts`). Every word has to be on a list of English and Dutch words, at most 200 characters, and nothing in it may be a question or an order. Bold, italics and brackets change nothing about that, a name at the start hides neither of the two, and a line break alone ends no sentence. When in doubt it asks for something. Then no round starts, no merge waits, and the list says that it is ready to merge. No agent judges this, because a merge can follow from it. So other praise in other words counts as asking.
+- **Anything else** goes to the agent like a comment, where agents are on. Comments on lines that come with the approval always do, and an open one holds up the merge as every open comment.
+- **Puffin does not merge over such words**, neither by the choice of the project nor by its auto merge, until the user decided about them: a yes on the card that sends the answer, or “Not this one” and “I do it myself” for that point. An agent that answered by itself decides nothing. The click on Merge goes over them, with a stop that names who wrote them.
+- **Nor over what an agent has not read yet.** As soon as the list sees something new in a pull request with agents, the merge waits until that is read, and while the two minutes of quiet run.
+
+### Auto merge
+For one pull request of the user, off until the user turns it on (`setAutoMerge`, after the yes in `AUTO_MERGE`). `auto-merge.ts` has it. Who does it depends on the repository, and is part of the yes:
+
+| | GitHub's own | Puffin |
+| --- | --- | --- |
+| When | The repository allows auto-merge, and a rule of GitHub or a branch that is behind holds the merge up now | Else |
+| What counts | The rules of the repository only | All rules of “by itself” above: an approval of exactly the last commit by somebody else, all checks, no open comment, no words that wait, nothing of an agent |
+| Puffin closed | Goes on | Waits until Puffin runs |
+| A new commit | Goes along when the rules allow it | Has to be approved too |
+
+- **GitHub's own** is turned on with the commit that the user saw (`expectedHeadOid`), and can be turned off. It is turned on or off only when the account that is signed in then is still the author's. One that was turned on at GitHub, also by somebody else, is shown with who did it, and can be turned off too.
+- **Puffin's** is stored with the branch and the way of the yes, and the last time it was opened again (`ReopenedEvent`). When one of the three changes, it goes off, `ended` says why, and the project's own choice keeps away from that pull request until it is turned on again. So a pull request that was closed and opened again while Puffin was off is not merged by the yes from before. A removed project turns it off, also when it comes back. “Not this one” on the merge turns it off too.
+- **Turning Puffin's off** works at once. Then Puffin asks GitHub how it is now: when somebody turned on GitHub's own meanwhile, it says that GitHub can still merge it, and that one can be turned off with another click. When GitHub does not answer, it says only that Puffin stopped.
+- **Where the project merges by itself,** auto merge shows as on. Turning it off takes this one pull request out of that choice, until it is turned on again. It stays out while GitHub refuses or does not answer a try to turn on its own.
+- **Both** are gone when the pull request is merged or closed, also when that was while Puffin was off. A closed one can be opened again: when you chose for this one, on or off, the choice of the project does not merge it then either. Pull requests of others never have it. While everything is paused Puffin merges nothing; GitHub does not know of the pause.
+- **Sent as everything else** (`outward.ts`): turning GitHub's on or off is written down before and marked after, and is in the record of what was done. After a lost answer Puffin looks how it is.
+- **What is left:** GitHub's own auto merge follows the rules of the repository and nothing that Puffin knows, so an agent's work that waits can stay behind. The yes says so. An approval with words by a bot holds up Puffin's merge too, until the user merges it. A comment outside the lines of the change, where no agent is on, holds up neither.
 
 **To try on a test repository first**, with two accounts, before this counts as working on the real GitHub:
 1. The questions `Open`, `Now`, `Lately`, `Dismissed`, `Accounts`, `Approved` and `Yours`, and whether each part has the shape that `tests/github.ts` gives it.
@@ -287,7 +311,9 @@ Both are off until the user turns them on for a project, after a yes. Until then
 4. What `latestOpinionatedReviews` and `reviewDecision` say after an approval is dismissed, and without a rule that asks for reviews. And that `Dismissed` names the commit (`pullRequestCommit`) only when a push did it.
 5. A merge in each of the three ways, and one with another commit than the newest (409).
 6. As an owner with a rule that is not met: `mergeStateStatus` has to be `BLOCKED`, also with a ruleset that lets them go around it.
-7. A merge queue, auto-merge, and a branch that is behind.
+7. A merge queue, and a branch that is behind.
+8. Auto merge: `autoMergeAllowed`, and that `enablePullRequestAutoMerge` is taken while `mergeStateStatus` is `BLOCKED` or `BEHIND`, and what GitHub says when it is `CLEAN` or `UNSTABLE`. That it refuses another `expectedHeadOid` than the newest commit. `disablePullRequestAutoMerge`, by the author and on one that somebody else turned on. That `autoMergeRequest` names who turned it on (`enabledBy`) and the way, and when GitHub turns it off by itself: after a push by someone who cannot write, or another target branch. That `timelineItems` with `REOPENED_EVENT` gives the `id`, a new one for each time it is opened again.
+9. An approval with words: that `latestOpinionatedReviews` in `Now` has its `id` and `body`, and that the `id` is the one by which the round names the review.
 
 ## 8. Subscription and prompts
 

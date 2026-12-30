@@ -181,6 +181,7 @@
 .waiting { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
 .waiting li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 3px 4px 3px 18px;
@@ -188,9 +189,10 @@
   background: var(--card);
   font-size: var(--t-small);
 }
-.waiting li > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.waiting li > span { flex: 1 1 12ch; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .waiting .dim { flex: none; }
 .waiting .why > .dim { flex: 1; white-space: normal; }
+.waiting .why { padding-block: 6px; }
 .waiting .dim:last-child { padding-right: 14px; }
 
 /* What an agent left running. */

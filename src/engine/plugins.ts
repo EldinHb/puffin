@@ -24,7 +24,8 @@ import type { PullSeen } from './branch-records.ts';
 import type { PullOf } from './copies.ts';
 import { fetchTip, pushCommit, tipOf } from './push.ts';
 import { shellEnv } from './shell-env.ts';
-import type { Store } from './store.ts';
+import { isSafeguardOn } from './safeguards.ts';
+import { tookBackKey, type Store } from './store.ts';
 
 /** What one connection follows, by the id that the window gave it. Each ends once. */
 export type Watches = Map<string, () => void>;
@@ -59,7 +60,7 @@ export class Plugins {
   /** What is followed of a plugin, to end it when that is turned off. */
   private readonly followed = new Map<string, Set<() => void>>();
   /** Who waits for the end of a turn, by chat. */
-  private readonly waiting = new Map<string, ((turn: Turn) => void)[]>();
+  private readonly waiting = new Map<string, { messageId: string | undefined; go: (turn: Turn) => void }[]>();
   private readonly stops = new Map<string, AbortController>();
   private readonly told = new Map<string, string>();
   private readonly plugins: EnginePlugin[];
@@ -140,6 +141,7 @@ export class Plugins {
       chat: (id) => store.chat(id),
       isTeamBroken: (itemId) => store.brokenTeam(itemId) !== null,
       choice: (id, tool) => this.choices.tool(id, tool),
+      asksAboutTools: () => isSafeguardOn(store, 'tools'),
       dontAsk: (id, { name }) => this.setTool(id, name, 'never'),
       canSend: ({ id, accounts: all }) => all.some((account) => !onlyReadsWith(account, accounts.stateOf({ pluginId: id, accountId: account.id }).more)),
       do: ({ manifest: { id }, hash }, projectId, tool, given, sender) => {
@@ -195,10 +197,17 @@ export class Plugins {
     const chatId = chat?.lead?.chatId ?? chat?.id;
     const waiting = chatId !== undefined && this.waiting.get(chatId);
     if (!waiting || this.isAtWork(chatId)) return;
-    this.waiting.delete(chatId);
+    // A message that waits, such as at a limit, gets a turn of its own later.
+    const isLater = ({ messageId }: { messageId: string | undefined }) => this.isWaiting(chatId, messageId);
+    const later = waiting.filter(isLater);
+    if (later.length === waiting.length) return;
+    if (later.length) this.waiting.set(chatId, later);
+    else this.waiting.delete(chatId);
     const turn = this.store.lastTurn(chatId)!;
-    for (const go of waiting) go(turn);
+    for (const one of waiting) if (!later.includes(one)) one.go(turn);
   }
+
+  private isWaiting = (chatId: string, messageId: string | undefined) => messageId !== undefined && !!this.store.chat(chatId)?.waiting.some(({ id }) => id === messageId);
 
   /** The chat, or the team that it leads. When a team stops, its workers still need a moment. */
   private isAtWork(chatId: string): boolean {
@@ -678,7 +687,8 @@ export class Plugins {
         return () => void this.onSignedIn.delete(tell);
       },
       changed: () => {
-        if (this.halves.has(one.manifest.id)) this.tell(one); // Something of it can end after it was turned off.
+        // Something of it can end after it was turned off, or while the engine closes and it is not turned off yet.
+        if (store.isOpen && this.halves.has(one.manifest.id)) this.tell(one);
       },
       did: ({ id, ...rest }, changes = {}) => store.write(() => {
         write(changes);
@@ -725,14 +735,15 @@ export class Plugins {
         hasRoom: (agentId) => this.chats.hasRoom(agentId),
         leftOut: (chatId) => this.chats.leftOut(chatId),
         didNothing: (turnId) => this.chats.didNothing(turnId),
-        afterTurn: (chatId) => {
+        afterTurn: (chatId, messageId) => {
           const turn = store.lastTurn(chatId);
           if (!turn) return Promise.reject(new ProblemError('not-found', 'This chat does not exist any more.'));
-          if (!this.isAtWork(chatId)) return Promise.resolve(turn);
-          return new Promise((resolve) => this.waiting.set(chatId, [...(this.waiting.get(chatId) ?? []), resolve]));
+          if (!this.isAtWork(chatId) && !this.isWaiting(chatId, messageId)) return Promise.resolve(turn);
+          return new Promise((go) => this.waiting.set(chatId, [...(this.waiting.get(chatId) ?? []), { messageId, go }]));
         },
         goOn: (chatId, message) => this.chats.goOn(chatId, message),
-        ask: (chatId, text) => this.chats.askFor(chatId, text),
+        ask: (chatId, text, messageId) => this.chats.askFor(chatId, text, messageId),
+        tookBack: (messageId) => store.received(tookBackKey(messageId)) !== null,
         item: (itemId) => store.item(itemId),
         steps: (chatId) => store.items(chatId).filter((item) => item.kind === 'step'),
         addItem: (chatId, item, id = newId()) => {

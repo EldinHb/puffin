@@ -19,13 +19,26 @@ let plays: Record<string, (hands: Hands) => unknown> = {};
 /** What each agent was told, turn by turn. */
 let heard: Record<string, string[]> = {};
 const names = ['One', 'Two', 'Three', 'Four'];
+/** What an agent without a team was given. */
+let alone: string[] = [];
+/** The answer to its plan never arrives. */
+let hangsAfterPlan = false;
 
 const agent = agentThat(async ({ prompt, team, signal, repositories: [{ folder }] }, events) => {
   events.session('talk');
   const text = withoutMarks(prompt ?? '');
   if (team!.role === 'none') {
-    if (text.startsWith('{')) events.text('answer', await team!.propose(JSON.parse(text) as Plan));
-    else events.text('answer', 'Fine.');
+    alone.push(text);
+    if (text.startsWith('{')) {
+      const answer = await team!.propose(JSON.parse(text) as Plan);
+      if (hangsAfterPlan) {
+        // A helper agent and the end of something that ran say nothing about the answer.
+        events.step('helps', { action: 'read', title: 'Read a file', detail: null, output: null, state: 'working', helper: 'Looks around' });
+        events.step('ran', { action: 'command', title: 'ls', detail: 'ls', output: null, state: 'done' });
+        return new Promise(() => {});
+      }
+      events.text('answer', answer);
+    } else events.text('answer', 'Fine.');
     return;
   }
   const name = team!.role === 'lead' ? 'Lead' : team!.role === 'reviewer' ? 'Reviewer' : names.find((one) => text.includes(`You are ${one} `)) ?? known.get(folder)!;
@@ -42,7 +55,7 @@ const allIsWell = ({ team }: Hands) => void team.review([]);
 
 const TIMES_BEFORE = { ...TIMES };
 beforeEach(async () => {
-  [plays, heard] = [{ Reviewer: allIsWell }, {}];
+  [plays, heard, alone, hangsAfterPlan] = [{ Reviewer: allIsWell }, {}, [], false];
   stop();
   Object.assign(TIMES, { silence: 600, command: 700, look: 50 });
   await start(0, agent, undefined, () => new ScriptedCopies(0));
@@ -497,4 +510,99 @@ test('a chat with a team at work that is removed and brought back is stopped, an
   await client.ask('continueChat', { chatId: id });
   expect(team().state).toBe('working');
   await is('done');
+});
+
+test('what the user wrote in place of an answer to a plan is not lost when the engine stops before the agent goes on', async () => {
+  hangsAfterPlan = true;
+  const client = await online();
+  await hire(client, names);
+  const id = await startChat(client, planOf({ One: ['A'] }));
+  await eventually(() => expect(cards(client, id)).toHaveLength(1));
+  await client.ask('sendMessage', { chatId: id, text: 'Why only one?' });
+  await eventually(() => expect(cards(client, id)[0]!.state).toBe('expired'));
+  stop();
+  await start(0, agent, undefined, () => new ScriptedCopies(0));
+  const next = await online();
+  await next.ask('loadChat', { chatId: id });
+  await next.ask('sendMessage', { chatId: id, text: 'Hello?' });
+  await isOver(next, id);
+  expect(alone.at(-1)).toContain('Why only one?');
+  expect(alone.at(-1)).toContain('Hello?');
+  // Once it went on, it is not said again.
+  await next.ask('sendMessage', { chatId: id, text: 'And now?' });
+  await isOver(next, id);
+  expect(alone.at(-1)).not.toContain('Why only one?');
+});
+
+const LATER = { add: [{ title: 'Later', text: 'Do Later.', worker: 'One', after: [] }], drop: [], give: [] };
+
+/** The user writes to the lead while the reviewer looks for the first time, and the lead adds a task. */
+async function addsDuringReview(when: { reviewerWaits: () => unknown; leadWaits: () => unknown }) {
+  const reviews: string[] = [];
+  let isAdded = false;
+  plays = {
+    One: handIn,
+    Reviewer: async ({ team, text }) => {
+      reviews.push(text);
+      if (reviews.length === 1) await eventually(when.reviewerWaits);
+      team.review([]);
+    },
+    Lead: async ({ team }) => {
+      if (isAdded) return;
+      isAdded = true;
+      await eventually(when.leadWaits);
+      team.changeTasks(LATER);
+    },
+  };
+  const at = await begin({ One: ['A'] }, true);
+  tasksNow = at.tasks;
+  await eventually(() => expect(reviews).toHaveLength(1));
+  await at.client.ask('sendMessage', { chatId: at.id, text: 'Do Later as well.' });
+  await eventually(() => expect(at.tasks().some(({ title }) => title === 'Later')).toBe(true));
+  await at.is('done');
+  expect(at.tasks().find(({ title }) => title === 'Later')!.reviewedAt).not.toBeNull();
+  expect(reviews).toHaveLength(2);
+  expect(reviews[1]).toContain('Do Later.');
+}
+let tasksNow: () => { title: string; isReview: boolean; takenInAt: number | null }[] = () => [];
+
+test('a task that comes right after the review was over is done, and reviewed too', () => addsDuringReview({
+  // The lead is still at work when the review ends, so the team is not done yet.
+  reviewerWaits: () => expect(heard.Lead).toHaveLength(1),
+  leadWaits: () => expect(tasksNow().find(({ isReview }) => isReview)!.takenInAt).not.toBeNull(),
+}));
+
+test('work that comes in while a reviewer is still looking at an older copy is reviewed after it', () => addsDuringReview({
+  reviewerWaits: () => expect(tasksNow().find(({ title }) => title === 'Later')?.takenInAt ?? null).not.toBeNull(),
+  leadWaits: () => {},
+}));
+
+test('newer work in the last round of a review is looked at, and gives nobody another round of repairs', async () => {
+  const reviews: string[] = [];
+  let count = 0;
+  let isAdded = false;
+  plays = {
+    One: (hands) => ((count += 1), handIn(hands)),
+    Two: handIn,
+    Reviewer: async ({ team, text }) => {
+      reviews.push(text);
+      if (reviews.length === 3) await eventually(() => expect(tasksNow().find(({ title }) => title === 'Later')?.takenInAt ?? null).not.toBeNull());
+      team.review(reviews.length <= 3 ? [{ task: 'A', text: `Fault ${reviews.length}.` }] : []);
+    },
+    Lead: ({ team }) => {
+      if (isAdded) return;
+      isAdded = true;
+      team.changeTasks({ ...LATER, add: [{ ...LATER.add[0]!, worker: 'Two' }] });
+    },
+  };
+  const at = await begin({ One: ['A'], Two: ['B'] }, true);
+  tasksNow = at.tasks;
+  await eventually(() => expect(reviews).toHaveLength(3));
+  await at.client.ask('sendMessage', { chatId: at.id, text: 'Do Later as well.' });
+  await eventually(() => expect(at.tasks().some(({ title }) => title === 'Later')).toBe(true));
+  await at.is('done');
+  expect([reviews.length, count]).toEqual([4, 3]);
+  expect(at.tasks()[0]!.findings.filter(({ isSolved }) => !isSolved).map(({ text }) => text)).toEqual(['Fault 3.']);
+  // The team is over then, so its lead is an agent without one.
+  await eventually(() => expect(alone.at(-1)).toContain('Fault 3.'));
 });

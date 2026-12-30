@@ -19,9 +19,12 @@ export let repo: Repo;
 export let work: (input: TurnInput) => unknown;
 export const works = (next: typeof work) => (work = next);
 export let inputs: TurnInput[];
+/** What a turn costs, in dollars. */
+export const costs = { dollars: 0 };
 export const agent: AgentAdapter = agentThat(async (input, events) => {
   inputs.push(input);
   events.session('talk');
+  if (costs.dollars) events.usage({ inputTokens: 1, cachedTokens: 0, outputTokens: 1, dollars: costs.dollars });
   await work(input);
   events.text('said', 'Done.');
 });
@@ -47,6 +50,7 @@ beforeEach(async () => {
   git('remote', 'add', 'origin', `git@github.com:${AT}.git`);
   git('push', '-q', 'origin', 'main');
   inputs = [];
+  costs.dollars = 0;
   work = () => {};
   stop();
   await run();

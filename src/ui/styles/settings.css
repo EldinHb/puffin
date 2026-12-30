@@ -95,6 +95,9 @@
 .setting { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .setting small { display: block; }
 .setting .row { flex-wrap: wrap; justify-content: flex-end; }
+.safeguards { display: flex; flex-direction: column; gap: 16px; }
+.safeguards small { color: var(--on-surface-variant); }
+.safeguards small.off { color: var(--on-surface); }
 .time { display: inline-flex; align-items: center; }
 .project .setting small { display: block; }
 .page .option { background: var(--card); }

@@ -5,12 +5,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { z } from 'zod';
-import { ProblemError, toProblem, type Agent, type AgentMode } from '../../protocol/index.ts';
+import { ProblemError, toProblem, type Agent, type AgentMode, type SafeguardId } from '../../protocol/index.ts';
 import { spawnRecorded } from '../leftovers.ts';
 import type { ScriptedCopies } from '../scripted-copies.ts';
 import { FakeTeam, withoutMarks } from './fake-team.ts';
 import { atLimit } from './subscription.ts';
-import { ADDRESS_REASON, MODES, SENDS_REASON, type AgentAdapter, type Answered, type Ask, type Step, type TurnEvents, type TurnInput } from './agent.ts';
+import { ADDRESS_REASON, HAS_OWN_AUTO, MODES, SENDS_REASON, type AgentAdapter, type Answered, type Ask, type Step, type TurnEvents, type TurnInput } from './agent.ts';
 
 /** While a file with this name is in the data folder, where the engine runs, nobody is signed in. */
 const SIGNED_OUT = 'signed-out';
@@ -42,10 +42,10 @@ const KINDS = {
   fake: {
     name: 'Fake agent',
     models: [
-      { id: 'fake-large', name: 'Fake Large', efforts, defaultEffortId: 'medium', hasPrice: true, withoutModes: [], strength: 'strong' as const },
+      { id: 'fake-large', name: 'Fake Large', efforts, defaultEffortId: 'medium', hasPrice: true, withoutModes: [HAS_OWN_AUTO], strength: 'strong' as const },
       { id: 'fake-small', name: 'Fake Small', efforts: [], defaultEffortId: null, hasPrice: false, withoutModes: [{ modeId: 'auto', reason: 'Fake Small cannot judge by itself what is safe.' }], strength: 'everyday' as const },
-      { id: 'fake-mini-2', name: 'Fake Mini 2', efforts: [], defaultEffortId: null, hasPrice: false, withoutModes: [] },
-      { id: 'fake-mini-1', name: 'Fake Mini 1', efforts: [], defaultEffortId: null, hasPrice: false, withoutModes: [] },
+      { id: 'fake-mini-2', name: 'Fake Mini 2', efforts: [], defaultEffortId: null, hasPrice: false, withoutModes: [HAS_OWN_AUTO] },
+      { id: 'fake-mini-1', name: 'Fake Mini 1', efforts: [], defaultEffortId: null, hasPrice: false, withoutModes: [HAS_OWN_AUTO] },
     ],
     modes: MODES,
     defaultModeId: 'edits',
@@ -69,7 +69,7 @@ const KINDS = {
   },
   antigravity: {
     name: 'Fake Antigravity',
-    models: [{ id: 'fake-gemini', name: 'Fake Gemini', efforts: [], defaultEffortId: null, hasPrice: true, withoutModes: [], strength: 'everyday' as const }],
+    models: [{ id: 'fake-gemini', name: 'Fake Gemini', efforts: [], defaultEffortId: null, hasPrice: true, withoutModes: [HAS_OWN_AUTO], strength: 'everyday' as const }],
     modes: MODES.map((mode) => ({ ...mode, onlyBetweenTurns: mode.id === 'auto' })),
     defaultModeId: 'edits',
     warnings: ['Puffin was not tested with this version.', 'Your own settings allow “npm *” without a question.'],
@@ -99,6 +99,10 @@ export class FakeAgent implements AgentAdapter {
   }
 
   readonly onlyLooks = true;
+
+  get takesNow() {
+    return KINDS[this.id].takesMessages;
+  }
 
   /** As the real ones: only the first can be closed off. */
   get cannotAnswer() {
@@ -155,7 +159,7 @@ export class FakeAgent implements AgentAdapter {
     await say('That was all.');
   }
 
-  async run({ prompt: given, repositories, tools = [], modelId, effortId, modeId, team, signal, isLook, session }: TurnInput, events: TurnEvents) {
+  async run({ prompt: given, repositories, tools = [], modelId, effortId, modeId, team, signal, isLook, session, isSafeguardOn = () => true }: TurnInput, events: TurnEvents) {
     // Only who works for a lead: the others go on without a memory, as before.
     if (isLook || team?.role === 'worker' || team?.role === 'reviewer') {
       if (session !== null && existsSync(FORGETS)) {
@@ -174,18 +178,23 @@ export class FakeAgent implements AgentAdapter {
     let mode = modeId;
     events.onMode((next) => {
       const chosen: AgentMode | undefined = modes.find(({ id }) => id === next);
-      if (chosen?.onlyBetweenTurns) return Promise.reject(new ProblemError('agent-failed', `${KINDS[this.id].name} can only go to ${chosen.name} between two turns.`, 'Wait until it is done, or stop it, and choose it then.'));
+      // The mode that the turn is in already is no change, also not Auto.
+      if (chosen?.onlyBetweenTurns && next !== mode) return Promise.reject(new ProblemError('agent-failed', `${KINDS[this.id].name} can only go to ${chosen.name} between two turns.`, 'Wait until it is done, or stop it, and choose it then.'));
       mode = next;
       return Promise.resolve();
     });
-    /** Asks, unless the mode of this moment says yes by itself. */
-    const approve = (ask: Parameters<TurnEvents['approve']>[0], sends = false) =>
-      mode === 'full' || (mode === 'auto' && !sends) ? Promise.resolve(true) : events.approve({ ...ask, inAuto: !sends && !ask.address });
+    /** Asks, unless the mode of this moment says yes by itself. With Puffin's safeguards only for what one of them is about. */
+    const approve = (ask: Parameters<TurnEvents['approve']>[0], safeguard?: SafeguardId) => {
+      const isFree = mode === 'full' || mode === 'auto' || (mode === 'guarded' && !ask.address && !(safeguard && isSafeguardOn(safeguard)));
+      return isFree ? Promise.resolve(true) : events.approve({ ...ask, inAuto: !ask.address });
+    };
     events.chosenModel(modelId === 'fake-large' ? 'Fake Large' : 'Fake Small');
     // As Claude Code does with its smallest one.
     events.model(modelId === 'fake-large' || mode === 'plan' ? 'Fake Large' : 'Fake Small');
     let count = 0;
     let words = 0;
+    /** The user wants what they wrote to be there now. It stops what it says or does, takes that, and goes on. */
+    let isHurried = false;
     const report = () => {
       const inputTokens = 12_000 + words * 2;
       const dollars = hasPrice ? spent + (inputTokens + words * 5) / 1_000_000 : null;
@@ -196,22 +205,36 @@ export class FakeAgent implements AgentAdapter {
       let written = '';
       for (const word of text.split(/(?<=\s)/)) {
         do await sleep(this.pace, undefined, { signal });
-        while (isHeld(written));
+        while (isHeld(written) && !isHurried);
+        if (isHurried) break;
         events.text(key, word);
         written += word;
         words++;
       }
       report();
+      if (isHurried) await take();
     };
+    const take = async () => {
+      isHurried = false;
+      for (const message of takesMessages ? events.takeMessages() : []) {
+        events.got(message);
+        await say(message.startsWith('<teammate-message>') ? `I take along what ${withoutMarks(message)}` : `You also wrote: “${message}”. I take that along.`);
+      }
+    };
+    /** Something that takes a while: at least as long as `hold` has its words. Says whether the user did not want to wait for it. */
+    const lasts = async (what: string) => {
+      const until = Date.now() + this.pace * 500;
+      while (!isHurried && (Date.now() < until || isHeld(what))) await sleep(this.pace, undefined, { signal });
+      return isHurried;
+    };
+    // As the real ones: each can be given a message at once, but Fake Antigravity takes none during a turn.
+    if (takesMessages) events.onNow({ stopsHelper: this.id === 'fake', send: () => void (isHurried = true) });
     const step = async (doing: Pick<Step, 'action' | 'title' | 'detail' | 'note' | 'helper'>, output: string | null, ok = true) => {
       const key = `step-${count++}`;
       events.step(key, { ...doing, output: null, state: 'working' });
       await sleep(this.pace * 30, undefined, { signal });
       events.step(key, { ...doing, output, state: ok ? 'done' : 'failed' });
-      for (const message of takesMessages ? events.takeMessages() : []) {
-        events.got(message);
-        await say(message.startsWith('<teammate-message>') ? `I take along what ${withoutMarks(message)}` : `You also wrote: “${message}”. I take that along.`);
-      }
+      await take();
     };
 
     if (prompt === null && team?.role === 'worker') prompt = 'Go on with your task.';
@@ -297,12 +320,39 @@ export class FakeAgent implements AgentAdapter {
       return say(added ? `I can work in ${added.name} now${added.access === 'read' ? ', and only read there' : ''}.` : 'Then I stay in this one.');
     }
 
+    // Each takes a while, for messages that are sent meanwhile. A build writes, so nobody can end it halfway; a wait only waits.
+    if (asks('long build') || asks('long wait')) {
+      const detail = asks('long build') ? 'npm run build' : 'sleep 600';
+      const doing = { action: 'command' as const, title: 'Run a command', detail };
+      events.step('long', { ...doing, output: null, state: 'working' });
+      const isCut = await lasts(detail);
+      events.step('long', { ...doing, output: isCut ? 'Ended to give the agent your message.' : 'Done.', state: isCut ? 'failed' : 'done' });
+      await take();
+      return say('That command is over.');
+    }
+    if (asks('long thought')) {
+      await lasts('long thought');
+      await take();
+      return say('I thought it over.');
+    }
+    if (asks('long helper')) {
+      const ask = { action: 'other' as const, title: 'Ask the helper agent Explore', detail: 'Read every file.', note: 'Read every file', isHelper: true };
+      const doing = { action: 'read' as const, title: 'Read a file', detail: 'src/readings.ts', helper: 'Explore' };
+      events.step('helper', { ...ask, output: null, state: 'working' });
+      events.step('helped', { ...doing, output: null, state: 'working' });
+      const isCut = await lasts('long helper');
+      events.step('helped', { ...doing, output: null, state: isCut ? 'failed' : 'done' });
+      events.step('helper', { ...ask, output: isCut ? 'The helper agent ended before it was done.' : 'It read them all.', state: isCut ? 'failed' : 'done' });
+      await take();
+      return say('The helper is over.');
+    }
+
     if (asks('helper')) {
       const ask = { action: 'other' as const, title: 'Ask the helper agent Explore', detail: 'Find where the time zone is set.', note: 'Find the time zone', output: null };
       events.step('helper', { ...ask, state: 'working' });
       await step({ action: 'search', title: 'Search the code', detail: 'timeZone', helper: 'Explore' }, 'src/garden.ts');
       await step({ action: 'read', title: 'Read a file', detail: 'src/garden.ts', helper: 'Explore' }, null);
-      if (asks('approval')) await approve({ title: 'Run a command', detail: 'rm .env', reason: 'It deletes a file that no checkpoint has.', helper: 'Explore' });
+      if (asks('approval')) await approve({ title: 'Run a command', detail: 'rm .env', reason: 'It deletes a file that no checkpoint has.', helper: 'Explore' }, 'lost');
       events.step('helper', { ...ask, output: 'It is set in src/garden.ts.', state: 'done' });
       return say('The helper found it in src/garden.ts.');
     }
@@ -350,9 +400,9 @@ export class FakeAgent implements AgentAdapter {
       const detail = `git push${asks('force') ? ' --force' : ''} origin ${branch}`;
       const { chatRules } = repositories[0];
       const rules = ['push https://example.com/acme/garden'];
-      const forChat = chatRules && mode === 'auto' && branch !== 'main' && !asks('force') ? { rule: 'pushes to acme/garden', rules, onChosen: () => void chatRules.push(...rules) } : undefined;
+      const forChat = chatRules && mode === 'guarded' && branch !== 'main' && !asks('force') ? { rule: 'pushes to acme/garden', rules, onChosen: () => void chatRules.push(...rules) } : undefined;
       const isChosen = forChat !== undefined && rules.every((rule) => chatRules!.includes(rule));
-      if (!isChosen && !(await approve({ title: 'Run a command', detail, reason: `It pushes to a remote. ${SENDS_REASON}`, forChat }, true))) return say('Then I do not push.');
+      if (!isChosen && !(await approve({ title: 'Run a command', detail, reason: `It pushes to a remote. ${SENDS_REASON}`, forChat }, 'push'))) return say('Then I do not push.');
       await step({ action: 'command', title: 'Run a command', detail }, `To example.com:garden.git\n   1a2b3c4..5d6e7f8  ${branch} -> ${branch}`);
       return say('Pushed.');
     }

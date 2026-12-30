@@ -53,6 +53,12 @@ export function commandIn(command: unknown): string | null {
 
 export type Does = 'reads' | 'edits' | 'other';
 
+/**
+ * A command that can be ended at any moment and leaves nothing half done: it only reads or waits. Never one with git, which holds
+ * a lock in the repository also for some commands that only read.
+ */
+export const canEndEarly = (command: string, cwd: string) => !/\bgit\b/.test(command) && whatItDoes(command, cwd, []) === 'reads';
+
 /** What a command does at most. "edits" is only for files of these projects that no program runs by itself. */
 export function whatItDoes(source: string, cwd: string, projects: string[], rules: string[] = [], /** With files that the user gave, to copy from. */ given?: string): Does {
   if (isNothing(source)) return 'reads';

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { AgentTool, Host, ToolAnswer, ToolTurn } from '../../plugin-api/index.ts';
 import { ProblemError, visible, type Did, type BrowserJob, type Wanted, type PageWork } from '../../protocol/index.ts';
-import { decide, mayOf, type Yes } from './decide.ts';
+import { decide, inTable, mayOf, type Yes } from './decide.ts';
 
 // The browser of an agent. Here the user is asked, and the app does it. A page can say anything and gets the
 // agent to try anything, so what counts is what `decide` lets through.
@@ -79,7 +79,7 @@ export class BrowserTools {
       hasBegun = true;
       const id = randomUUID();
       const known = [...listed(this.host.store.get(CHAT + chatId)), ...this.sites(projectId)];
-      const may = mayOf({ mode: turn.mode(), isWorker: turn.isWorker, isInSandbox: turn.isInSandbox }, known, own, acted, scripted);
+      const may = mayOf({ mode: turn.mode(), asksAboutPosts: turn.asksAboutPosts(), isWorker: turn.isWorker, isInSandbox: turn.isInSandbox }, known, own, acted, scripted);
       return new Promise<Did>((resolve, reject) => {
         const stop = () => {
           app({ type: 'cancel', id });
@@ -102,7 +102,7 @@ export class BrowserTools {
       const project = this.host.project(projectId);
       const isOwn = !!place && (place.kind === 'copy' ? place.chatId === chatId : (project?.repositories.some(({ repositoryId }) => repositoryId === place.repositoryId) ?? false));
       const known = [...listed(this.host.store.get(CHAT + chatId)), ...this.sites(projectId)];
-      const verdict = decide({ mode: turn.mode(), isWorker: turn.isWorker, what, isOwn, isSignedIn, isKnown: known.some((one) => one.site === site && (one.signedIn || !isSignedIn)), hasActed: acted.has(site) });
+      const verdict = decide({ mode: turn.mode(), asksAboutPosts: turn.asksAboutPosts(), isWorker: turn.isWorker, what, isOwn, isSignedIn, isKnown: known.some((one) => one.site === site && (one.signedIn || !isSignedIn)), hasActed: acted.has(site) });
       const nearly = reach === 'computer' ? `It is a program on this computer${listens ? `: ${listens.program}` : ''}, and not one that runs the code of this chat. It could be a database or another tool.` : reach === 'network' ? 'It is in your own network, such as a router or a server at work.' : null;
       const signed = isSignedIn && `You signed in there, so the agent sees what you see.${turn.isInSandbox ? '' : ' Commands of this agent could also read this sign-in, because the sandbox is off.'}`;
       if (verdict === 'plans') return 'You are planning, so you can only look at pages. Put what has to be clicked, typed or run in your plan.';
@@ -121,9 +121,9 @@ export class BrowserTools {
       const no = verdict === 'site' ? `The user did not allow ${site}. ${NO_WAY}` : `The user did not allow clicking and typing on ${site}. ${NO_WAY}`;
       if (refused.has(`${verdict} ${site}`)) return no;
       if (verdict === 'site') {
-        const mode = turn.mode();
         // As the table in decide.ts has it. Where the user signed in, clicking asks again, but not with Full access.
-        const acts = mode === 'full' || (!isSignedIn && (mode === 'edits' || mode === 'auto')) ? ', also for clicking, typing and sending there' : isSignedIn ? '' : ', and with Accept edits or Auto also for clicking, typing and sending there';
+        const mode = inTable(turn.mode(), turn.asksAboutPosts());
+        const acts = mode === 'full' || (!isSignedIn && mode === 'edits') ? ', also for clicking, typing and sending there' : isSignedIn ? '' : ', and with Accept edits or Auto also for clicking, typing and sending there';
         const yes = { site, signedIn: isSignedIn };
         const always = { rule: `the page of ${site} in the browser${isSignedIn ? ', also where you signed in' : ''}, in this project`, onChosen: () => this.keep(PROJECT + projectId, yes) };
         const isAllowed = await turn.approve({

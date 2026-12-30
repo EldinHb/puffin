@@ -11,6 +11,7 @@ export * from './problem.ts';
 export * from './product.ts';
 export * from './records.ts';
 export * from './rights.ts';
+export * from './safeguards.ts';
 export * from './sizes.ts';
 export * from './specialists.ts';
 export * from './state.ts';

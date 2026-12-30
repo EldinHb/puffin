@@ -1,6 +1,6 @@
 import { ProblemError } from '../protocol/index.ts';
 import { styleOf } from './branch-names.ts';
-import { git, GitError, nullIfNone, settingsOf, withOwnSettings, type Entry } from './git.ts';
+import { git, GitError, nullIfNone, once, settingsOf, withOwnSettings, type Entry } from './git.ts';
 import { shellEnv } from './shell-env.ts';
 
 export { nullIfNone };
@@ -81,8 +81,12 @@ export async function mergeFrom(repository: string, base: string, ours: string, 
 export const isAncestor = async (repository: string, one: string, of: string) => (await git(repository, ['merge-base', '--is-ancestor', one, of]).catch(nullIfNone)) !== null;
 
 export const pathsBetween = async (repository: string, one: string, other: string) => (await git(repository, ['diff-tree', '-r', '-z', '--name-only', '--no-renames', one, other])).split('\0').filter(Boolean);
-export const treeOf = (repository: string, commit: string) => git(repository, ['rev-parse', '--verify', `${commit}^{tree}`]);
-export const parentsOf = async (repository: string, commit: string) => (await git(repository, ['rev-list', '--no-walk', '--parents', commit])).split(' ').slice(1);
+/** A commit that is named by its number holds the same for good, so one operation asks it once. A name such as a branch can move. */
+const ofCommit = <T>(what: string, repository: string, commit: string, ask: () => Promise<T>) => (/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit) ? once(`${what} ${repository} ${commit}`, ask) : ask());
+/** All of a commit as git keeps it, with the whole of its message. */
+export const commitText = (repository: string, commit: string) => ofCommit('text', repository, commit, () => git(repository, ['cat-file', 'commit', commit], { isWhole: true }));
+export const treeOf = (repository: string, commit: string) => ofCommit('tree', repository, commit, () => git(repository, ['rev-parse', '--verify', `${commit}^{tree}`]));
+export const parentsOf = async (repository: string, commit: string) => [...(await ofCommit('parents', repository, commit, async () => (await git(repository, ['rev-list', '--no-walk', '--parents', commit])).split(' ').slice(1)))];
 export const commitAt = (repository: string, name: string) => git(repository, ['rev-parse', '--verify', '--quiet', `${name}^{commit}`]).catch(nullIfNone);
 export const branchOf = (folder: string) => git(folder, ['symbolic-ref', '--quiet', '--short', 'HEAD']).catch(nullIfNone);
 

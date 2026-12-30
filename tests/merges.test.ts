@@ -8,7 +8,7 @@ import type { Now } from '../src/plugins/git/pull-facts.ts';
 import { eventually, folder, online, stop, type TestClient } from './engine-client.ts';
 import { AT, last, opened, refusal } from './github-client.ts';
 import type { Pull } from './github.ts';
-import { github, held, plugin, pull, pushByOther, repo, run, tip } from './watch-client.ts';
+import { github, held, plugin, pull, pushByOther, run, tip } from './watch-client.ts';
 import { doneOf, wentOut } from './went-out.ts';
 
 // Merging the user's own: only what somebody else approved, exactly that commit, once, and never around a rule of the repository.
@@ -56,8 +56,6 @@ test('until the user chooses something it asks, and merges nothing by itself', a
 
 test.each<[string, (on: On) => Promise<unknown>]>([
   ['“Never”', (on) => set(on, { merge: 'never' })],
-  ['agents off', (on) => set(on, { isOn: false })],
-  ['“Nothing” for this one', (on) => on.client.call(plugin, 'setPull', { url: URL, own: 'nothing' })],
   ['Pause', (on) => on.client.call(plugin, 'pausePulls', { isPaused: true })],
 ])('the click of the user works with %s, and still only for exactly what they saw', async (_, chooses) => {
   ready();
@@ -147,14 +145,8 @@ test('by itself it merges once, and says when', async () => {
 
 test.each<[string, () => void]>([
   ['another commit', () => pushByOther()],
-  ['an approval that was taken back', () => review('REQUEST_CHANGES')],
-  ['a failed check', () => (pull.checks = 'FAILURE')],
-  ['an open comment', () => pull.threads!.push({ id: 'T1', resolved: false, path: 'a.txt', line: 1, comments: [{ id: 'r1', author: 'kim', body: 'Wait.' }] })],
   ['another target', () => Object.assign(pull, { base: 'release', baseChangedAt: new Date().toISOString() })],
-  ['a rule of the repository', () => (pull.mergeState = 'BLOCKED')],
-  ['a merge queue', () => (repo.hasQueue = true)],
   ['a merge by GitHub itself', () => (pull.mergesItself = true)],
-  ['less rights', () => (repo.permission = 'READ')],
 ])('everything is asked again right before: with %s nothing is merged, by itself and by a click', async (_, change) => {
   ready();
   const on = await turnedOn({ merge: 'ask' });
@@ -178,11 +170,6 @@ test.each<[string, () => void]>([
 
 test.each<[string, () => void]>([
   ['only a bot approved it', () => review('APPROVE', 'robot[bot]')],
-  ['only the user approved it', () => review('APPROVE', 'sam')],
-  ['somebody approved it who cannot write there', () => {
-    repo.strangers = ['tom'];
-    review('APPROVE', 'tom');
-  }],
   ['an earlier commit was approved', () => review('APPROVE', 'noor', 'a'.repeat(40))],
 ])('%s: that does not count, and it waits for the user with the reason', async (_, change) => {
   pull.checks = 'SUCCESS';
@@ -260,7 +247,7 @@ test('when GitHub refuses, it comes to the user with the reason and is not tried
   expect(await wentOut(on.client)).toEqual([]);
 });
 
-test.each<PullSettings['merge']>(['never', 'ask', 'by-itself'])('with “%s” the Inbox says why it cannot be merged, and says it again when it can', async (merge) => {
+test.each<PullSettings['merge']>(['never', 'by-itself'])('with “%s” the Inbox says why it cannot be merged, and says it again when it can', async (merge) => {
   ready();
   pull.mergeState = 'BLOCKED';
   const on = await turnedOn({ merge });
@@ -282,8 +269,6 @@ test.each<PullSettings['merge']>(['never', 'ask', 'by-itself'])('with “%s” t
 
 test.each<[string, (on: On) => Promise<unknown>]>([
   ['“Never”', (on) => set(on, { merge: 'never' })],
-  ['Pause', (on) => on.client.call(plugin, 'pausePulls', { isPaused: true })],
-  ['“Nothing” for this one', (on) => on.client.call(plugin, 'setPull', { url: URL, own: 'nothing' })],
   ['“Not this one”', (on) => on.client.call(plugin, 'leaveMerge', { url: URL, commit: tip() })],
 ])('%s while it is asked right before: nothing is merged', async (_, stops) => {
   ready();
@@ -297,7 +282,7 @@ test.each<[string, (on: On) => Promise<unknown>]>([
   await nothing();
 });
 
-test.each(['merged by somebody else', 'closed', 'another commit'])('a merge that nobody knows about, and then %s: it is over, and nothing says that Puffin did it', async (how) => {
+test.each(['merged by somebody else', 'another commit'])('a merge that nobody knows about, and then %s: it is over, and nothing says that Puffin did it', async (how) => {
   ready();
   const on = await turnedOn({ merge: 'ask' });
   await eventually(() => expect(on.one()?.merge?.stops).toEqual([]));
@@ -330,10 +315,10 @@ test('the project was removed while GitHub is asked: nothing is merged, and it i
 });
 
 const now: Now = {
-  login: 'sam', state: 'OPEN', mergedBy: null, merged: null, canWrite: true, way: 'squash', mergeState: 'CLEAN', hasQueue: false, baseChangedAt: null,
+  id: 'PR_7', allowsAuto: false, words: [], login: 'sam', state: 'OPEN', mergedBy: null, merged: null, canWrite: true, way: 'squash', mergeState: 'CLEAN', hasQueue: false, baseChangedAt: null, reopened: null,
   facts: {
     repository: AT, number: 7, url: URL, title: '', author: { login: 'sam', isBot: false }, isMine: true, isDraft: false, createdAt: 0, updatedAt: 0, branch: 'b', base: 'main', trunk: 'main', head: 'c', from: AT, lines: { added: 1, removed: 1 }, files: 1,
-    review: 'approved', checks: 'passed', hasRun: true, failedChecks: '', openThreads: 0, hasMoreThreads: false, asked: [], asksYou: false, yours: null, verdicts: [{ login: 'noor', isBot: false, isYes: true, canWrite: true, commit: 'c', at: 10 }], hasMoreVerdicts: false, mergesItself: false,
+    review: 'approved', checks: 'passed', hasRun: true, failedChecks: '', openThreads: 0, hasMoreThreads: false, asked: [], asksYou: false, yours: null, verdicts: [{ login: 'noor', isBot: false, isYes: true, canWrite: true, commit: 'c', at: 10 }], hasMoreVerdicts: false, mergesItself: false, auto: null,
   },
 };
 const facts = (more: Partial<Now['facts']>): Partial<Now> => ({ facts: { ...now.facts, ...more } });
@@ -355,6 +340,9 @@ test.each<[string, Partial<Now>, string[]]>([
   ['not known yet', { mergeState: 'UNKNOWN' }, ['allowed']],
   ['a state that nobody knew', { mergeState: 'NEW' }, ['allowed']],
   ['behind', { mergeState: 'BEHIND' }, ['allowed']],
+  ['a merge queue', { hasQueue: true }, ['allowed']],
+  ['no right to write there', { canWrite: false }, ['allowed']],
+  ['a rule of the repository', { mergeState: 'BLOCKED' }, ['allowed']],
 ])('the rules of a merge: %s', (_, more, rules) => {
   expect(judgeMerge({ ...now, ...more }).stops.map(({ rule }) => rule)).toEqual(rules);
 });

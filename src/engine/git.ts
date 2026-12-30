@@ -1,9 +1,10 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { constants, lstatSync, statfsSync } from 'node:fs';
-import { access, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { accessSync, constants, lstatSync, realpathSync, statfsSync, statSync } from 'node:fs';
+import { access, copyFile, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, join, relative, resolve } from 'node:path';
+import { basename, delimiter, dirname, join, relative, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { disk } from '../platform/index.ts';
 import { MB, ProblemError, visible, type ChangedFile, type Turn } from '../protocol/index.ts';
@@ -169,11 +170,81 @@ interface GitOptions {
  */
 export async function git(folder: string, args: string[], options: GitOptions = {}): Promise<string> {
   const reads = RUNS_NO_HOOK.has(args[0]!) || onlyReads(args);
-  const settings = [...QUIET, ...(reads ? [] : (options.hooksOff ?? (await hooksInSettings(folder, options)))), ...(options.settings ?? [])];
+  const settings = [...QUIET, ...(reads ? [] : (options.hooksOff ?? (await hooksOff(folder, options)))), ...(options.settings ?? [])];
   return run(folder, args, settings, options);
 }
 
-/** Newer git can also have hooks in its settings, which `core.hooksPath` does not turn off. */
+/** Each event for which git, up to the version below, can start a hook. */
+const HOOK_EVENTS = `applypatch-msg pre-applypatch post-applypatch pre-commit pre-merge-commit prepare-commit-msg commit-msg
+  post-commit pre-rebase post-checkout post-merge pre-push pre-receive update proc-receive post-receive post-update
+  reference-transaction push-to-checkout pre-auto-gc post-rewrite sendemail-validate fsmonitor-watchman p4-changelist
+  p4-prepare-changelist p4-post-changelist p4-pre-submit post-index-change`.split(/\s+/);
+/** The 56 of git 2.56. */
+const NEWEST_KNOWN = 56;
+const EVENTS_OFF = HOOK_EVENTS.map((event): [string, string] => [`hook.${event}.enabled`, 'false']);
+
+/**
+ * The program that `git` starts with this PATH, and a text that changes when another one takes its place, such as
+ * after an upgrade. Null when there is none to see.
+ */
+function gitProgram(path: string): { file: string; id: string } | null {
+  for (const folder of path.split(delimiter)) {
+    try {
+      const file = realpathSync(join(folder, 'git'));
+      accessSync(file, constants.X_OK);
+      const now = statSync(file);
+      return { file, id: `${file} ${disk.idOf(now)} ${now.size} ${now.mtimeMs} ${now.ctimeMs}` };
+    } catch {
+      continue; // This folder has no git that can be started.
+    }
+  }
+  return null;
+}
+
+/** Whether this program is git itself. A script, or a link to another program, can start another git in each folder. */
+async function isGitItself(file: string): Promise<boolean> {
+  if (basename(file) !== 'git') return false;
+  const handle = await open(file);
+  try {
+    const { buffer } = await handle.read(Buffer.alloc(2), 0, 2, 0);
+    return buffer.toString() !== '#!';
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Whether this git is one whose events are known, and really keeps a hook off when its event is off. */
+async function canTurnOffEvents(file: string): Promise<boolean> {
+  if (!(await isGitItself(file))) return false;
+  const [, major, minor] = /^git version (\d+)\.(\d+)/.exec(await run(tmpdir(), ['version'], QUIET, {})) ?? [];
+  if (major !== '2' || Number(minor) > NEWEST_KNOWN) return false;
+  // A hook that always fails, under a name that no settings can know beforehand.
+  const probe = `hook.puffin-${randomUUID()}`;
+  const settings: [string, string][] = [...QUIET, [`${probe}.command`, 'false'], [`${probe}.event`, 'reference-transaction'], ...EVENTS_OFF];
+  return run(tmpdir(), ['hook', 'run', '--ignore-missing', 'reference-transaction'], settings, {}).then(() => true, orElse(false));
+}
+
+/** What was found out about one git program. */
+let eventsCanBeOff: { id: string; answer: Promise<boolean> } | undefined;
+
+/**
+ * Newer git can also have hooks in its settings, which `core.hooksPath` does not turn off. Git can turn off all of an
+ * event, and then nothing has to be looked up and no hook can come between a look and the command. That is only done
+ * when it is sure of the git that will run (`canTurnOffEvents`). Else the names of the hooks are looked up before
+ * each command.
+ */
+async function hooksOff(folder: string, options: GitOptions): Promise<[string, string][]> {
+  const program = gitProgram(options.env?.PATH ?? safePath((await shellEnv()).PATH));
+  if (!program) return hooksInSettings(folder, options);
+  if (eventsCanBeOff?.id !== program.id) eventsCanBeOff = { id: program.id, answer: canTurnOffEvents(program.file) };
+  const known = eventsCanBeOff;
+  const isSure = await known.answer.catch(() => {
+    if (eventsCanBeOff === known) eventsCanBeOff = undefined; // Git gave no answer, so it is asked again the next time.
+    return false;
+  });
+  return isSure ? EVENTS_OFF : hooksInSettings(folder, options);
+}
+
 async function hooksInSettings(folder: string, { env, isOurs, settings = [] }: GitOptions): Promise<[string, string][]> {
   const names = await run(folder, ['config', '--name-only', '-z', '--get-regexp', '^hook\\.'], [...QUIET, ...settings], { env, isOurs }).catch(orElse(''));
   const hooks = names.split('\0').filter(Boolean).map((name) => name.slice(0, name.lastIndexOf('.')));
@@ -251,8 +322,40 @@ async function run(folder: string, args: string[], settings: [string, string][],
   }).finally(leave);
 }
 
+const operation = new AsyncLocalStorage<{ told: Map<string, Promise<unknown>>; isOver: boolean }>();
+
+/**
+ * Work that the user or a turn asked for as one thing, such as an Accept. In it a question whose answer stays the
+ * same is asked once: where a repository is, where git keeps a worktree, and what a commit holds (`once`). Never a
+ * question that settles whether something may be written now: those ask git each time.
+ */
+export async function asOneOperation<T>(work: () => Promise<T>): Promise<T> {
+  if (operation.getStore()?.isOver === false) return work();
+  const mine = { told: new Map<string, Promise<unknown>>(), isOver: false };
+  try {
+    return await operation.run(mine, work);
+  } finally {
+    mine.isOver = true; // What it started and did not wait for asks again.
+  }
+}
+
+/** The answer that the operation already has to this question, or else asks it. An error is not kept. */
+export function once<T>(question: string, ask: () => Promise<T>): Promise<T> {
+  const one = operation.getStore();
+  if (!one || one.isOver) return ask();
+  let told = one.told.get(question) as Promise<T> | undefined;
+  if (!told) {
+    told = ask();
+    one.told.set(question, told);
+    told.catch(() => one.told.delete(question));
+  }
+  return told;
+}
+
 /** The top of the worktree this folder is in. Throws a "no-git" problem when there is none. */
-export async function repositoryOf(folder: string): Promise<string> {
+export const repositoryOf = (folder: string): Promise<string> => once(`top ${folder}`, () => topOf(folder));
+
+async function topOf(folder: string): Promise<string> {
   try {
     return await git(folder, ['rev-parse', '--show-toplevel']);
   } catch (error) {
@@ -373,7 +476,7 @@ function emptyConfig(format: string): Promise<string> {
  * do count. Without `filters` no filter of the repository runs, not even that of LFS.
  */
 export async function withOwnSettings<T>(worktree: string, { filters, isReadOnly = false }: { filters: boolean; isReadOnly?: boolean }, work: (run: InCopy, index: string) => Promise<T>): Promise<T> {
-  const [{ format, own, common }, settings] = await Promise.all([gitFoldersOf(worktree), settingsOf(worktree)]);
+  const [{ format, own, common }, settings] = await Promise.all([once(`folders ${worktree}`, () => gitFoldersOf(worktree)), settingsOf(worktree)]);
   const scratch = await mkdtemp(join(tmpdir(), 'puffin-index-'));
   try {
     const config = await emptyConfig(format);
@@ -404,8 +507,8 @@ export async function withOwnSettings<T>(worktree: string, { filters, isReadOnly
       ...(isReadOnly ? { GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(objects) } : { GIT_OBJECT_DIRECTORY: objects }),
     };
     // Only the user's own settings can have hooks here, and those stay the same for this short time.
-    const hooksOff = await hooksInSettings(worktree, { env });
-    return await work((args, input, more) => git(worktree, args, { ...more, env: { ...env, ...more?.env }, input, hooksOff }), index);
+    const off = await hooksOff(worktree, { env });
+    return await work((args, input, more) => git(worktree, args, { ...more, env: { ...env, ...more?.env }, input, hooksOff: off }), index);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
@@ -556,14 +659,13 @@ export async function readFiles(repository: string, inCopy: InCopy): Promise<{ t
   const listed: Listed = new Map();
   // Not with `git add`: that looks inside nested repositories, with their settings.
   const add = async (canSkip = false) => {
-    const list = async (...which: string[]) => {
-      const text = await inCopy(['ls-files', '-z', ...which], undefined, { seesAll: true }).catch((error: unknown) => {
-        if (canSkip && error instanceof GitError && error.isPassing && error.exitCode === 0) return error.output;
-        throw error;
-      });
-      return text.split('\0').filter(Boolean);
-    };
-    const [known, others] = [await list('--cached'), await list('--others', '--exclude-standard')];
+    const listing = await inCopy(['ls-files', '-z', '-t', '--cached', '--others', '--exclude-standard'], undefined, { seesAll: true }).catch((error: unknown) => {
+      if (canSkip && error instanceof GitError && error.isPassing && error.exitCode === 0) return error.output;
+      throw error;
+    });
+    // Each name has a letter before it: "?" for a file that git does not have yet.
+    const [known, others]: [string[], string[]] = [[], []];
+    for (const line of listing.split('\0').filter(Boolean)) (line.startsWith('? ') ? others : known).push(line.slice(2));
     // A file that is a folder with new files now.
     const folders = new Set<string>();
     for (const name of others) for (let up = dirname(name); up !== '.' && !folders.has(up); up = dirname(up)) folders.add(up);

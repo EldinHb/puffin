@@ -268,6 +268,24 @@ test('a command that goes from a copy to the folder of the user is told from one
   for (const command of ['git stash pop', 'git switch feature && git commit -qam x', `git -C ${theirs} log`, `cat ${theirs}/a.txt`, 'echo x > a.txt', `diff ${theirs}/a.txt a.txt`]) expect(worksIn(command, copy, theirs), command).toBe(false);
 });
 
+test('a git command that only shows something in the folder of the user is no change of it', () => {
+  const theirs = join(folder, 'garden');
+  const copy = join(folder, 'copies/a/garden');
+  const git = `git -C ${theirs}`;
+  for (const words of [
+    'branch', 'branch --show-current', 'branch -avv', 'branch --list "fix/*"', 'branch --contains HEAD', 'branch --sort=-committerdate --format="%(refname)"', 'tag', 'tag -l "v*"', 'tag -n3', 'stash list', 'stash show -p', 'worktree list --porcelain',
+    'reflog', 'reflog -8 --date=relative', 'reflog show main', 'remote', 'remote -v', 'remote get-url origin', 'ls-remote --heads origin', 'config --get user.name', 'config --list', 'submodule status', 'check-ignore -v a.txt',
+  ]) expect(worksIn(`${git} ${words}`, copy, theirs), words).toBe(false);
+  for (const words of [
+    'branch new', 'branch -v new', 'branch -D old', 'branch -m old new', 'branch --list -D old', 'branch --unset-upstream', 'branch --edit-description', 'branch $what', 'tag v2', 'tag -d v1', 'tag -a v2 -m x', 'stash', 'stash -u', 'stash drop', 'stash pop', 'worktree add ../x',
+    'worktree remove x', 'worktree prune', 'reflog expire --all', 'reflog delete HEAD@{1}', 'remote add x y', 'remote -v update', 'remote set-url origin x', 'config user.name x', 'config --unset user.name', 'config --edit', 'submodule update', `log --output=${theirs}/a.txt`,
+  ]) expect(worksIn(`${git} ${words}`, copy, theirs), words).toBe(true);
+  expect(worksIn(`echo new | xargs ${git} branch`, copy, theirs)).toBe(true);
+  expect(worksIn(`git log --output=${theirs}/a.txt`, copy, theirs)).toBe(true);
+  // What an agent asks when it looks at how things stand. It once got a question as if it changes the folder.
+  expect(worksIn(`R=${theirs}; for d in */garden; do echo "$d $(git -C $d branch --show-current)"; done; git -C $R status --short | head; git -C $R log -3 | cut -c1-120; git -C $R reflog -8 --date=relative | cut -c1-140; git -C $R stash list | head -5; git -C $R worktree list`, copy, theirs)).toBe(false);
+});
+
 test('a command that changes or makes something in a project that is only read is found, and one that reads it is not', () => {
   const other = join(folder, 'src');
   for (const command of ['touch src/x.txt', 'mkdir -p src/lib', 'rm src/b.txt', 'echo x > src/x.txt', 'cd src && touch x.txt', 'cp a.txt src/', 'rm -rf .']) expect(changesIn(command, folder, other), command).toBe(true);

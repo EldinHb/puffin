@@ -130,3 +130,42 @@ export async function forEach(count: number, work: (number: number) => Promise<v
     while (next <= count && !isOver()) await work(next++);
   }));
 }
+
+/**
+ * The steps at which a test breaks work off, from 1, of the names of all of them: before anything is written, in the middle,
+ * once the work is written down, right after the point of no return, and the last. With PUFFIN_EVERY_STEP=1 every step, which takes a long time.
+ */
+export function someSteps(names: string[]): number[] {
+  const all = names.map((_, index) => index + 1);
+  if (process.env.PUFFIN_EVERY_STEP) return all;
+  // Right after it is written down, when nothing moved yet.
+  const written = names.indexOf('store') + 3;
+  return [...new Set([1, Math.ceil(all.length / 2), ...(written > 2 ? [written] : []), afterTheMove(names), all.length])].filter((at) => at <= all.length).sort((a, b) => a - b);
+}
+
+/** The step after the first ref that moves once the work is written down: from there it can only go on. */
+export function afterTheMove(names: string[]): number {
+  const moved = names.indexOf('git update-ref', Math.max(names.indexOf('store'), 0));
+  return moved < 0 ? Math.ceil(names.length * 0.75) : moved + 2;
+}
+
+/** Right after the point of no return, for what goes the same way at every step. With PUFFIN_EVERY_STEP=1 every step. */
+export function oneStep(names: string[]): number[] {
+  return process.env.PUFFIN_EVERY_STEP ? someSteps(names) : [afterTheMove(names)];
+}
+
+/**
+ * How many steps before the last one to break off, of the last 15: where the next step writes, and at the last one.
+ * A crash before one that only reads leaves what a crash before the step after it leaves. With PUFFIN_EVERY_STEP=1 all 15.
+ */
+export function lastSteps(names: string[], reads: string[]): number[] {
+  const last = names.slice(-15);
+  return last.flatMap((name, index) => (process.env.PUFFIN_EVERY_STEP || !reads.includes(name) || index === last.length - 1 ? [last.length - 1 - index] : []));
+}
+
+/** The names of the steps of a piece of work that nothing breaks off. */
+export async function stepsOf(work: () => Promise<unknown>, more: Partial<Faults> = {}): Promise<string[]> {
+  const names: string[] = [];
+  await withFaults({ ...more, onStep: (name) => void (name.startsWith('after ') || names.push(name)) }, work);
+  return names;
+}

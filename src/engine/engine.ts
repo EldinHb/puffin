@@ -26,6 +26,7 @@ import { Queue } from './queue.ts';
 import { logFault } from './log.ts';
 import { EngineServer } from './server.ts';
 import { Store } from './store.ts';
+import { resetSafeguards, safeguards, setSafeguard } from './safeguards.ts';
 import { Specialists } from './specialists.ts';
 import { play } from './stage.ts';
 import { Studio } from './studio.ts';
@@ -123,12 +124,13 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
     socketPath,
     key,
     build,
-    snapshot: () => ({ ...store.snapshot(), summary: summaries.shown(), agents: chats.agentList(), specialists: specialists.list(), withSpecialists: specialists.withSpecialists, workersMode: specialists.workersMode, plugins: plugins.list(), lowRoom: chats.lowRoom, programs: chats.programs.list().flatMap(({ programs }) => programs) }),
+    snapshot: () => ({ ...store.snapshot(), summary: summaries.shown(), agents: chats.agentList(), specialists: specialists.list(), withSpecialists: specialists.withSpecialists, workersMode: specialists.workersMode, safeguards: safeguards(store), plugins: plugins.list(), lowRoom: chats.lowRoom, programs: chats.programs.list().flatMap(({ programs }) => programs) }),
     lastSeq: () => store.lastSeq(),
     changesSince: (seq) => store.changesSince(seq),
     onConnected: (send) => {
       const asks = plugins.asks.list();
       if (asks.length) send({ type: 'plugin-asks', asks });
+      send({ type: 'holdups', holdups: chats.holdups() });
       branchRecords.acted();
       if (Date.now() - agentsCheckedAt < AGENT_CHECK) return;
       agentsCheckedAt = Date.now();
@@ -226,6 +228,11 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
         plugins.userActed();
         return {};
       },
+      sendWaitingNow: ({ chatId, messageId }) => {
+        chats.sendWaitingNow(chatId, messageId);
+        plugins.userActed();
+        return {};
+      },
       stopTurn: ({ chatId }) => {
         chats.stop(chatId);
         return {};
@@ -315,8 +322,8 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
         chats.keepInView(params);
         return {};
       },
-      answerPlan: ({ modeId, text, ...ask }) => {
-        chats.answerPlan(ask, { modeId, text });
+      answerPlan: async ({ modeId, text, ...ask }) => {
+        await chats.answerPlan(ask, { modeId, text });
         return {};
       },
       seeChat: ({ chatId, turnId }) => {
@@ -365,7 +372,17 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
         specialists.setWorkersMode(workersMode, agreesToFull);
         return {};
       },
+      setSafeguard: ({ id, isOn }) => {
+        setSafeguard(store, id, isOn);
+        return {};
+      },
+      resetSafeguards: () => {
+        resetSafeguards(store);
+        return {};
+      },
       letTeamAsk: ({ chatId }) => chats.letTeamAsk(chatId),
+      setTeamMode: (params) => chats.setTeamMode(params),
+      undoLetTeamAsk: (params) => chats.undoLetTeamAsk(params),
       loadInstructions: ({ chatId }) => ({ all: store.instructions(chatId) }),
       letOtherDo: async (params) => {
         await chats.letOtherDo(params);
@@ -514,8 +531,10 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
       },
     },
   });
+  chats.onHoldups = (holdups) => server.tell({ type: 'holdups', holdups });
   store.onChange = (change) => {
     server.broadcast(change);
+    chats.tellHoldups();
     plugins.saw(change.change);
     branches.saw(change.change);
     branchRecords.saw(change.change);

@@ -957,7 +957,8 @@ async function wayBack({ folder, isLocked }: Listed): Promise<string | null> {
 
 /** The folder where this branch is checked out, or null when it is nowhere. */
 async function folderWith(repository: string, branch: string, then = 'accept again'): Promise<string | null> {
-  const common = await commonOf(repository);
+  const ofIts = await gitFoldersOf(repository); // Also answers for the folder itself, the first of those below.
+  const { common } = ofIts;
   const all = await worktreesOf(repository, common);
   // Of a submodule, the list does not name the folder itself.
   for (const folder of new Set([repository, ...all.map((one) => one.folder)])) {
@@ -971,7 +972,7 @@ async function folderWith(repository: string, branch: string, then = 'accept aga
         if (what) throw new ClosedError(folder, branch, what, `${fix}, or ${wayOut(listed)}`, then);
         continue;
       }
-      const places = await gitFoldersOf(folder).catch(nullIfNone);
+      const places = folder === repository ? ofIts : await gitFoldersOf(folder).catch(nullIfNone);
       // It lost its connection with the repository, another one took its place, or it has no files.
       if (!places || places.common !== common || places.top !== realPath(folder)) {
         await isThere(join(folder, '.git')); // Git also says that there is no repository when it may not look for one.

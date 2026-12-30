@@ -11,6 +11,7 @@ import { chosen, enterCard, holdInbox, inbox, isOverCard, openRow, openStretch }
 import { timeBack } from './later.ts';
 import { doneIn, nameOfStretch, wereDone, type Stretch } from './stretches.ts';
 import { iconOf, placeOf, shortWait, titleOf } from './words.ts';
+import { useMergeTitle } from '../plugins/git/MergeCard.tsx';
 
 const isLaterOpen = createStore(false);
 
@@ -120,6 +121,8 @@ function Row({ row, rows, isLater = false }: { row: WaitingRow; rows: WaitingRow
   // A title can change, also of a chat.
   const title = useEngine(() => titleOf(row));
   const place = useEngine(() => placeOf(row));
+  const { item } = row.all[0]!;
+  const shownTitle = useMergeTitle(item?.kind === 'watch' && item.why === 'ready' ? item.source.url : null, title);
   const until = useEngine((state) => (isLater ? Math.min(...state.later.filter(({ id }) => row.all.some((one) => one.id === id)).map((one) => one.until)) : 0));
   const isShown = isInTab && isChosen;
   return (
@@ -135,7 +138,7 @@ function Row({ row, rows, isLater = false }: { row: WaitingRow; rows: WaitingRow
       <Icon name={iconOf(row.all[0]!)} />
       <span className="t">
         <b>
-          <bdi>{title}</bdi>
+          <bdi>{shownTitle}</bdi>
         </b>
         <small className="sub">
           <bdi>{place}</bdi>

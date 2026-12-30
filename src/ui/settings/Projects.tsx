@@ -236,7 +236,7 @@ function RepositorySettings({ repository, place, alone }: { repository: Reposito
       </div>
       {allowed.length > 0 && (
         <>
-          <p className="dim">The agent can do these without a question. After you take one back, it asks again from the next turn on, except in Full access.</p>
+          <p className="dim">The agent can do these without a question. After you take one back, it asks again from the next turn on, except in Full access. In Auto the agent judges by itself.</p>
           <ul>
             {allowed.map((one) => (
               <Kept key={one.id} icon="check" name={one.rule} allowedAt={one.allowedAt} onTakeBack={() => void takeBack(request('forgetAllowed', { repositoryId: id, id: one.id }))} />

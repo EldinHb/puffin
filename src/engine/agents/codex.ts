@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { disk, processes } from '../../platform/index.ts';
 import { ProblemError, toProblem, type Agent, type AgentMode, type AgentModel } from '../../protocol/index.ts';
@@ -9,12 +9,12 @@ import { logFault } from '../log.ts';
 import { otherKeptPlaces } from '../kept.ts';
 import { isInside, realPath } from '../paths.ts';
 import { inRoom, type Alone } from '../private.ts';
-import { MODES, type AgentAdapter, type TurnEvents, type TurnInput } from './agent.ts';
+import { MODES, unstopped, type AgentAdapter, type TurnEvents, type TurnInput } from './agent.ts';
 import { hookScripts } from './claude-hooks.ts';
 import { withoutPushKeys } from './claude-program.ts';
-import { ADD_TOOL, KEY_PLACES, type ToolInput } from './claude-tools.ts';
-import type { Wall } from './agent-guard.ts';
-import { commandIn } from './codex-commands.ts';
+import { ADD_TOOL, asksItself, KEY_PLACES, type ToolInput } from './claude-tools.ts';
+import { withoutPrefix, type Wall } from './agent-guard.ts';
+import { canEndEarly, commandIn } from './codex-commands.ts';
 import { CodexGuard, type HookCall } from './codex-guard.ts';
 import { instructionsFor } from './codex-instructions.ts';
 import { checkCodex, codexHome, findCodex, hasPrice, notSignedIn, TESTED } from './codex-program.ts';
@@ -54,11 +54,16 @@ const DESCRIPTIONS: Record<string, string> = {
   ask: 'Asks before edits and commands, unless they only read or a rule allows them. The allow rules in your own Codex settings count too. Searching the web does not ask.',
   edits: 'Changes project files without asking if you can get them back, also with simple commands such as rm and cp. Outside the sandbox, other commands ask.',
   plan: 'Reads and makes a plan. Edits are refused, and commands that can change something ask. Searching the web does not ask.',
-  auto: 'Commands work in the project, without network. When one needs more, another model of Codex judges it, and not you. What surely pushes or posts, and what no checkpoint has, still asks you.',
+  auto: 'Commands work in the project, without network. When one needs more, another model of Codex judges it, and not you. Puffin asks nothing of its own, also not before a push or a post; only the browser asks, once for each site where you signed in. With the sandbox on, leaving it asks you.',
   full: 'Asks nothing, also not before a push or a change to your own folder. With the sandbox on, leaving it still asks. So does a tool that Puffin cannot read, and the browser asks once for each site where you signed in. Use it only where nothing can be lost.',
 };
-/** What judges in Auto is told to trust all that comes as a message of the user, and so do the words of a lead come. */
-const CODEX_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]!, onlyBetweenTurns: mode.id === 'auto', ...(mode.id === 'auto' && { workersWarning: 'Codex may judge by what your agent says as if you said it.' }) }));
+/**
+ * Every model of Codex has an Auto of its own, so the mode with Puffin's safeguards is not here.
+ * What judges in Auto is told to trust all that comes as a message of the user, and so do the words of a lead come.
+ */
+/** Where other agents read their settings. */
+const OF_OTHERS = ['.claude', '.mcp.json'];
+const CODEX_MODES: AgentMode[] = MODES.filter(({ kind }) => kind !== 'guarded').map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]!, onlyBetweenTurns: mode.id === 'auto', ...(mode.id === 'auto' && { workersWarning: 'Codex may judge by what your agent says as if you said it.' }) }));
 
 /** For Codex, 2 is a no. */
 const HOOK_COMMAND = hookCommand('$PUFFIN_HOOK', `echo "${NOT_CHECKED}" >&2; exit 2`);
@@ -108,6 +113,7 @@ const IN_BACK = /(?<![&>|<\\])&(?![&>\d])/;
 const ENDS_WITH_COMMAND = 'Codex ends everything that a command puts in the background with `&` as soon as that command returns, also with `nohup`. If it has to go on, run it again as an ordinary command and leave its session open. Do not say that it runs before you saw that it answers.';
 
 export class CodexAgent implements AgentAdapter {
+  readonly takesNow = true;
   readonly id = 'codex';
   /** Tried with 0.177.4, with everything off that can be turned off: `apply_patch` and `tool_search` stay, and so do the AGENTS.md of the user and each skill that the text names. */
   readonly cannotAnswer = 'always gives its model a tool that changes files, and your own instructions';
@@ -279,11 +285,25 @@ class CodexTurn {
   private left: string[] = [];
   /** What it was told, with what the engine gave us of that, until Codex shows that it has it. */
   private readonly sent: { text: string; ofUser: string[] }[] = [];
+  /** Done when the messages before are in, or are not going. */
+  private giving: Promise<unknown> = Promise.resolve();
+  /** Codex did not take one during this turn. What comes after it waits with it, or it would arrive first. */
+  private isBehind = false;
+  /** By call: tools that may be at work now, and whether each can be ended at any moment. */
+  private readonly atWork = new Map<string, boolean>();
+  /** We ended its turn, to give it a message at once. */
+  private isCut = false;
   /** What to go on with after a new start, when the user added a repository. */
   private added: string | null = null;
+  /** What of the user goes with it. */
+  private addedOfUser: string[] = [];
+  /** Whether the thread was opened so that Codex's own check can judge the tools of Puffin that ask by themselves. */
+  private reviewsTools = false;
   private alone: Alone | undefined;
   /** The turn is over, and Codex only stays for a command that goes on. */
   private isLeft = false;
+  /** Those of Puffin's tools that the reviewing model judges in Auto. */
+  private judged: string[] = [];
 
   constructor(
     private readonly program: AgentProgram,
@@ -299,8 +319,8 @@ class CodexTurn {
     this.folder = folder;
     this.sandbox = turn.repositories.some((one) => one.sandbox);
     this.reader = new CodexReader(folder, others.map((one) => one.folder), events, turn.modelId, nameOf);
-    const given = { repositories: [...turn.repositories], sandbox: this.sandbox, places, hookScripts: this.scripts, hasToken: hasToken && this.sandbox, isAlone: turn.isAlone, files: turn.files };
-    this.guard = new CodexGuard(given, dataFolder, modeId, events, (reviewer) => this.setReviewer(reviewer), (id) => this.reader.helperName(id));
+    const given = { repositories: [...turn.repositories], sandbox: this.sandbox, places, hookScripts: this.scripts, hasToken: hasToken && this.sandbox, isAlone: turn.isAlone, unattended: turn.unattended, files: turn.files };
+    this.guard = new CodexGuard({ ...given, isSafeguardOn: turn.isSafeguardOn }, dataFolder, modeId, events, (id) => this.reader.helperName(id));
   }
 
   private get hasCopy() {
@@ -328,6 +348,8 @@ class CodexTurn {
             return `The user agreed. Your copy is ${copy}.`;
           })),
     ];
+    // These ask the user by themselves, and in Auto the reviewing model judges them as well.
+    this.judged = tools.map(({ name }) => name).filter((name) => asksItself(`mcp__puffin__${name}`));
     this.server = await startTurnServer(tools, (input) => this.onHook(input as unknown as HookCall));
     const own = sandbox || this.guard.modeId === 'auto' ? withoutFollowing(this.program.env) : this.program.env;
     const child = spawnRecorded(this.program.path, ['app-server', ...flagsFor(HOOKS)], { cwd: folder, env: { ...own, PUFFIN_HOOK: this.server.hookUrl, ...HOOK_KEY } }, (pid) => this.events.process(pid));
@@ -398,6 +420,8 @@ class CodexTurn {
     const flags = await this.hooks({ cwds: [folder] });
     const state = Object.fromEntries(flags.flatMap((hook): [string, object][] => (isOurs(hook) ? [[hook.key, { trusted_hash: hook.currentHash }]] : isAlone ? [[hook.key, { enabled: false }]] : [])));
     const { approvalPolicy, approvalsReviewer } = this.policy();
+    // Also with a sandbox, where Auto can be chosen during the turn. Outside Auto a question about such a tool gets its yes by itself.
+    this.reviewsTools = !isAlone && (this.guard.isOwnCheck || sandbox);
     const params = {
       cwd: folder,
       model: this.turn.modelId,
@@ -414,7 +438,16 @@ class CodexTurn {
         hooks: { ...HOOKS, state },
         shell_environment_policy: { set: { PUFFIN_HOOK: '', ...this.alone?.room.env } },
         permissions: { [PROFILE]: { filesystem: this.files() } },
-        mcp_servers: { ...(isAlone && Object.fromEntries(servers.map((name) => [name, { enabled: false }]))), puffin: { url: this.server.url, http_headers: { Authorization: this.server.authorization }, tool_timeout_sec: LONG_WAIT, default_tools_approval_mode: 'approve' } },
+        mcp_servers: {
+          ...(isAlone && Object.fromEntries(servers.map((name) => [name, { enabled: false }]))),
+          puffin: {
+            url: this.server.url,
+            http_headers: { Authorization: this.server.authorization },
+            tool_timeout_sec: LONG_WAIT,
+            default_tools_approval_mode: 'approve',
+            ...(this.reviewsTools && { tools: Object.fromEntries(this.judged.map((name) => [name, { approval_mode: 'auto' }])) }),
+          },
+        },
       },
     };
     // The thread, and the last turn in it that still counts.
@@ -465,6 +498,8 @@ class CodexTurn {
   /** What commands may do with files inside the sandbox. Without our own list, Codex keeps git closed, so that nothing can be committed. */
   private files(): Record<string, 'read' | 'write' | 'deny'> {
     const { gitFolders, closed } = this.places;
+    // In its own Auto, Codex keeps closed what it also keeps closed in a terminal: git’s settings and its own folders.
+    const isOwnAuto = this.guard.isOwnCheck && !this.sandbox;
     // Codex closes the folder that belongs to a worktree by itself, unless it is named.
     const ofWorktrees = gitFolders.map((one) => join(one, 'worktrees')).filter((one) => existsSync(one)).flatMap((one) => readdirSync(one).map((name) => join(one, name)));
     const system = disk.systemPlaces();
@@ -475,15 +510,15 @@ class CodexTurn {
       // Alone, what nobody names is closed, but ":minimal" has more than we want. A "deny" also hides that a folder is there, so not for those around the copy: git stops then.
       ...(this.alone ? [...all([':minimal', ...system, ...this.alone.sight.open, ...this.places.gitToRead], 'read'), ...all(this.alone.sight.closed.filter((one) => ![...folders, this.alone!.room.folder, ...this.alone!.sight.open].some((path) => isInside(one, path))), 'deny')] : all([':root'], 'read')),
       ...all([...(this.alone ? [this.alone.room.folder] : [':tmpdir', ':slash_tmp']), ...writable, ...gitFolders, ...ofWorktrees], 'write'),
-      ...all([...closed, ...this.scripts, ...folders.flatMap((folder) => ['.codex', '.agents', '.claude', '.mcp.json'].map((name) => join(folder, name)))], 'read'),
+      ...all([...closed.filter((one) => !isOwnAuto || !OF_OTHERS.includes(basename(one))), ...(isOwnAuto ? [] : this.scripts), ...folders.flatMap((folder) => ['.codex', '.agents', ...(isOwnAuto ? [] : OF_OTHERS)].map((name) => join(folder, name)))], 'read'),
       // Of what is in another, the inner one counts.
       ...(this.turn.files ? [...all([this.turn.files.all], 'deny'), ...all([this.turn.files.folder], 'read')] : []),
-      ...all([...new Set([this.dataFolder, realPath(this.dataFolder), ...otherKeptPlaces(this.turn.repositories.map(({ origin }) => origin))]), ...(this.sandbox ? [...HIDDEN_PLACES, join(codexHome(this.program.env), 'auth.json')] : [])], 'deny'),
+      ...all([...(this.guard.seesOwnData ? [] : new Set([this.dataFolder, realPath(this.dataFolder), ...otherKeptPlaces(this.turn.repositories.map(({ origin }) => origin))])), ...(this.sandbox ? [...HIDDEN_PLACES, join(codexHome(this.program.env), 'auth.json')] : [])], 'deny'),
     ]);
   }
 
   private goOn(): Next {
-    const ofUser = this.unheard();
+    const ofUser = [...this.addedOfUser, ...this.unheard()];
     return { prompt: [this.added, ...ofUser].join('\n\n'), ofUser };
   }
 
@@ -493,7 +528,10 @@ class CodexTurn {
     for (;;) {
       const end = await this.say(text, ofUser, instructions);
       if (this.added !== null && !signal.aborted) return;
-      this.reader.result(end, signal.aborted, isAtLimit(end) ? freeAt(await subscriptionOf(this.peer)) : null);
+      const isCut = this.isCut;
+      this.isCut = false;
+      this.atWork.clear();
+      this.reader.result(end, signal.aborted, isAtLimit(end) ? freeAt(await subscriptionOf(this.peer)) : null, isCut);
       const plan = this.reader.takePlan();
       const next: string[] = [];
       ofUser = [];
@@ -504,11 +542,18 @@ class CodexTurn {
         else {
           this.guard.modeId = answer.modeId;
           this.events.mode(answer.modeId);
-          next.push(['I agree with the plan. Carry it out.', answer.text].filter(Boolean).join('\n\n'));
+          const agreed = 'I agree with the plan. Carry it out.';
+          // Auto needs other settings than this thread was opened with: without them nobody would judge Puffin's tools.
+          if (this.guard.isOwnCheck && !this.reviewsTools) {
+            this.added = agreed;
+            this.addedOfUser = ofUser;
+            return;
+          }
+          next.push([agreed, answer.text].filter(Boolean).join('\n\n'));
         }
       }
       const messages = signal.aborted ? [] : [...this.unheard(), ...this.events.takeMessages()];
-      next.push(...messages);
+      next.push(...(isCut ? unstopped(messages) : messages));
       ofUser.push(...messages);
       if (!next.length) return;
       text = next.join('\n\n');
@@ -536,6 +581,8 @@ class CodexTurn {
     });
     this.turnId = turn.id;
     this.events.session(`${this.threadId}@${turn.id}`);
+    // Only now that it has the prompt: a message must not get ahead of that.
+    this.events.onNow({ stopsHelper: false, send: (stops) => void this.hurry(stops).catch((error: unknown) => logFault('giving Codex a message at once', error)) });
     if (this.turn.signal.aborted) await this.peer.call('turn/interrupt', { threadId: this.threadId, turnId: turn.id }).catch(() => {});
     try {
       return await Promise.race([end, this.peer.closed.then(() => Promise.reject(new PeerEnded()))]);
@@ -554,7 +601,7 @@ class CodexTurn {
     if (method === 'account/rateLimits/updated') void subscriptionOf(this.peer).then((now) => now && !this.turn.signal.aborted && this.events.subscription(now));
     // The answer of our tool is in its memory now.
     if (this.added !== null && this.turnId && method === 'item/completed' && note.item?.type === 'mcpToolCall') this.peer.call('turn/interrupt', { threadId: this.threadId, turnId: this.turnId }).catch(() => {});
-    if (method === 'item/completed' && note.item?.type === 'commandExecution') this.guard.after(note.item.id, note.item.exitCode === 0).catch((error: unknown) => logFault('giving Codex its reviewer back', error));
+    if (method === 'item/completed') this.atWork.delete(note.item!.id);
   }
 
   private async onHook(call: HookCall): Promise<object> {
@@ -562,14 +609,18 @@ class CodexTurn {
     if (hookEventName === 'PreToolUse') {
       this.reader.before(call);
       const decision = this.added !== null ? { do: 'refuse' as const, reason: RESTARTS } : call.agent_id && call.tool_name === ADD_TOOL ? { do: 'refuse' as const, reason: ONLY_MAIN } : await this.guard.before(call);
+      const command = call.tool_name === 'Bash' ? commandIn(call.tool_input.command) : null;
+      if (decision.do !== 'refuse') this.atWork.set(call.tool_use_id, command !== null && canEndEarly(withoutPrefix(command), this.folder));
       if (decision.do === 'pass') return {};
       if (decision.do === 'run') return { hookSpecificOutput: { hookEventName, permissionDecision: 'allow', updatedInput: { command: decision.command } } };
       this.reader.refused(call.tool_use_id, decision.reason);
       return { hookSpecificOutput: { hookEventName, permissionDecision: 'deny', permissionDecisionReason: decision.reason } };
     }
     this.reader.after(call);
-    // Between two steps is the moment that the agent can take a message.
-    if (this.added === null) await this.giveMessages();
+    this.atWork.delete(call.tool_use_id);
+    // Between two steps is the moment that the agent can take a message. Not inside a helper agent: the agent itself reads it only
+    // after the helper is done, and until then the user can still take it back.
+    if (this.added === null && !call.agent_id) await this.giveMessages();
     const command = this.guard.wall && call.tool_name === 'Bash' ? commandIn(call.tool_input.command) : null;
     const notes = command !== null ? (await Promise.all([...this.places.branches].map(([repository, branches]) => settleBranches(repository, branches, command).catch(() => [])))).flat() : [];
     // It says so before the agent tells the user that something runs.
@@ -585,7 +636,22 @@ class CodexTurn {
 
   /** What it did not show to have when its turn ended. It goes with the next one. */
   private unheard(): string[] {
+    this.isBehind = false;
     return [...this.sent.splice(0).flatMap(({ ofUser }) => ofUser), ...this.left.splice(0)];
+  }
+
+  /**
+   * Codex takes a message at any moment of its turn: it drops what its model is saying or thinking then, and a command goes on to
+   * its end first. So for a command that only reads or waits its turn is ended and it starts the next one, which leaves what runs alone.
+   */
+  async hurry(stops: 'command' | 'helper' | null) {
+    if (this.turn.signal.aborted || !this.turnId || this.added !== null) return;
+    if (stops !== 'command' || !this.atWork.size || ![...this.atWork.values()].every(Boolean)) return this.giveMessages();
+    const messages = this.events.takeMessages();
+    if (!messages.length) return;
+    this.left.push(...messages);
+    this.isCut = true;
+    await this.peer.call('turn/interrupt', { threadId: this.threadId, turnId: this.turnId });
   }
 
   private async giveMessages() {
@@ -594,16 +660,25 @@ class CodexTurn {
     const messages = all.filter((one) => !apart(one).count);
     this.left.push(...all.filter((one) => !messages.includes(one)));
     if (!messages.length) return;
+    if (this.isBehind) return void this.left.push(...messages);
     const said = { text: messages[0]!, ofUser: messages };
     this.sent.push(said);
-    const input = (await Promise.all(messages.map((one) => this.partsOf(one)))).flat();
-    // Stopped, and then the engine still has them, or the turn of Codex ended and they went with the next one.
-    if (this.turn.signal.aborted || !this.sent.includes(said)) return;
-    await this.peer.call('turn/steer', { threadId: this.threadId, expectedTurnId: this.turnId, input }).catch(() => {
-      if (!this.sent.includes(said)) return;
-      this.sent.splice(this.sent.indexOf(said), 1);
-      this.left.push(...messages);
+    const parts = Promise.all(messages.map((one) => this.partsOf(one)));
+    // One after the other: a picture takes a moment, and what was written after it must not arrive before it.
+    const given = this.giving.then(async () => {
+      const input = (await parts).flat();
+      // Stopped, and then the engine still has them, or the turn of Codex ended and they went with the next one.
+      if (this.turn.signal.aborted || !this.sent.includes(said)) return;
+      const later = () => {
+        if (!this.sent.includes(said)) return;
+        // With those after it, of which none went yet.
+        this.left.push(...this.sent.splice(this.sent.indexOf(said)).flatMap(({ ofUser }) => ofUser));
+        this.isBehind = true;
+      };
+      await this.peer.call('turn/steer', { threadId: this.threadId, expectedTurnId: this.turnId, input }).catch(later);
     });
+    this.giving = Promise.allSettled([given, parts]);
+    await given;
   }
 
   private readonly partsOf = async (text: string, all = text) => {
@@ -622,6 +697,8 @@ class CodexTurn {
       case 'mcpServer/elicitation/request': {
         const about = params._meta as { codex_approval_kind?: string; tool_name?: string; tool_params?: ToolInput } | null;
         if (about?.codex_approval_kind !== 'mcp_tool_call' || !about.tool_name) return { action: 'decline', content: null, _meta: null };
+        // Puffin's own tools ask by themselves. Outside Auto Codex can only still ask when the mode changed during the turn.
+        if (params.serverName === 'puffin' && !this.guard.isOwnCheck) return { action: 'accept', content: {}, _meta: null };
         const { decision } = await decide(this.guard.onTool(String(params.serverName), about.tool_name, about.tool_params ?? {}));
         return { action: decision, content: decision === 'accept' ? {} : null, _meta: null };
       }

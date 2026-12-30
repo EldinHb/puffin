@@ -11,9 +11,10 @@ import { Notifications } from './Notifications.tsx';
 import { PluginSettings } from './PluginSettings.tsx';
 import { Projects } from './Projects.tsx';
 import { Prompts } from './Prompts.tsx';
+import { Safeguards } from './Safeguards.tsx';
 import { Specialists } from './Specialists.tsx';
 
-const PAGES: Record<SettingsPage, () => ReactNode> = { look: Appearance, start: NewChats, specialists: Specialists, prompts: Prompts, projects: Projects, pulls: PullSettings, browser: Links, notices: Notifications, kept: KeptFiles, keys: Keyboard };
+const PAGES: Record<SettingsPage, () => ReactNode> = { look: Appearance, start: NewChats, safeguards: Safeguards, specialists: Specialists, prompts: Prompts, projects: Projects, pulls: PullSettings, browser: Links, notices: Notifications, kept: KeptFiles, keys: Keyboard };
 
 export function SettingsTab({ tab }: { tab: Tab }) {
   const pluginId = pluginOf(tab.about!);

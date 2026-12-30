@@ -14,6 +14,7 @@ import { pluginsOn } from '../registry.ts';
 import { openTerminalFor } from '../terminal/terminals.ts';
 import { allPulls, FOR_ALL, nameOfPlace, setPlace } from './all-pulls.ts';
 import { nameOfAuthor, openSource } from './github.ts';
+import { isFreeToMerge } from './MergeCard.tsx';
 import { PauseButton } from './PauseButton.tsx';
 import { useCall } from './proposals.ts';
 import { clock, grouped, GROUPS, isAtWork, saysOf, trouble, troubles, withoutAsking, type Whose } from './pull-list.ts';
@@ -120,6 +121,9 @@ function Row({ pull, waitsForYou, isPaused }: { pull: AnyPull; waitsForYou: bool
         <small>
           {nameOfPlace(repositoryId)} {source.number} · {isMine ? 'yours' : `of ${nameOfAuthor(pull)}`}
           {asOf && ` · As of ${clock(asOf)}`}
+          {/* Also while something else waits there, such as an answer of an agent. */}
+          {status.is !== 'to-merge' && isFreeToMerge(pull) && ' · Approved, you can merge it'}
+          {pull.autoMerge?.isOn && ' · Merges by itself'}
         </small>
       </span>
       <span className={cx('says', waitsForYou && 'needed', works && 'working')}>{saysOf(pull, isPaused)}</span>

@@ -1,7 +1,8 @@
 import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { disk } from '../platform/index.ts';
-import { crossing, entriesOf, git, isSameEntry, withEntries, type Entry } from './git.ts';
+import { commitText } from './commits.ts';
+import { crossing, entriesOf, isSameEntry, withEntries, type Entry } from './git.ts';
 
 // Nobody looks at what a chat that Puffin runs by itself makes before it is sent. So only what its agent made
 // goes into the result. What was in the copy before, such as what the setup built or a file that Puffin copied
@@ -35,19 +36,18 @@ const lineIn = (text: string, begin: string): string | null => {
   const at = text.indexOf(begin);
   return at < 0 ? null : text.slice(at + 1).split('\n', 1)[0]!;
 };
-const textOf = (repository: string, commit: string) => git(repository, ['cat-file', 'commit', commit], { isWhole: true });
 
 /** For the message of the commit in which Puffin keeps the copy at the start of a turn. */
 export const withBefore = (message: string, before: Before) => `${message}\n${BEGIN}${JSON.stringify(before)}}`;
 export async function beforeIn(repository: string, commit: string): Promise<Before | null> {
-  const line = lineIn(await textOf(repository, commit), BEGIN);
+  const line = lineIn(await commitText(repository, commit), BEGIN);
   return line === null ? null : (JSON.parse(line) as { before: Before }).before;
 }
 /** For the message of the commit of a result. */
 export const withAsks = (message: string, asks: string[]) => `${message}\n${ASKS}${JSON.stringify(asks)}}`;
 /** Null when it was made by a version of Puffin that did not look. */
 export async function asksIn(repository: string, commit: string): Promise<string[] | null> {
-  const line = lineIn(await textOf(repository, commit), ASKS);
+  const line = lineIn(await commitText(repository, commit), ASKS);
   return line === null ? null : (JSON.parse(line) as { asks: string[] }).asks;
 }
 

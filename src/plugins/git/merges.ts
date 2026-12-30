@@ -1,5 +1,6 @@
 import { ProblemError, toProblem, type Problem } from '../../protocol/index.ts';
 import { mayMerge, type ByRules, type Place, type Worker } from './all-pulls.ts';
+import { AutoMerging, WAYS, type Looked } from './auto-merge.ts';
 import type { AnyPull, git as contract, Merge, MergeStop, PullSettings } from './contract.ts';
 import type { CallParams } from '../../plugin-api/index.ts';
 import { named, NotDone, type Address } from './github.ts';
@@ -17,7 +18,9 @@ const GOOD_FOR = 5 * 60_000;
 interface Known {
   of: string;
   at: number;
-  merge: Merge | null;
+  /** What GitHub said, with that merge. */
+  now: Now;
+  merge: Merge;
   problem: Problem | null;
 }
 
@@ -32,20 +35,34 @@ interface Lists {
   lookNow(): void;
 }
 
+/** What is known of the work of agents. */
+interface Agents {
+  /** What of it a merge would leave behind now, a sentence for the user. */
+  leftBy(url: string): string | null;
+  /** The user themselves decided about this text. */
+  isDecided(url: string, id: string, hash: string): boolean;
+}
+
 export class Merges implements Worker {
   private readonly known = new Map<string, Known>();
   private readonly asking = new Set<string>();
   /** GitHub did not say it yet, so nobody waits for that any more. */
   private readonly silent = new Set<string>();
   private readonly settling = new Set<string>();
+  /** Of auto merge: those that are not in the list, and when GitHub was asked why. */
+  private readonly missing = new Map<string, number>();
   private readonly queue: OneByOne;
+  readonly auto: AutoMerging;
   private readonly tools: Tools;
   private readonly list: () => Lists;
+  private readonly agents: Agents;
   private hasStopped = false;
 
-  constructor(tools: Tools, list: () => Lists) {
+  constructor(tools: Tools, list: () => Lists, agents: Agents) {
     this.tools = tools;
     this.list = list;
+    this.agents = agents;
+    this.auto = new AutoMerging(tools, list, (url) => this.look(url), (url) => this.isByProject(url));
     this.queue = new OneByOne(tools);
   }
 
@@ -59,7 +76,15 @@ export class Merges implements Worker {
   private wayOf(url: string, repositoryId: string): PullSettings['merge'] {
     const settings = this.list().settingsOf(repositoryId);
     const { does, isChosen } = this.list().ownOf(url, settings);
-    return this.hasStopped || !settings.isOn || (isChosen && does === 'nothing') ? 'never' : settings.merge;
+    if (this.auto.isOn(url)) return this.hasStopped ? 'never' : 'by-itself'; // The user said yes to this one apart.
+    if (this.hasStopped || !settings.isOn || (isChosen && does === 'nothing')) return 'never';
+    return settings.merge === 'by-itself' && this.auto.isOff(url) ? 'ask' : settings.merge;
+  }
+
+  /** The project's choice merges it, and the user did not take this one out of that. */
+  private isByProject(url: string): boolean {
+    const found = this.list().find(url);
+    return !!found && !this.auto.isOn(url) && !this.isLeft(found.facts) && this.wayOf(url, found.place.repositoryId) === 'by-itself';
   }
 
   // ---- For the list ----
@@ -71,17 +96,33 @@ export class Merges implements Worker {
     const way = this.wayOf(url, repositoryId);
     const known = this.known.get(url);
     const isNow = known?.of === versionOf(facts);
-    const merge = isNow ? known.merge : null;
+    const merge = isNow ? this.withOpen(url, known.now, known.merge) : null;
     const isLeft = this.isLeft(facts);
     const problem = isNow ? known.problem : null;
-    return { ...(merge && { merge }), asks: way !== 'never', isLeft, isGoing: way === 'by-itself' && !isLeft && !problem && !merge?.stops.length && !this.tools.out.isPaused(), problem };
+    return { ...(merge && { merge }), asks: way !== 'never', isLeft, isGoing: facts.mergesItself || (way === 'by-itself' && !isLeft && !problem && !merge?.stops.length && !this.tools.out.isPaused()), problem };
+  };
+
+  /**
+   * The rules of a merge go by what GitHub says. What an agent still has for the user is only known here, and at this moment. So is
+   * whether the user decided about what came with an approval: that an agent answered it does not count.
+   */
+  private withOpen(url: string, now: Now, merge: Merge): Merge {
+    const why = this.agents.leftBy(url);
+    const asks = now.words.find(({ id, hash }) => !this.agents.isDecided(url, id, hash));
+    const stops: MergeStop[] = why !== null ? [{ rule: 'agent', why, about: null, isForUser: true }] : asks ? [{ rule: 'comments', why: 'An approval came with words that can ask for something.', about: asks.who, isForUser: true }] : [];
+    return { ...merge, stops: [...stops, ...merge.stops] };
+  }
+
+  autoOf: ByRules['autoOf'] = (facts) => {
+    const known = this.known.get(facts.url);
+    return this.auto.valueOf(facts, known?.of === versionOf(facts) ? { now: known.now, merge: this.withOpen(facts.url, known.now, known.merge) } : null);
   };
 
   /** Only what stops the user too. What only Puffin waits for is in `merge`. */
   blockedOf: ByRules['blockedOf'] = ({ url }) => {
     const known = this.known.get(url);
     if (!known) return this.asking.has(url) && !this.silent.has(url) ? undefined : null;
-    return known.merge?.stops.find(({ isForUser }) => !isForUser)?.why ?? (known.problem && known.problem.code !== 'github-unavailable' ? known.problem.message : null);
+    return known.merge.stops.find(({ isForUser }) => !isForUser)?.why ?? (known.problem && known.problem.code !== 'github-unavailable' ? known.problem.message : null);
   };
 
   mergedAt: ByRules['mergedAt'] = (url) => this.tools.out.sent('merge', (one) => one === url).find(({ isDone, isByHand }) => isDone && !isByHand)?.at ?? null;
@@ -93,28 +134,33 @@ export class Merges implements Worker {
     const facts = this.list().find(url)?.facts;
     if (!facts?.isMine || facts.head !== commit) throw lookAgain();
     this.tools.host.store.write({ [`left-merge:${url}`]: versionOf(facts) });
+    this.auto.forget(url);
     this.list().changed();
   }
 
-  gone(_: Place, { url }: Facts) {
+  gone(_: Place, { url }: Facts, state: 'merged' | 'closed') {
     this.known.delete(url);
     this.silent.delete(url);
+    this.auto.gone(url, state);
     this.tools.host.store.write({ [`left-merge:${url}`]: undefined });
   }
 
   // ---- By itself ----
 
-  seen({ repositoryId, at }: Place, pulls: Facts[]) {
+  seen(place: Place, pulls: Facts[]) {
+    const { repositoryId, at } = place;
+    if (this.hasStopped) return;
     this.tools.goOn(this.after(at, pulls));
     for (const facts of pulls) {
       const { url, isMine, asOf } = facts;
       const status = this.list().statusOf(url);
-      if (this.hasStopped || !isMine || asOf || !status || !mayMerge(status)) continue;
+      if (!isMine || asOf || !status) continue;
+      this.auto.seen(place, facts);
       const last = this.known.get(url);
       const known = last?.of === versionOf(facts) ? last : undefined;
       const mayGo = status.is === 'to-merge' && this.wayOf(url, repositoryId) === 'by-itself' && !this.tools.out.isPaused();
       // What GitHub refused waits until something is different.
-      if (known?.problem ? known.problem.code !== 'github-unavailable' || !isOld(known) : known && !isOld(known) && !(mayGo && !known.merge?.stops.length)) continue;
+      if (known?.problem ? known.problem.code !== 'github-unavailable' || !isOld(known) : known && !isOld(known) && !(mayGo && !known.merge.stops.length)) continue;
       if (mayGo) this.queue.add(url, () => this.byItself(url));
       else this.ask(facts);
     }
@@ -123,14 +169,24 @@ export class Merges implements Worker {
   /** The engine ended in the middle of a merge, so nobody heard whether it was done. */
   private async after(at: Address, pulls: Facts[]) {
     const { github, out } = this.tools;
-    for (const { id, url } of out.sent('merge', (one) => one.toLowerCase().startsWith(`https://${at.host}/${named(at)}/pull/`.toLowerCase())).filter(({ isDone }) => !isDone)) {
+    const start = `https://${at.host}/${named(at)}/pull/`.toLowerCase();
+    // Merged or closed while Puffin was off. When it is opened again, nothing may merge it by a yes from before that.
+    for (const url of this.auto.of(start)) {
+      // One that is only further down than the list goes is asked about again later: it can be closed by then.
+      if ((this.missing.get(url) ?? 0) > Date.now() - GOOD_FOR || pulls.some((one) => one.url === url)) continue;
+      this.missing.set(url, Date.now());
+      const now = await askNow(github, at, numberIn(url)).catch(() => null);
+      if (!now) this.missing.delete(url); // The next look asks again.
+      else if (now.state !== 'OPEN') this.auto.gone(url, now.state === 'MERGED' ? 'merged' : 'closed');
+    }
+    for (const { id, url } of out.sent('merge', (one) => one.toLowerCase().startsWith(start)).filter(({ isDone }) => !isDone)) {
       const commit = id.slice(id.lastIndexOf(':') + 1);
       const shown = pulls.find((one) => one.url === url);
       // It is open with another commit, so this one can never be merged any more.
       if (shown && !shown.asOf && shown.head !== commit) out.missed(id, 'It was not merged: another commit came.');
       if (this.settling.has(url) || shown) continue;
       this.settling.add(url);
-      const now = await askNow(github, at, Number(url.slice(url.lastIndexOf('/') + 1))).catch(() => null);
+      const now = await askNow(github, at, numberIn(url)).catch(() => null);
       if (now && isMerged(now, commit)) out.arrived(id, true);
       else if (now && now.state !== 'OPEN') out.missed(id, now.state === 'MERGED' ? 'Puffin did not merge it: somebody else did.' : 'It was not merged: it was closed.');
       else if (!now) this.settling.delete(url); // The next look asks again.
@@ -148,17 +204,18 @@ export class Merges implements Worker {
   }
 
   /** How it is at GitHub now, and what is in the way. */
-  private async look(url: string): Promise<{ now: Now; merge: Merge } | null> {
+  private async look(url: string): Promise<Looked | null> {
     const found = this.list().find(url);
     if (!found) return null;
     const { place: { at }, facts } = found;
     const now = await askNow(this.tools.github, at, facts.number);
     const merge = judgeMerge(now);
+    this.auto.check(url, { base: merge.base, way: merge.way, reopened: now.reopened });
     // GitHub can say something else than the list, which is a little older. Then the next look has it.
-    this.known.set(url, { of: versionOf(now.facts), at: now.mergeState === 'UNKNOWN' ? 0 : Date.now(), merge, problem: null }); // GitHub still works that out when it is not known.
+    this.known.set(url, { of: versionOf(now.facts), at: now.mergeState === 'UNKNOWN' ? 0 : Date.now(), now, merge, problem: null }); // GitHub still works that out when it is not known.
     if (versionOf(now.facts) !== versionOf(facts) || now.state !== 'OPEN') this.list().lookNow();
     else this.list().changed();
-    return { now, merge };
+    return { now, merge: this.withOpen(url, now, merge) };
   }
 
   private async byItself(url: string) {
@@ -169,6 +226,7 @@ export class Merges implements Worker {
     if (!mayStill()) return;
     try {
       const it = await this.look(url);
+      if (!mayStill()) return this.list().changed(); // The look can have turned auto merge off for it.
       if (it?.now.state === 'OPEN' && !it.merge.stops.length) await this.send(url, it.now, it.merge, 'itself', () => mayStill() && !this.isLeft(it.now.facts));
     } catch (error) {
       if (error instanceof IsPaused) return void this.known.delete(url);
@@ -208,11 +266,12 @@ export class Merges implements Worker {
     const { at } = found.place;
     const { number, repository } = facts;
     const chatId = this.list().homeOf(url);
+    const isAuto = by === 'itself' && this.auto.isOn(url);
     await during('merging a pull request', () => out.send({
       id: `merge:${url}:${commit}`, what: 'merge', url, by, may,
       about: {
         projectId: project.id, chatId, source: sourceOf({ url, repository, number }), url, commit,
-        facts: [...(approvedBy.length ? [`${listed(approvedBy)} approved exactly this commit.`] : []), ...(stops.length ? stops.map(({ why }) => `You merged it although: ${why}`) : ['All checks passed on it, and no comment was open.']), `It went into ${base}, ${WAYS[way]}.`, `It went out as ${login}.`],
+        facts: [...(isAuto ? ['You turned on auto merge for it.'] : []), ...(approvedBy.length ? [`${listed(approvedBy)} approved exactly this commit.`] : []), ...(stops.length ? stops.map(({ why }) => `You merged it although: ${why}`) : ['All checks passed on it, and no comment was open.']), `It went into ${base}, ${WAYS[way]}.`, `It went out as ${login}.`],
       },
       find: async () => {
         const now = await askNow(github, at, number);
@@ -224,7 +283,7 @@ export class Merges implements Worker {
   }
 }
 
-const WAYS = { merge: 'with a merge commit', squash: 'as one commit', rebase: 'commit by commit' };
+const numberIn = (url: string) => Number(url.slice(url.lastIndexOf('/') + 1));
 
 const isOld = ({ at }: Known) => at <= Date.now() - GOOD_FOR;
 

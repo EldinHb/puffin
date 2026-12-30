@@ -1,5 +1,6 @@
 import { rmSync, writeFileSync } from 'node:fs';
 import { beforeEach, expect, test } from 'vitest';
+import type { AnyPull } from '../src/plugins/git/contract.ts';
 import { fakeGit } from '../src/plugins/git/fake.ts';
 import { eventually, firstOf, naming, online, openTrusted, folder, start, stop } from './engine-client.ts';
 
@@ -109,4 +110,47 @@ test('the played reviews are one at a time too, and a newer commit gets a new on
   } finally {
     rmSync('github-newer');
   }
+});
+
+const pullIn = (values: { pulls: AnyPull[] }[], number: number) => values.at(-1)!.pulls.find(({ source }) => source.number === number)!;
+test('auto merge as the window needs it: with GitHub, with Puffin, not possible, and turned on on the website', async () => {
+  const client = await online();
+  await openTrusted(client, folder);
+  const values = await client.watch(plugin, 'allPulls', {});
+  await eventually(() => expect(values.at(-1)!.pulls.length).toBeGreaterThan(10));
+  const is = (number: number) => pullIn(values, number).autoMerge!;
+  const set = (number: number, isOn: boolean, more = {}) => {
+    const { commit, base, way, by } = is(number);
+    return client.call(plugin, 'setAutoMerge', { url: pullIn(values, number).source.url, commit, base, way, by, isOn, ...more });
+  };
+  expect([is(37), is(43), is(48), is(36)]).toMatchObject([{ isOn: false, by: 'github', not: null }, { isOn: false, by: 'puffin', not: null }, { not: 'The repository does not allow you to merge it.' }, { not: 'Nothing is in the way, so you can merge it now.' }]);
+  expect(pullIn(values, 38)).not.toHaveProperty('autoMerge'); // Of somebody else.
+  await expect(set(37, true, { commit: 'other' })).rejects.toThrow('Look at it again');
+  await expect(set(48, true)).rejects.toThrow('does not allow');
+  await set(37, true);
+  await set(43, true);
+  expect([is(37), is(43)]).toMatchObject([{ isOn: true, by: 'github', who: 'sam' }, { isOn: true, by: 'puffin', who: null }]);
+  await set(37, false, { commit: 'other' });
+  await set(43, false);
+  expect([is(37).isOn, is(43).isOn]).toEqual([false, false]);
+  expect((await client.ask('listDone', {})).all.map(({ what }) => what)).toEqual(['no-auto-merge', 'auto-merge']);
+  // Where the project merges by itself it is on, until the user turns it off for this one. One that nothing holds up merges at once.
+  const { repositoryId } = pullIn(values, 36);
+  const other = values.at(-1)!.pulls.find(({ source, autoMerge, ...one }) => one.repositoryId === repositoryId && ![37, 43].includes(source.number) && autoMerge?.by === 'puffin' && autoMerge.not === null)!.source.number;
+  await client.call(plugin, 'setPulls', { repositoryId, isOn: true, merge: 'by-itself' });
+  await eventually(() => expect(is(other)).toMatchObject({ isOn: true, by: 'puffin' }));
+  await set(other, false);
+  await eventually(() => expect(is(other)).toMatchObject({ isOn: false }));
+  expect(is(43).isOn).toBe(false); // It was turned off before the project chose this.
+
+});
+
+test('what a plugin says while the engine closes is not heard, and reads nothing that is closed', async () => {
+  let host: Parameters<typeof plugin.start>[0] | undefined;
+  stop();
+  await start(0, undefined, undefined, undefined, [{ ...plugin, start: (given) => plugin.start((host = given)) }]);
+  await online();
+  stop(); // The database closes at once, and the plugins stop after that.
+  expect(() => host!.changed()).not.toThrow();
+  await start(0, undefined, undefined, undefined, [plugin]); // Or the end of the test closes it twice.
 });

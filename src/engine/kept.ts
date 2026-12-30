@@ -166,7 +166,7 @@ export function otherKeptPlaces(folders: string[]): string[] {
   const disks = disk.disks().map((one) => join(one, ON_OTHER_DISK));
   return [...disks.filter((one) => lstatSync(one, { throwIfNoEntry: false })), ...folders.map((folder) => keptInGit(join(folder, '.git')))];
 }
-export const namesKeptPlace = (text: string) => /\/\.puffin-kept-\d+\b|\.git\/puffin-kept\b/.test(text);
+export const namesKeptPlace = (text: string) => /\/\.puffin-kept-\d+\b|\.git\/puffin-kept\b/i.test(text); // A Mac's disk does not tell capitals apart.
 
 /** Moves a folder or file into a new folder inside `place`, which is on the same disk. Returns where it is now. */
 export async function moveAside(place: string, from: string, about: Pick<About, 'what' | 'kind'> & Partial<About>, /** With `copyFile` the file stays there too. */ bring: (from: string, to: string) => Promise<void> = rename): Promise<string> {

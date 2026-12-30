@@ -2,12 +2,13 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
+import { someSteps, stepsOf } from './steps.ts';
 import { acceptIn, AFTER, BEFORE, clone, forAll, git, homes, idOf, NAMES, NEW, open, placesIn, reset, resultIn, useHomes } from './two-homes.ts';
 
-// One Accept for two repositories, after a crash at every step of it.
+// One Accept for two repositories, after a crash or a fault at its steps.
 
 /** What a crash would leave behind, before every step of one Accept. The same state twice is kept once. */
-let crashes: number;
+let chosen: number[];
 async function findCrashes(home: string) {
   const found = new Map<string, string>();
   await acceptIn(home, Infinity, (store) => {
@@ -49,17 +50,18 @@ function edit(home: string, paths: string[]) {
   }));
 }
 
-/** In a few files, so that they go side by side. */
-export function crashEverywhere(edits: (keyof typeof EDITS)[], isFirst = false) {
-  useHomes(async () => {
-    const counts = await Promise.all(homes.map(findCrashes));
-    crashes = counts[0]!;
-    expect(new Set(counts).size).toBe(1);
-    expect(crashes).toBeGreaterThan(20);
-  }, 4);
+useHomes(async () => {
+  const counts = await Promise.all(homes.map(findCrashes));
+  expect(new Set(counts).size).toBe(1);
+  const last = counts[0]! - 1;
+  expect(last).toBeGreaterThan(20);
+  // All that a crash can leave behind are known by now. A few that differ, unless all are asked for.
+  chosen = process.env.PUFFIN_EVERY_STEP ? Array.from({ length: last + 1 }, (_, index) => index) : [0, 0.25, 0.5, 0.75, 1].map((part) => Math.round(part * last));
+}, 4);
 
-  if (isFirst) test('after a crash at any step, the next start finishes it in both, or it never began', { timeout: 1_800_000 }, async () => {
-    const ends = await forAll(crashes, async (home, at) => {
+test('after a crash at any step, the next start finishes it in both, or it never began', { timeout: 1_800_000 }, async () => {
+    const ends = await forAll(chosen.length, async (home, index) => {
+      const at = chosen[index]!;
       reset(home, `${home}-crash-${at}`);
       const { store, results } = open(home);
       await results.start();
@@ -77,10 +79,10 @@ export function crashEverywhere(edits: (keyof typeof EDITS)[], isFirst = false) 
     expect(new Set(ends)).toEqual(new Set(['open', 'accepted']));
   });
 
-  for (const what of edits) {
-    const change: Edit = EDITS[what];
-    test(`when the user ${what} after a crash, nothing is lost and no repository is left broken`, { timeout: 1_800_000 }, async () => {
-      const ends = await forAll(crashes, async (home, at) => {
+test.each(Object.keys(EDITS) as (keyof typeof EDITS)[])('when the user %s after a crash, nothing is lost and no repository is left broken', { timeout: 1_800_000 }, async (what) => {
+      const change: Edit = EDITS[what];
+      const ends = await forAll(chosen.length, async (home, index) => {
+        const at = chosen[index]!;
         reset(home, `${home}-crash-${at}`);
         const theirs = change(home);
         const { store, results } = open(home);
@@ -123,6 +125,28 @@ export function crashEverywhere(edits: (keyof typeof EDITS)[], isFirst = false) 
         return state;
       });
       expect(new Set(ends).size).toBeGreaterThan(1);
-    });
-  }
-}
+});
+
+test('a fault at any step leaves both as they were, or both done', { timeout: 1_800_000 }, async () => {
+  reset(homes[0]!);
+  const first = open(homes[0]!);
+  const names = await stepsOf(() => first.results.accept(idOf(resultIn(first.store))));
+  first.store.close();
+  expect(placesIn(homes[0]!)).toEqual([AFTER, AFTER]);
+  const faults = someSteps(names);
+  const ends = await forAll(faults.length, async (home, index) => {
+    const at = faults[index]!;
+    reset(home);
+    await acceptIn(home, at);
+    const { store, results } = open(home);
+    await results.start();
+    const [one, two] = placesIn(home);
+    expect(two, `step ${at}`).toEqual(one);
+    expect([BEFORE, AFTER]).toContainEqual(one);
+    const { state } = resultIn(store);
+    expect(state, `step ${at}`).toBe(one!.count === 2 ? 'accepted' : 'open');
+    store.close();
+    return state;
+  });
+  expect(new Set(ends)).toEqual(new Set(['open', 'accepted']));
+});

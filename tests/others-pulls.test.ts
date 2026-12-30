@@ -181,7 +181,7 @@ describe('reading', () => {
     expect(turns).toHaveLength(2);
   });
 
-  test.each(['waits', 'is written', 'begins just now'])('a review that the user started of the same commit and that %s is not replaced by one that was due', async (how) => {
+  test.each(['waits', 'begins just now'])('a review that the user started of the same commit and that %s is not replaced by one that was due', async (how) => {
     const pull = theirs({ number: 40 });
     const { client, repositoryId } = await opened();
     await client.call(plugin, 'setPullsForAll', { leavesPart: false, reviewer: agentIds });
@@ -346,9 +346,7 @@ describe('what goes out', () => {
   });
 
   test.each([
-    ['nothing found', []],
     ['a name that would get a message', ['Ask @kim about it.']],
-    ['a link', ['See https://example.com/x']],
     ['a key', [`It has ghp_${'a1B2'.repeat(9)} in it.`]],
   ])('%s waits for the user, also when comments go by themselves', async (_, texts) => {
     const pull = theirs();

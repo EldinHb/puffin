@@ -1,7 +1,7 @@
 import { basename, isAbsolute } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { ProblemError } from '../protocol/index.ts';
-import { sidesOf, type Merged } from './commits.ts';
+import { commitText, sidesOf, type Merged } from './commits.ts';
 import { entriesOf, filesWith, git, isBinaryText, isLargeFile, linesWith, withEntries, type Entry } from './git.ts';
 
 // Which files still clash after newer commits came into a copy, until someone dealt with each of them.
@@ -160,7 +160,7 @@ const BEGIN = '\n{"clashes":';
 export const withClashes = (message: string, clashes: Clash[]) => (clashes.length ? `${message}\n\n${JSON.stringify({ clashes })}` : message);
 /** Also those that are settled. */
 export async function clashesIn(repository: string, commit: string): Promise<Clash[]> {
-  const text = await git(repository, ['cat-file', 'commit', commit]);
+  const text = await commitText(repository, commit);
   const at = text.indexOf(BEGIN);
   return at < 0 ? [] : (JSON.parse(text.slice(at)) as { clashes: Clash[] }).clashes;
 }

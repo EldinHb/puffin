@@ -19,7 +19,15 @@ test('the table of what each mode lets an agent do', () => {
   expect(row('plan')).toEqual([['yes', 'site', 'site'], ['plans', 'plans', 'plans']]);
   expect(row('ask')).toEqual([['yes', 'site', 'site'], ['act', 'act', 'act']]);
   expect(row('edits')).toEqual([['yes', 'site', 'site'], ['yes', 'yes', 'act']]);
-  expect(row('auto')).toEqual(row('edits'));
+  // The agent’s own Auto judges each call, so Puffin asks what it asks in Full access.
+  expect(row('auto')).toEqual(row('full'));
+  // With Puffin’s safeguards it is as with Accept edits, until the one about posts is off.
+  expect(row('guarded')).toEqual(row('edits'));
+  expect(decide({ ...plain, mode: 'guarded', asksAboutPosts: false, what: 'act' })).toBe('yes');
+  expect(decide({ ...plain, mode: 'guarded', asksAboutPosts: false, what: 'act', isSignedIn: true })).toBe('site');
+  expect(decide({ ...plain, mode: 'guarded', asksAboutPosts: false, what: 'act', isWorker: true })).toBe('worker');
+  // The other modes do not look at the safeguards.
+  expect(decide({ ...plain, mode: 'ask', asksAboutPosts: false, what: 'act' })).toBe('site');
   expect(row('full')).toEqual([['yes', 'yes', 'site'], ['yes', 'yes', 'yes']]);
   // Also with Full access a worker is held back.
   for (const mode of ['ask', 'edits', 'full'] as const) expect(row(mode, true)[0]).toEqual(['yes', 'site', 'worker']);
@@ -32,7 +40,7 @@ test('the table of what each mode lets an agent do', () => {
 
 test('what the app gets says the same as the table', () => {
   const known = [{ site: 'a.test', signedIn: false }, { site: 'b.test', signedIn: true }];
-  for (const mode of ['plan', 'ask', 'edits', 'auto', 'full'] as const)
+  for (const mode of ['plan', 'ask', 'edits', 'auto', 'guarded', 'full'] as const)
     for (const isWorker of [false, true])
       for (const acted of [new Set<string>(), new Set(['a.test', 'b.test'])]) {
         const may = mayOf({ mode, isWorker, isInSandbox: false }, known, new Set(['localhost:1']), acted, new Set());

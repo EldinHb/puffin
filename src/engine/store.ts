@@ -160,6 +160,16 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   '',
   // Nothing is different in the tables. A plugin can have the right to ask an agent, and the record of what was done says when it did.
   '',
+  // Nothing is different in the tables. The record of what was done can tell that auto merge was turned on or off, and an older app does not know that word.
+  '',
+  // Nothing is different in the tables. The card of a team can keep how much its workers ask since the user chose it anew.
+  '',
+  // Puffin asks nothing of its own in Auto any more, and there is a mode with its safeguards. What the user allowed for
+  // a chat was for Auto, with a model that judged. It would ask less than they chose under the safeguards, so it goes.
+  `
+  update repository set body = json_set(body, '$.allowed', json((select json_group_array(json(value)) from json_each(repository.body, '$.allowed') where value ->> 'chatId' is null)))
+    where exists (select 1 from json_each(repository.body, '$.allowed') where value ->> 'chatId' is not null);
+  `,
 ];
 
 /** An app with a lower one does not open the database. See "What an older version can read" in docs/development.md. */
@@ -936,7 +946,7 @@ export class Store {
     return Number(row!.next);
   }
 
-  snapshot(): Omit<Snapshot, 'specialists' | 'withSpecialists' | 'workersMode' | 'agents' | 'plugins' | 'lowRoom' | 'programs' | 'summary'> {
+  snapshot(): Omit<Snapshot, 'specialists' | 'withSpecialists' | 'workersMode' | 'safeguards' | 'agents' | 'plugins' | 'lowRoom' | 'programs' | 'summary'> {
     return {
       projects: this.projects(),
       repositories: this.repositories(),
@@ -1005,5 +1015,8 @@ export class Store {
     }
   }
 }
+
+/** In what is received: a message of a plugin that the user took back. */
+export const tookBackKey = (messageId: string) => `took-back:${messageId}`;
 
 export const newId = () => randomUUID();

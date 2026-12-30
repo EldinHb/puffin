@@ -1,14 +1,14 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { withFaults } from './steps.ts';
+import { someSteps, stepsOf, withFaults } from './steps.ts';
 import { acceptedOnce, copiesIn, FIRST, lastResult, nextTurn, placesTo, targetsIn, type Opened } from './goes-on.ts';
 import { clone, forAll, git, homes, idOf, NAMES, NEW, OLD, open, reset, useHomes } from './two-homes.ts';
 
 // Choosing another branch breaks off, at every step of it.
 
 const choose = (one: Opened, branch: string | null) => one.results.chooseBranch('c', placesTo(one, branch));
-let steps: number;
+let steps: string[];
 useHomes(async () => {
   await Promise.all(homes.map(async (home) => {
     const one = await acceptedOnce(home);
@@ -17,16 +17,16 @@ useHomes(async () => {
     clone(home, `${home}-ready`);
   }));
   const one = open(homes[0]!);
-  steps = (await withFaults({}, () => choose(one, null))).faults.count;
+  steps = await stepsOf(() => choose(one, null));
   one.store.close();
-});
+}, 4);
 
-const PARTS = 4;
 for (const isCrash of [true, false]) {
-  test.each(Array.from({ length: PARTS }, (_, part) => part))(`${isCrash ? 'a crash' : 'a fault'} at any step leaves the copies and the chat on the same branch, with the work, part %i`, { timeout: 600_000 }, async (part) => {
-    expect(steps).toBeGreaterThan(5);
-    const ends = await forAll(Math.ceil((steps - part) / PARTS), async (home, count) => {
-      const at = count * PARTS + part + 1;
+  test(`${isCrash ? 'a crash' : 'a fault'} at any step leaves the copies and the chat on the same branch, with the work`, { timeout: 600_000 }, async () => {
+    expect(steps.length).toBeGreaterThan(5);
+    const chosen = someSteps(steps);
+    const ends = await forAll(chosen.length, async (home, index) => {
+      const at = chosen[index]!;
       const where = `step ${at}`;
       reset(home, `${home}-ready`);
       const first = open(home);

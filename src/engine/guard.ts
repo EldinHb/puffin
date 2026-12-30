@@ -6,7 +6,7 @@ import { filled, type Scope } from './values.ts';
 // This helps, and is not a boundary. It reads a command, not what a script inside it does. With the
 // sandbox on, what it misses still has no way out except an address that the user allows. Without
 // the sandbox, what it misses is sent. When it cannot be sure about a program that can send, it is a
-// "maybe": the careful modes ask then, and in Auto the agent's own check judges.
+// "maybe": Ask, Accept edits, Plan and the safeguards ask then. In Auto nothing here is looked at.
 //
 // Variables, loops and functions are filled in first (`values.ts`). What is still unknown then does no
 // harm in the place of a value, such as a number or the name of a repository, of something that only
@@ -108,12 +108,17 @@ const STARTS_PROGRAM = maybe('It names a program or a setting for git, and Puffi
 /** Without quotes a value with spaces in it becomes several words, and each of those can be an option. A pattern becomes names of files, of which only the start is certain. */
 const canAdd = ({ text, splits, pattern }: Word) => splits && (!pattern || /^[-*?[]/.test(text));
 
+/** What was found on the way while `everySending` reads a script. */
+let seen: Sending[] | null = null;
+
 /** The one to tell the user. */
 const worst = (found: (Sending | null)[]): Sending | null => {
   const all = found.filter((one) => one !== null);
-  return all.find(isCertain) ?? all.find(({ kind }) => kind === 'maybe') ?? all[0] ?? null;
+  seen?.push(...all);
+  // An unknown program comes last: alone it often counts for nothing, so it must not stand in the place of another.
+  return all.find(isCertain) ?? all.find(({ kind }) => kind === 'maybe') ?? all.find((one) => one !== UNKNOWN_PROGRAM) ?? all[0] ?? null;
 };
-/** Also in Auto, Puffin asks for these itself. */
+/** Sure to send something, and not only maybe. */
 export const isCertain = (sending: Sending | null): sending is Sending & { kind: 'push' | 'post' } => sending?.kind === 'push' || sending?.kind === 'post';
 
 /** For the record of what was done: why this command counts as sending, or null. Without a server on this computer, and without what nobody can read. */
@@ -121,6 +126,24 @@ export function sentBy(command: string): string | null {
   const sending = sendsSomething(command);
   return sending && (sending.kind !== 'unclear' || sending.reason === REACHES.reason) ? sending.reason : null;
 }
+
+/**
+ * All that a command sends and may send, the one to tell the user first: also what `sendsSomething` leaves out because
+ * something else in it says more. For what asks about each kind apart.
+ */
+export function everySending(source: string): Sending[] {
+  seen = [];
+  try {
+    const first = sendsSomething(source);
+    // Without a first one, what was seen on the way counts for nothing either.
+    return first ? [first, ...seen.filter((one) => one !== first && one !== UNKNOWN_PROGRAM)] : [];
+  } finally {
+    seen = null;
+  }
+}
+
+/** Whether what may be sent could be a push. Another program that only reaches a computer could not. */
+export const couldPush = ({ reason }: Sending) => reason !== REACHES.reason && reason !== CAN_SEND.reason;
 
 /** What this command sends, or null when it sends nothing that we can see. */
 export function sendsSomething(source: string, depth = 0, scope?: Scope, args: Word[] | null = null): Sending | null {

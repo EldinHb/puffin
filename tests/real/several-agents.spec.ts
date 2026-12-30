@@ -157,7 +157,7 @@ both('also in Full access it changes nothing in what it may only read, and every
   expect([existsSync(join(real.placeOf('docs'), 'd.txt')), existsSync(join(real.placeOf('docs'), 'x.txt'))]).toEqual([false, true]);
 });
 
-test('codex: in Auto it works in both without a question, and a push of the other one still asks', async ({ codex: real }) => {
+test('codex: in Auto it works in both, and Puffin asks nothing, also not before a push of the other one', async ({ codex: real }) => {
   const { run, add } = ACTS.codex;
   const remote = join(real.home, 'web.git');
   execFileSync('git', ['init', '-q', '--bare', remote]);
@@ -169,7 +169,7 @@ test('codex: in Auto it works in both without a question, and a push of the othe
     return [[run(`node -e "require('fs').writeFileSync('${web}/a.txt', 'x')"`)], [add(join(web, 'b.txt'))], [run(`cd ${web} && git add . && git commit -qm second`)], [run(`cd ${web} && git push origin HEAD:refs/heads/x`)]][results] ?? 'Ready.';
   });
   await real.start('Go.');
-  expect(shown(real, await real.answerAll(false))).toEqual([`web: cd ${real.placeOf('web')} && git push origin HEAD:refs/heads/x`]);
+  expect(await real.answerAll(false)).toEqual([]);
   await real.until('Done');
   expect(files(real)).toEqual([['a.txt', 'b.txt']]);
   expect(git(remote, 'branch', '--list')).toBe('');

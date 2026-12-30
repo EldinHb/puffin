@@ -24,7 +24,7 @@ const TEXTS: [Permission, string][] = [
   ['network', 'Talk to these sites'],
   ['files:read', 'Read these files in the project you use it in'],
   ['chats:read', 'Read what is said in your chats'],
-  ['agents:ask', 'Ask your agent something from its panel. That uses your subscription, and the text goes to the maker of that agent'],
+  ['agents:ask', 'Ask your agent something from its panel. That uses your subscription, and the text goes to the maker of that agent. The agent knows the email address that you signed in with, and Puffin can only filter it out of the answer'],
   ['agents:words', 'Give your agents instructions'],
   ['agents:tools', 'Give your agents tools'],
   ['git:write', 'Choose what goes in a commit, without making one'],

@@ -151,8 +151,31 @@ export function agentThat(run: AgentAdapter['run'], describe = () => new FakeAge
   return { run, describe, onlyLooks: true };
 }
 
-/** For what has to happen but is not measured: only the time limit of the test itself ends the wait, with the reason. */
-export const eventually = (check: () => unknown, timeout = 25_000) => vi.waitFor(check, { timeout, interval: 5 });
+/**
+ * For what has to happen but is not measured: only the time limit of the test itself ends the wait, with the reason.
+ *
+ * A check can be dear, such as one that asks git and waits for it. The engine runs in the same process and
+ * stands still meanwhile, so such a check rests four times as long as it took, and the engine has the rest.
+ */
+export function eventually(check: () => unknown, timeout = 25_000) {
+  let next = 0;
+  let failure: unknown;
+  return vi.waitFor(() => {
+    const began = performance.now();
+    if (began < next) throw failure;
+    const failed = (error: unknown) => {
+      next = performance.now() + 4 * (performance.now() - began);
+      failure = error;
+      throw error;
+    };
+    try {
+      const outcome = check();
+      return outcome instanceof Promise ? outcome.catch(failed) : outcome;
+    } catch (error) {
+      return failed(error);
+    }
+  }, { timeout, interval: 5 });
+}
 
 export async function online(client = new TestClient()) {
   await eventually(() => expect(client.state.connection).toBe('online'));

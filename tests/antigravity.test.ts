@@ -8,7 +8,7 @@ import { readModels, usageOf } from '../src/engine/agents/antigravity-program.ts
 import { isAllowed, ruleAbout, userRules } from '../src/engine/agents/antigravity-rules.ts';
 import { AntigravityReader } from '../src/engine/agents/antigravity-reader.ts';
 import { AntigravityAgent } from '../src/engine/agents/antigravity.ts';
-import type { AgentAdapter, Step, TurnEvents, TurnInput } from '../src/engine/agents/agent.ts';
+import { UNSTOPPED, type AgentAdapter, type Step, type TurnEvents, type TurnInput } from '../src/engine/agents/agent.ts';
 import type { GivenFiles } from '../src/engine/agents/given-files.ts';
 import { projectInstructions } from '../src/engine/agents/codex-instructions.ts';
 import { readSettings, whatFolderBrings } from '../src/engine/folder.ts';
@@ -87,7 +87,7 @@ process.stdin.on('end', () => process.exit()).on('data', (some) => {
 `, 0o755);
     const sessions: (string | null)[] = [];
     const nothing = () => {};
-    const events = { onMode: nothing, chosenModel: nothing, process: nothing, findStarted: () => Promise.resolve(), takeMessages: () => [], got: nothing, session: (id: string | null) => sessions.push(id) } as unknown as TurnEvents;
+    const events = { onMode: nothing, onNow: nothing, chosenModel: nothing, process: nothing, findStarted: () => Promise.resolve(), takeMessages: () => [], got: nothing, session: (id: string | null) => sessions.push(id) } as unknown as TurnEvents;
     const one = { id: 'one', name: 'one', access: 'change' as const, folder: work, origin: work, repository: null, hasCheckpoint: true, sandbox: false, settings: [], servers: [], allowRules: [] };
     const turn: TurnInput = { prompt: 'Hello', repositories: [one], about: null, notes: null, innerProjects: [], modelId: 'gemini-4-neon', effortId: 'low', modeId: 'ask', session: null, isRewound: false, team: null, signal: new AbortController().signal };
     const problem = await new AntigravityAgent(join(folder, 'data')).run(turn, events).then(() => null, (error: ProblemError) => error.problem);
@@ -140,7 +140,7 @@ process.stdin.on('end', () => process.exit()).on('data', (some) => {
   const nothing = () => {};
   const sessions: (string | null)[] = [];
   const got: string[] = [];
-  const events = { onMode: nothing, chosenModel: nothing, process: nothing, session: (id: string | null) => sessions.push(id), got: (text: string) => got.push(text), step: nothing, text: nothing, alive: nothing, findStarted: () => Promise.resolve(), takeMessages: () => [] } as unknown as TurnEvents;
+  const events = { onMode: nothing, onNow: nothing, chosenModel: nothing, process: nothing, session: (id: string | null) => sessions.push(id), got: (text: string) => got.push(text), step: nothing, text: nothing, alive: nothing, findStarted: () => Promise.resolve(), takeMessages: () => [] } as unknown as TurnEvents;
   const one = { id: 'one', name: 'one', access: 'change' as const, folder: work, origin: work, repository: null, hasCheckpoint: true, sandbox: false, settings: [], servers: [], allowRules: [] };
   const turn: TurnInput = { prompt: 'Hello', repositories: [one], about: null, notes: null, innerProjects: [], modelId: 'gemini-4-neon', effortId: 'low', modeId: 'ask', session: null, isRewound: false, team: null, signal: new AbortController().signal };
   const problem = await new AntigravityAgent(join(folder, 'data')).run(turn, events).then(() => null, (error: ProblemError) => error.problem.message);
@@ -192,7 +192,7 @@ process.stdin.on('end', () => process.exit()).on('data', (some) => {
   const stopped = new AbortController();
   const waiting = ['See /beds.png'];
   const got: string[] = [];
-  const events = { onMode: nothing, chosenModel: nothing, process: nothing, session: nothing, got: (text: string) => got.push(text), findStarted: () => Promise.resolve(), staysFor: () => Promise.resolve(true), takeMessages: () => waiting.splice(0) } as unknown as TurnEvents;
+  const events = { onMode: nothing, onNow: nothing, chosenModel: nothing, process: nothing, session: nothing, got: (text: string) => got.push(text), findStarted: () => Promise.resolve(), staysFor: () => Promise.resolve(true), takeMessages: () => waiting.splice(0) } as unknown as TurnEvents;
   const files = {
     namedIn: async (text: string) => {
       if (text !== 'Hello') {
@@ -209,6 +209,71 @@ process.stdin.on('end', () => process.exit()).on('data', (some) => {
   expect(problem).toBe(what === 'is stopped' ? 'agent-failed' : null);
   expect(got).toEqual(what === 'is stopped' ? ['Hello'] : ['Hello', 'See /beds.png']);
   expect(readFileSync(join(folder, 'prompts'), 'utf8')).toBe({ 'is stopped': 'Hello\n', 'reaches it': 'Hello\nSee /beds.png\n', 'goes again with the first when nobody looked at either': 'Hello\nSee /beds.png\nHello\n\nSee /beds.png\n' }[what] ?? 'Hello\nSee /beds.png\nSee /beds.png\n');
+});
+
+test.skipIf(existsSync('/opt/homebrew/bin/agy') || existsSync('/usr/local/bin/agy')).each([
+  // It only waits, so it is cancelled, and the message goes with what tells that nobody stopped it. Nothing new begins meanwhile.
+  ['sleep 600', ['Hello', 'cancel', 'deny', `One\n\nTwo\n\n${UNSTOPPED}`]],
+  // It writes. A cancel would leave that half done, so the messages only join the queue of Antigravity.
+  ['npm run build', ['Hello', 'One\n\nTwo']],
+  ['git status', ['Hello', 'One\n\nTwo']],
+])('what the user does not want to wait with, while %s runs', async (command, expected) => {
+  vi.stubEnv('SHLVL', '1');
+  vi.stubEnv('PATH', `${folder}/bin:/usr/bin:/bin`);
+  vi.stubEnv('HOME', folder);
+  put('work/a.txt', 'a\n');
+  const work = join(folder, 'work');
+  const log = join(folder, 'log');
+  put('bin/agy', `#!${process.execPath}
+const { appendFileSync, readFileSync } = require('node:fs');
+const { spawnSync } = require('node:child_process');
+if (process.argv.includes('--version')) { console.log('1.6.4'); process.exit(); }
+const note = (what) => appendFileSync(${JSON.stringify(log)}, JSON.stringify(what) + '\\n');
+const say = (message) => console.log(JSON.stringify({ jsonrpc: '2.0', ...message }));
+const hook = (hookEventName, more) => {
+  const hooks = Object.values(JSON.parse(readFileSync(process.argv.at(-1) + '/.agents/hooks.json', 'utf8')))[0];
+  const command = hookEventName === 'PreToolUse' ? hooks.PreToolUse[0].hooks[0].command : hooks.Stop[0].command;
+  return spawnSync('/bin/sh', ['-c', command], { input: JSON.stringify({ hookEventName, conversationId: 'talk', rootConversationId: 'talk', cwd: ${JSON.stringify(work)}, ...more }) }).stdout.toString();
+};
+const run = (id, CommandLine) => ({ toolCall: { id, name: 'run_command', args: { CommandLine } } });
+let rest = '';
+let first;
+process.stdin.on('end', () => process.exit()).on('data', (some) => {
+  const lines = (rest + some).split('\\n');
+  rest = lines.pop();
+  for (const line of lines) {
+    const { id, method, params } = JSON.parse(line);
+    if (method === 'session/cancel') {
+      note('cancel');
+      note(JSON.parse(hook('PreToolUse', run('2', 'echo more > a.txt'))).decision);
+      say({ id: first, result: { stopReason: 'cancelled' } });
+    }
+    if (id === undefined) continue;
+    if (method !== 'session/prompt') { say({ id, result: method === 'session/new' ? { sessionId: 'talk', modes: { availableModes: [{ id: 'default' }] } } : {} }); continue; }
+    note(params.prompt[0].text);
+    hook('PreInvocation');
+    if (first === undefined) {
+      first = id;
+      hook('PreToolUse', run('1', ${JSON.stringify(command)}));
+      appendFileSync(${JSON.stringify(join(folder, 'at-work'))}, 'x');
+    } else for (const one of [first, id]) say({ id: one, result: { stopReason: 'end_turn' } });
+  }
+});
+`, 0o755);
+  const nothing = () => {};
+  const got: string[] = [];
+  const waiting: string[] = [];
+  let send: Parameters<TurnEvents['onNow']>[0]['send'] | undefined;
+  const events = { onMode: nothing, onNow: (now: Parameters<TurnEvents['onNow']>[0]) => (send = now.send), chosenModel: nothing, process: nothing, session: nothing, step: nothing, text: nothing, alive: nothing, got: (text: string) => got.push(text), findStarted: () => Promise.resolve(), approve: () => Promise.resolve(true), takeMessages: () => waiting.splice(0) } as unknown as TurnEvents;
+  const one = { id: 'one', name: 'one', access: 'change' as const, folder: work, origin: work, repository: null, hasCheckpoint: true, sandbox: false, settings: [], servers: [], allowRules: [] };
+  const turn: TurnInput = { prompt: 'Hello', repositories: [one], about: null, notes: null, innerProjects: [], modelId: 'gemini-4-neon', effortId: 'low', modeId: 'ask', session: null, isRewound: false, team: null, signal: new AbortController().signal };
+  const running = new AntigravityAgent(join(folder, 'data')).run(turn, events);
+  await vi.waitFor(() => expect(existsSync(join(folder, 'at-work'))).toBe(true), { timeout: 20_000 });
+  waiting.push('One', 'Two');
+  send!('command'); // Whatever the engine saw, the adapter looks for itself.
+  await running;
+  expect(readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as string)).toEqual(expected);
+  expect(got).toEqual(['Hello', 'One', 'Two']);
 });
 
 test('the price counts the cache apart, and is not guessed', () => {
@@ -320,7 +385,7 @@ test('while it looks, only reading goes on, and nobody is asked', async () => {
 });
 
 test('a command or file name that cannot be read asks in every mode, and an empty command does not', async () => {
-  for (const modeId of ['ask', 'edits', 'plan', 'auto', 'full']) {
+  for (const modeId of ['ask', 'edits', 'plan', 'auto', 'guarded', 'full']) {
     const { before, asked } = guard(modeId);
     for (const [name, args] of [['run_command', { CommandLine: { a: 'git push' } }], ['run_command', {}], ['write_file', { Path: ['x'], Content: 'x' }], ['read_file', { Path: null }]] as const) {
       expect(await before(name, args), `${modeId} ${name}`).toMatchObject({ do: 'refuse' });
@@ -328,7 +393,8 @@ test('a command or file name that cannot be read asks in every mode, and an empt
     }
     expect(await before('run_command', { CommandLine: '' }), modeId).not.toMatchObject({ do: 'refuse' });
     expect(asked).toEqual([]);
-    if (modeId !== 'full') expect(await before('run_command', { CommandLine: ['git', 'push'] }), modeId).toMatchObject({ do: 'refuse' });
+    if (modeId === 'ask' || modeId === 'edits' || modeId === 'plan') expect(await before('run_command', { CommandLine: ['git', 'push'] }), modeId).toMatchObject({ do: 'refuse' });
+    asked.splice(0);
   }
 });
 
@@ -350,16 +416,15 @@ test('input for a running command, a workflow and a tool that we do not know do 
   expect(await guard('full').before('run_workflow', { Script: 'x' })).toEqual({ do: 'ask' });
 });
 
-test('in Auto a yes takes a push out of the sandbox, the rest is for the model that judges, and an escalation asks', async () => {
+test('in Auto Puffin asks nothing, also not before a push: all is for the model that judges, and what it hands over is shown', async () => {
   const { one, before, asked } = guard('auto', true);
-  expect(await before('run_command', { CommandLine: 'git push' })).toEqual({ do: 'force_ask', outside: true });
-  expect(await one.onAsk('x', { CommandLine: 'git push', BypassSandbox: true })).toBe(true);
-  expect(asked).toHaveLength(1);
+  // git does not work in the sandbox of Antigravity, so it runs outside, where the same model judges it.
+  expect(await before('run_command', { CommandLine: 'git push' })).toEqual({ do: 'judge', outside: true });
   expect(await before('run_command', { CommandLine: 'git commit -m x' })).toEqual({ do: 'judge', outside: true });
   expect(await before('run_command', { CommandLine: 'node x.js' })).toEqual({ do: 'judge', outside: false });
-  expect(asked).toHaveLength(1);
+  expect(asked).toEqual([]);
   expect(await one.onAsk('x', { CommandLine: 'node x.js', BypassSandbox: true })).toBe(true);
-  expect(asked[1]).toBe('Run a command: null');
+  expect(asked).toEqual(['Run a command: null']);
 });
 
 test('with a hook of the project everything comes past us again, and a question of a call that nobody saw is refused', async () => {

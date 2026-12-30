@@ -5,7 +5,7 @@ import { inboxOf } from '../src/protocol/index.ts';
 import { SIGNATURE } from '../src/plugins/git/contract.ts';
 import { eventually, naming, stop } from './engine-client.ts';
 import { git, gitIn, home, project, settled, write } from './worktree-client.ts';
-import { AT, plugin, github, repo, works, inputs, callTool, run, connected, opened, refusal, accepted, pullItems, drafted, open, second, agentIds, textsOf } from './github-client.ts';
+import { AT, costs, plugin, github, repo, works, inputs, callTool, run, connected, opened, refusal, accepted, pullItems, drafted, open, second, agentIds, textsOf } from './github-client.ts';
 import { doneOf, wentOut } from './went-out.ts';
 
 // GitHub as Puffin uses it, with a stand-in for `gh`: from an issue to a pull request.
@@ -192,4 +192,69 @@ test('a pull request names all issues that the chat is about: those that the age
   await eventually(() => expect(pullItems(client, chatId)).toHaveLength(1));
   expect(inputs[1]!.tools![0]!.description).toContain(`This chat is about these issues: https://github.com/${AT}/issues/1, https://github.com/${AT}/issues/7, https://github.com/${AT}/issues/12.`);
   expect(pullItems(client, chatId)[0]!.drafts[0]!.text).toBe(`It was cold.\n\nFixes #12\n\nAbout #1 and #7.\n\n${SIGNATURE}`);
+});
+
+test.each([false, true])('at the limit of the chat the draft waits for the turn that writes it, after what waited already (after a restart: %s)', async (isAgain) => {
+  costs.dollars = 1;
+  const { client: first, chatId, result } = await accepted();
+  await first.ask('updateChat', { chatId, limit: 0.5 });
+  await first.ask('sendMessage', { chatId, text: 'Mine first.' });
+  works((input) => (input.tools?.some(({ name }) => name === 'propose_pull_request') ? callTool(input, 'propose_pull_request', { title: 'Warm plants', text: 'It was cold.' }) : undefined));
+  await first.call(plugin, 'draftPulls', naming(result));
+  const texts = (client: typeof first) => client.chat(chatId).chat.waiting.map(({ text }) => text);
+  await eventually(() => expect(texts(first)).toHaveLength(2));
+  let client = first;
+  if (isAgain) {
+    stop();
+    await run();
+    client = await connected();
+    await client.ask('loadChat', { chatId });
+  }
+  expect(texts(client)[0]).toBe('Mine first.');
+  expect(pullItems(client, chatId)).toEqual([]);
+  costs.dollars = 0;
+  await client.ask('updateChat', { chatId, limit: 100 });
+  if (texts(client).length) await client.ask('sendWaiting', { chatId });
+  await eventually(() => expect(pullItems(client, chatId)).toHaveLength(1));
+  expect(pullItems(client, chatId)[0]!.drafts[0]).toMatchObject({ title: 'Warm plants' });
+  expect(inputs).toHaveLength(2);
+  expect(inputs[1]!.prompt!.indexOf('Mine first.')).toBeGreaterThanOrEqual(0);
+});
+
+test('a draft that the user takes back while it waits at the limit does not come, and can be asked again', async () => {
+  costs.dollars = 1;
+  const { client, chatId, result } = await accepted();
+  await client.ask('updateChat', { chatId, limit: 0.5 });
+  await client.call(plugin, 'draftPulls', naming(result));
+  await eventually(() => expect(client.chat(chatId).chat.waiting).toHaveLength(1));
+  await client.ask('takeBackMessage', { chatId, messageId: client.chat(chatId).chat.waiting[0]!.id });
+  await client.ask('updateChat', { chatId, limit: 100 });
+  await client.call(plugin, 'draftPulls', naming(result));
+  await eventually(() => expect(pullItems(client, chatId)).toHaveLength(1));
+  expect(inputs).toHaveLength(2);
+});
+
+test('a draft that is taken back during another turn does not come either, and two never wait together', async () => {
+  costs.dollars = 1;
+  const { client, chatId, result } = await accepted();
+  works(() => Promise.reject(new Error('It broke.')));
+  await client.ask('sendMessage', { chatId, text: 'And then?' });
+  await eventually(() => expect(client.chat(chatId).turns.at(-1)!.state).toBe('failed'));
+  await client.ask('updateChat', { chatId, limit: 0.5 });
+  await client.call(plugin, 'draftPulls', naming(result));
+  await eventually(() => expect(client.chat(chatId).chat.waiting).toHaveLength(1));
+  const repositoryId = client.chat(chatId).chat.repositories[0]!.repositoryId;
+  expect(await refusal(client.call(plugin, 'draftBranchPulls', { chatId, places: [{ repositoryId, branch: 'warm' }] }))).toContain('still has to write another pull request');
+  await client.ask('updateChat', { chatId, limit: 100 });
+  let letGo = () => {};
+  works(() => new Promise<void>((resolve) => (letGo = resolve)));
+  await client.ask('continueChat', { chatId });
+  await eventually(() => expect(inputs).toHaveLength(3));
+  await client.ask('takeBackMessage', { chatId, messageId: client.chat(chatId).chat.waiting[0]!.id });
+  letGo();
+  await eventually(() => expect(client.chat(chatId).turns.at(-1)!.state).toBe('done'));
+  works(() => {});
+  await client.call(plugin, 'draftPulls', naming(result));
+  await eventually(() => expect(pullItems(client, chatId)).toHaveLength(1));
+  expect(inputs).toHaveLength(4);
 });

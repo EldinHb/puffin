@@ -7,6 +7,7 @@ import { MOST_TO_ASK } from '../plugin-api/index.ts';
 import { ProblemError, Usage, visible, withoutKeys, type Agent, type AgentModel, type Chat, type From, type Manifest, type PluginAsk, type Problem, type Strength } from '../protocol/index.ts';
 import type { AgentAdapter, Answered } from './agents/agent.ts';
 import { ProcessTree } from './leftovers.ts';
+import { logFault } from './log.ts';
 import { realPath } from './paths.ts';
 import type { Store } from './store.ts';
 
@@ -152,7 +153,7 @@ export class PluginAsks {
         this.tell();
       }
       end.signal.throwIfAborted();
-      const answer = await this.work(adapter, model.id, words, end.signal, (how, usage) => {
+      const answer = await this.work(adapter, agent.name, model.id, words, end.signal, (how, usage) => {
         if (!this.store.isOpen) return; // The engine ends.
         this.add(pluginId, usage);
         this.store.did({
@@ -171,7 +172,7 @@ export class PluginAsks {
   }
 
   /** `done` is called once, when something can have reached the agent. */
-  private async work(adapter: AgentAdapter, modelId: string, text: string, end: AbortSignal, done: (how: string, usage: Usage | null) => void): Promise<string> {
+  private async work(adapter: AgentAdapter, agent: string, modelId: string, text: string, end: AbortSignal, done: (how: string, usage: Usage | null) => void): Promise<string> {
     const late = AbortSignal.timeout(ASK_TIMES.longest);
     const signal = AbortSignal.any([end, late]);
     const folder = await mkdtemp(join(realPath(tmpdir()), 'puffin-ask-'));
@@ -186,7 +187,9 @@ export class PluginAsks {
     } catch (error) {
       if (end.aborted) throw end.reason;
       if (late.aborted) throw new ProblemError('agent-failed', 'The agent did not answer within two minutes, so Puffin stopped it.', 'Ask for less at once.');
-      throw error;
+      // An agent says why in words of its own, which can name what the user has set up or repeat what its maker answered.
+      logFault('asking an agent for a plugin', error);
+      throw told(error, agent);
     } finally {
       done(answered ? 'It answered.' : 'It gave no answer.', answered?.usage ?? null);
       await Promise.all(processes.map((one) => one.end()));
@@ -247,6 +250,15 @@ export class PluginAsks {
     const text = this.store.setting(NAME);
     return text === null ? {} : z.record(z.string(), Kept).parse(JSON.parse(text));
   }
+}
+
+/** What a plugin hears of an agent that failed: the kind of problem, in words of Puffin. */
+function told(error: unknown, agent: string): ProblemError {
+  const { code, until } = error instanceof ProblemError ? error.problem : { code: 'agent-failed' as const, until: undefined };
+  if (code === 'agent-not-signed-in') return new ProblemError(code, `Nobody is signed in to ${agent}.`, 'Sign in, then try it again.');
+  if (code === 'agent-at-limit') return new ProblemError(code, `${agent} is at its limit.`, null, until);
+  if (code === 'agent-not-installed' || code === 'agent-unavailable') return new ProblemError(code, `Puffin could not use ${agent} for this.`, 'Look in Puffin whether it works in a chat.');
+  return new ProblemError('agent-failed', `${agent} gave no answer.`, 'Try it again later.');
 }
 
 const gone = () => new ProblemError('offline', 'The panel that asked this was closed.');

@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
-import { repositoriesOf, sourcesOf, waitsForUser, type Agent, type AgentModel, type ChatState, type ProjectRepository, type RoundItem, type WaitingMessage, WHEN_SPECIALISTS, WITH_SPECIALISTS, withSpecialistsOf, type WithSpecialists } from '../../protocol/index.ts';
+import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent, useId } from 'react';
+import { holdupOf, repositoriesOf, sourcesOf, waitsForOwnTurn, waitsForUser, type Agent, type AgentModel, type ChatState, type Holdup, type ProjectRepository, type RoundItem, type WaitingMessage, WHEN_SPECIALISTS, WITH_SPECIALISTS, withSpecialistsOf, type WithSpecialists } from '../../protocol/index.ts';
 import { engineState, request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
@@ -12,7 +12,7 @@ import { tabById } from '../panes/workspace.ts';
 import { openMenu, type MenuItem } from '../shell/state.ts';
 import { askedIn, ofLastTurn } from './answers.ts';
 import { BranchChip } from './BranchList.tsx';
-import { askingFull, attempt, closeAskingFull, modeOf, openFolder, problems, sendDraft, setLimit, setProblem, specialistsIn, startChat, stopTurn, takeBack, workersIn } from './actions.ts';
+import { askingFull, attempt, closeAskingFull, modeOf, openFolder, problems, sendDraft, sendNow, setLimit, setProblem, specialistsIn, startChat, stopTurn, takeBack, workersIn } from './actions.ts';
 import { choices, choose, draftFrom, drafts, lastChoice, newChatLimit, resolve, setDraft, type Start } from './drafts.ts';
 import { canRead, linkIn } from '../plugins/git/github.ts';
 import { takeAlong, undoPaste } from '../plugins/git/linking.ts';
@@ -34,6 +34,8 @@ import { addItem, nameOf, openRepositories, placeOfTab } from './repositories.ts
 import { sending } from './sending.ts';
 import { typesNow } from './take-focus.ts';
 import { AskFull } from '../components/AskFull.tsx';
+import { pickTeamModes } from '../team/asking.ts';
+import { TeamFull } from '../team/TeamFull.tsx';
 import { widerIn } from '../team/members.ts';
 import { ASKS, fullWords, isWider, nobodyHas } from '../team/plan.ts';
 import { PreviewChip } from '../studio/PreviewChip.tsx';
@@ -62,6 +64,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
   const tab = tabById(tabId);
   const namesTeam = chat !== undefined && isWider(tab && workersIn(tab)?.now);
   const hasModes = useEngine((state) => state.agents.some(({ modes }) => modes.length > 0));
+  const canSend = !isBusy || text.trim() !== '' || hasFiles || hasLinks;
 
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
@@ -128,14 +131,15 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
           {chat ? <ChatChips tabId={tabId} chat={chat} /> : <StartChips tabId={tabId} />}
         </div>
         <span className="grow" />
-        {isBusy && (
-          <button type="button" className="send" aria-label="Stop" data-tip={hasTeam ? 'Stop all agents' : 'Stop the agent'} onClick={() => void stopTurn(key)}>
-            <Icon name="stop" filled />
-          </button>
-        )}
-        {(!isBusy || text.trim() || hasFiles || hasLinks) && (
+        {/* Stop stays at the end, so a second click on Send, which then goes, does not land on it. */}
+        {canSend && (
           <button className="send" aria-label="Send" data-tip="Send">
             <Icon name="arrow_upward" />
+          </button>
+        )}
+        {isBusy && (
+          <button type="button" className={cx('send', canSend && 'quiet')} aria-label="Stop" data-tip={hasTeam ? 'Stop all agents' : 'Stop the agent'} onClick={() => void stopTurn(key)}>
+            <Icon name="stop" filled />
           </button>
         )}
       </div>
@@ -194,13 +198,14 @@ export function ComposerNews({ tabId, chat }: { tabId: string; chat: ChatState |
   return (
     <>
       {asks && <FullForChat tabId={tabId} chatKey={chat?.chat.id ?? tabId} chip={asks} />}
+      {chat && <TeamFull chatId={chat.chat.id} at="reply" />}
       {untrusted && (
         <Trust key={untrusted.id} repository={untrusted} other={chat || isPlugin ? undefined : wayOut} onDone={onTrusted} />
       )}
       {shown && <Notice problem={shown} />}
       {chat && <PluginLines where="reply" projectId={chat.chat.projectId} chatId={chat.chat.id} />}
       {from && <p className="dim from">Some of this text is from the plugin {listed(from)}. Read it before you send it.</p>}
-      {chat && chat.chat.waiting.length > 0 && <Waiting chat={chat} />}
+      {chat && chat.chat.waiting.length > 0 && <Waiting tabId={tabId} chat={chat} />}
       {chat && <Programs tabId={tabId} chat={chat} />}
       {chat && <PullLine chat={chat} />}
       <OnItsWay chatKey={chat?.chat.id ?? tabId} waiting={chat?.chat.waiting} />
@@ -277,12 +282,34 @@ function WaitingText({ message: { text, files = [] } }: { message: Pick<WaitingM
   );
 }
 
-function Waiting({ chat: state }: { chat: ChatState }) {
+/** When a message that waits gets to the agent, in a few words. */
+const WHEN: Record<Holdup['why'], string> = { step: 'Goes in after this step', answer: 'Waits for your answer above', done: 'Waits until the agent is done', puffin: 'Waits until Puffin is done here', now: 'On its way' };
+
+/** What sending now ends early, said beside the button. */
+const ENDS: Record<NonNullable<Holdup['stops']>, string> = {
+  command: '“Send now” ends the command that runs. It only reads or waits.',
+  helper: '“Send now” ends the helper agents at work. What they have not done yet is lost.',
+};
+
+function Waiting({ tabId, chat: state }: { tabId: string; chat: ChatState }) {
   const { chat } = state;
   const isBusy = isWorking(state);
   const isHeldUp = ofLastTurn(state).some(waitsForUser);
   const takesMessages = useEngine((state) => state.agents.find(({ id }) => id === chat.agentId)?.takesMessages ?? true);
+  const holdup = useEngine((state) => holdupOf(state, chat.id));
+  const isOffline = useEngine((state) => state.connection !== 'online');
   const round = holdingRound(state);
+  const hint = useId();
+  const when = isOffline || (!isBusy && round) ? 'Waits' : holdup ? WHEN[holdup.why] : !isBusy ? 'Not sent' : WHEN[isHeldUp ? 'answer' : takesMessages ? 'step' : 'done'];
+  const stops = holdup?.canSendNow ? holdup.stops : null;
+  const turn = state.turns.at(-1);
+  /** Not in the turn of now, so neither the words nor “Send now” of the others are about it. */
+  const isLater = (message: WaitingMessage) => !isOffline && isBusy && turn !== undefined && waitsForOwnTurn(turn, message);
+  // The line goes with what is done to it, so the focus goes to the box first.
+  const then = (work: () => void) => {
+    focusInside(tabId);
+    work();
+  };
   return (
     <ul className="waiting" aria-label="Messages that wait">
       {chat.waiting.map((message) => (
@@ -303,14 +330,32 @@ function Waiting({ chat: state }: { chat: ChatState }) {
               <Icon name="ads_click" />
             </small>
           )}
-          <small className="dim">{!isBusy ? (round ? 'Waits' : 'Not sent') : isHeldUp ? 'Waits for your answer above' : takesMessages ? 'Waits for the agent' : 'Waits until the agent is done'}</small>
-          <button type="button" className="icon" aria-label="Take back" data-tip="Take back" onClick={() => void takeBack(chat.id, message.id)}>
+          <small className="dim">{isLater(message) ? WHEN.done : when}</small>
+          {holdup?.canSendNow && !isLater(message) && (
+            <button
+              type="button"
+              className="text"
+              aria-describedby={stops ? hint : undefined}
+              data-tip={`${chat.waiting.filter((one) => !isLater(one)).length > 1 ? 'All that waits goes now, in this order' : 'The agent gets it now'}. The step that runs can end early`}
+              onClick={() => then(() => void sendNow(chat.id, message.id))}
+            >
+              Send now
+            </button>
+          )}
+          <button type="button" className="icon" aria-label="Take back" data-tip="Take back" onClick={() => then(() => void takeBack(chat.id, message.id))}>
             <Icon name="undo" />
           </button>
         </li>
       ))}
+      {stops && (
+        <li className="why">
+          <small className="dim" id={hint}>
+            {ENDS[stops]}
+          </small>
+        </li>
+      )}
       {!isBusy && round && <WhyItWaits round={round} />}
-      {!isBusy && !round && (
+      {!isBusy && !holdup && !round && (
         <li>
           <span />
           <button type="button" className="text" onClick={() => void attempt(chat.id, () => request('sendWaiting', { chatId: chat.id }))}>
@@ -442,7 +487,7 @@ function openAsks(tabId: string, anchor: HTMLElement) {
   if (!workers) return;
   const { agents, chats } = engineState();
   const isAtWork = tab.about !== null && chats.get(tab.about)?.chat.team?.state === 'working';
-  openMenu(anchor, 'How much they ask', [...(isAtWork ? [{ head: 'For the next team. This one goes on as it is.' }] : []), ...askItems(workers.now, (mode) => workers.pick(mode, anchor), (mode) => nobodyHas(agents, mode))]);
+  openMenu(anchor, 'How much they ask', [...(isAtWork ? [{ head: 'For the next team. The one at work is changed on its card.' }] : []), ...askItems(workers.now, (mode) => workers.pick(mode, anchor), (mode) => nobodyHas(agents, mode))]);
 }
 
 /** Only there when a chat has more than one. */
@@ -615,7 +660,16 @@ function ModeChip({ tabId }: { tabId: string }) {
       aria-label={[`Mode: ${now.name}`, isTeamFull && 'The team works in Full access'].filter(Boolean).join('. ')}
       aria-description={sandbox}
       data-tip={[`${now.name}. ${now.description}`, sandbox, isTeamFull && 'The team works in Full access.'].filter(Boolean).join(' ')}
-      onClick={(event) => openMenu(event.currentTarget, 'Mode', [...modeItems(mode.all, mode.nowId, mode.pick), ...(sandbox ? [{ head: sandbox }] : []), ...(isTeamFull ? [{ head: 'This is for your agent. The team works in Full access.' }] : [])])}
+      onClick={(event) => {
+        const anchor = event.currentTarget;
+        const team: MenuItem[] = isTeamFull
+          ? [
+              { head: 'This is for your agent. The team works in Full access.' },
+              { text: 'How much the team asks', sub: 'Choose again for everyone who changes files.', icon: MODE_ICONS.full, run: () => pickTeamModes(tabById(tabId)!.about!, anchor, 'reply') },
+            ]
+          : [];
+        openMenu(anchor, 'Mode', [...modeItems(mode.all, mode.nowId, mode.pick), ...(sandbox ? [{ head: sandbox }] : []), ...team]);
+      }}
     >
       <Icon name={MODE_ICONS[isTeamFull ? 'full' : now.kind]} />
       <span>{isTeamFull ? 'Team: Full access' : now.name}</span>

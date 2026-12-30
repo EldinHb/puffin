@@ -4,7 +4,7 @@ import { describe, expect, test } from 'vitest';
 import type { ResultItem, Turn, Worktree } from '../src/protocol/index.ts';
 import type { Results } from '../src/engine/results.ts';
 import type { Store } from '../src/engine/store.ts';
-import { withFaults } from './steps.ts';
+import { lastSteps, someSteps, withFaults } from './steps.ts';
 import { clone, forAll, git, homes, idOf, NAMES, OLD, NEW, open, reset, useHomes } from './two-homes.ts';
 
 // A rewind, its undo, throwing away, Bring back and bringing up to date, for two repositories, broken off
@@ -100,11 +100,17 @@ function look(home: string, store: Store, about: string, mayBeMarked: boolean) {
   return isNewer[0] ? `${where}, newer` : where;
 }
 
-/** Some steps, spread over all of it. With PUFFIN_EVERY_STEP=0/4 every one of the first of four parts, which takes a long time. */
+/** A few steps that differ in kind: see someSteps. With PUFFIN_EVERY_STEP=0/4 every one of the first of four parts, which takes a long time. */
 const EVERY_STEP = process.env.PUFFIN_EVERY_STEP;
-const [PART, PARTS] = (EVERY_STEP ?? '0/1').split('/').map(Number) as [number, number];
+const [PART, PARTS] = (EVERY_STEP?.includes('/') ? EVERY_STEP : '0/1').split('/').map(Number) as [number, number];
 /** Broken off by a crash, by a fault that is over right after it, and by one that stays. */
 const HOW = { 'a crash': { isCrash: true }, 'one fault': { isCrash: false }, 'a fault that stays': { isCrash: false, isAlways: true } };
+
+/** A fault at a step goes the same way as a crash there, so two steps are enough: in the middle, and after the point of no return. */
+const fewOf = (steps: number[]) => [steps[1]!, steps.at(-2)!];
+
+/** Calls of git that change nothing: a crash before one leaves what a crash before the next step leaves. */
+const READS = ['rev-parse', 'config', 'ls-files', 'diff', 'diff-index', 'diff-tree', 'merge-base', 'status', 'cat-file', 'rev-list', 'for-each-ref', 'show', 'ls-tree', 'symbolic-ref', 'check-ignore', 'log'].map((command) => `git ${command}`);
 
 useHomes(async () => {
   await Promise.all(homes.map(async (home) => {
@@ -138,8 +144,7 @@ describe.each(Object.keys(ACTIONS))('%s', (name) => {
     const whole = await run(homes[0]!, {});
     expect(look(homes[0]!, whole.store, 'without a fault', false)).toBe(done);
     whole.store.close();
-    const all = whole.names.map((_, index) => index + 1);
-    const chosen = all.filter((_, index) => (EVERY_STEP ? index % PARTS === PART : index % Math.ceil(all.length / 12) === 0 || index < 3 || index >= all.length - 9));
+    const chosen = EVERY_STEP ? whole.names.map((_, index) => index + 1).filter((at) => (at - 1) % PARTS === PART) : how === 'a crash' ? someSteps(whole.names) : fewOf(someSteps(whole.names));
     const ends = await forAll(chosen.length, async (home, index) => {
       // Git needs a few calls more or less each time. When there were fewer than this, it breaks off at the last one of those.
       const tried = async (at: number): ReturnType<typeof run> => {
@@ -173,38 +178,46 @@ describe.each(Object.keys(ACTIONS))('%s', (name) => {
 
 test('a crash at the end of a look does not make the next one say that there is nothing new', { timeout: 600_000 }, async () => {
   // Nobody could look at the second turn, so the card of the first one does not have its work. Then the third is rewound.
-  const home = homes[0]!;
-  reset(home);
-  const { store, copies, results } = open(home);
-  for (const number of [2, 3]) {
-    const turn: Turn = { ...store.turns('c')[0]!, id: `t${number}`, number, checkpointId: `t${number}` };
-    store.putTurn(turn);
-    store.keepSession(turn.id, 'c');
-    await copies.begin(store.chat('c')!, turn);
-    for (const { worktree } of store.chat('c')!.repositories) writeFileSync(join(worktree!.folder, number === 2 ? 'two.txt' : 'three.txt'), 'more\n');
-    const show = () => results.show(turn, { messages: new Map(), branch: null }, (item) => store.putItem({ id: `r${number}`, chatId: 'c', turnId: turn.id, number, createdAt: number, ...item }));
-    if (number === 3) await show();
-    else {
-      // It looks once more when git fails for no known reason, and that fails too.
-      await expect(withFaults({ at: 1, isCrash: false, isEveryGit: true, isAlways: true }, show)).rejects.toThrow();
-      store.putTurn({ ...turn, isUnseen: true });
-      results.tellUnseen('c');
+  // Each home its own, because the records have the folders in them.
+  const prepare = async (home: string) => {
+    reset(home);
+    const { store, copies, results } = open(home);
+    for (const number of [2, 3]) {
+      const turn: Turn = { ...store.turns('c')[0]!, id: `t${number}`, number, checkpointId: `t${number}` };
+      store.putTurn(turn);
+      store.keepSession(turn.id, 'c');
+      await copies.begin(store.chat('c')!, turn);
+      for (const { worktree } of store.chat('c')!.repositories) writeFileSync(join(worktree!.folder, number === 2 ? 'two.txt' : 'three.txt'), 'more\n');
+      const show = () => results.show(turn, { messages: new Map(), branch: null }, (item) => store.putItem({ id: `r${number}`, chatId: 'c', turnId: turn.id, number, createdAt: number, ...item }));
+      if (number === 3) await show();
+      else {
+        // It looks once more when git fails for no known reason, and that fails too.
+        await expect(withFaults({ at: 1, isCrash: false, isEveryGit: true, isAlways: true }, show)).rejects.toThrow();
+        store.putTurn({ ...turn, isUnseen: true });
+        results.tellUnseen('c');
+      }
     }
-  }
-  store.close();
-  clone(home, `${home}-unseen`);
-  const act = async (given: Parameters<typeof withFaults>[0]) => {
+    store.close();
+    clone(home, `${home}-unseen`);
+  };
+  await Promise.all(homes.map(prepare));
+  const act = async (home: string, given: Parameters<typeof withFaults>[0]) => {
     reset(home, `${home}-unseen`);
     const engine = open(home);
-    const { faults } = await withFaults({ isEveryGit: true, ...given }, () => engine.results.rewind('c', engine.store.turns('c')[2]!, () => {}).catch(() => {}));
+    const onStep = (name: string) => void (name.startsWith('after ') || names.push(name));
+    const { faults } = await withFaults({ isEveryGit: true, onStep, ...given }, () => engine.results.rewind('c', engine.store.turns('c')[2]!, () => {}).catch(() => {}));
     engine.store.close();
     return faults.count;
   };
-  let count = await act({});
-  for (let left = 14; left >= 0; left--) {
+  const names: string[] = [];
+  const whole = await act(homes[0]!, {});
+  const lefts = lastSteps(names, READS);
+  await forAll(lefts.length, async (home, index) => {
+    const left = lefts[index]!;
+    let count = whole;
     let at = count - left;
     // Git needs a few calls more or less each time. A run that ended before the step proves nothing, so it is done again.
-    for (let seen = await act({ at, mayMiss: true }); seen < at; seen = await act({ at, mayMiss: true })) {
+    for (let seen = await act(home, { at, mayMiss: true }); seen < at; seen = await act(home, { at, mayMiss: true })) {
       count = seen;
       at = count - left;
     }
@@ -218,5 +231,6 @@ test('a crash at the end of a look does not make the next one say that there is 
       expect(files.map(({ path }) => path)).toContain('two.txt');
     }
     next.store.close();
-  }
+    return card.id;
+  });
 });

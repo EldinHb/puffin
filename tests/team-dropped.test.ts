@@ -222,17 +222,27 @@ test('taken out at a hand-in, it tells apart what the dropped task left and what
   expect(files('lead')).toEqual({ 'long.txt': text({ 5: 'first' }), 'other.txt': 'lead\nfirst\n' });
 });
 
-const EVERY = process.env.PUFFIN_EVERY_STEP ? 1 : 6;
+/** The first step, one in the middle, one late and the last, and with PUFFIN_EVERY_STEP=1 all of them. */
+const chosenOf = (count: number) => (process.env.PUFFIN_EVERY_STEP ? Array.from({ length: count }, (_, step) => step + 1) : [1, count >> 1, (count * 3) >> 2, count]);
 test.each([true, false])('broken off at any step, the next try has the same end and what was dropped is kept (a crash: %s)', { timeout: 1_800_000 }, async (isCrash) => {
   const errors = vi.spyOn(console, 'error').mockReturnValue();
-  for (let at = 1; ; at += EVERY) {
+  /** Up to the next try, which is broken off there. */
+  const toTheStep = async () => {
     reset();
     await goTo('first');
     put({ 'one.txt': 'one\n' });
     await goTo('second');
     put({ 'wrong.txt': 'wrong\n', 'long.txt': text({ 9: 'wrong' }) });
     dropped = ['second'];
-    const { faults } = await withFaults({ at, isCrash, mayMiss: true }, () => goTo('first').catch(() => null));
+  };
+  await toTheStep();
+  const count = (await withFaults({ isCrash, mayMiss: true }, () => goTo('first'))).faults.count;
+  expect(count).toBeGreaterThan(20);
+  for (const at of chosenOf(count)) {
+    // What the last try left open. The one after the loop is closed with the test.
+    all.store.close();
+    await toTheStep();
+    await withFaults({ at, isCrash, mayMiss: true }, () => goTo('first').catch(() => null));
     if (isCrash) {
       all.store.close();
       all = open(home);
@@ -242,8 +252,6 @@ test.each([true, false])('broken off at any step, the next try has the same end 
     expect(files(), `step ${at}`).toEqual({ 'long.txt': text(), 'one.txt': 'one\n' });
     expect(await kept(), `step ${at}`).toMatchObject({ 'wrong.txt': 'wrong\n', 'long.txt': text({ 9: 'wrong' }) });
     expect(all.store.jobs()).toEqual([]);
-    if (faults.count < at) break;
-    all.store.close();
   }
   errors.mockRestore();
 });

@@ -73,7 +73,7 @@ function OpenApproval({ item, from }: { item: ApprovalItem; from: Asker | undefi
       )}
       {inChat && (
         <p className="why">
-          You can also allow <Exact text={inChat} /> for the rest of this chat. Then {PRODUCT} does not ask for those while the chat is in Auto, and {agent} still checks each one itself. {PRODUCT} keeps asking for the default branch, a push with force, deleting, merging, releases and publishing, and each time a helper agent wants to send something.
+          You can also allow <Exact text={inChat} /> for the rest of this chat. Then {PRODUCT} does not ask for those while the chat is in Auto with {PRODUCT}’s safeguards, and nobody else looks at them. {PRODUCT} keeps asking for the default branch, a push with force, deleting, merging, releases and publishing, and each time a helper agent wants to send something.
         </p>
       )}
       <div className="answers">
@@ -186,7 +186,7 @@ export function Allowed({ items }: { items: ApprovalItem[] }) {
       {last.wentToAuto && (
         <Entering as="div" kind="rise" className="msg told" id={`${last.id}-auto`}>
           <Icon name={MODE_ICONS.auto} />
-          <p>You switched this chat to Auto. The agent judges by itself what is safe, and asks about the rest.</p>
+          <p>You switched this chat to Auto. The agent judges by itself what is safe, and Puffin adds no questions about commands or files.</p>
         </Entering>
       )}
     </>

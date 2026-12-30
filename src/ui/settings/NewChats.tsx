@@ -6,6 +6,7 @@ import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { useStore } from '../lib/store.ts';
 import { showSnack } from '../shell/state.ts';
+import { openSafeguards } from './open.ts';
 
 /** What new chats start with: the mode, per agent, and a spending limit. */
 export function NewChats() {
@@ -41,7 +42,10 @@ function DefaultLimit() {
   );
 }
 
-function DefaultMode({ agent: { id: agentId, name, modes, defaultModeId } }: { agent: Agent }) {
+function DefaultMode({ agent: { id: agentId, name, models, modes, defaultModeId } }: { agent: Agent }) {
+  // Puffin’s safeguards are only for a model without an Auto of its own.
+  const isGuarded = models.some(({ withoutModes }) => !withoutModes?.some(({ modeId }) => modeId === 'guarded'));
+  const offered = modes.filter(({ id, kind }) => kind !== 'guarded' || isGuarded || id === defaultModeId);
   const choose = async (modeId: string) => {
     try {
       await request('setDefaultMode', { agentId, modeId });
@@ -53,17 +57,23 @@ function DefaultMode({ agent: { id: agentId, name, modes, defaultModeId } }: { a
     <section aria-label={name}>
       <h3>{name}</h3>
       <div className="options" role="group" aria-label={`Mode for new chats with ${name}`}>
-        {modes.map((mode) => (
+        {offered.map((mode) => (
           <button key={mode.id} type="button" className="option" aria-pressed={mode.id === defaultModeId} onClick={() => void choose(mode.id)}>
             <Icon name={MODE_ICONS[mode.kind]} />
             <span>
               <b>{mode.name}</b>
               <small>{mode.description}</small>
+              {mode.kind === 'guarded' && <small>Only a model without Auto of its own has it. A new chat with another model starts in Ask.</small>}
             </span>
             {mode.id === defaultModeId && <Icon name="check" />}
           </button>
         ))}
       </div>
+      {offered.some(({ kind }) => kind === 'guarded') && (
+        <button type="button" className="text" aria-label={`Choose the safeguards, for ${name}`} onClick={openSafeguards}>
+          Choose the safeguards
+        </button>
+      )}
     </section>
   );
 }

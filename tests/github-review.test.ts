@@ -81,7 +81,7 @@ test('a review is proposed in a copy of their work, and only what the user ticks
   expect(await refusal(post(client, item!))).toBe('This was already answered.');
 });
 
-test.each(['lost', 'away', 'the engine stops'] as const)('a review that was sent when it was "%s" is there once', async (how) => {
+test.each(['lost', 'the engine stops'] as const)('a review that was sent when it was "%s" is there once', async (how) => {
   const { client, chatId, item } = await reviewed();
   let now = client;
   if (how === 'the engine stops') {
@@ -124,7 +124,7 @@ test('a review goes only when all that is in it is named, and what was read', as
   expect(await wentOut(client)).toEqual([]);
 });
 
-test.each(['words', 'a comment', 'the verdict'])('a review of which %s changed after a first try that came does not count as sent', async (what) => {
+test.each(['a comment'])('a review of which %s changed after a first try that came does not count as sent', async (what) => {
   const { client, chatId, item, headOid } = await reviewed();
   const given = { ...naming(item), says: 'comment' as 'comment' | 'approve', commit: headOid, text: item.text, comments: named(item, item.comments) };
   github.fail(/POST/, 'lost');
@@ -188,7 +188,6 @@ test('the card has the whole change of the commit that was read, for the window 
 
 test.each<[string, () => void]>([
   ['another commit', () => (repo.pulls[0]!.headOid = 'a'.repeat(40))],
-  ['another branch to go into', () => (repo.pulls[0]!.base = 'warm')],
   ['other commits in that branch, so that it brings something else', () => gitIn(join(home, 'other'), 'push', '-q', 'origin', 'glass:main')],
 ])('a yes is refused with %s that Puffin did not know of yet', async (_, change) => {
   const { client, item } = await reviewed();

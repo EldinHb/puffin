@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { disk, type FileId } from '../platform/index.ts';
 import { isInside } from './paths.ts';
+import { commitText } from './commits.ts';
 import { entriesOf, git, GitError, inOneCase, nullIfNone, orElse, withEntries, withOwnSettings, type Entry } from './git.ts';
 
 // Which files a copy had before its agent began and that git ignored: what the setup built, and what Puffin copied
@@ -93,7 +94,7 @@ const LEAST_ALIKE = 16;
 export const withListed = (message: string, listed: Listed[]) => `${message}\n${BEGIN}${JSON.stringify(listed)}}`;
 /** Null for a chat of an earlier version of Puffin. */
 export async function listedIn(repository: string, commit: string): Promise<Listed[] | null> {
-  const text = await git(repository, ['cat-file', 'commit', commit], { isWhole: true });
+  const text = await commitText(repository, commit);
   const at = text.indexOf(BEGIN);
   return at < 0 ? null : (JSON.parse(text.slice(at + 1).split('\n', 1)[0]!) as { listed: Listed[] }).listed;
 }

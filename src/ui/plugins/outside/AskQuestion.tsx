@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { PRODUCT, toProblem, type PluginAsk } from '../../../protocol/index.ts';
 import { Entering } from '../../chat/Entering.tsx';
-import { Exact } from '../../chat/Exact.tsx';
+import { Exact, ReadAll } from '../../chat/Exact.tsx';
 import { Notice } from '../../chat/Notice.tsx';
 import { request } from '../../client.ts';
 import { FixedIcon } from '../../components/Icon.tsx';
@@ -66,9 +66,12 @@ export function AskQuestion({ ask, isInView, panel }: { ask: PluginAsk; isInView
         </p>
         <p>The agent only sends text back to the plugin. It can do nothing else.</p>
         <p className="why">The plugin wrote this text, not you. All of it goes along:</p>
-        <pre tabIndex={0} dir="auto" aria-label="The text that goes along">
-          {ask.text}
-        </pre>
+        {/* Exact and whole, as an approval: a long one says that there is more, and nothing in it turns another part around. */}
+        <ReadAll label="The text that goes along">
+          <pre>
+            <Exact text={ask.text} />
+          </pre>
+        </ReadAll>
         {problem && <Notice problem={problem} />}
         <div className="answers">
           <button ref={no} type="button" data-first aria-disabled={isBusy || undefined} onClick={() => void answer(false)}>

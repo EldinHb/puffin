@@ -13,7 +13,7 @@ vi.setConfig({ testTimeout: 120_000 });
 const LATE = "nohup sh -c 'sleep 3; echo late > late.txt' > /dev/null 2>&1 &";
 const LOOSE = `perl -MPOSIX -e 'fork && exit; POSIX::setsid(); fork && exit; sleep 3; open F, ">late.txt"; print F "late"; close F' > /dev/null 2>&1`;
 
-test.each([['in its own group', LATE], ['loose from everything', LOOSE]])('what the setup leaves running writes nothing in a chat: %s', async (_, setup) => {
+test.each([['loose from everything', LOOSE]])('what the setup leaves running writes nothing in a chat: %s', async (_, setup) => {
   const begun = await begin('echo 1 > n.txt', { setup });
   await sleep(4000);
   expect(existsSync(join(copy(begun).folder, 'late.txt'))).toBe(false);

@@ -34,21 +34,22 @@ import { namesKeptPlace, otherKeptPlaces } from '../kept.ts';
 import { isInside, realPath } from '../paths.ts';
 import { inRoom, secretNames, type Alone } from '../private.ts';
 import { changesIn, changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool, worksIn } from '../risks.ts';
-import { ADDRESS_REASON, MODES, OTHERS_REASON, SENDS_REASON, THEIRS_REASON, type AgentAdapter, type Always, type Answered, type Ask, type TurnEvents, type TurnInput, type TurnRepository } from './agent.ts';
-import { NOT_ALONE } from './agent-guard.ts';
-import { whatItDoes } from './codex-commands.ts';
+import { ADDRESS_REASON, AUTO_TURNED_OFF, HAS_OWN_AUTO, MODES, OTHERS_REASON, SENDS_REASON, THEIRS_REASON, UNSTOPPED, unstopped, type AgentAdapter, type Always, type Answered, type Ask, type TurnEvents, type TurnInput, type TurnRepository } from './agent.ts';
+import { namesOwnData, NOT_ALONE, OWN_DATA } from './agent-guard.ts';
+import { canEndEarly, whatItDoes } from './codex-commands.ts';
 import { gatherExtras, noExtras, removeOldExtras, type Extras } from './claude-extras.ts';
 import { checkVersion, findClaude, isSignedIn, notSignedIn, withoutPushKeys, type ClaudeProgram } from './claude-program.ts';
 import { hookScripts, hooksIn } from './claude-hooks.ts';
-import { isAllowed, placedRules, placeOf, skipsCheck } from './claude-rules.ts';
+import { isAllowed, placedRules, placeOf } from './claude-rules.ts';
 import { besideInstructions, checkedSettings, leftOutInstructions, modesTurnedOff, ownEmail, ownInstructions, ownServers, projectSettings, serversIn, settingsFolder, signInSettings } from './claude-settings.ts';
 import {
-  ADD_TOOL, approvalDetail, asksItself, changedFile, describeTool, GIT_TOOL, helperName, hostOf, isProposal, leavesFolder, MESSAGE_TOOL, outputOf, pathOf, PUSH_TOOL, ruleInWords, ruleText, reaches, readsKeys, type ToolInput,
+  ADD_TOOL, approvalDetail, asksItself, changedFile, describeTool, GIT_TOOL, helperName, hostOf, isProposal, leavesFolder, MESSAGE_TOOL, outputOf, pathOf, PUSH_TOOL, ruleInWords, ruleText, reaches, readsKeys, searchedBy, type ToolInput,
 } from './claude-tools.ts';
 import { inBase64, isGiven, refusesCommand, refusesFile } from './given-files.ts';
 import { inParts, type Next } from './parts.ts';
 import { gitPlaces, topOf, withoutFollowing, type GitPlaces } from './places.ts';
 import { AutoCheck, UNCHECKED } from './auto-check.ts';
+import { askedBy, commandConcerns, fileConcerns, NO_CHECKPOINT, SETTINGS_REASON, TOOL_REASON, UNREADABLE, WORKTREE_REASON, type Concern, type Surroundings } from './safeguarded.ts';
 import { ONLY_MAIN, answer, copyTools, gitTools, isMember, type PuffinTool } from './puffin-tools.ts';
 import { atLimit, claudeSubscription, type Subscription } from './subscription.ts';
 import { withStrength } from './strength.ts';
@@ -68,6 +69,10 @@ const HOOK_RULE = (scripts: string[]) =>
 const HOOK_REASON = 'A hook in the Claude settings starts this script by itself, outside any sandbox. After a yes, what is in it can do everything that you can do on this computer, without another question.';
 /** How long `claude` gets to stop, or to save its session and exit after the last answer. */
 const STOP_TIME = 3000;
+const WROTE_JUST_NOW = 'The user wrote something just now. Read it first, and then go on with your work.';
+/** Tools that leave nothing half done when they are cut off. A helper agent changes nothing by itself: what it does are calls of their own. */
+const ENDS_EARLY = new Set(['Agent', 'Glob', 'Grep', 'LSP', 'Read', 'Task', 'ToolSearch', 'WebFetch', 'WebSearch']);
+const endsEarly = (name: string, input: ToolInput, cwd: string) => (name === 'Bash' ? typeof input.command === 'string' && canEndEarly(input.command, cwd) : ENDS_EARLY.has(name));
 /** How long it gets to begin on a message after its report. It does that at once. */
 const BEGIN_TIME = 10_000;
 
@@ -83,7 +88,7 @@ const ALONE_TOOLS = ['Bash', 'Edit', 'Glob', 'Grep', 'NotebookEdit', 'Read', 'Ta
 const ALONE_RULES = 'You work inside Puffin.';
 
 /** Puffin's modes by the name that `claude` has for them. */
-const CLAUDE_MODES: Record<string, PermissionMode> = { ask: 'default', edits: 'acceptEdits', plan: 'plan', auto: 'auto', full: 'bypassPermissions' };
+const CLAUDE_MODES: Record<string, PermissionMode> = { ask: 'default', edits: 'acceptEdits', plan: 'plan', auto: 'auto', guarded: 'default', full: 'bypassPermissions' };
 /** In Auto it goes by what the user asked. The words of a lead are marked, but no real model showed yet that it minds. */
 const OWN_MODES = MODES.map((mode) => (mode.kind === 'auto' ? { ...mode, workersWarning: 'Claude Code may judge by what your agent says as if you said it.' } : mode));
 /** An unknown one is the careful one. */
@@ -91,6 +96,7 @@ const claudeMode = (id: string): PermissionMode => CLAUDE_MODES[id] ?? 'default'
 const modeNamed = (name: PermissionMode | undefined) => Object.keys(CLAUDE_MODES).find((id) => CLAUDE_MODES[id] === name);
 
 export class ClaudeAgent implements AgentAdapter {
+  readonly takesNow = true;
   readonly id = 'claude';
   readonly worksAlone = true;
   readonly onlyLooks = true;
@@ -130,6 +136,11 @@ export class ClaudeAgent implements AgentAdapter {
           : { code: 'agent-unavailable', message: 'Claude Code did not answer.', fix: 'Run `claude` in a terminal to see what is wrong.' };
     }
     return agent;
+  }
+
+  async turnedOff() {
+    const { off, noSafeguards } = await offFor(await findClaude(), this.dataFolder);
+    return [...off, ...noSafeguards];
   }
 
   async commands(folder: string, settings: string[], process: (pid: number) => void) {
@@ -175,6 +186,11 @@ export class ClaudeAgent implements AgentAdapter {
     const beside = besideOf(input);
     let added: string | null = null;
     const messages = new MessageQueue(input.files);
+    /** What the user sent without waiting, and `claude` did not show to have yet. Meanwhile it begins nothing new. */
+    const hurried = new Set<string>();
+    let isHurrying = false;
+    /** By call: tools that may be at work now, and whether each can be ended at any moment. */
+    const atWork = new Map<string, boolean>();
     /** Words of the user that go to `claude` as the answer of a tool. */
     const inAnswers: string[] = [];
     const options = optionsFor(program, this.dataFolder, (pid) => events.process(pid), { ...input, modeId: mode.id, extras, places, alone });
@@ -191,6 +207,19 @@ export class ClaudeAgent implements AgentAdapter {
       if (typeof command !== 'string') return {};
       const notes = (await Promise.all([...places.branches].map(([repository, branches]) => settleBranches(repository, branches, command).catch(() => [])))).flat();
       return notes.length ? { hookSpecificOutput: { hookEventName: hook.hook_event_name, additionalContext: notes.join(' ') } } : {};
+    };
+    const ended: HookCallback = (hook) => {
+      if (hook.hook_event_name === 'PostToolUse' || hook.hook_event_name === 'PostToolUseFailure') atWork.delete(hook.tool_use_id);
+      return Promise.resolve({});
+    };
+    // Between two steps is the moment that `claude` can take a message. Not inside a helper agent: the agent itself reads it only
+    // after the helper is done, and until then the user can still take it back, or not wait for it.
+    const betweenSteps: HookCallback = (hook) => Promise.resolve('agent_id' in hook && hook.agent_id ? {} : pass(events, messages));
+    const beforeTool: HookCallback = async (hook, id, options) => {
+      if (hook.hook_event_name !== 'PreToolUse') return {};
+      if (hurried.size) return { hookSpecificOutput: { hookEventName: 'PreToolUse' as const, permissionDecision: 'deny' as const, permissionDecisionReason: WROTE_JUST_NOW } };
+      atWork.set(hook.tool_use_id, endsEarly(hook.tool_name, hook.tool_input as ToolInput, hook.cwd));
+      return guard.beforeTool(hook, id, options);
     };
     const addWorktree = async (path: string) => {
       places.worktrees.push(path);
@@ -235,13 +264,12 @@ export class ClaudeAgent implements AgentAdapter {
           ...(!input.isAlone && withoutNames(ownServers(program.env, input.origin), Object.keys(serversOf(input.repositories)))),
           ...(tools.length && { puffin: puffinServer(tools) }),
         },
-        canUseTool: guard.askUser,
+        canUseTool: (name, given, context) => (hurried.size ? Promise.resolve({ behavior: 'deny', message: WROTE_JUST_NOW }) : guard.askUser(name, given, context)),
         hooks: {
-          PreToolUse: [{ hooks: [guard.beforeTool], onFailure: 'block' }],
+          PreToolUse: [{ hooks: [beforeTool], onFailure: 'block' }],
           PreSkillShellCommand: [{ hooks: [guard.beforeSkillCommand], onFailure: 'block' }],
-          // Between two steps is the moment that `claude` can take a message.
-          PostToolUse: [{ hooks: [afterCommand, lookAtUse, () => Promise.resolve(added === null ? pass(events, messages) : { continue: false, stopReason: 'The user added a repository.' })] }],
-          PostToolUseFailure: [{ hooks: [afterCommand] }],
+          PostToolUse: [{ hooks: [ended, afterCommand, lookAtUse, (...hook) => (added === null ? betweenSteps(...hook) : Promise.resolve({ continue: false, stopReason: 'The user added a repository.' }))] }],
+          PostToolUseFailure: [{ hooks: [ended, afterCommand, (...hook) => (added === null ? betweenSteps(...hook) : Promise.resolve({}))] }],
         },
       },
     });
@@ -270,6 +298,30 @@ export class ClaudeAgent implements AgentAdapter {
     if (signal.aborted) stop();
 
     let isFinished = false;
+    /**
+     * `claude` takes a message with "now" at once. What it was saying or thinking is dropped then. A command or an edit that is at
+     * work goes on to its end, also inside a helper agent, only what was to follow is not begun, and the helper is ended then. So
+     * to not wait for a command or a helper that only reads or waits, it is interrupted, when nothing else is at work.
+     */
+    const hurry = async (stops: 'command' | 'helper' | null) => {
+      if (signal.aborted || isFinished || added !== null) return; // They wait, and go with what it is sent next.
+      const isInterrupted = stops !== null && atWork.size > 0 && [...atWork.values()].every(Boolean);
+      const texts = events.takeMessages();
+      for (const text of texts) hurried.add(text);
+      if (!texts.length) return;
+      isHurrying = true;
+      try {
+        if (isInterrupted) await interrupt();
+      } catch (error) {
+        logFault('interrupting claude for a message', error);
+      } finally {
+        const given = unstopped(texts);
+        // The note goes in the message that it is about.
+        for (const text of texts) messages.add(given[given.indexOf(text) + 1] === UNSTOPPED ? `${text}\n\n${UNSTOPPED}` : text, [text], isInterrupted ? 'next' : 'now');
+        isHurrying = false;
+      }
+    };
+
     /** Its last report called itself an error, and was none. Its exit code says the same again. */
     let isExitExpected = false;
     let isDeaf = false;
@@ -283,30 +335,41 @@ export class ClaudeAgent implements AgentAdapter {
       const chosen = this.modelNames.get(input.modelId);
       if (chosen !== undefined) events.chosenModel(chosen);
       messages.add(input.prompt ?? CONTINUE, ofUser);
+      // Only now: a message must not get ahead of the prompt.
+      events.onNow({ stopsHelper: true, send: (stops) => void hurry(stops).catch((error: unknown) => logFault('giving claude a message at once', error)) });
       for await (const message of untilExit(turn, () => isFinished && isExitExpected)) {
         events.alive();
         if (message.type === 'user' && 'isReplay' in message) {
           // One of our messages: it is in its memory now.
-          for (const text of messages.read(message.uuid)) events.got(text);
+          for (const text of messages.read(message.uuid)) {
+            hurried.delete(text);
+            events.got(text);
+          }
           clearTimeout(deafTimer); // It works on, and its next report looks again.
           continue;
         }
         if (message.type === 'user') for (const text of inAnswers.splice(0)) events.got(text);
         if (message.type === 'system' && message.subtype === 'init') events.session(message.session_id);
         // The mode it really has: it may not have given what we asked, or a finished plan changed it.
-        const now = message.type === 'system' && (message.subtype === 'init' || message.subtype === 'status') ? modeNamed(message.permissionMode) : undefined;
+        const said = message.type === 'system' && (message.subtype === 'init' || message.subtype === 'status') ? message.permissionMode : undefined;
+        // Two of our modes are one for `claude`, so what it says about the one it was given changes nothing.
+        const now = said === claudeMode(mode.id) ? mode.id : modeNamed(said);
         if (now !== undefined && mode.took(now)) events.mode(now);
         if (message.type === 'stream_event') reader.stream(message);
         if (message.type === 'rate_limit_event') reader.limit(message.rate_limit_info);
         if (message.type === 'assistant') reader.assistant(message);
         if (message.type === 'user') reader.toolResults(message);
+        if (message.type === 'user' && typeof message.message.content !== 'string') for (const block of message.message.content) if (block.type === 'tool_result') atWork.delete(block.tool_use_id); // Also of a tool that did not run.
         if ((message.type === 'assistant' || message.type === 'user') && !message.parent_tool_use_id && message.uuid) events.session(`${message.session_id}@${message.uuid}`);
         if (message.type !== 'result') continue;
 
         wasCut ||= signal.aborted; // Not when this report itself reaches the limit: then the work is done.
         autoCheck.refusedByItself(message.permission_denials.filter((one) => one.auto_mode_unchecked).length);
-        reader.result(message, events);
+        // What we ended for a message of the user comes as a report of an error.
+        const isCut = hurried.size > 0 && !signal.aborted && (message.terminal_reason === 'aborted_streaming' || message.terminal_reason === 'aborted_tools');
+        reader.result(message, events, isCut);
         isExitExpected = message.is_error;
+        if (!signal.aborted && isHurrying) continue; // The message is about to go.
         // A message that arrived too late for this answer starts another one by itself.
         if (!signal.aborted && (message.queued_turn_count || messages.isBusy)) continue;
         if (!signal.aborted && added === null && events.takeMessages().map((text) => messages.add(text)).length) continue;
@@ -456,7 +519,10 @@ async function placesFor(env: Record<string, string>, input: Work, extras: Extra
   };
 }
 
-type OfTurn = Pick<Work, 'repositories' | 'folder' | 'origin' | 'about' | 'notes' | 'hasCheckpoint' | 'sandbox' | 'modeId' | 'isAlone' | 'isLook' | 'nobodyAnswers' | 'files'> & { extras: Extras; places: Places; alone?: Alone };
+type OfTurn = Pick<Work, 'repositories' | 'folder' | 'origin' | 'about' | 'notes' | 'hasCheckpoint' | 'sandbox' | 'modeId' | 'isAlone' | 'isLook' | 'nobodyAnswers' | 'unattended' | 'files'> & { extras: Extras; places: Places; alone?: Alone };
+
+/** As in `AgentGuard`: in Auto and Full access the user lets agents at Puffin's own data and kept files. */
+const seesOwnData = ({ modeId, sandbox, isAlone, isLook, unattended }: Pick<Work, 'modeId' | 'sandbox' | 'isAlone' | 'isLook' | 'unattended'>) => (modeId === 'auto' || modeId === 'full') && !sandbox && !isAlone && !isLook && !unattended;
 
 function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (pid: number) => void, turn?: OfTurn, extras = turn?.extras): Options {
   const [main, ...others] = turn?.repositories ?? [];
@@ -478,7 +544,7 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
     ...new Set([...(turn ? leftOutInstructions(turn.origin, isAlone ? null : turn.folder) : []), ...others.flatMap(({ origin, folder }) => besideInstructions(origin, folder))]),
   ];
   // From here `claude` would read the project's settings and extensions. There are only our copies.
-  const hidden = [dataFolder, ...(turn ? otherKeptPlaces(turn.repositories.map(({ origin }) => origin)) : [])];
+  const hidden = turn && seesOwnData(turn) ? [] : [dataFolder, ...(turn ? otherKeptPlaces(turn.repositories.map(({ origin }) => origin)) : [])];
   const alone = turn?.alone;
   const root = extras?.root ?? join(dataFolder, 'no-settings');
   mkdirSync(root, { recursive: true });
@@ -597,24 +663,40 @@ export async function modesTurnedOffByOrganisation(folder: string, given?: Recor
   ];
 }
 
+/**
+ * What the user or their organisation turned off, with why. `noSafeguards` says why nobody gets the mode with Puffin's
+ * safeguards, which would be a way around an Auto that was turned off. So too when that of the organisation cannot be read.
+ */
+async function offFor(program: ClaudeProgram, dataFolder: string) {
+  // `claude` holds to it itself. This is only to say why, so a failure takes nothing away.
+  const byOrganisation = await modesTurnedOffByOrganisation(dataFolder).catch((error: unknown) => (logFault('looking what the organisation turned off in Claude Code', error), null));
+  const off = [
+    ...(byOrganisation ?? []).map((modeId) => ({ modeId, reason: 'Your organisation turned this off for Claude Code.' })),
+    ...modesTurnedOff(program.env).filter((modeId) => !byOrganisation?.includes(modeId)).map((modeId) => ({ modeId, reason: 'You turned this off in your Claude settings.' })),
+  ];
+  const hasNoAuto = off.some(({ modeId }) => modeId === 'auto');
+  const noSafeguards = hasNoAuto ? [AUTO_TURNED_OFF] : byOrganisation === null ? [{ modeId: 'guarded', reason: 'Puffin could not see whether your organisation turned Auto off.' }] : [];
+  return { off, hasNoAuto, noSafeguards };
+}
+
 /** What `claude` offers this user. */
 const modelsOf = (program: ClaudeProgram, dataFolder: string, process: (pid: number) => void) =>
   askClaude(program, dataFolder, process, async (session): Promise<{ models: AgentModel[]; names: Map<string, string>; subscription: Subscription | undefined; hasKey: boolean }> => {
     const [found, subscription, { tokenSource = 'none', apiKeySource = 'none' }] = await Promise.all([session.supportedModels(), subscriptionOf(session), session.accountInfo()]);
-    // `claude` holds to it itself. This is only to say why, so a failure takes nothing away.
-    const byOrganisation = await modesTurnedOffByOrganisation(dataFolder).catch((error: unknown) => (logFault('looking what the organisation turned off in Claude Code', error), [] as string[]));
-    const off = [
-      ...byOrganisation.map((modeId) => ({ modeId, reason: 'Your organisation turned this off for Claude Code.' })),
-      ...modesTurnedOff(program.env).filter((modeId) => !byOrganisation.includes(modeId)).map((modeId) => ({ modeId, reason: 'You turned this off in your Claude settings.' })),
-    ];
-    const withoutAuto: AgentModel['withoutModes'] = off.some(({ modeId }) => modeId === 'auto') ? [] : [{ modeId: 'auto', reason: 'Claude Code does not offer Auto for this model.' }];
+    const { off, hasNoAuto, noSafeguards } = await offFor(program, dataFolder);
+    /** Why a model has no Auto, and whether it gets the mode with Puffin's safeguards instead. */
+    const autoOf = (hasIt: boolean): AgentModel['withoutModes'] => {
+      if (hasNoAuto) return noSafeguards;
+      if (hasIt) return [HAS_OWN_AUTO];
+      return [{ modeId: 'auto', reason: 'Claude Code does not offer Auto for this model.' }, ...noSafeguards];
+    };
     const models = found.map((model) => ({
       id: model.value,
       name: model.displayName,
       hasPrice: true,
       efforts: (model.supportedEffortLevels ?? []).map((id) => ({ id, name: id === 'xhigh' ? 'Extra high' : capital(id) })),
       defaultEffortId: null, // `claude` does not say; without a choice it uses its own.
-      withoutModes: [...off, ...(model.supportsAutoMode ? [] : withoutAuto)],
+      withoutModes: [...off, ...autoOf(Boolean(model.supportsAutoMode))],
     }));
     // “Default” comes first, and is the same model as one with a name.
     const names = new Map(found.map((model) => [model.resolvedModel ?? model.value, model.displayName]));
@@ -801,8 +883,6 @@ interface Extra {
   told(text: string): void;
 }
 
-const NO_CHECKPOINT = 'There is no checkpoint, so you cannot get back what this changes.';
-const WORKTREE_REASON = 'This is another worktree, and checkpoints do not hold what is in it. A yes counts for all of it until the turn ends.';
 
 /**
  * Looks at every tool call, also those of helper agents and skills, before `claude` decides. Without
@@ -810,6 +890,10 @@ const WORKTREE_REASON = 'This is another worktree, and checkpoints do not hold w
  * only adds a question before a push, a post and a change of what a hook starts. With the sandbox it
  * asks what the sandbox cannot stop, and lets the rest run. Full access asks nothing. Rules that deny
  * always hold.
+ *
+ * In the Auto of `claude` itself this asks nothing of its own and judges nothing: only what the user set
+ * holds (`refusal`, and with the sandbox what keeps it closed), and what `claude` asks is shown. In
+ * "guarded" its safeguards say what is asked, and the rest runs.
  */
 export class Guard {
   /** Worktrees in which the user agreed to work without a checkpoint. */
@@ -821,11 +905,9 @@ export class Guard {
   private readonly folders: string[];
   /** What the user allowed for good in this turn, by folder. Only with several repositories. */
   private readonly allowed = new Map<string, string[]>();
-  /** With these `claude` does not judge a command in Auto. */
-  private readonly rulesInAuto: string[];
 
   constructor(
-    private readonly turn: Pick<Work, 'repositories' | 'folder' | 'hasCheckpoint' | 'sandbox' | 'modeId' | 'isAlone' | 'isLook' | 'files'>,
+    private readonly turn: Pick<Work, 'repositories' | 'folder' | 'hasCheckpoint' | 'sandbox' | 'modeId' | 'isAlone' | 'isLook' | 'unattended' | 'files' | 'isSafeguardOn'>,
     private readonly dataFolder: string,
     private readonly places: Places,
     private readonly events: TurnEvents,
@@ -836,9 +918,21 @@ export class Guard {
   ) {
     this.folders = turn.repositories.map(({ folder }) => folder);
     this.lastFolder = turn.folder;
-    this.rulesInAuto = [...checkedSettings(env, turn.repositories.flatMap(({ settings }) => settings)).permissions.allow, ...turn.repositories.flatMap(({ allowRules }) => allowRules)];
+    this.beganOpen = seesOwnData(turn);
     if (this.folders.length > 1) for (const { folder, settings, allowRules } of turn.repositories) this.allowed.set(folder, [...projectSettings(env, settings).permissions.allow, ...allowRules]);
   }
+
+  /** The Auto of `claude`. A run that Puffin starts by itself is none that the user chose. */
+  private get isOwnCheck() {
+    return this.mode.id === 'auto' && !this.turn.isAlone;
+  }
+
+  private get seesOwnData() {
+    return seesOwnData({ ...this.turn, modeId: this.mode.id });
+  }
+
+  /** Whether the turn began with Puffin's data open. Then `claude` has no rules of its own that keep a search out of it. */
+  private readonly beganOpen: boolean;
 
   /** The repository that something belongs to: by the file, by where a command works, or else where it starts. */
   private repositoryFor(name: string, input: ToolInput, cwd: string): TurnRepository {
@@ -863,13 +957,16 @@ export class Guard {
     if (this.mode.id === 'full' || name === 'ExitPlanMode' || name === 'AskUserQuestion') return {};
     const path = name === 'Read' ? pathOf(this.turn.folder, input) : null;
     if (path !== null && isGiven(this.turn.files, path)) return decide('allow');
-    const reason = await this.mustAsk(name, input, hook.cwd, this.mode.id, { isHelper: Boolean(hook.agent_id) }).catch((error: unknown) => {
+    const reason = await this.mustAsk(name, input, hook.cwd, this.mode.id, Boolean(hook.agent_id)).catch((error: unknown) => {
       logFault('checking what an agent wants to do', error);
       return 'Puffin could not check what this changes.';
     });
     this.asked.get(hook.tool_use_id)!.reason = reason;
     if (reason) return decide('ask', reason);
-    if (isOurs(name)) return decide('allow');
+    // In Auto the check of `claude` judges a tool of a plugin or of the browser too, so nothing is said here.
+    if (isOurs(name)) return this.isOwnCheck && asksItself(name) ? {} : decide('allow');
+    // What no safeguard is about runs. Deny and ask rules of the user count all the same.
+    if (this.mode.id === 'guarded') return decide('allow');
     if (['ask', 'edits'].includes(this.mode.id) && this.isAllowed(name, input, hook.cwd)) return decide('allow');
     if (!this.turn.sandbox) return {};
     // The user may have gone to a stricter mode since the sandbox was told to let commands run.
@@ -885,7 +982,7 @@ export class Guard {
   beforeSkillCommand: HookCallback = async (hook) => {
     if (hook.hook_event_name !== 'PreSkillShellCommand') return {};
     const input = hook.tool_input as ToolInput;
-    const reason = this.refusal('Bash', input, hook.cwd) ?? (this.mode.id === 'full' ? null : await this.mustAsk('Bash', input, hook.cwd, this.mode.id, { isJudged: false }));
+    const reason = this.refusal('Bash', input, hook.cwd) ?? (this.mode.id === 'full' ? null : await this.mustAsk('Bash', input, hook.cwd));
     return reason ? { hookSpecificOutput: { hookEventName: 'PreSkillShellCommand', permissionDecision: 'deny', permissionDecisionReason: reason } } : {};
   };
 
@@ -900,7 +997,8 @@ export class Guard {
       const { reason, helper, cwd } = this.asked.get(toolUseID) ?? { reason: null, helper: null, cwd: this.lastFolder };
       const where = this.repositoryFor(name, input, cwd);
       if (name === 'ExitPlanMode') return await this.showPlan(input, helper);
-      if (this.mode.id === 'full' || isOurs(name)) return { behavior: 'allow', updatedInput: input }; // Those ask by themselves, with what they really do.
+      // Those ask by themselves, with what they really do. In Auto `claude` can want a yes for one of a plugin too.
+      if (this.mode.id === 'full' || (isOurs(name) && !(this.isOwnCheck && asksItself(name)))) return { behavior: 'allow', updatedInput: input };
       const isPlanning = this.mode.id === 'plan';
       if (isPlanning && changedFile(folder, name, input) !== null) return { behavior: 'deny', message: 'You are planning: change no files. Write the plan in the plan file, and use ExitPlanMode when it is ready.' };
       const refused = autoModeUnchecked ? this.autoCheck.refusal() : null;
@@ -915,7 +1013,7 @@ export class Guard {
       const isSure = !beside.length || (offer !== null && isAllowed(offer.rules, where.folder, this.folders, name, input, cwd));
       const onChosen = () => void (beside.length ? this.allowed.get(where.folder)!.push(...offer!.rules) : kept.push({ ...offer!.update, destination: 'session' }));
       const always = offer && isSure ? { rule: offer.words, rules: offer.rules, onChosen } : null;
-      const allowed = await events.approve({ title, detail: approvalDetail(folder, input, note, beside), note, reason: why, helper, address, always: always ?? undefined, repositoryId: where.id, inAuto: !address && (await this.isForAuto(name, input, cwd)), byAgent: !reason && !address && !(isPlanning && name === 'Bash'), forChat: (helper === null && (await this.forChat(input, cwd, where))) || undefined });
+      const allowed = await events.approve({ title, detail: approvalDetail(folder, input, note, beside), note, reason: why, helper, address, always: always ?? undefined, repositoryId: where.id, inAuto: !address && !this.isOwnCheck && (await this.isForAuto(name, input, cwd)), byAgent: !reason && !address && !(isPlanning && name === 'Bash'), forChat: (helper === null && (await this.forChat(input, cwd, where))) || undefined });
       if (!allowed) return { behavior: 'deny', message: REFUSED };
       const worktree = this.worktreeOf(name, input);
       if (worktree) this.agreed.add(worktree);
@@ -951,6 +1049,14 @@ export class Guard {
     return isInCopy && !(name === 'Glob' && typeof input.pattern === 'string' && /^[/~]|\.\./.test(input.pattern)) ? null : 'Puffin lets you work by itself, so you can only read and change what is in your copy.';
   }
 
+  /** A search that looks in Puffin's data or kept files. After a mode that was open, also one that would pass through them. */
+  private searchesOwnData(name: string, input: ToolInput): boolean {
+    const searched = searchedBy(this.turn.folder, name, input);
+    if (searched === null) return false;
+    const data = realPath(this.dataFolder);
+    return namesKeptPlace(searched) || isInside(data, searched) || (this.beganOpen && [data, ...otherKeptPlaces([])].some((place) => isInside(searched, place)));
+  }
+
   /** What never happens, whatever the user would say, with what the agent can do instead. */
   private refusal(name: string, input: ToolInput, cwd: string): string | null {
     const alone = this.turn.isAlone ? this.refusalAlone(name, input) : null;
@@ -960,8 +1066,8 @@ export class Guard {
     const changes = (place: string) => (file !== null && isInside(place, file)) || (command !== null && changesIn(command, cwd, place));
     const closed = this.turn.repositories.find((one) => one.access === 'read' && changes(one.repository ?? one.folder));
     if (closed) return `The user lets you only read ${closed.name}. Change nothing in it.`;
-    if (reaches(this.dataFolder, this.turn.folder, input) || (command !== null && namesKeptPlace(command)) || (file !== null && namesKeptPlace(file))) return 'This is Puffin’s own data. It is not for agents.';
     const path = pathOf(this.turn.folder, input);
+    if (!this.seesOwnData && (reaches(realPath(this.dataFolder), this.turn.folder, input) || (command !== null && (namesKeptPlace(command) || namesOwnData(command, cwd, [realPath(this.dataFolder), this.dataFolder]))) || (path !== null && namesKeptPlace(path)) || this.searchesOwnData(name, input))) return OWN_DATA;
     const given = (path !== null && refusesFile(this.turn.files, path, file !== null)) || (command !== null && refusesCommand(this.turn.files, command, cwd));
     if (given) return given;
     if (input.isolation !== undefined) return 'Helper agents work in the same folder here. Leave out isolation.';
@@ -973,39 +1079,69 @@ export class Guard {
   }
 
   /** Why a call has to be asked, whatever `claude` itself thinks of it. */
-  private async mustAsk(name: string, input: ToolInput, cwd: string, modeId = this.mode.id, { /** In Auto, `claude` looks at it when this does not ask. */ isJudged = modeId === 'auto', isHelper = false } = {}): Promise<string | null> {
+  private async mustAsk(name: string, input: ToolInput, cwd: string, modeId = this.mode.id, isHelper = false): Promise<string | null> {
     const { folder, repositories, hasCheckpoint, sandbox } = this.turn;
+    if (modeId === 'guarded') return this.safeguarded(name, input, cwd, isHelper);
     const inAny = (check: (one: string) => string | null) => (this.folders.some((one) => check(one) === null) ? null : check(folder));
     const { hookScripts, closed } = this.places;
     const file = changedFile(folder, name, input);
-    if (file && hookScripts.some((path) => isInside(path, file))) return HOOK_REASON;
+    // What the sandbox holds for commands, held for the tools that read and change files too.
+    const pastSandbox = () =>
+      (file && hookScripts.some((path) => isInside(path, file)) ? HOOK_REASON : null)
+      ?? (file && modeId === 'plan' && isInside(this.extra.plans, file) ? null : (inAny((one) => leavesFolder(one, name, input)) ?? inAny((one) => readsKeys(one, name, input))));
+    const isClosed = file !== null && closed.some((path) => isInside(path, file));
+    // In the Auto of `claude` only what the user set holds: with the sandbox, what keeps it closed.
+    if (modeId === 'auto' && !this.turn.isAlone) {
+      if (!sandbox) return null;
+      if (name === 'WebFetch' || name === 'SandboxNetworkAccess') return ADDRESS_REASON;
+      return pastSandbox() ?? (isClosed ? SETTINGS_REASON : null);
+    }
     const command = typeof input.command === 'string' ? input.command : null;
     const isOfOthers = command !== null && repositories.some((one) => one.isOfOthers) && whatItDoes(command, cwd, []) !== 'reads';
+    if (file && hookScripts.some((path) => isInside(path, file))) return HOOK_REASON;
     if (!sandbox) {
       const sending = command === null ? null : sendsSomething(command);
-      if (isCertain(sending) && !(isJudged && !isHelper && (await isChosen(this.chatRules, command!, cwd, this.folders)))) return `${sending.reason} ${SENDS_REASON}`;
-      // What nobody can tell from the words is for the check of `claude` itself, when it does check it.
-      if (sending?.kind === 'maybe' && (!isJudged || skipsCheck(this.rulesInAuto, command!))) return isJudged ? `${sending.reason} A rule in your settings lets it run without the check of Auto.` : sending.reason;
+      if (isCertain(sending)) return `${sending.reason} ${SENDS_REASON}`;
+      if (sending?.kind === 'maybe') return sending.reason;
       if (command !== null && changesOneOf(hookScripts, command, cwd)) return HOOK_REASON;
       if (this.isTheirs(command, file, cwd)) return THEIRS_REASON;
       if (isOfOthers) return OTHERS_REASON;
-      return modeId === 'auto' ? null : this.losesWork(command, file, cwd);
+      return this.losesWork(command, file, cwd);
     }
 
     if (name === 'WebFetch' || name === 'SandboxNetworkAccess') return ADDRESS_REASON;
     const agreed = [...this.agreed];
     if (command !== null) return sendsSomething(command)?.reason ?? (isOfOthers ? OTHERS_REASON : null) ?? (hasCheckpoint ? await firstOf(repositories, (repository) => destroys(command, cwd, repository, agreed)) : null);
     if (file && modeId === 'plan' && isInside(this.extra.plans, file)) return null;
-    const reason = inAny((one) => leavesFolder(one, name, input)) ?? inAny((one) => readsKeys(one, name, input));
+    const reason = pastSandbox();
     if (reason) return reason;
     if (this.worktreeOf(name, input)) return WORKTREE_REASON;
-    if (file && closed.some((path) => isInside(path, file))) return 'Git or another project reads its settings here, and those can run commands.';
+    if (isClosed) return SETTINGS_REASON;
     return file && hasCheckpoint ? firstOf(repositories, (repository) => destroysFiles(repository, [file], agreed)) : null;
   }
 
-  /** What the user can allow for this chat, with a push or a post in Auto. */
+  /** With Puffin's safeguards: why this asks, or null when it runs. */
+  private async safeguarded(name: string, input: ToolInput, cwd: string, isHelper: boolean): Promise<string | null> {
+    const { folder, repositories, sandbox, isSafeguardOn } = this.turn;
+    if (name === 'WebFetch' || name === 'SandboxNetworkAccess') return sandbox ? ADDRESS_REASON : null;
+    const around: Surroundings = { repositories, hookScripts: this.places.hookScripts, closed: this.places.closed, worktrees: this.places.worktrees, agreed: this.agreed };
+    const concerns: Concern[] = [];
+    const file = changedFile(folder, name, input);
+    if (name === 'Bash') {
+      if (typeof input.command !== 'string') return UNREADABLE; // Then nothing about it could be checked.
+      // What the user allowed for this chat is for the agent they talk to.
+      const isAllowedInChat = !isHelper && (await isChosen(this.chatRules, input.command, cwd, this.folders));
+      concerns.push(...(await commandConcerns(input.command, cwd, around)).filter(({ id }) => !isAllowedInChat || (id !== 'push' && id !== 'post')));
+    } else if (file) concerns.push(...(await fileConcerns([file], around)));
+    else if (name.startsWith('mcp__') && !isOurs(name)) concerns.push({ id: 'tools', reason: TOOL_REASON });
+    const keys = this.folders.some((one) => readsKeys(one, name, input) === null) ? null : readsKeys(folder, name, input);
+    if (keys) concerns.push({ id: 'outside', reason: keys });
+    return askedBy(concerns, isSafeguardOn);
+  }
+
+  /** What the user can allow for this chat, with a push or a post in "guarded". */
   private async forChat({ command }: ToolInput, cwd: string, { chatRules }: TurnRepository): Promise<Always | null> {
-    if (this.mode.id !== 'auto' || this.turn.sandbox || !chatRules || typeof command !== 'string') return null;
+    if (this.mode.id !== 'guarded' || this.turn.sandbox || !chatRules || typeof command !== 'string') return null;
     const choice = await choiceFor(command, cwd, this.folders).catch(() => null);
     return choice && { rule: choice.words, rules: choice.rules, onChosen: () => void chatRules.push(...choice.rules) };
   }
@@ -1015,9 +1151,8 @@ export class Guard {
     return this.turn.repositories.flatMap(({ chatRules }) => chatRules ?? []);
   }
 
-  /** Whether `claude` would judge this by itself in Auto. Of a tool of another server nobody knows whether it sends something. */
+  /** Whether this would not be asked in Auto, where the check of `claude` judges it. */
   private async isForAuto(name: string, input: ToolInput, cwd: string): Promise<boolean> {
-    if (name.startsWith('mcp__') || (typeof input.command === 'string' && sendsSomething(input.command))) return false;
     return (await this.mustAsk(name, input, cwd, 'auto').catch(() => 'not known')) === null;
   }
 
@@ -1098,7 +1233,7 @@ export class TurnReader {
   private messageId = '';
   /** Messages whose text came in pieces, so that it is not shown again as a whole. */
   private readonly streamed = new Set<string>();
-  private readonly steps = new Map<string, ReturnType<typeof describeTool> & { helper: string | null }>();
+  private readonly steps = new Map<string, ReturnType<typeof describeTool> & { helper: string | null; /** The call that asked the helper which does this. */ parent: string | null; /** It was not told how it ended. */ isOpen: boolean }>();
   /** The kind of helper agent, by the id of the call that started it. */
   private readonly helpers = new Map<string, string>();
   private readonly used = new Map<string, Omit<Usage, 'dollars'>>();
@@ -1141,7 +1276,7 @@ export class TurnReader {
       const step = describeTool(this.folder, block.name, block.input as ToolInput, this.beside);
       if (step.hidden) continue;
       if (block.name === 'Agent' || block.name === 'Task') this.helpers.set(block.id, helperName(block.input as ToolInput));
-      this.steps.set(block.id, { ...step, helper });
+      this.steps.set(block.id, { ...step, helper, parent: parent_tool_use_id, isOpen: true });
       this.show(block.id, 'working', null);
     }
   }
@@ -1154,7 +1289,10 @@ export class TurnReader {
   toolResults({ message }: Pick<SDKUserMessage, 'message'>) {
     if (typeof message.content === 'string') return;
     for (const block of message.content) {
-      if (block.type === 'tool_result') this.show(block.tool_use_id, block.is_error ? 'failed' : 'done', outputOf(block.content));
+      if (block.type !== 'tool_result') continue;
+      this.show(block.tool_use_id, block.is_error ? 'failed' : 'done', outputOf(block.content));
+      // A helper that was ended tells nothing more of what it was doing.
+      if (this.helpers.has(block.tool_use_id)) for (const [id, step] of this.steps) if (step.parent === block.tool_use_id && step.isOpen) this.show(id, 'failed', 'The helper agent ended before this finished.');
     }
   }
 
@@ -1179,7 +1317,8 @@ export class TurnReader {
     return { now, from, used };
   }
 
-  result(result: SDKResultMessage, events: TurnEvents) {
+  /** With `isCut`, Puffin ended what it was doing, to give it a message of the user. That is no failure. */
+  result(result: SDKResultMessage, events: TurnEvents, isCut = false) {
     if (Object.keys(result.modelUsage).length && this.before) {
       const { now, from, used } = this.since(this.before, result.modelUsage, result.total_cost_usd);
       this.dollars = used.dollars;
@@ -1191,6 +1330,7 @@ export class TurnReader {
       events.session(null);
       throw new ProblemError('agent-failed', 'Claude Code no longer has the memory of this chat.', 'Choose Continue to go on without it.');
     }
+    if (isCut) return;
     if (this.failure) throw problemFor(this.failure.error, this.failure.text, this.full);
     // It also says so when the check of Auto gave no verdict on a command. That one was refused, and its step says so; the turn itself ended well.
     // One is enough, whatever else was refused: a no of the user or of Puffin never makes a report an error. A real failure is the `failure` above, or says how it ended.
@@ -1203,7 +1343,9 @@ export class TurnReader {
 
   private show(id: string, state: 'working' | 'done' | 'failed', output: string | null) {
     const step = this.steps.get(id);
-    if (step) this.events.step(id, { action: step.action, title: step.title, detail: step.detail, note: step.note, helper: step.helper, output, state });
+    if (!step) return;
+    step.isOpen = state === 'working';
+    this.events.step(id, { action: step.action, title: step.title, detail: step.detail, note: step.note, helper: step.helper, ...(this.helpers.has(id) && { isHelper: true }), output, state });
   }
 
   /** Dollars follow at the end, when `claude` reports them. */
@@ -1237,7 +1379,7 @@ function problemFor(error: NonNullable<SDKAssistantMessage['error']>, text: stri
 
 /** What the user says, as the stream that the SDK reads. */
 class MessageQueue {
-  private readonly waiting: { text: string; ofUser: string[] }[] = [];
+  private readonly waiting: { text: string; ofUser: string[]; priority: 'now' | 'next' }[] = [];
   /** What `claude` was given and did not show to have yet. */
   private readonly given = new Map<string, string[]>();
   private isHeld = false;
@@ -1257,8 +1399,8 @@ class MessageQueue {
   }
 
   /** With what the engine gave us of it, each as it came. */
-  add(text: string, ofUser = [text]) {
-    this.waiting.push({ text, ofUser });
+  add(text: string, ofUser = [text], priority: 'now' | 'next' = 'next') {
+    this.waiting.push({ text, ofUser, priority });
     this.wake();
   }
 
@@ -1298,7 +1440,7 @@ class MessageQueue {
         this.waiting.shift();
         const uuid = randomUUID();
         this.given.set(uuid, next.ofUser);
-        yield { type: 'user', uuid, message: { role: 'user', content }, parent_tool_use_id: null, priority: 'next' };
+        yield { type: 'user', uuid, message: { role: 'user', content }, parent_tool_use_id: null, priority: next.priority };
       } else await new Promise<void>((resolve) => (this.wake = resolve));
     }
   }

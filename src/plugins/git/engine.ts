@@ -97,7 +97,7 @@ export const gitWith = (paces: Paces) => ({
     const trial: Trial = new Trial(tools, (repositoryId) => pulls.settingsOf(repositoryId), () => pulls.changed());
     const others: Others = new Others(tools, reviews, () => pulls, atOnce, trial, paces.again, (url) => approvals.look(url));
     const approvals: Approvals = new Approvals(tools, reviews, () => others, trial, () => pulls);
-    const merges: Merges = new Merges(tools, () => pulls);
+    const merges: Merges = new Merges(tools, () => pulls, watching);
 
     const seenOf = ({ branch, number, url, head }: Facts, state: 'open' | 'merged' | 'closed') => ({ branch, number, url, state, head });
     /** The chats that made these pull requests say how they are. */
@@ -106,7 +106,7 @@ export const gitWith = (paces: Paces) => ({
       seen: ({ repositoryId }, all) => host.pullsSeen(repositoryId, all.filter(({ isMine }) => isMine).map((one) => seenOf(one, 'open'))),
       gone: ({ repositoryId }, facts, state) => host.pullsSeen(repositoryId, [seenOf(facts, state)]),
     };
-    const pulls: AllPulls = new AllPulls(tools, paces.list ?? LIST_PACES, [watching, others, trial, approvals, merges, forChats], (url) => pullRequests.madeBy(url), { stopsOf: trial.stopsOf, mergeOf: merges.mergeOf, blockedOf: merges.blockedOf, mergedAt: merges.mergedAt });
+    const pulls: AllPulls = new AllPulls(tools, paces.list ?? LIST_PACES, [watching, others, trial, approvals, merges, forChats], (url) => pullRequests.madeBy(url), { stopsOf: trial.stopsOf, mergeOf: merges.mergeOf, blockedOf: merges.blockedOf, autoOf: merges.autoOf, hasAuto: merges.auto.isIn, mergedAt: merges.mergedAt });
     const byHand = new ByHand(tools, async (url) => {
       const known = pulls.find(url);
       if (known) return { at: known.place.at, number: known.facts.number, repositoryId: known.place.repositoryId };
@@ -447,6 +447,7 @@ export const gitWith = (paces: Paces) => ({
           return {};
         },
         mergePull: (given) => merges.merge(given).then(() => ({})),
+        setAutoMerge: (given) => merges.auto.set(given).then(() => ({})),
         leaveMerge: ({ url, commit }) => {
           merges.leave(url, commit);
           return {};
@@ -482,10 +483,11 @@ export const gitWith = (paces: Paces) => ({
       running: () => [...new Set([...busy].map(({ what }) => what)), ...watching.running(), ...pulls.running()],
       pullOf: (repositoryId, branch, url, first) => pullRequests.of(repositoryId, branch, url, first),
       withOther: (chatId, to) => watching.withOther(chatId, to) || others.withOther(chatId, to),
-      inProject: (projectId) => [...watching.inProject(projectId), ...pulls.inProject(projectId)],
+      inProject: (projectId) => [...watching.inProject(projectId), ...pulls.inProject(projectId), ...merges.auto.inProject(projectId)],
       onProject: (projectId, change) => {
         watching.onProject(projectId, change);
         pulls.onProject(projectId, change);
+        merges.auto.onProject(projectId, change);
       },
       waits: () => {
         const watched = watching.waiting(); // One sign-in is enough for both.

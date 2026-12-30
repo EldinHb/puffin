@@ -1,5 +1,5 @@
 import type { Problem } from './problem.ts';
-import type { Agent, AgentMode, ResultItem, Task, WorkerMode } from './records.ts';
+import type { Agent, AgentMode, AgentModel, ResultItem, Task, WorkerMode } from './records.ts';
 import { teamAsks, type ChatState } from './state.ts';
 import { resultStatus, waitWords, type Status } from './status.ts';
 
@@ -102,15 +102,18 @@ export const progressOf = (chat: ChatState) => {
 /** What the user reads before workers get Full access. The yes to it is `agreesToFull`. */
 export const TEAM_FULL_ACCESS = 'Everyone who changes files will do anything without asking, also push, post under your name and change files outside their own copy. Several can work at the same time. Puffin cannot take back what they do outside their copies.';
 
-/** From the careful one. Each falls back to those before it, and Full access never to Auto: the user did not choose that. */
-const INSTEAD: Record<WorkerMode, WorkerMode[]> = { ask: ['ask'], edits: ['edits', 'ask'], auto: ['auto', 'edits', 'ask'], full: ['full', 'edits', 'ask'] };
+/** From the careful one. Each falls back to those before it, and none to a freer one: the user did not choose that. */
+const INSTEAD: Record<WorkerMode, WorkerMode[]> = { ask: ['ask'], edits: ['edits', 'ask'], auto: ['auto', 'edits', 'ask'], guarded: ['guarded', 'edits', 'ask'], full: ['full', 'edits', 'ask'] };
+
+/** `turnedOff`: what is off at this moment whatever the model, also for one that is not in the list any more. */
+type Offer = Pick<Agent, 'modes' | 'models'> & { turnedOff?: AgentModel['withoutModes'] };
 
 /**
  * The mode that a worker of this agent gets when the user chooses how much workers ask: that kind, or
  * else one that asks more. Null when the agent has none of those. Say it when `kind` differs.
  */
-export function workerMode({ modes, models }: Pick<Agent, 'modes' | 'models'>, modelId: string, wanted: WorkerMode): AgentMode | null {
-  const without = models.find(({ id }) => id === modelId)?.withoutModes ?? [];
+export function workerMode({ modes, models, turnedOff = [] }: Offer, modelId: string, wanted: WorkerMode): AgentMode | null {
+  const without = [...turnedOff, ...(models.find(({ id }) => id === modelId)?.withoutModes ?? [])];
   for (const kind of INSTEAD[wanted]) {
     const mode = modes.find((one) => one.kind === kind && !without.some(({ modeId }) => modeId === one.id));
     if (mode) return mode;
@@ -118,11 +121,11 @@ export function workerMode({ modes, models }: Pick<Agent, 'modes' | 'models'>, m
   return null;
 }
 
-const KIND_NAMES: Record<WorkerMode, string> = { ask: 'Ask', edits: 'Accept edits', auto: 'Auto', full: 'Full access' };
+const KIND_NAMES: Record<WorkerMode, string> = { ask: 'Ask', edits: 'Accept edits', auto: 'Auto', guarded: 'Auto with Puffin’s safeguards', full: 'Full access' };
 
 /** Why a worker with this model cannot have it, in words. Null when it can. */
-export function whyNotWorkerMode({ name, modes, models }: Pick<Agent, 'name' | 'modes' | 'models'>, modelId: string, wanted: WorkerMode): string | null {
-  const without = models.find(({ id }) => id === modelId)?.withoutModes ?? [];
+export function whyNotWorkerMode({ name, modes, models, turnedOff = [] }: Offer & Pick<Agent, 'name'>, modelId: string, wanted: WorkerMode): string | null {
+  const without = [...turnedOff, ...(models.find(({ id }) => id === modelId)?.withoutModes ?? [])];
   const mode = modes.find(({ kind }) => kind === wanted);
   if (!mode) return `${name} does not have ${KIND_NAMES[wanted]}.`;
   return without.find(({ modeId }) => modeId === mode.id)?.reason ?? null;

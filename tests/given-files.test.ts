@@ -10,6 +10,8 @@ test.each([
   [`ls ${files.all}`, true], [`cat ${files.all}/*/a/logo.png`, true], [`cat ${files.all}/chat-2/a/x`, true], [`cat ${files.folder}2/a/x`, true], [`grep -r x ${files.all}/`, true],
   [`echo x > ${own}`, true], [`rm -r ${files.folder}`, true], [`mv ${own} .`, true], [`cd ${files.folder}/a && rm logo.png`, true], [`touch ${files.folder}/a/new`, true],
   [`ls ${files.all}-other/x`, false],
+  // A Mac's disk does not tell capitals apart.
+  [`cat ${files.all.toUpperCase()}/chat-2/a/x`, true], [`ls /Data/Puffin-Files`, true], [`cat ${files.folder.toUpperCase()}/a/logo.png`, false],
 ])('%s', (command, isRefused) => {
   expect(refusesCommand(files, command, '/work') !== null).toBe(isRefused);
   expect(refusesCommand(undefined, command, '/work')).toBeNull();

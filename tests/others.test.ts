@@ -110,16 +110,16 @@ test('a copy with the work of others has their commit, and nothing of the projec
   expect(read('.env')).toBe('secret');
 });
 
-test.each(['edits', 'ask', 'auto'])('in the mode %s a command that can run their code asks, also with a rule that allows it', async (modeId) => {
+test.each(['edits', 'ask', 'guarded', 'auto'])('in the mode %s a command that can run their code asks, also with a rule that allows it, but in Auto the agent judges it', async (modeId) => {
   const asked: string[] = [];
   const repository = { id: 'one', name: 'garden', folder: project, origin: project, repository: project, access: 'read' as const, hasCheckpoint: true, allowRules: ['npm test'], isOfOthers: true };
   const turn = { repositories: [repository], sandbox: false, places: { worktrees: [], closed: [] }, hookScripts: [], hasToken: false };
   const events = { approve: ({ detail, reason }: { detail: string; reason: string | null }) => (asked.push(`${detail}: ${reason}`), Promise.resolve(true)) };
-  const codex = new CodexGuard(turn, join(home, 'data'), modeId, events, () => Promise.resolve());
+  const codex = new CodexGuard(turn, join(home, 'data'), modeId, events);
   const call = (command: string) => codex.before({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, tool_use_id: command, cwd: project });
   const commands = ['git diff HEAD~1 HEAD', 'cat a.txt', 'npm test'];
   for (const command of commands) await call(command);
-  const once = [expect.stringMatching(/^npm test: The code in this copy is from someone else/)];
+  const once = modeId === 'auto' ? [] : [expect.stringMatching(/^npm test: The code in this copy is from someone else/)];
   expect(asked.splice(0)).toEqual(once);
   const antigravity = new AntigravityGuard(turn, join(home, 'data'), modeId, events, 'count', { allow: [], deny: [], denyElsewhere: [], ask: [] }, () => 'helper');
   for (const CommandLine of commands) await antigravity.before({ id: CommandLine, name: 'run_command', args: { CommandLine }, cwd: project, helper: null });

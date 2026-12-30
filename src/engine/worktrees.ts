@@ -18,7 +18,7 @@ import { afterNewBranch, type BranchPlace } from './chat-branches.ts';
 import { HalfDoneError, type Accepted, type BranchChanges, type BranchFile, type Copies, type Finished, type PullOf, type Quiet, type Recovered, type Stands, type TellSaved, type Unsaid } from './copies.ts';
 import { gitPlacesOf, runsOwnHook } from './folder.ts';
 import { finder, LIMITS, hideListed, ignoredThen, listedIn, listNow, notesOnListed, numbersIn, walkCopies, walkTheirs, withListed, withoutListed, type Elsewhere, type Large, type Listed, type Numbers, type Walked } from './from-before.ts';
-import { capture, changedFiles, checkpointCommit, deleteCheckpoint, entriesOf, fillWorktree, git, GitError, gitFoldersOf, inOneCase, isBinaryText, isSameEntry, linkTo, orElse, putWorktree, replaceKept, repositoryOf, uncommittedIn, withEntries, withEntriesOf, withoutSubmodules, type Entry } from './git.ts';
+import { asOneOperation, capture, changedFiles, checkpointCommit, deleteCheckpoint, entriesOf, fillWorktree, git, GitError, gitFoldersOf, inOneCase, isBinaryText, isSameEntry, linkTo, orElse, putWorktree, replaceKept, repositoryOf, uncommittedIn, withEntries, withEntriesOf, withoutSubmodules, type Entry } from './git.ts';
 import type { Job, Put, SetUp, TeamPut } from './jobs.ts';
 import { countDays } from './days.ts';
 import { deleteKept, digestOf, emptyKept, identityOf, ifMissing, isProven, isWithin, keptIn, keptPlaceOf, moveAside, stays, type About } from './kept.ts';
@@ -114,6 +114,11 @@ export class Worktrees implements Copies {
     private readonly queue = new Queue(),
   ) {
     this.looks = new BranchLooks(store);
+    // Each of these is one operation (`asOneOperation`), so that what stays the same is asked of git once in it.
+    for (const name of ['create', 'refill', 'begin', 'afterSetup', 'finish', 'stand', 'getNewer', 'accept', 'finishAccepts', 'startTask', 'withoutTask', 'bringUp', 'beforeTests', 'takeIn', 'update', 'throwAway', 'bringBack', 'rewind', 'undoRewind'] as const) {
+      const work = (this[name] as (...given: never[]) => Promise<unknown>).bind(this);
+      Object.assign(this, { [name]: (...given: never[]) => asOneOperation(() => work(...given)) });
+    }
   }
 
   areFor(_: Chat, repositories: Repository[]) {

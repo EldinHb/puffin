@@ -11,20 +11,23 @@ import { doTake, stateOfTake, tidyAfter, TornError, undoing } from '../src/engin
 import { commits, copy, folder, git, gitIn, problemOf, room, take, template, write } from './take-project.ts';
 
 // On a computer that is too busy, a git command does not start. That is no answer, and never “there is none”:
-// of each piece of work every git command fails once like that, and then all of it is done, or nothing.
+// of each piece of work a git command fails once like that, and then all of it is done, or nothing. Of each command
+// the first and the last call of it, and with PUFFIN_EVERY_STEP=1 every call. Where commits or a stash could be lost,
+// every call always.
 
 /** Which steps are commands of git. How many there are can differ a little, so the last can be missed. */
-async function gitSteps(work: () => Promise<unknown>): Promise<number[]> {
+async function gitSteps(work: () => Promise<unknown>, isEveryCall = !!process.env.PUFFIN_EVERY_STEP): Promise<number[]> {
   const names: string[] = [];
   await withFaults({ isEveryGit: true, onStep: (name) => void (name.startsWith('after ') || names.push(name)) }, work);
-  return names.flatMap((name, index) => (name.startsWith('git ') ? [index + 1] : []));
+  const isOuter = (name: string, index: number) => isEveryCall || names.indexOf(name) === index || names.lastIndexOf(name) === index;
+  return names.flatMap((name, index) => (name.startsWith('git ') && isOuter(name, index) ? [index + 1] : []));
 }
 const once = <T>(at: number, work: () => Promise<T>) => withFaults({ at, isCrash: false, code: 'EAGAIN', isEveryGit: true, mayMiss: true }, work);
 /** Does this in a new copy of `start` for every command that can fail. */
-async function atEach(name: string, start: string, work: (place: string) => Promise<unknown>, look: (place: string, result: unknown, at: number) => unknown) {
+async function atEach(name: string, start: string, work: (place: string) => Promise<unknown>, look: (place: string, result: unknown, at: number) => unknown, isEveryCall?: boolean) {
   const whole = join(room, `${name}-whole`);
   copy(start, whole);
-  const steps = await gitSteps(() => work(whole));
+  const steps = await gitSteps(() => work(whole), isEveryCall);
   expect(steps.length).toBeGreaterThan(2);
   await forEach(steps.length, async (number) => {
     const at = steps[number - 1]!;
@@ -194,7 +197,7 @@ test('commits that leave a branch are kept, or the branch stays', { timeout: 600
     const isBack = gitIn(place)('rev-parse', 'HEAD') === commits.from;
     if (!result) expect(isBack, `step ${at}`).toBe(true);
     expect(!isBack || kept(place), `step ${at}`).toBe(true);
-  });
+  }, true);
 });
 
 test('what is kept of a stash and of other branches stays, whatever git could not say', { timeout: 600_000 }, async () => {
@@ -213,7 +216,7 @@ test('what is kept of a stash and of other branches stays, whatever git could no
   await keep();
   const all = refs();
   expect(all.split('\n')).toHaveLength(3);
-  for (const at of await gitSteps(keep)) {
+  for (const at of await gitSteps(keep, true)) {
     await once(at, () => problemOf(keep()));
     expect(refs(), `step ${at}`).toBe(all);
   }

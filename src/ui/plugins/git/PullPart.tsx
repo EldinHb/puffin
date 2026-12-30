@@ -15,6 +15,7 @@ import { AgentChips } from './AgentChips.tsx';
 import { allPulls, FOR_ALL, pause, reviewPull, setOwn } from './all-pulls.ts';
 import { ReviewCard } from './Cards.tsx';
 import { canRead, openSource } from './github.ts';
+import { MergeAbove, MergeInChat } from './MergeCard.tsx';
 import { useItem } from './ProposalTabs.tsx';
 import { useCall } from './proposals.ts';
 import { WatchCard } from './WatchCards.tsx';
@@ -150,7 +151,17 @@ export function PullCard({ chatId, itemId }: { chatId: string; itemId: string })
   const { item, problem } = useItem(`${chatId}/${itemId}`);
   if (problem) return <Notice problem={problem} />;
   if (!item || !('state' in item) || item.state !== 'open') return null;
-  return <AnsweringContext value={HERE}>{item.kind === 'watch' ? <WatchCard item={item} /> : item.kind === 'review' ? <ReviewCard item={item} saysWhich={false} /> : null}</AnsweringContext>;
+  return (
+    <AnsweringContext value={HERE}>
+      {item.kind === 'watch' ? (
+        <MergeAbove value>
+          <WatchCard item={item} />
+        </MergeAbove>
+      ) : item.kind === 'review' ? (
+        <ReviewCard item={item} saysWhich={false} />
+      ) : null}
+    </AnsweringContext>
+  );
 }
 
 /** Below a message that waits because Puffin is sending what an agent did on a pull request. */
@@ -178,9 +189,18 @@ export function WhyItWaits({ round: { isPaused, problem } }: { round: RoundItem 
 }
 
 /** Above the reply box of a chat whose pull request an agent works on. The agent of the chat never gets the words of others. */
-export function PullLine({ chat: { chat, items } }: { chat: ChatState }) {
+export function PullLine({ chat: state }: { chat: ChatState }) {
+  const { chat, items } = state;
   const isAbout = items.some((item) => (item.kind === 'pull-request' && item.drafts.some(({ opened }) => opened)) || item.kind === 'round' || item.kind === 'watch');
-  return isAbout && canRead() ? <LineOf chatId={chat.id} /> : null;
+  return (
+    isAbout &&
+    canRead() && (
+      <>
+        <MergeInChat chat={state} />
+        <LineOf chatId={chat.id} />
+      </>
+    )
+  );
 }
 
 function LineOf({ chatId }: { chatId: string }) {

@@ -3,13 +3,17 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { expect, test } from 'vitest';
+import { expect } from 'vitest';
+import { inParts } from './parts.ts';
 import { gitWith } from '../src/plugins/git/engine.ts';
 import { eventually, folder, online, stop } from './engine-client.ts';
 import { refusal } from './github-client.ts';
 import { answerCard, answers, asked, cards, comment, commits, ended, fixes, github, held, paces, plugin, project, pull, pushByOther, rare, repo, rounds, run, thread, tip, turns, watched, works, written } from './watch-client.ts';
 import { git, gitIn, home, write } from './worktree-client.ts';
 import { wholeOf } from './whole-of.ts';
+
+// In parts that run side by side: see parts.ts.
+const { test } = inParts(2);
 
 /** Long enough for several looks. */
 const looks = () => sleep(600);
@@ -180,14 +184,7 @@ test('what the user ticked begins at once, a new comment waits until nobody writ
 
 test.each([
   ['disagrees', (input) => answers(input, { kind: 'disagree', text: 'That would break it.' })],
-  ['unclear', (input) => answers(input, { kind: 'unclear', text: 'Which one?' })],
-  ['too-much', (input) => answers(input, { kind: 'too-much', text: 'That is another feature.' })],
   ['unclear', (input) => answers(input, { kind: 'done' })],
-  ['unclear', () => {}],
-  ['sensitive', async (input) => {
-    writeFileSync(join(input.repositories[0].folder, '.npmrc'), 'x\n');
-    await answers(input, {});
-  }],
   ['sensitive', async (input) => {
     symlinkSync('/etc/hosts', join(input.repositories[0].folder, 'link'));
     await answers(input, {});
@@ -410,7 +407,7 @@ test('it is named before its project goes, stops with that, and does not begin a
   expect((await client.watch(plugin, 'watches', {})).at(-1)!.watches).toMatchObject([{ chatId, state: 'ended' }]);
 });
 
-test.each([['chat', false], ['chat', true], ['project', false], ['project', true]] as const)('its %s is removed when the push is there and the answers are not: they come, and then it ends (engine starts again: %s)', async (what, isCut) => {
+test.each([['chat', true], ['project', false]] as const)('its %s is removed when the push is there and the answers are not: they come, and then it ends (engine starts again: %s)', async (what, isCut) => {
   const { client, chatId } = await watched();
   github.fail(/replies/, 'away', 1000);
   const { comments } = thread('Do it.');

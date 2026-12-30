@@ -6,8 +6,9 @@ import { withoutPassword } from '../push.ts';
 import { isNowhere, type Word } from '../shell.ts';
 import { filled } from '../values.ts';
 
-// What the user can allow for one chat, while it is in Auto: pushes to one address, or one kind of post
-// in one repository. Then Puffin does not ask for those, and the agent's own check still judges them.
+// What the user can allow for one chat, while it is in Auto with Puffin's safeguards: pushes to one address,
+// or one kind of post in one repository. Then the safeguards do not ask for those in this chat. Nobody else
+// judges them there.
 //
 // Never for the default branch, a push with force, deleting, merging, a release or publishing. When it
 // is not certain that a command is only this, nothing is offered and an earlier choice does not count.

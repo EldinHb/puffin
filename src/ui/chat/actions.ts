@@ -485,6 +485,16 @@ export function workersIn(tab: Tab): { now: TeamMode; pick: (mode: TeamMode, anc
   };
 }
 
+/** Gives all that waits to the agent at once. That it has it already is what was wanted. */
+export const sendNow = (chatId: string, messageId: string) =>
+  attempt(chatId, async () => {
+    try {
+      await request('sendWaitingNow', { chatId, messageId });
+    } catch (error) {
+      if (toProblem(error).code !== 'already-delivered') throw error;
+    }
+  });
+
 export async function takeBack(chatId: string, messageId: string) {
   await attempt(chatId, async () => {
     const { text, pointed, files, sources } = await request('takeBackMessage', { chatId, messageId });

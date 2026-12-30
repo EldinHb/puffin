@@ -59,7 +59,7 @@ interface HereDocument {
 /** Programs that start the program in one of their words. */
 export const RUNNERS = new Set([
   'sudo', 'doas', 'env', 'command', 'exec', 'nohup', 'time', 'nice', 'xargs', 'find', 'timeout', 'gtimeout', 'stdbuf', 'parallel', 'watch',
-  'script', 'caffeinate', 'arch', 'setsid', 'builtin', 'coproc', 'npx', 'bunx', 'sandbox-exec', 'open', 'trap',
+  'script', 'caffeinate', 'arch', 'setsid', 'flock', 'ionice', 'chronic', 'unbuffer', 'builtin', 'coproc', 'npx', 'bunx', 'sandbox-exec', 'open', 'trap',
 ]);
 export const RESERVED = new Set(['if', 'then', 'elif', 'else', 'do', 'while', 'until', '!', '{', 'function']);
 

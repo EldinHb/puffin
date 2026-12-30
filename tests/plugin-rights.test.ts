@@ -34,7 +34,7 @@ test('reading together with a site is a line of its own, marked and first', () =
 });
 
 test('asking an agent says whose subscription it is and to whom the text goes, also what the plugin can read', () => {
-  expect(rightsOf(manifest(['agents:ask']), null).map(({ text }) => text)).toEqual(['Ask your agent something from its panel. That uses your subscription, and the text goes to the maker of that agent']);
+  expect(rightsOf(manifest(['agents:ask']), null).map(({ text }) => text)).toEqual(['Ask your agent something from its panel. That uses your subscription, and the text goes to the maker of that agent. The agent knows the email address that you signed in with, and Puffin can only filter it out of the answer']);
   expect(lines(['agents:ask', 'chats:read', net('a.example.com')], null)[0]).toBe('sends MARKED: what is said in your chats to a.example.com, what an agent answers it to a.example.com, what is said in your chats to the maker of your agent');
   // Who could read the chats already now also gives them to an agent.
   expect(lines(['agents:ask', 'chats:read'], ['chats:read'])[0]).toBe('sends NEW MARKED: what is said in your chats to the maker of your agent NEW');

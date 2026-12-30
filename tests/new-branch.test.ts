@@ -1,8 +1,8 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { withFaults } from './steps.ts';
-import { acceptIn, AFTER, BEFORE, forAll, git, homes, idOf, NAMES, NEW, open, placesIn, reset, resultIn, useHomes } from './two-homes.ts';
+import { someSteps, stepsOf, withFaults } from './steps.ts';
+import { AFTER, BEFORE, forAll, git, homes, idOf, NAMES, NEW, open, placesIn, reset, resultIn, useHomes } from './two-homes.ts';
 
 // Accept into a new branch, in two repositories, for a pull request. The branch, files and index of the
 // user stay as they are, whatever happens.
@@ -16,15 +16,14 @@ const mineIn = (home: string) => {
 const branchesIn = (home: string) => NAMES.map((name) => git(join(home, name), 'for-each-ref', '--format=%(refname:short)', 'refs/heads'));
 const workIn = (home: string) => NAMES.map((name) => git(join(home, name), 'show', `${NAME}:a.txt`));
 
-let steps: number;
+let steps: string[];
 /** Of an Accept into the branch of the user, which writes in the folder too. */
-let plainSteps: number;
+let plainSteps: string[];
 useHomes(async () => {
   const home = homes[0]!;
   const mine = mineIn(home);
   const { store, results } = open(home);
-  const { faults } = await withFaults({}, () => results.accept({ ...idOf(resultIn(store)), newBranch: NAME }));
-  steps = faults.count;
+  steps = await stepsOf(() => results.accept({ ...idOf(resultIn(store)), newBranch: NAME }));
   expect(resultIn(store)).toMatchObject({ state: 'accepted', repositories: NAMES.map((name) => ({ accepted: { branch: NAME, isNewBranch: true, isElsewhere: false, newer: 0, commit: git(join(home, name), 'rev-parse', NAME) } })) });
   expect(mineIn(home)).toEqual(mine);
   expect(workIn(home)).toEqual([NEW.trimEnd(), NEW.trimEnd()]);
@@ -35,19 +34,23 @@ useHomes(async () => {
   await expect(results.accept(idOf(resultIn(store)))).rejects.toThrow();
   store.close();
   reset(home);
-  plainSteps = await acceptIn(home);
-});
+  plainSteps = await stepsOf(async () => {
+    const plain = open(home);
+    await plain.results.accept(idOf(resultIn(plain.store)));
+    plain.store.close();
+  });
+}, 4);
 
-const PARTS = 4;
 for (const isCrash of [true, false]) {
-  test.each(Array.from({ length: PARTS }, (_, part) => part))(`${isCrash ? 'a crash' : 'a fault'} at any step leaves the branch in both or in none, and nothing else of the user changes, part %i`, { timeout: 600_000 }, async (part) => {
-    const ends = await forAll(Math.ceil((steps - part) / PARTS), async (home, count) => {
-      const index = count * PARTS + part;
+  test(`${isCrash ? 'a crash' : 'a fault'} at any step leaves the branch in both or in none, and nothing else of the user changes`, { timeout: 600_000 }, async () => {
+    const chosen = someSteps(steps);
+    const ends = await forAll(chosen.length, async (home, index) => {
+      const at = chosen[index]!;
       reset(home);
       const mine = mineIn(home);
-      const where = `step ${index + 1}`;
+      const where = `step ${at}`;
       const first = open(home);
-      await withFaults({ at: index + 1, isCrash }, () => first.results.accept({ ...idOf(resultIn(first.store)), newBranch: NAME }).catch(() => {}));
+      await withFaults({ at, isCrash }, () => first.results.accept({ ...idOf(resultIn(first.store)), newBranch: NAME }).catch(() => {}));
       first.store.close();
       const { store, results } = open(home);
       await results.start();
@@ -177,15 +180,13 @@ test('the rest of a result goes where the first part went, and another wish is r
   });
 });
 
-// In parts, so that they can go side by side.
-test.each(Array.from({ length: PARTS }, (_, part) => part))('what is half done after a crash is finished as it was asked then, and another wish is done or refused, part %i', { timeout: 600_000 }, async (part) => {
+test('what is half done after a crash is finished as it was asked then, and another wish is done or refused', { timeout: 600_000 }, async () => {
   const wishes = [{ newBranch: NAME }, {}, { messages: 'Other words' }] as const;
-  const ends = await forAll(Math.ceil((steps * 2 - part) / PARTS), async (home, count) => {
-    const index = count * PARTS + part;
-    // Now one wish after the other, now the other way round.
-    const isOther = index % 2 === 1;
-    const at = 1 + Math.floor((Math.floor(index / 2) * (isOther ? plainSteps : steps)) / steps);
-    const [asked, next] = isOther ? [wishes[1], wishes[index % 4 === 1 ? 0 : 2]] : [wishes[0], wishes[1]];
+  // Now one wish after the other, now the other way round, each broken off early and late.
+  const cases = [[wishes[0], wishes[1], steps], [wishes[1], wishes[0], plainSteps], [wishes[1], wishes[2], plainSteps]] as const;
+  const all = cases.flatMap(([asked, next, names]) => someSteps([...names]).map((at) => [asked, next, at] as const));
+  const ends = await forAll(all.length, async (home, index) => {
+    const [asked, next, at] = all[index]!;
     reset(home);
     const first = open(home);
     const given = (wish: { newBranch?: string; messages?: string }) => ({

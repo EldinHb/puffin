@@ -61,19 +61,20 @@ It cannot reach a frame of another site or port, Puffin, files, or your sign-ins
 
 **A page that never stops.** Puffin asks each page for a sign of life every second. After five without an answer, not counting one that waits for you in a dialog, the bar says that the site does not respond, with *Reload* and *Stop the page*. Those, Back and a new address then end the process of the page first; what you chose before Puffin noticed happens at that moment. An agent hears it at once instead of waiting, and `browser_open` ends it too. Another page of the same site that opened it, or that it opened, can share its process and then has to be loaded again.
 
-**What each mode allows.** The engine decides this, so no agent's own Auto judges it. “Click” is typing too, and “once” is once per site.
+**What each mode allows.** The engine decides this. In Auto it decides as in Full access, and the agent's own check judges a call before it comes here. “Click” is typing too, and “once” is once per site.
 
 | | Own server | Another site | Where you signed in |
 | --- | --- | --- | --- |
 | **Plan** | Only looks | Asks once, and only looks | Asks once, and only looks |
 | **Ask** | Looks freely; the first click in a turn asks | Asks once; the first click in a turn asks | The same |
-| **Accept edits, Auto** | Free | Asks once, then free | Asks once; the first click in a turn asks |
-| **Full access** | Free | Free | **Asks once**, then free. The text of the mode says so |
+| **Accept edits** | Free | Asks once, then free | Asks once; the first click in a turn asks |
+| **Auto, Full access** | Free | Free | **Asks once**, then free. The text of the mode says so |
+| **Auto with Puffin's safeguards** | As Accept edits | As Accept edits. As Full access when you turned off the safeguard about posts | The same |
 | **A team's worker** | No browser at first | No browser at first | No browser at first |
 | **A scheduled run** | As its mode | As its mode; a question waits for you | The same |
 | **A watch, alone** | No browser | No browser | No browser |
 
-**How a page works, on the own server:** all modes look at messages, requests and styles freely. A script: Plan never; Ask asks for each one and shows the code; Accept edits, Auto and Full access run it without a question. The step in the chat shows the code and the answer.
+**How a page works, on the own server:** all modes look at messages, requests and styles freely. A script: Plan never; Ask asks for each one and shows the code; the other modes run it without a question. The step in the chat shows the code and the answer.
 
 - **A team's worker** gets no tools of the browser, because its questions go through the chat of its lead, who can look at a page itself. As a second lock, the engine would let a worker only look at other sites, after a question, and never where you signed in.
 - **Own server**: an address of this computer where the program that listens works in the chat's copy or the project's folder. Another port asks once and names the program: it can be your database. So does Docker, which hides the folder.
@@ -108,7 +109,7 @@ A download, a new window, an upload dialog, an `alert`, location, the clipboard 
 
 **What this does not do.** With the sandbox off, commands of an agent can reach the network by themselves, for example with `curl`: these rules only protect *this* browser. Behind a company's proxy, private addresses are checked by name when this computer cannot look the name up, and only an ordinary HTTP proxy is used.
 
-**Can other programs read your sign-ins? Yes, every program that runs under your name can.** They are in `Partitions/browser-<project>` in Puffin's data folder. Only your user can open it, so other people on this computer cannot. Tried with a page of our own: a cookie, the page's storage and its database were there as readable text. So an agent whose commands run without the sandbox can reach them too; the guards refuse a command that names the data folder, but cannot see through every script. In the sandbox of Claude Code and Codex that folder is closed; Antigravity has no sandbox. Electron can encrypt cookies with a key in the keychain. That is a setting of the program file (`EnableCookieEncryption`), so it needs an installed Puffin, and it is off now. It would not make this a “no”: storage and databases, where many sites keep their sign-in, stay readable, and a program could still use Puffin's own program file to get at the key, because the engine needs `RunAsNode`. So the question about a site where you signed in says it: “Commands of this agent could also read this sign-in, because the sandbox is off.” *Forget everything* takes it all away. Of a project that is gone it goes by itself: each time that the engine sends its list of projects, the app deletes what the browser kept of any other, also what a crash left. Not when the list is empty or a damaged database was replaced: then a project can be missing that you still have, so nothing goes until its file `puffin-damaged-…` is gone. (Projects cannot be removed yet. With an Undo for that, the project has to stay in that list until it cannot come back.)
+**Can other programs read your sign-ins? Yes, every program that runs under your name can.** They are in `Partitions/browser-<project>` in Puffin's data folder. Only your user can open it, so other people on this computer cannot. Tried with a page of our own: a cookie, the page's storage and its database were there as readable text. So an agent whose commands run without the sandbox can reach them too. In Auto and Full access nothing of Puffin stops that; in the other modes the guards refuse a command that names the data folder, but cannot see through every script. In the sandbox of Claude Code and Codex that folder is closed; Antigravity has no sandbox. Electron can encrypt cookies with a key in the keychain. That is a setting of the program file (`EnableCookieEncryption`), so it needs an installed Puffin, and it is off now. It would not make this a “no”: storage and databases, where many sites keep their sign-in, stay readable, and a program could still use Puffin's own program file to get at the key, because the engine needs `RunAsNode`. So the question about a site where you signed in says it: “Commands of this agent could also read this sign-in, because the sandbox is off.” *Forget everything* takes it all away. Of a project that is gone it goes by itself: each time that the engine sends its list of projects, the app deletes what the browser kept of any other, also what a crash left. Not when the list is empty or a damaged database was replaced: then a project can be missing that you still have, so nothing goes until its file `puffin-damaged-…` is gone. (Projects cannot be removed yet. With an Undo for that, the project has to stay in that list until it cannot come back.)
 
 **Text from a page must never look like Puffin's.** For the tab: an `alert`, a question of the page or “leave this page?” stands in the page's own bar, with the name of the site above it, and never in a dialog in Puffin's style. The address bar stays in sight, and nothing of the page can cover it.
 
@@ -200,7 +201,7 @@ With that choice on, Puffin opens without a window. Only an installed Puffin on 
 **Decided** on what were open questions.
 
 1. Full access still asks once per site where you signed in, and the text of the mode says so.
-2. There, the first click in each turn asks too, outside Full access. On another site the yes for the site covers clicking in Accept edits and Auto: too many questions make people say yes without reading.
+2. There, the first click in each turn asks too, outside Full access and Auto. On another site the yes for the site covers clicking in Accept edits: too many questions make people say yes without reading.
 3. A site counts as signed in when it has cookies and you used it by hand.
 4. Agents cannot upload or download at first.
 5. Full access can be chosen for a schedule, because a person chooses it for one message that they wrote. It is never the default and never carried over. A team's workers stay without it, also in a scheduled run.

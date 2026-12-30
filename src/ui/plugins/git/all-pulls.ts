@@ -1,5 +1,5 @@
 import type { CallParams } from '../../../plugin-api/index.ts';
-import type { git, Merge } from '../../../plugins/git/contract.ts';
+import type { AutoMerge, git, Merge } from '../../../plugins/git/contract.ts';
 import { ProblemError } from '../../../protocol/index.ts';
 import { engineState } from '../../client.ts';
 import { isRecord } from '../../lib/check.ts';
@@ -32,6 +32,9 @@ export const mergeKey = (url: string) => `${url} merge`;
 /** Names exactly what the card showed, also what the user goes over. */
 export const mergePull = (url: string, { commit, base, way, stops }: Merge) => act(mergeKey(url), () => link.call('mergePull', { url, commit, base, way, over: stops }));
 export const leaveMerge = (url: string, commit: string) => act(mergeKey(url), () => link.call('leaveMerge', { url, commit }));
+export const autoKey = (url: string) => `${url} auto merge`;
+/** `what` is what the user read. Turning it off needs no yes; Puffin's is off at once, and a problem says when GitHub's can still merge. */
+export const setAutoMerge = (url: string, { commit, base, way, by }: AutoMerge, isOn: boolean) => act(autoKey(url), () => link.call('setAutoMerge', { url, commit, base, way, by, isOn }));
 export const reviewPull = (url: string) => act(url, () => link.call('reviewPull', { url }));
 
 // ---- Answers in a thread ----

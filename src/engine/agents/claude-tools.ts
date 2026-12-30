@@ -33,7 +33,8 @@ export function describeTool(folder: string, tool: string, input: ToolInput, bes
   const text = (name: string) => (typeof input[name] === 'string' ? input[name] : null);
   const path = shortPath(folder, text('file_path') ?? text('notebook_path') ?? text('path'), beside);
   const describe = (action: StepItem['action'], title: string, detail: string | null, note: string | null = null) => ({ action, title, detail, note });
-  if (HIDDEN.has(tool) || isProposal(tool) || asksItself(tool)) return { ...describe('other', tool, null), hidden: true };
+  // One of those is only seen in a question, when the check of Auto hands it to the user.
+  if (HIDDEN.has(tool) || isProposal(tool) || asksItself(tool)) return { ...describe('other', asksItself(tool) ? `Use the tool ${tool.split('__')[2]} of Puffin` : tool, null), hidden: true };
   switch (tool) {
     case 'Bash':
       return describe('command', 'Run a command', text('command'), text('description'));
@@ -146,10 +147,21 @@ export function reaches(target: string, folder: string, input: ToolInput): boole
 }
 
 export function pathOf(folder: string, input: ToolInput): string | null {
-  const named = input.file_path ?? input.notebook_path ?? input.path;
+  const named = input.file_path ?? input.notebook_path ?? input.path ?? input.filePath; // The last one is of LSP.
   if (typeof named !== 'string') return null;
-  const home = /^~(?=\/|$)/.test(named) ? homedir() + named.slice(1) : named;
-  return realPath(resolve(folder, home));
+  return placeAt(folder, named);
+}
+
+const placeAt = (folder: string, named: string) => realPath(resolve(folder, /^~(?=\/|$)/.test(named) ? homedir() + named.slice(1) : named));
+
+/** The folder or file in which a Grep or a Glob looks, also by the fixed start of a Glob pattern. Null for another tool. */
+export function searchedBy(folder: string, tool: string, input: ToolInput): string | null {
+  if (tool !== 'Grep' && tool !== 'Glob') return null;
+  const at = pathOf(folder, input) ?? realPath(folder);
+  if (tool === 'Grep' || typeof input.pattern !== 'string') return at;
+  // Of "a/b*/c" only "a/" is fixed.
+  const fixed = input.pattern.split(/[*?[{]/)[0]!;
+  return placeAt(at, fixed === input.pattern ? fixed : fixed.slice(0, fixed.lastIndexOf('/') + 1) || '.');
 }
 
 /** Around the answer of a helper agent `claude` puts text that is only for the agent itself. */

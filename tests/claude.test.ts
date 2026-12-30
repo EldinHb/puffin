@@ -12,11 +12,19 @@ import { approvalDetail, describeTool, leavesFolder, outputOf, reaches, readsKey
 
 // What can be tested without the real `claude`. tests/real has the rest.
 
+/** Set, the SDK cannot say what the organisation chose. */
+const managed = vi.hoisted(() => ({ isUnreadable: false }));
+vi.mock('@anthropic-ai/claude-agent-sdk', async (original) => {
+  const real = await original<typeof import('@anthropic-ai/claude-agent-sdk')>();
+  return { ...real, resolveSettings: (given: Parameters<typeof real.resolveSettings>[0]) => (managed.isUnreadable ? Promise.reject(new Error('Not readable.')) : real.resolveSettings(given)) };
+});
+
 let folder: string;
 beforeEach(() => {
   folder = realpathSync.native(mkdtempSync(join(tmpdir(), 'puffin-claude-')));
 });
 afterEach(() => {
+  managed.isUnreadable = false;
   vi.unstubAllEnvs();
   rmSync(folder, { recursive: true });
 });
@@ -52,6 +60,22 @@ esac
   vi.stubEnv('PATH', `${folder}:/usr/bin:/bin`);
   const agent = await new ClaudeAgent(join(folder, 'data')).describe(() => {});
   expect(agent).toMatchObject({ models: [], problem: { code: 'agent-not-signed-in' } });
+});
+
+test('what the user turned off is read again for a turn, and the safeguards go with Auto', async () => {
+  writeFileSync(join(folder, 'claude'), '#!/bin/sh\n', { mode: 0o755 });
+  vi.stubEnv('SHLVL', '1');
+  vi.stubEnv('PATH', `${folder}:/usr/bin:/bin`);
+  vi.stubEnv('CLAUDE_CONFIG_DIR', folder);
+  const agent = new ClaudeAgent(join(folder, 'data'));
+  const off = async () => (await agent.turnedOff()).map(({ modeId }) => modeId);
+  expect(await off()).not.toContain('guarded');
+  writeFileSync(join(folder, 'settings.json'), JSON.stringify({ permissions: { disableAutoMode: 'disable' } }));
+  expect(await off()).toEqual(expect.arrayContaining(['auto', 'guarded']));
+  // Also when nobody can tell what the organisation chose.
+  rmSync(join(folder, 'settings.json'));
+  managed.isUnreadable = true;
+  expect(await off()).toEqual(['guarded']);
 });
 
 test('writing outside the project or in git’s own files is asked', () => {

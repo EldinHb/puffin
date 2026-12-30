@@ -6,7 +6,7 @@ import type { Ask } from '../src/engine/agents/agent.ts';
 import { FakeAgent } from '../src/engine/agents/fake.ts';
 import { ASK_TIMES } from '../src/engine/plugin-asks.ts';
 import { PluginChoices } from '../src/engine/plugin-choices.ts';
-import { Manifest, type From, type PluginAsk, type Problem } from '../src/protocol/index.ts';
+import { Manifest, ProblemError, type From, type PluginAsk, type Problem } from '../src/protocol/index.ts';
 import { eventually, folder, online, openTrusted, start, stop, TestClient } from './engine-client.ts';
 
 // A panel of a plugin asks an agent. What closes the real agent off is in claude.test.ts and tests/real/plugin-asks.spec.ts.
@@ -184,6 +184,32 @@ test('one that is at work ends when the user stops it, the panel closes or it ta
   expect(got.every((one) => !existsSync(one.folder))).toBe(true);
   // What reached the agent is in the record all the same.
   expect((await client.ask('listDone', {})).all.map(({ facts }) => facts.at(-1))).toEqual(['It gave no answer.', 'It gave no answer.', 'It gave no answer.']);
+});
+
+test('a plugin hears of a failure only its kind, not what the agent or its maker wrote', async () => {
+  await install();
+  await askFreely();
+  const fails = async (error: Error) => {
+    answers = () => Promise.reject(error);
+    return ask('Moss?', { byUser: true });
+  };
+  const secrets = 'the server secret-crm, and the key sk-123';
+  const until = Date.now() + 60_000;
+  expect([
+    await fails(new ProblemError('agent-unavailable', `Claude Code did not close itself off: it still has ${secrets}.`)),
+    await fails(new ProblemError('agent-failed', `Claude Code stopped: ${secrets}`)),
+    await fails(new ProblemError('agent-not-signed-in', secrets, secrets)),
+    await fails(new ProblemError('agent-at-limit', secrets, null, until)),
+    await fails(new Error(secrets)),
+    await fails(new ProblemError('internal', secrets)),
+  ]).toEqual([
+    { code: 'agent-unavailable', message: 'Puffin could not use Fake agent for this.', fix: 'Look in Puffin whether it works in a chat.' },
+    { code: 'agent-failed', message: 'Fake agent gave no answer.', fix: 'Try it again later.' },
+    { code: 'agent-not-signed-in', message: 'Nobody is signed in to Fake agent.', fix: 'Sign in, then try it again.' },
+    { code: 'agent-at-limit', message: 'Fake agent is at its limit.', fix: null, until },
+    { code: 'agent-failed', message: 'Fake agent gave no answer.', fix: 'Try it again later.' },
+    { code: 'agent-failed', message: 'Fake agent gave no answer.', fix: 'Try it again later.' },
+  ]);
 });
 
 test('without the question it still needs a click, and the question comes back with an update that says or wants more', async () => {

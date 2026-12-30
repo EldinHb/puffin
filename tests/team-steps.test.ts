@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
-import { withFaults } from './steps.ts';
+import { someSteps, stepsOf, withFaults } from './steps.ts';
 import { aChat, aTurn } from './records.ts';
 import { clone, git, open } from './two-homes.ts';
 import { wholeOf } from './whole-of.ts';
@@ -95,7 +95,7 @@ function reset(home: string, state: 'before' | 'brought') {
   store.close();
 }
 
-const steps = { bring: 0, take: 0 };
+const steps: Record<'bring' | 'take', string[]> = { bring: [], take: [] };
 beforeAll(async () => {
   room = realpathSync.native(mkdtempSync(join(tmpdir(), 'puffin-team-')));
   vi.spyOn(console, 'error').mockReturnValue(); // Every fault here is ours.
@@ -109,14 +109,14 @@ beforeAll(async () => {
   for (const what of ['bring', 'take'] as const) {
     reset(home, what === 'bring' ? 'before' : 'brought');
     const all = open(home);
-    const { faults, result } = await withFaults({}, (): Promise<unknown> => (what === 'bring' ? bring(all) : all.copies.takeIn(lead(all), worker(all), task(all))));
-    steps[what] = faults.count;
+    let result: unknown;
+    steps[what] = await stepsOf(async () => void (result = await (what === 'bring' ? bring(all) : all.copies.takeIn(lead(all), worker(all), task(all)))));
     if (what === 'bring') expect(result).toMatchObject({ clashes: [], changes: [{ files: [{}, {}, {}] }, { files: [{}, {}, {}] }] });
     else expect([result, filesOf(lead(all)), filesOf(worker(all))]).toEqual([TAKEN, NEW, NEW]);
     all.store.close();
   }
   expect(users(home)).toEqual(before);
-  expect(steps.take).toBeGreaterThan(20);
+  expect(steps.take.length).toBeGreaterThan(20);
 }, 240_000);
 afterAll(() => {
   vi.restoreAllMocks();
@@ -124,22 +124,19 @@ afterAll(() => {
   rmSync(room, { recursive: true, force: true, maxRetries: 5 });
 }, 60_000);
 
-/** Each with its own time: a busy computer makes all of it slow. */
-const PARTS = 4;
-/** Every fifth step, and with PUFFIN_EVERY_STEP=1 all of them, which takes a long time. */
-const EVERY = process.env.PUFFIN_EVERY_STEP ? 1 : 5;
-async function forEach(count: number, part: number, work: (home: string, at: number) => Promise<string>) {
+async function forEach(names: string[], work: (home: string, at: number) => Promise<string>) {
+  const chosen = someSteps(names);
   const ends: string[] = [];
   await Promise.all(homes.map(async (home, first) => {
-    for (let index = first; (index * PARTS + part) * EVERY < count; index += homes.length) ends.push(await work(home, (index * PARTS + part) * EVERY + 1));
+    for (let index = first; index < chosen.length; index += homes.length) ends.push(await work(home, chosen[index]!));
   }));
   return new Set(ends);
 }
 
-for (const part of Array.from({ length: PARTS }, (_, index) => index)) for (const isCrash of [true, false]) {
+for (const isCrash of [true, false]) {
   const how = isCrash ? 'a crash' : 'a fault';
-  test(`after ${how} at any step of taking in, the lead has all of it or nothing, and the task can say which, part ${part}`, { timeout: 1_800_000 }, async () => {
-    const ends = await forEach(steps.take, part, async (home, at) => {
+  test(`after ${how} at any step of taking in, the lead has all of it or nothing, and the task can say which`, { timeout: 1_800_000 }, async () => {
+    const ends = await forEach(steps.take, async (home, at) => {
       reset(home, 'brought');
       const before = users(home);
       let all = open(home);
@@ -161,11 +158,11 @@ for (const part of Array.from({ length: PARTS }, (_, index) => index)) for (cons
       all.store.close();
       return isDone ? 'in' : 'not in';
     });
-    if (EVERY === 1) expect(ends).toEqual(new Set(['in', 'not in']));
+    expect(ends).toEqual(new Set(['in', 'not in']));
   });
 
-  test(`after ${how} at any step before that, nothing of the worker is lost, and the lead has nothing of it, part ${part}`, { timeout: 1_800_000 }, async () => {
-    await forEach(steps.bring, part, async (home, at) => {
+  test(`after ${how} at any step before that, nothing of the worker is lost, and the lead has nothing of it`, { timeout: 1_800_000 }, async () => {
+    await forEach(steps.bring, async (home, at) => {
       reset(home, 'before');
       let all = open(home);
       await withFaults({ at, isCrash }, () => bring(all).catch(() => null));

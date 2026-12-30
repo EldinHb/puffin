@@ -65,7 +65,7 @@ async function look(adapter: AgentAdapter, modelId: string, { folder = 'copy', s
   const nobody = () => Promise.reject(new Error('Nobody is here.'));
   const events: TurnEvents = {
     text: none, step: none, approve: ({ title, detail }) => (asked.push(`${title}: ${detail}`), Promise.resolve(false)), ask: nobody, plan: nobody, repository: nobody, push: nobody, git: nobody,
-    mode: none, onMode: none, session: (id) => (now = id), commitMessage: none, process: none, findStarted: () => Promise.resolve(), staysFor: () => Promise.resolve(false), result: none, usage: none, subscription: none, model: none, chosenModel: none, takeMessages: () => [], alive: none, ownStep: none, got: none,
+    mode: none, onMode: none, onNow: none, session: (id) => (now = id), commitMessage: none, process: none, findStarted: () => Promise.resolve(), staysFor: () => Promise.resolve(false), result: none, usage: none, subscription: none, model: none, chosenModel: none, takeMessages: () => [], alive: none, ownStep: none, got: none,
   };
   const input: TurnInput = {
     prompt: `Look at ${at('given/this/words.txt')}.`, about: 'THE-INSTRUCTIONS', notes: null, innerProjects: [], isAlone: true, isLook: true, nobodyAnswers: true, modelId, effortId: null, modeId: 'edits', session, isRewound: session !== null, signal: new AbortController().signal, team: null,

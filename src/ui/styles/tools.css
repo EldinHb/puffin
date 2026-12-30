@@ -418,3 +418,9 @@ button.place.copy:hover { box-shadow: inset 0 0 0 1px currentColor; }
 .linkable > .icon { position: absolute; right: 4px; top: 50%; translate: 0 -50%; opacity: 0; }
 .linkable > .icon:focus-visible, .linkable:hover > .icon { opacity: 1; }
 .linkable:is(:hover, :has(.icon:focus-visible)) > .item { padding-right: 40px; }
+
+/* Merging by itself stands below the merge, quietly. */
+.automerge { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.automerge > :is(.setting, .approval, div) { align-self: stretch; }
+.automerge .setting { max-width: none; flex-wrap: wrap; }
+.mergeline { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }

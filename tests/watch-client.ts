@@ -101,7 +101,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
   github.stop();
-  rmSync(remotes, { recursive: true, force: true });
+  rmSync(remotes, { recursive: true, force: true, maxRetries: 5 }); // The engine can still write a last file.
 });
 
 let count = 100;

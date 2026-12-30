@@ -68,7 +68,9 @@ test('a mode that the model does not have says why and cannot be chosen', async 
   await page.getByRole('menuitemradio', { name: 'Fake Small' }).click();
   await expect(chip(garden)).toHaveAccessibleName('Mode: Ask');
   await chip(garden).click();
-  const auto = page.getByRole('menuitemradio', { name: /^Auto/ });
+  // It has Puffin’s safeguards instead, by their own name.
+  await expect(page.getByRole('menuitemradio', { name: /^Auto with Puffin’s safeguards/ })).toContainText('No model judges here');
+  const auto = page.getByRole('menuitemradio', { name: /^Auto(?! with)/ });
   await expect(auto).toContainText('Fake Small cannot judge by itself what is safe.');
   await expect(auto).toHaveAttribute('aria-disabled', 'true');
   await auto.click({ force: true });
@@ -268,7 +270,7 @@ test('with the sandbox on, the mode menu and its tip say so in one line; without
   await look(true);
 });
 
-test('a question can be answered with a yes that also puts the chat in Auto, but not for a push', async ({ puffin: garden }) => {
+test('a question can be answered with a yes that also puts the chat in Auto, and then a push is not asked either', async ({ puffin: garden }) => {
   const { page, view } = garden;
   await garden.chooseFolder();
   await garden.send('I need an approval');
@@ -289,27 +291,28 @@ test('a question can be answered with a yes that also puts the chat in Auto, but
   for (let count = 0; count < 3; count++) await page.keyboard.press('Tab');
   await expect(toAuto).toBeFocused();
   await page.keyboard.press('Enter');
-  const said = view.getByText('You switched this chat to Auto. The agent judges by itself what is safe, and asks about the rest.');
+  const said = view.getByText('You switched this chat to Auto. The agent judges by itself what is safe, and Puffin adds no questions about commands or files.');
   await expect(said).toBeVisible();
   await expect(chip(garden)).toHaveAccessibleName('Mode: Auto');
   await garden.wrote('Installed.');
   await garden.settled();
   if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/auto-said-Ledger.png` });
 
-  // The next one is no question any more, and what leaves the computer still is, without the way to Auto.
+  // The next ones are no questions any more, also not a push.
   await garden.say('Another approval');
   await expect(said).toHaveCount(1);
-  await garden.send('push it');
-  await expect(ask).toContainText('git push');
-  await expect(toAuto).toHaveCount(0);
-  await pick(garden, 'Ask');
-  await expect(toAuto).toHaveCount(0);
+  await garden.say('push it');
+  await expect(view.getByText('Pushed.')).toBeVisible();
+  await expect(ask).toHaveCount(0);
 });
 
-test('in Auto a push says who asks and why, can be allowed for the chat, and that is taken back in the settings', async ({ garden }) => {
+test('with Puffin’s safeguards a push says who asks and why, can be allowed for the chat, and that is taken back in the settings', async ({ garden }) => {
   const { page, view } = garden;
   const ask = view.getByRole('region', { name: 'Approval' });
-  await pick(garden, 'Auto');
+  // Only a model without an Auto of its own has them.
+  await view.getByRole('button', { name: /^Model:/ }).click();
+  await page.getByRole('menuitemradio', { name: 'Fake Small' }).click();
+  await pick(garden, 'Auto with Puffin’s safeguards');
   await garden.send('push it');
   await expect(ask).toContainText('Puffin asks this, because it pushes to a remote.');
   const forChat = ask.getByRole('button', { name: 'Allow pushes to acme/garden in this chat' });
@@ -320,7 +323,7 @@ test('in Auto a push says who asks and why, can be allowed for the chat, and tha
 
   await garden.send('push the own branch');
   await expect(forChat).toBeVisible();
-  await expect(ask).toContainText('Puffin does not ask for those while the chat is in Auto, and Fake agent still checks each one itself.');
+  await expect(ask).toContainText('Puffin does not ask for those while the chat is in Auto with Puffin’s safeguards, and nobody else looks at them.');
   await expect(ask.getByRole('button')).toHaveText(['Don’t allow', 'Allow once', 'Allow pushes to acme/garden in this chat']);
   for (const [mode, width] of [['light', 1200], ['dark', 1200], ['dark', 560]] as const) {
     await garden.size(width, 800);
@@ -341,7 +344,7 @@ test('in Auto a push says who asks and why, can be allowed for the chat, and tha
 
   await garden.palette('settings projects');
   const project = view.getByRole('region', { name: 'garden-planner' });
-  await expect(project).toContainText(/pushes to acme\/garden, only in the chat “.+” while it is in Auto/);
+  await expect(project).toContainText(/pushes to acme\/garden, only in the chat “.+” while it is in Auto with Puffin’s safeguards/);
   await project.getByRole('button', { name: /^Take back pushes to acme/ }).press('Enter');
   await expect(project).not.toContainText('acme/garden');
 });

@@ -1,4 +1,5 @@
 import { expect } from '@playwright/test';
+import { holdupOf } from '../../src/protocol/index.ts';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -213,4 +214,16 @@ test('after a hard kill nothing goes on by itself, and Continue finishes the wor
   await real.answerAll(true);
   await real.until('Done');
   expect(real.read('late.txt')).toBe('x\n');
+});
+
+test('real claude: a message that is sent now does not wait for the command to end', async ({ real }) => {
+  real.modeId = 'full';
+  await real.start('Run exactly this command: sleep 300. When it is over, answer in a few words.');
+  await expect.poll(() => real.output('sleep 300'), { timeout: 60_000 }).toBeDefined();
+  await real.ask('sendMessage', { chatId: real.chatId, text: 'Do not wait for that command. Answer now with only the word MANGO.' });
+  await expect.poll(() => holdupOf(real.state, real.chatId)).toMatchObject({ canSendNow: true, stops: 'command' });
+  await real.ask('sendWaitingNow', { chatId: real.chatId, messageId: real.chat.chat.waiting[0]!.id });
+  await real.until('Done'); // Within a minute, and the command takes five.
+  expect(real.text()).toContain('MANGO');
+  expect(real.chat.turns).toMatchObject([{ state: 'done', problem: null }]);
 });

@@ -1,9 +1,10 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { DATA_VERSION, Store } from '../src/engine/store.ts';
+import { aRepository } from './records.ts';
 
 // Databases as users have them, made by the app of that time.
 
@@ -50,4 +51,20 @@ test('the number that users get first comes before those of the browser and team
   expect(names()).not.toContain('picture');
   new Store(folder).close();
   expect(names()).toEqual(expect.arrayContaining(['picture', 'task', 'agentMessage']));
+});
+
+test('what was allowed for a chat while a model judged in Auto is gone, and the rest stays, with the old data kept', () => {
+  const allowed = (id: string, more = {}) => ({ id, agentId: 'fake', rule: id, rules: [id], allowedAt: 1, ...more });
+  const store = new Store(folder);
+  store.putRepository(aRepository('garden', { allowed: [allowed('first'), allowed('in-chat', { chatId: 'c' }), allowed('last')] }));
+  store.putRepository(aRepository('shed', { allowed: [allowed('only-in-chat', { chatId: 'c' })] }));
+  store.putRepository(aRepository('untouched'));
+  store.close();
+  within((db) => db.exec('pragma user_version = 30'));
+  const again = new Store(folder);
+  expect(again.repository('garden')!.allowed).toEqual([allowed('first'), allowed('last')]);
+  expect(again.repository('shed')!.allowed).toEqual([]);
+  expect(again.repository('untouched')).toEqual(aRepository('untouched'));
+  again.close();
+  expect(readdirSync(folder).some((name) => /^puffin-before-v\d+-.*\.db$/.test(name))).toBe(true);
 });

@@ -3,6 +3,7 @@ import { ToolChoice } from './accounts.ts';
 import { FieldValue, From, Plugin, PluginAsk, PluginKey, PluginProposal } from './plugins.ts';
 import { Problem } from './problem.ts';
 import { Access, Agent, AgentMessage, Attachment, Brought, ChangedFile, Chat, ClockTime, Done, FileDiff, Item, Kept, KeptInView, Later, LowRoom, MOST_FILES, MOST_LINKS, Pointed, Program, Project, ProjectRepository, Prompt, Repository, Source, Summary, Task, Turn, WorkerMode } from './records.ts';
+import { Safeguard, SafeguardId } from './safeguards.ts';
 import { LARGEST_PASTED, fileSize } from './sizes.ts';
 import { Specialist, SpecialistDraft, WithSpecialists } from './specialists.ts';
 
@@ -33,6 +34,8 @@ const repositories = z.array(ProjectRepository.strict()).min(1, 'Choose a reposi
 const ask = { chatId: id, turnId: id, itemId: id };
 const atLimitChats = z.array(z.strictObject({ chatId: id, turnId: id })).min(1).max(500);
 const refused = z.array(z.object({ chatId: id, problem: Problem }));
+/** After how much a team asks was changed: who got something else, and for whom it is later. */
+const teamModeChange = { later: z.array(z.string()), others: z.array(z.object({ name: z.string(), mode: WorkerMode, why: z.string() })) };
 /** What someone changed by hand in a copy that went back to an earlier state: each file, and where that version is for 14 days. Name them when there are any. */
 const savedFiles = z.object({ saved: z.array(z.object({ path: z.string(), place: z.string() })).default([]) });
 
@@ -187,6 +190,12 @@ export const requests = {
   keepInView: { params: z.strictObject({ chatId: id, itemId: id, text: KeptInView.shape.text.nullable() }), result: nothing },
   /** Takes a waiting message back and returns its text, and what the user pointed at with it. Refused with "already-delivered" when it is too late. */
   takeBackMessage: { params: z.strictObject({ chatId: id, messageId: id }), result: z.object({ text: z.string(), pointed: Pointed.optional(), files: z.array(Attachment).optional(), sources }) },
+  /**
+   * The agent gets what waits right away, and goes on in the same turn with what it already did. All that waits goes, in its order;
+   * `messageId` is the one that the user chose. Only when the `Holdup` of the chat has `canSendNow`. Refused with "already-delivered"
+   * when the agent has the message, and with "busy" when it cannot go now: then it still waits, and goes as soon as it can.
+   */
+  sendWaitingNow: { params: z.strictObject({ chatId: id, messageId: id }), result: nothing },
   /** Sends what is still waiting after a turn was stopped or failed. */
   sendWaiting: { params: z.strictObject({ chatId: id }), result: nothing },
   /** Goes on after a turn that was stopped or failed. */
@@ -262,12 +271,28 @@ export const requests = {
    */
   letOtherDo: { params: z.strictObject({ chatId: id, taskId: id, agentId: id, modelId: id, effortId: id.nullable() }), result: nothing },
   /**
-   * Brings everyone of the team of this chat who is in Auto or Full access down to Accept edits, or to Ask where
-   * there is no Accept edits. Nobody is made to ask less. It holds for what comes, also after Continue. `later`
-   * has the names of those for whom it only fully counts when their turn of now is over; for the others it
-   * counts from their next step. Refused with "too-late" when the team is done.
+   * How much everyone who builds in the team of this chat asks, from now on: at work, waiting or stopped, for
+   * their next tasks and after Continue. Never for one that reviews or looks. A question that is open stays open.
+   * `agreesToFull` says that the user read `TEAM_FULL_ACCESS`: without it "full" is refused, also when the team had
+   * it before. `others` are those that got a more careful way than `mode`, because their agent or model does not
+   * have it; "full" never becomes "auto". `later` are those for whom it only fully counts when their turn of now is
+   * over. It takes away what `undoLetTeamAsk` could take back. Refused with "too-late" when the team is done.
+   * Only a window can ask this: no agent and no plugin has anything for it.
    */
-  letTeamAsk: { params: z.strictObject({ chatId: id }), result: z.object({ later: z.array(z.string()) }) },
+  setTeamMode: { params: z.strictObject({ chatId: id, mode: WorkerMode, agreesToFull: z.literal(true).optional() }), result: z.object(teamModeChange) },
+  /**
+   * `setTeamMode` the short way down: brings everyone of the team who is in Auto, Auto with Puffin's safeguards or
+   * Full access down to Accept edits, or to Ask where there is no Accept edits. Nobody is made to ask less. `later` as there. `before` names
+   * those that it changed, with what each had. It can be taken back with `undoLetTeamAsk`.
+   */
+  letTeamAsk: { params: z.strictObject({ chatId: id }), result: z.object({ later: z.array(z.string()), before: z.array(z.object({ name: z.string(), mode: WorkerMode })) }) },
+  /**
+   * Gives back what each had before “Let them ask”, to those whose mode nobody changed since: `changed` names the
+   * others, which stay as they are. `agreesToFull` is needed when one of them had Full access. `later` and `others`
+   * as in `setTeamMode`. Once. Refused with "too-late" when there is nothing to take back (the card of the team has
+   * no `beforeLetAsk`) or the team is done.
+   */
+  undoLetTeamAsk: { params: z.strictObject({ chatId: id, agreesToFull: z.literal(true).optional() }), result: z.object({ ...teamModeChange, changed: z.array(z.string()) }) },
   /** The words with which a specialist in the chat of a worker (`chat.lead`) began, for “See its instructions”. Several when it was asked again and they had changed; the last ones count. */
   loadInstructions: { params: z.strictObject({ chatId: id }), result: z.object({ all: z.array(z.object({ at: z.number(), text: z.string() })) }) },
   /** Makes the engine send a "messages" message with all that the agents in the team of this chat wrote. */
@@ -437,6 +462,10 @@ export const requests = {
   setWithSpecialists: { params: z.strictObject({ withSpecialists: WithSpecialists }), result: nothing },
   /** “How much they ask” for new chats, only with "By itself". As `workersMode` of `updateChat`. */
   setWorkersMode: { params: z.strictObject({ workersMode: WorkerMode.nullable(), agreesToFull: z.literal(true).optional() }), result: nothing },
+  /** One of Puffin's safeguards on or off. It counts from the next thing that an agent does, also in a turn that goes on. Only the window asks this. */
+  setSafeguard: { params: z.strictObject({ id: SafeguardId, isOn: z.boolean() }), result: nothing },
+  /** All safeguards as Puffin made them. */
+  resetSafeguards: { params: z.strictObject({}), result: nothing },
   /** What the agent itself can do by name in this project, such as its skills. `text` is what to put in the reply box. */
   agentCommands: { params: z.strictObject({ agentId: id, projectId: id }), result: z.object({ commands: z.array(z.object({ name: z.string(), description: z.string(), text: z.string() })) }) },
   /** Off: everything of it stops, and nothing of it is on the screen. What it kept is there when it is on again. */
@@ -575,6 +604,8 @@ export const Snapshot = z.object({
   withSpecialists: WithSpecialists.default('ask'),
   /** “How much they ask” for new chats with “By itself”. Null or not there when the user did not choose it. */
   workersMode: WorkerMode.nullable().optional(),
+  /** Puffin's safeguards as they are now, in the order of the page. */
+  safeguards: z.array(Safeguard).default([]),
   /** Set while the disk is nearly full and things are kept. */
   lowRoom: LowRoom.nullable().default(null),
   /** Of all chats, what their agents left running. */
@@ -583,6 +614,30 @@ export const Snapshot = z.object({
   summary: Summary.nullable().default(null),
 });
 export type Snapshot = z.infer<typeof Snapshot>;
+
+/**
+ * What holds back the messages of the user in `chat.waiting` of one chat, and whether `sendWaitingNow` gets them to the agent sooner.
+ * A chat without one has no message that waits, or its turn is over and `sendWaiting` sends them.
+ */
+export const Holdup = z.object({
+  chatId: id,
+  /**
+   * "step": it goes when what the agent does now is done. "answer": the agent waits for the user's answer to a question first.
+   * "done": this agent takes no messages while it works, or what waits is from a button of a plugin, so it goes when the
+   * agent is done. "puffin": Puffin itself is at work on the chat, such as bringing the work of a team together, or another
+   * agent does a round for it; it goes after that.
+   * "now": it is on its way.
+   */
+  why: z.enum(['step', 'answer', 'done', 'puffin', 'now']),
+  /** `sendWaitingNow` can be called. */
+  canSendNow: z.boolean(),
+  /**
+   * What `sendWaitingNow` would end early, to say so beside the button: a command that only reads or waits, or the helper agents
+   * that are at work. Never something that writes files or that git does. Null when nothing is ended.
+   */
+  stops: z.enum(['command', 'helper']).nullable(),
+});
+export type Holdup = z.infer<typeof Holdup>;
 
 export const Change = z.discriminatedUnion('type', [
   z.object({ type: z.literal('project'), project: Project }),
@@ -599,6 +654,8 @@ export const Change = z.discriminatedUnion('type', [
   /** All of them, now that something in it changed. */
   z.object({ type: z.literal('specialists'), specialists: z.array(Specialist), withSpecialists: WithSpecialists, workersMode: WorkerMode.nullable().optional() }),
   z.object({ type: z.literal('low-room'), lowRoom: LowRoom.nullable() }),
+  /** All of them, now that the user changed one. */
+  z.object({ type: z.literal('safeguards'), safeguards: z.array(Safeguard) }),
   /** All that the user put away in the Inbox. */
   z.object({ type: z.literal('later'), later: z.array(Later) }),
   /** For who shows the list of `listDone`. It is not in the state. */
@@ -645,6 +702,8 @@ export const EngineMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('branches'), chatId: id }),
   /** All questions of plugins to agents that are open now, each time that one comes, goes or is answered. Not numbered and not kept, so that no text of them is stored. */
   z.object({ type: z.literal('plugin-asks'), asks: z.array(PluginAsk) }),
+  /** All of them, each time that one of them changes, and when a window connects. Not numbered and not kept. */
+  z.object({ type: z.literal('holdups'), holdups: z.array(Holdup) }),
   /** Sent after loadMessages. */
   z.object({ type: z.literal('messages'), chatId: id, messages: z.array(AgentMessage) }),
   z.object({

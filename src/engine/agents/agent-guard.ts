@@ -1,16 +1,18 @@
 import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { isCertain, sendsSomething } from '../guard.ts';
 import { logFault } from '../log.ts';
-import { isInside, realPath } from '../paths.ts';
-import { changesIn, changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool, UNKNOWN_FILES, worksIn } from '../risks.ts';
-import { OTHERS_REASON, SENDS_REASON, THEIRS_REASON, type Always, type TurnEvents, type TurnRepository } from './agent.ts';
+import { folded, isInside, realPath } from '../paths.ts';
+import { changesIn, changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool, worksIn } from '../risks.ts';
+import { OTHERS_REASON, SENDS_REASON, THEIRS_REASON, type Always, type TurnEvents, type TurnInput, type TurnRepository } from './agent.ts';
 import { choiceFor, isChosen } from './chat-choice.ts';
 import { placeOf } from './claude-rules.ts';
 import { approvalDetail, describeTool, type ToolInput } from './claude-tools.ts';
 import { namesKeptPlace } from '../kept.ts';
 import { refusesCommand, refusesFile, type GivenFiles } from './given-files.ts';
 import { closedPlace, isNothing, ruleFor, whatItDoes, type PatchedFile } from './codex-commands.ts';
+import { askedBy, commandConcerns, fileConcerns, HOOK_REASON, NO_CHECKPOINT, SETTINGS_REASON, TOOL_REASON, WORKTREE_REASON, type Surroundings } from './safeguarded.ts';
 import type { TurnPlaces } from './places.ts';
 
 /**
@@ -29,13 +31,8 @@ export const OWN_DATA = 'This is Puffin’s own data. It is not for agents.';
 export const NOT_ALONE = 'This is not there while Puffin lets you work by itself. Do it with the files and commands in your copy, or say what you could not do.';
 const NO_PUSH = 'Commands cannot push here. Use the tool push of the MCP server puffin: Puffin shows the user what goes where, and pushes after their yes.';
 const NO_TOKEN = 'In the sandbox `gh` cannot use the token in your environment (GH_TOKEN). Tell the user: run `gh auth login` in a terminal, or turn the sandbox off for this project.';
-export const UNREADABLE = 'Puffin cannot read what this does, so it could not check it for a push, a post, lost work or files that are closed to agents.';
 export const ONLY_PLANNING = 'The agent is planning and should change nothing. This can change something.';
-const NO_CHECKPOINT = 'There is no checkpoint, so you cannot get back what this changes.';
-const WORKTREE_REASON = 'This is another worktree, and checkpoints do not hold what is in it. A yes counts for all of it until the turn ends.';
-const HOOK_REASON = 'A hook in the settings of the agent starts this script by itself, outside any sandbox. After a yes, what is in it can do everything that you can do on this computer, without another question.';
 const LEAVES = 'It runs outside the sandbox: after a yes it can do everything that you can do on this computer, also on the network.';
-const AGAIN = 'The user allowed this command. Run exactly the same command again, with sandbox_permissions set to require_escalated. The user is not asked again.';
 /** An allow rule of the user would take a command out of the sandbox. With this in front no rule fits. */
 const STAY = ':>/dev/null;';
 
@@ -69,13 +66,18 @@ export interface GuardTurn {
   /** As in `TurnInput`. */
   isAlone?: boolean;
   isLook?: boolean;
+  unattended?: boolean;
   files?: Pick<GivenFiles, 'folder' | 'all'>;
+  isSafeguardOn?: TurnInput['isSafeguardOn'];
 }
 
 /**
  * Looks at every tool call of an agent, also those of its helpers, in a hook that runs before it. What
- * has to be asked in any mode is asked there, because a rule of the user can skip the question of the
- * agent itself. What only the mode decides, is decided when the agent asks, so that such a rule counts.
+ * Puffin asks is asked there, because a rule of the user can skip the question of the agent itself. What
+ * only the mode decides, is decided when the agent asks, so that such a rule counts.
+ *
+ * In Full access and in the agent's own Auto, Puffin asks nothing and judges nothing: there only what the
+ * user set holds (`refusal`), and what the agent itself hands to the user is shown.
  */
 export abstract class AgentGuard {
   modeId: string;
@@ -87,19 +89,38 @@ export abstract class AgentGuard {
   private readonly rules = new Map<string, string[]>();
   /** Puffin's data folder where it really is, and as it was given. A command can name both. */
   private readonly ownFolders: string[];
-  /** Commands that the user agreed with in Auto, and that Codex still has to run outside its sandbox. */
-  private readonly agreed = new Set<string>();
 
   constructor(
     protected readonly turn: GuardTurn,
     dataFolder: string,
     modeId: string,
     private readonly events: Pick<TurnEvents, 'approve'>,
-    /** Who answers when a command wants to leave the sandbox in Auto. */
-    private readonly setReviewer: (reviewer: 'user' | 'auto_review') => Promise<void> = () => Promise.resolve(),
   ) {
     this.modeId = modeId;
     this.ownFolders = [...new Set([realPath(dataFolder), dataFolder])];
+  }
+
+  /** The agent's own Auto. A run that Puffin starts by itself is none that the user chose. */
+  get isOwnCheck() {
+    return this.modeId === 'auto' && !this.turn.isAlone;
+  }
+
+  protected get isUnasked() {
+    return this.modeId === 'full' || this.isOwnCheck;
+  }
+
+  /** The user lets agents at Puffin's own data and kept files in Auto and Full access. Not in the sandbox, and not in work that Puffin began. */
+  get seesOwnData() {
+    return this.isUnasked && !this.turn.sandbox && !this.turn.isAlone && !this.turn.isLook && !this.turn.unattended;
+  }
+
+  protected isOn(id: Parameters<NonNullable<TurnInput['isSafeguardOn']>>[0]) {
+    return this.turn.isSafeguardOn?.(id) ?? true;
+  }
+
+  private get surroundings(): Surroundings {
+    const { repositories, hookScripts, places } = this.turn;
+    return { repositories, hookScripts, closed: places.closed, worktrees: places.worktrees, agreed: this.worktrees };
   }
 
   /** Where the agent starts. */
@@ -168,53 +189,43 @@ export abstract class AgentGuard {
     }
   }
 
-  /** After a command ended. In Auto the reviewing model takes over again when nothing is left to do for the user. */
-  async after(id: string, hasWorked: boolean) {
-    const call = this.calls.get(id);
-    if (call?.command == null || !hasWorked || !this.agreed.delete(keyOf(call)) || this.agreed.size || this.modeId !== 'auto') return;
-    await this.setReviewer('auto_review');
-  }
-
   protected async command(call: Known, command: string): Promise<Decision> {
     const refused = this.refusal(call, command);
     if (refused) return { do: 'refuse', reason: refused };
     const run: Decision = this.turn.sandbox ? { do: 'run', command: STAY + command } : PASS;
-    if (this.modeId === 'full') return run;
-    if (this.agreed.has(keyOf(call))) {
-      call.isAgreed = true;
+    if (this.isUnasked) return run;
+    if (this.modeId === 'guarded') {
+      const reason = await this.safeguarded(call, command);
+      if (reason) await this.ask(call, command, reason);
       return run;
     }
 
     const sending = this.turn.sandbox ? null : sendsSomething(command);
-    const isAuto = this.modeId === 'auto';
-    // In Auto the agent's own check judges what nobody can tell from the words.
-    const sends = isCertain(sending) ? !(isAuto && call.helper === null && (await isChosen(this.chatRules, command, call.cwd, this.folders))) : sending?.kind === 'maybe' && (!isAuto || this.skipsCheck(command, call.cwd));
+    const sends = isCertain(sending) || sending?.kind === 'maybe';
     const isTheirs = !this.turn.sandbox && this.turn.repositories.some(({ folder, origin }) => folder !== origin && worksIn(command, call.cwd, origin));
-    const reason = sends ? (isCertain(sending) ? `${sending.reason} ${SENDS_REASON}` : sending!.reason) : isTheirs ? THEIRS_REASON : changesOneOf(this.turn.hookScripts, command, call.cwd) ? HOOK_REASON : this.runsOthers(call, command) ? OTHERS_REASON : this.unlessJudged(command, call.cwd, await this.losesWork(call, command));
+    const reason = sends ? (isCertain(sending) ? `${sending.reason} ${SENDS_REASON}` : sending.reason) : isTheirs ? THEIRS_REASON : changesOneOf(this.turn.hookScripts, command, call.cwd) ? HOOK_REASON : this.runsOthers(call, command) ? OTHERS_REASON : await this.losesWork(call, command);
     if (reason) {
-      await this.ask(call, command, reason, sends && isAuto);
-      if (!(sends || isTheirs) || this.wall !== 'auto') return run;
-      // Codex keeps commands in the copy and off the network here, and its reviewing model would judge what the user just decided.
-      this.agreed.add(keyOf(call));
-      await this.setReviewer('user');
-      return { do: 'refuse', reason: AGAIN };
+      await this.ask(call, command, reason);
+      return run;
     }
-    const does = this.does(command, call.cwd);
-    // Then no rule of the user takes it out of the sandbox of Codex, so that its reviewing model sees it.
-    if (isAuto && this.wall === 'auto' && sending && sending.kind !== 'unclear') return { do: 'run', command: STAY + command };
-    if (does === 'reads' || isAuto) return run;
+    if (this.does(command, call.cwd) === 'reads') return run;
     if (this.modeId === 'plan') await this.ask(call, command, ONLY_PLANNING);
     // Within the sandbox Codex does not ask, so it is done here.
     else if (this.modeId === 'ask' && this.wall !== null) await this.ask(call, command, null);
     return run;
   }
 
+  /** Why Puffin's safeguards ask about this command, or null. */
+  private async safeguarded(call: Known, command: string): Promise<string | null> {
+    // What the user allowed for this chat is for the agent they talk to.
+    const isAllowed = call.helper === null && (await isChosen(this.chatRules, command, call.cwd, this.folders));
+    const concerns = await commandConcerns(command, call.cwd, this.surroundings);
+    return askedBy(isAllowed ? concerns.filter(({ id }) => id !== 'push' && id !== 'post') : concerns, (id) => this.isOn(id));
+  }
+
   /** What never happens, whatever the user would say, with what the agent can do instead. */
   private refusal({ cwd }: Known, command: string): string | null {
-    // The copies of the chats are beside it, with a longer name.
-    const namesData = this.ownFolders.some((own) => command.split(own).slice(1).some((rest) => !/^[\w-]/.test(rest)));
-    if (namesKeptPlace(command)) return OWN_DATA;
-    if (namesData && !this.ownFolders.some((own) => isInside(own, cwd))) return OWN_DATA;
+    if (!this.seesOwnData && (namesKeptPlace(command) || namesOwnData(command, cwd, this.ownFolders))) return OWN_DATA;
     const given = refusesCommand(this.turn.files, command, cwd);
     if (given) return given;
     const closed = this.turn.repositories.find(({ access, folder, repository }) => access === 'read' && changesIn(command, cwd, repository ?? folder));
@@ -224,12 +235,6 @@ export abstract class AgentGuard {
     const refused = sendsSomething(command)?.kind === 'push' ? NO_PUSH : needsGitTool(command);
     return refused && this.turn.isAlone ? NOT_ALONE : refused; // It has no tool for it either.
   }
-
-  /** In Auto: whether a rule of the user can let this command run before the agent's own check sees it. */
-  protected skipsCheck: (command: string, cwd: string) => boolean = () => false;
-
-  /** Where a model judges each command in Auto, that one also decides about files that are only known when it runs. In the sandbox of Codex nobody judges. */
-  private unlessJudged = (command: string, cwd: string, reason: string | null) => (reason === UNKNOWN_FILES && this.modeId === 'auto' && this.wall === null && !this.skipsCheck(command, cwd) ? null : reason);
 
   private runsOthers = ({ cwd }: Known, command: string) => this.turn.repositories.some(({ isOfOthers }) => isOfOthers) && whatItDoes(command, cwd, []) !== 'reads';
 
@@ -242,7 +247,8 @@ export abstract class AgentGuard {
     return null;
   }
 
-  protected isOwnData = (path: string) => namesKeptPlace(path) || (isInside(this.ownFolders[0]!, path) && !this.repositoryAt(path));
+  /** A place of Puffin that is closed to the agent now. */
+  protected isOwnData = (path: string) => !this.seesOwnData && (namesKeptPlace(path) || (isInside(this.ownFolders[0]!, path) && !this.repositoryAt(path)));
 
   /** `detail` is what the user sees of the change. */
   protected async change(call: Known, files: PatchedFile[], detail: string): Promise<Decision> {
@@ -253,12 +259,12 @@ export abstract class AgentGuard {
     const closed = this.turn.repositories.find(({ access, folder, repository }) => access === 'read' && paths.some((path) => isInside(repository ?? folder, path)));
     if (closed) return { do: 'refuse', reason: onlyRead(closed) };
     call.at = this.repositoryAt(paths[0]!) ?? this.turn.repositories[0]!;
-    if (this.modeId === 'full') return PASS;
+    if (this.isUnasked) return PASS;
     if (this.modeId === 'plan') return { do: 'refuse', reason: 'You are planning: change no files. Give the plan, and the user decides.' };
-    const reason = await this.whyAskChange(paths);
+    const reason = this.modeId === 'guarded' ? askedBy(await fileConcerns(paths, this.surroundings), (id) => this.isOn(id)) : await this.whyAskChange(paths);
     if (!reason && this.modeId !== 'ask') return PASS;
     call.wasAsked = true;
-    if (!(await this.approve({ title: describePatch(files).title, detail, reason, helper: call.helper, inAuto: reason === null }, call.at))) return { do: 'refuse', reason: REFUSED };
+    if (!(await this.approve({ title: describePatch(files).title, detail, reason, helper: call.helper, inAuto: true }, call.at))) return { do: 'refuse', reason: REFUSED };
     call.isAgreed = true;
     for (const worktree of this.turn.places.worktrees) if (paths.some((path) => isInside(worktree, path))) this.worktrees.add(worktree);
     return PASS;
@@ -269,13 +275,11 @@ export abstract class AgentGuard {
     if (paths.some((path) => hookScripts.some((script) => isInside(path, script)))) return HOOK_REASON;
     if (paths.some((path) => !this.repositoryAt(path) && this.turn.repositories.some(({ origin }) => isInside(realPath(origin), path)))) return THEIRS_REASON;
     for (const path of paths) {
-      // In its sandbox for Auto, the reviewing model judges what is outside the project.
-      const at = this.repositoryAt(path);
-      const reason = this.wall === 'auto' && !at ? null : closedPlace(at?.folder ?? this.folder, path);
+      const reason = closedPlace(this.repositoryAt(path)?.folder ?? this.folder, path);
       if (reason) return reason;
     }
     const inside = paths.filter((path) => this.repositoryAt(path));
-    if (inside.some((path) => places.closed.some((closed) => isInside(closed, path)))) return 'Git or another project reads its settings here, and those can run commands.';
+    if (inside.some((path) => places.closed.some((closed) => isInside(closed, path)))) return SETTINGS_REASON;
     if (inside.some((path) => places.worktrees.some((worktree) => isInside(worktree, path) && !this.worktrees.has(worktree)))) return WORKTREE_REASON;
     for (const { folder, repository, hasCheckpoint } of this.writable) {
       const own = inside.filter((path) => isInside(folder, path));
@@ -297,21 +301,28 @@ export abstract class AgentGuard {
       return this.approve({ title: 'Run a command outside the sandbox', detail: command, note, reason: [sending && (isCertain(sending) ? `${sending.reason} ${SENDS_REASON}` : sending.reason), LEAVES].filter(Boolean).join(' '), helper: call.helper, byAgent: true }, call.at);
     }
     if (call.isAgreed || this.modeId === 'full') return true;
-    const does = isOther ? 'other' : this.does(command, call.cwd);
+    // Where the hook saw it, it asked what a safeguard is about. Where it saw something else, that is judged here.
+    if (this.modeId === 'guarded') {
+      const reason = await this.safeguarded(call, command);
+      return reason === null || this.approve({ title: 'Run a command', detail: command, note, reason, helper: call.helper }, call.at);
+    }
+    // In Auto the agent's own check hands it to the user, so Puffin does not read it.
+    const does = isOther ? 'other' : isNothing(command) ? 'reads' : this.isOwnCheck ? 'other' : this.does(command, call.cwd);
     if (does === 'reads' || (does === 'edits' && this.modeId === 'edits')) return true;
-    return this.approve({ title: 'Run a command', detail: command, note, reason: this.modeId === 'plan' ? ONLY_PLANNING : null, helper: call.helper, byAgent: true, always: this.always(command, call.cwd), inAuto: !sendsSomething(command) }, call.at);
+    return this.approve({ title: 'Run a command', detail: command, note, reason: this.modeId === 'plan' ? ONLY_PLANNING : null, helper: call.helper, byAgent: true, always: this.always(command, call.cwd), inAuto: !this.isOwnCheck }, call.at);
   }
 
   /** The agent asks before a tool of the user's MCP servers. */
   async onTool(server: string, tool: string, input: ToolInput, helper: string | null = null, at = this.turn.repositories[0]!): Promise<boolean> {
-    if (this.modeId === 'full') return true;
+    if (this.modeId === 'full' || (this.modeId === 'guarded' && !this.isOn('tools'))) return true;
     const rule = `tool:${server}/${tool}`;
     const isPlanning = this.modeId === 'plan';
     const rules = this.rulesOf(at);
     if (!isPlanning && rules.includes(rule)) return true;
     const { title } = describeTool(this.folder, `mcp__${server}__${tool}`, input);
     const always: Always = { rule: `the tool ${tool} of ${server}, in ${this.nameOfPlace(at)}`, rules: [rule], onChosen: () => void rules.push(rule) };
-    return this.approve({ title, detail: approvalDetail(this.folder, input, null, this.beside), reason: isPlanning ? ONLY_PLANNING : null, helper, byAgent: true, ...(!isPlanning && { always }) }, at);
+    const isGuarded = this.modeId === 'guarded';
+    return this.approve({ title, detail: approvalDetail(this.folder, input, null, this.beside), reason: isPlanning ? ONLY_PLANNING : isGuarded ? TOOL_REASON : null, helper, byAgent: !isGuarded, ...(!isPlanning && { always }) }, at);
   }
 
   private nameOfPlace = ({ name }: GuardRepository) => (this.beside.length ? name : 'this project');
@@ -326,11 +337,12 @@ export abstract class AgentGuard {
   }
 
   /** Asks about a command, and notes the yes. Throws at a no. */
-  private async ask(call: Known, command: string, reason: string | null, /** A push or a post in Auto. */ isSending = false): Promise<void> {
+  private async ask(call: Known, command: string, reason: string | null): Promise<void> {
     call.wasAsked = true;
     const { chatRules } = call.at ?? this.turn.repositories[0]!;
-    const choice = isSending && chatRules && call.helper === null ? await choiceFor(command, call.cwd, this.folders).catch(() => null) : null;
-    const allowed = await this.approve({ title: 'Run a command', detail: command, reason, helper: call.helper, ...(choice && { forChat: { rule: choice.words, rules: choice.rules, onChosen: () => void chatRules!.push(...choice.rules) } }), ...(reason === null && { always: this.always(command, call.cwd), inAuto: !sendsSomething(command) }) }, call.at);
+    // With the safeguards, a push or a post of one kind can be allowed for the chat.
+    const choice = this.modeId === 'guarded' && !this.turn.sandbox && chatRules && call.helper === null ? await choiceFor(command, call.cwd, this.folders).catch(() => null) : null;
+    const allowed = await this.approve({ title: 'Run a command', detail: command, reason, helper: call.helper, inAuto: true, ...(choice && { forChat: { rule: choice.words, rules: choice.rules, onChosen: () => void chatRules!.push(...choice.rules) } }), ...(reason === null && { always: this.always(command, call.cwd) }) }, call.at);
     if (!allowed) throw new NotAllowed(REFUSED);
     call.isAgreed = true;
   }
@@ -342,12 +354,21 @@ export abstract class AgentGuard {
   }
 }
 
+/**
+ * Whether a command names Puffin's data folder, also in the code that it gives a program, as with `python3 -c`. It is no
+ * lock: a script that finds the folder by itself is not seen. `own` is that folder as it is and as it was given.
+ */
+export function namesOwnData(command: string, cwd: string, own: string[]): boolean {
+  if (own.some((folder) => isInside(folder, cwd))) return false;
+  const plain = command.replace(/["'\\]/g, '').replace(/\$HOME\b|\$\{HOME\}|(?<![^\s=:(,])~(?=\/)/g, () => homedir());
+  // The copies of the chats are beside it, with a longer name.
+  return own.some((folder) => [command, plain].some((text) => folded(text).split(folded(folder)).slice(1).some((rest) => !/^[\w-]/.test(rest))));
+}
+
 /** The message is for the agent. */
 class NotAllowed extends Error {}
 
 const onlyRead = ({ name }: GuardRepository) => `The user lets you only read ${name}. Change nothing in it.`;
-
-const keyOf = ({ command, cwd }: Known) => JSON.stringify([command, cwd]);
 
 export function describePatch(files: PatchedFile[]): { title: string; detail: string } {
   const [first] = files;

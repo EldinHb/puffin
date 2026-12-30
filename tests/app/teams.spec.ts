@@ -50,7 +50,7 @@ test('the plan: who does what, how much they ask and the limit can be chosen, an
   await pick(/^Limit/, '$10');
   await expect(plan(garden)).toContainText('The prices of Fake Codex Model and Fake Small are not known, so a limit does not count them.');
   await plan(garden).getByRole('button', { name: /^How much they ask/ }).click();
-  await expect(page.getByRole('menuitemradio')).toHaveText([/^Ask/, /^Accept edits/, /^Auto/, /^Full access/]);
+  await expect(page.getByRole('menuitemradio')).toHaveText([/^Ask/, /^Accept edits/, /^Auto/, /^Auto with Puffin’s safeguards/, /^Full access/]);
   await page.keyboard.press('Escape');
   await pick(/^How much they ask/, /^Ask/);
   await plan(garden).getByRole('switch', { name: 'Review the work' }).click();
@@ -362,7 +362,11 @@ test('wider than Accept edits only by name: the card says who gets less, and Ful
     await page.getByRole('menuitemradio', { name }).click();
   };
   const without = 'Auto is not there for Frontend and Tester, so they get Accept edits. Fake Small cannot judge by itself what is safe.';
-  await choose(/^Auto/);
+  // Puffin’s safeguards are chosen by name too, and only who has no Auto gets them.
+  await choose(/^Auto with Puffin’s safeguards/);
+  await expect(chip).toHaveAccessibleName('How much they ask: Auto with Puffin’s safeguards');
+  await expect(plan(garden)).toContainText('This has an Auto of its own.');
+  await choose(/^Auto(?! with)/);
   await expect(chip).toHaveAccessibleName('How much they ask: Auto');
   await expect(chip).toBeFocused();
   await expect(plan(garden)).toContainText(without);
@@ -439,8 +443,8 @@ for (const [scene, line] of [
     await card(garden).getByRole('button', { name: /^Draw how sharing works/ }).click();
     await expect(garden.view).toContainText(`· ${isFull ? 'Full access' : 'Auto'}`);
     await garden.tab(`Show: ${scene}`).click();
-    await card(garden).getByRole('button', { name: 'Let them ask' }).press('Enter');
-    await expect(card(garden).getByRole('button', { name: 'Let them ask' })).toHaveCount(0);
+    await card(garden).getByRole('button', { name: 'Let them ask', exact: true }).press('Enter');
+    await expect(card(garden).getByRole('button', { name: 'Let them ask', exact: true })).toHaveCount(0);
     await expect(card(garden)).not.toContainText(line);
     await expect(card(garden)).toBeFocused();
     await expect(page.locator('.snack')).toContainText('From the next step on they work in Accept edits.');

@@ -7,7 +7,11 @@ import { wentOut } from './went-out.ts';
 // Every request that opening two takes, and what can go wrong with it.
 const STEPS = ['POST repos/garden/greenhouse/pulls', 'POST repos/garden/shed/pulls', 'OfBranch', 'Body', /PATCH/];
 const hows = ['lost', 'away', 'the engine stops'] as const;
-test.each(STEPS.flatMap((step) => hows.map((how) => [step, how] as const)))('at %s, when it is "%s", trying again makes nothing twice', async (step, how) => {
+// What is made without Puffin hearing of it is the hard case, at every step. The first has every case, and each case
+// happens at one other step too. With PUFFIN_EVERY_STEP=1 all of them everywhere.
+const isTried = (step: string | RegExp, how: string) => !!process.env.PUFFIN_EVERY_STEP || how === 'lost' || step === STEPS[0] || (step === 'OfBranch' && how === 'away') || (step === STEPS[4] && how === 'the engine stops');
+
+test.each(STEPS.flatMap((step) => hows.filter((how) => isTried(step, how)).map((how) => [step, how] as const)))('at %s, when it is "%s", trying again makes nothing twice', async (step, how) => {
   const { folder, shed } = second();
   const { client, chatId, item } = await drafted([project, folder]);
   const at = typeof step === 'string' ? new RegExp(step) : step;

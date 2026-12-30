@@ -1,4 +1,5 @@
 import { existsSync, globSync, lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { git } from './git.ts';
 import { GIT_OPTIONS_WITH_VALUE, SHELLS } from './guard.ts';
@@ -30,6 +31,9 @@ const WRITERS = new Set([...COPIERS, ...Object.keys(IN_PLACE), ...Object.keys(OU
 
 /** They only make what is not there yet, which loses nothing. */
 const MAKERS = new Set(['touch', 'mkdir']);
+
+/** For what only wants to know the places in a command: no repository to look anything up in. */
+const NOWHERE = '/dev/null';
 
 /** One program with its words, also from inside `sh -c`, `xargs` and the like. */
 export interface Call {
@@ -76,7 +80,65 @@ export function changesSomething(source: string, folder: string, project: string
 }
 
 /** Of git: what changes nothing, whatever the options. */
-const GIT_READS = new Set('status log diff show rev-parse rev-list ls-files ls-tree cat-file blame grep describe shortlog merge-base for-each-ref show-ref whatchanged name-rev help version'.split(' '));
+const GIT_READS = new Set('status log diff show rev-parse rev-list ls-files ls-tree cat-file blame grep describe shortlog merge-base for-each-ref show-ref whatchanged name-rev help version ls-remote check-ignore check-attr count-objects diff-tree diff-index diff-files cherry range-diff var'.split(' '));
+/** Of git: words with which these only show something. An option that is not here can change something. */
+const BRANCH_LISTS = /^(-[arvl]+|--(all|remotes|verbose|list|show-current|column|no-column|ignore-case)|--(sort|format|points-at|contains|no-contains|merged|no-merged)(=.*)?)$/;
+const TAG_LISTS = /^(-l|-n\d*|--(list|column|no-column|ignore-case)|--(sort|format|points-at|contains|no-contains|merged|no-merged)(=.*)?)$/;
+
+/** True when all of a git command can be read, and it only shows something. */
+function gitOnlyShows(given: Word[], /** It gets more words when it runs. */ hasMore: boolean): boolean {
+  const { command, args, texts } = readGit(given);
+  if (command === undefined) return true;
+  if (GIT_READS.has(command)) return true;
+  if (hasMore || !args.every(({ known }) => known)) return false;
+  const [action] = texts;
+  // A name without one of the options that list makes a branch or a tag.
+  const lists = (options: RegExp, listing: RegExp) => texts.every((text) => !text.startsWith('-') || options.test(text)) && (texts.every((text) => text.startsWith('-')) || listing.test(action!));
+  switch (command) {
+    case 'branch':
+      return lists(BRANCH_LISTS, /^(-l|--list|--(points-at|contains|no-contains|merged|no-merged))$/);
+    case 'tag':
+      return lists(TAG_LISTS, /^(-l|--list|--(points-at|contains|no-contains|merged|no-merged))$/);
+    case 'stash':
+      return action === 'list' || action === 'show';
+    case 'worktree':
+      return action === 'list';
+    case 'reflog':
+      return action === undefined || action.startsWith('-') || action === 'show' || action === 'exists' || action === 'list';
+    case 'remote':
+      return action === undefined || action === 'get-url' || (texts.length === 1 && /^(-v|--verbose)$/.test(action));
+    case 'config':
+      return /^(--get|--get-all|--get-regexp|--list|-l|get|list)$/.test(action ?? '') && !texts.some((text) => /^--(unset|add|replace|remove|rename|edit)|^-e$/.test(text));
+    case 'submodule':
+      return action === 'status';
+    default:
+      return false;
+  }
+}
+
+/**
+ * Every place where this command would change or make something, as far as that can be read in it. For git, the
+ * folder in which it changes something. `isUnclear` when some of it is only known when it runs.
+ */
+export function changedPaths(source: string, folder: string): { paths: string[]; isUnclear: boolean } {
+  // The home folder counts too: `add` leaves such words out.
+  const written = source.replace(/(^|[\s=>])~(?=\/)/g, `$1"${homedir()}"`);
+  const targets: string[] = [];
+  const folders = [folder];
+  let isUnclear = false;
+  for (const found of readAll(written, 0)) {
+    if ('writes' in found) isUnclear = !add(found.writes, folders, targets) || isUnclear;
+    else if (found.program === 'cd' || found.program === 'pushd') enter(found.args, folders);
+    else if (MAKERS.has(found.program)) isUnclear = !add(plain(found.args), folders, targets) || isUnclear;
+    else if (found.program !== 'git') isUnclear = ofCall(found, folders, NOWHERE, targets) !== null || isUnclear;
+    else if (!gitOnlyShows(found.args, found.hasMore)) {
+      const other = readGit(found.args).folder;
+      targets.push(...folders.filter(Boolean).map((one) => resolve(one, other ?? '.')));
+      ofGit(found.args, folders, targets);
+    }
+  }
+  return { paths: targets.map((path) => realPath(path)), isUnclear: isUnclear || folders.includes('') };
+}
 
 /** True when this command changes something in a place, or something that git keeps for it, such as its stash. */
 export function worksIn(source: string, folder: string, given: string): boolean {
@@ -88,11 +150,12 @@ export function worksIn(source: string, folder: string, given: string): boolean 
     else if (found.program === 'cd' || found.program === 'pushd') enter(found.args, folders);
     else if (MAKERS.has(found.program)) add(plain(found.args), folders, targets);
     else if (found.program === 'git') {
-      const { command, folder: other } = readGit(found.args);
+      const { folder: other, texts } = readGit(found.args);
       const here = other === null ? folders : folders.map((one) => resolve(one, other));
       const named = found.args.some(({ text }) => /^--(git-dir|work-tree)/.test(text)) && found.args.some(({ text }) => text.includes(place) || text.includes(given));
-      if (command !== undefined && !GIT_READS.has(command) && (named || here.some((one) => one !== '' && isInside(place, realPath(one))))) return true;
-    } else ofCall(found, folders, '/dev/null', targets);
+      for (const text of texts) if (/^--output=./.test(text)) targets.push(...here.map((one) => resolve(one, text.slice('--output='.length))));
+      if (!gitOnlyShows(found.args, found.hasMore) && (named || here.some((one) => one !== '' && isInside(place, realPath(one))))) return true;
+    } else ofCall(found, folders, NOWHERE, targets);
   }
   return targets.some((path) => isInside(place, realPath(path)));
 }
@@ -110,7 +173,7 @@ function changedBy(source: string, folder: string, makers = new Set<string>()) {
     if ('writes' in found) isUnclear = !add(found.writes, folders, targets) || isUnclear;
     else if (found.program === 'cd' || found.program === 'pushd') enter(found.args, folders);
     else if (makers.has(found.program)) add(plain(found.args), folders, targets);
-    else isUnclear = ofCall(found, folders, '/dev/null', targets) !== null || (found.program === 'git' && discards(found.args, folders)) || isUnclear;
+    else isUnclear = ofCall(found, folders, NOWHERE, targets) !== null || (found.program === 'git' && discards(found.args, folders)) || isUnclear;
   }
   return { targets, folders, isUnclear };
 }

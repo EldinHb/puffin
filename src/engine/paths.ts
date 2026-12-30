@@ -1,6 +1,12 @@
 import { lstatSync, readlinkSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
+/**
+ * A text with its names as a Mac's disk tells them apart: not by capitals, nor by the way a letter with a mark is
+ * written. For what refuses a command that names a place: more alike than the disk finds them only refuses more.
+ */
+export const folded = (text: string) => text.normalize('NFD').toUpperCase().toLowerCase();
+
 /** True for the folder itself too. The disk does not tell capitals apart. */
 export function isInside(folder: string, path: string): boolean {
   const inside = relative(folder.toLowerCase(), path.toLowerCase());

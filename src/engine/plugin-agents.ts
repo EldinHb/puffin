@@ -23,6 +23,8 @@ export interface ToolsAround {
   isTeamBroken(itemId: string): boolean;
   /** What the user chose for this tool, at this moment. */
   choice(pluginId: string, tool: PluginTool): ToolChoice;
+  /** Whether the safeguard about tools is on. It counts in Auto with Puffin’s safeguards. */
+  asksAboutTools(): boolean;
   /** From the question itself: from now on it does not ask any more. */
   dontAsk(pluginId: string, tool: PluginTool): void;
   /** With an account that it asks for, somebody can change or send something. In doubt yes. */
@@ -129,7 +131,10 @@ export class PluginTools {
     if (choice === 'never') return { by: 'itself', why: 'You chose “Don’t ask” for this tool.' };
     if (choice === 'mode' && tool.onlyReads) return { by: 'itself', why: 'It only reads.' };
     if (choice === 'mode' && mode === 'full') return { by: 'itself', why: 'The chat works in Full access.' };
-    const isOnce = choice === 'once' || (choice === 'mode' && (mode === 'edits' || mode === 'auto') && (tool.fetches !== undefined || !this.around.canSend(manifest)));
+    // The agent judges it itself before the call comes here, and what it hands to the user is shown there.
+    if (choice === 'mode' && mode === 'auto') return { by: 'itself', why: 'The chat works in Auto.' };
+    if (choice === 'mode' && mode === 'guarded' && !this.around.asksAboutTools()) return { by: 'itself', why: 'You turned the safeguard about tools off.' };
+    const isOnce = choice === 'once' || (choice === 'mode' && (mode === 'edits' || mode === 'guarded') && (tool.fetches !== undefined || !this.around.canSend(manifest)));
     if (isOnce && this.agreed.has(key)) return { by: 'itself', why: 'You allowed this tool earlier in this chat.' };
     if (refused.has(key)) return no; // Asking again would make them say yes at last.
     const isAllowed = await turn.approve({

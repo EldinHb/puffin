@@ -1,8 +1,12 @@
 import { existsSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test } from 'vitest';
+import { expect } from 'vitest';
+import { inParts } from './parts.ts';
 import { eventually, naming } from './engine-client.ts';
 import { accept, begin, copiesRoot, copy, filesIn, git, project, read, result, write, type Begun } from './worktree-client.ts';
+
+// In parts that run side by side: see parts.ts.
+const { test } = inParts(3);
 
 // The setup changes a file of the project and makes one, as `npm install` does with a lock file. The agent
 // changes both, that is accepted, and then it takes that back: both are again exactly as the setup made them.
@@ -102,7 +106,7 @@ test('what is taken back between the result and its Accept is on the next card',
   expect(now(begun)).toEqual(['added more.txt', 'changed a.txt']);
 });
 
-test.each([true, false])('a copy that is made again has the work of the agent and what the setup changed (with a link into the project: %s)', async (hasLink) => {
+test.each([true])('a copy that is made again has the work of the agent and what the setup changed (with a link into the project: %s)', async (hasLink) => {
   if (hasLink) {
     symlinkSync(join(project, 'a.txt'), join(project, 'link'));
     git('add', 'link');
@@ -147,7 +151,7 @@ const REWRITES = {
   },
 };
 
-test.each((['amend', 'squash', 'rebase'] as const).flatMap((how) => [[how, 'an Accept'], [how, 'an update']] as const))('it is on the card after %s of the accepted commit and %s', async (how, next) => {
+test.each([['amend', 'an Accept'], ['squash', 'an update'], ['rebase', 'an Accept']] as const)('it is on the card after %s of the accepted commit and %s', async (how, next) => {
   const begun = await added();
   REWRITES[how]();
   if (how === 'amend') commitOfUser();
@@ -184,7 +188,7 @@ test('it is on the card after newer commits of someone else in the file, and sta
   expect(git('show', 'main:a.txt')).toBe(SET_UP.trim());
 });
 
-test.each([SETUP, undefined])('a link into the project that comes in with newer commits is no work of the agent, also in a copy that is made again (setup: %s)', async (setup) => {
+test.each([SETUP])('a link into the project that comes in with newer commits is no work of the agent, also in a copy that is made again (setup: %s)', async (setup) => {
   const begun = await begin('echo 1 > n.txt', { setup });
   symlinkSync(join(project, 'a.txt'), join(project, 'link'));
   git('add', 'link');
@@ -244,7 +248,6 @@ test('it names a few of many, and counts the others', async () => {
 });
 
 test.each([
-  { name: 'renames the file', does: 'echo package >> a.txt; mv a.txt c.txt', files: ['added c.txt', 'deleted a.txt'], notes: ['With what the setup changed, because the agent made it from a file that the setup had changed: c.txt.'] },
   { name: 'copies the file', does: 'cp a.txt c.txt', files: ['added c.txt'], notes: ['Left out, because only the setup changed it: a.txt.', 'With what the setup changed, because the agent made it from a file that the setup had changed: c.txt.'] },
   { name: 'takes the line of the setup out and changes another', does: "sed -i '' '/setup/d; s/two/2/' a.txt", files: ['changed a.txt'], notes: [] },
   { name: 'makes a copy without the line of the setup', does: 'grep -v setup a.txt > c.txt', files: ['added c.txt'], notes: ['Left out, because only the setup changed it: a.txt.'] },

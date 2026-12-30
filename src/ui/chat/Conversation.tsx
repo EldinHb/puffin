@@ -161,7 +161,8 @@ const TurnBlock = memo(function TurnBlock({ view: { turn, items }, canContinue, 
     <div className="turn">
       {isWatched && <CameIn items={items} />}
       {told && told.kind === 'text' && <FromTeam item={told} />}
-      {saidIn(isWatched || isOfTeam ? items.filter((item) => item.kind !== 'text' || item.from !== 'user') : items).map((said) =>
+      {/* What the user wrote while a turn of a team went on stands where the agent got it. */}
+      {saidIn(isWatched || isOfTeam ? items.filter((item) => item.kind !== 'text' || item.from !== 'user' || (isOfTeam && item !== told && !item.byTeam)) : items).map((said) =>
         Array.isArray(said) ? (
           <Allowed key={said[0]!.id} items={said} />
         ) : (

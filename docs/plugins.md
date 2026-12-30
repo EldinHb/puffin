@@ -74,7 +74,7 @@ Asked in the fixed window of the prototype, answered over a channel that no plug
 | `network`, with hosts | Talk to api.example.com | Exact names, no `*`. The engine asks, over HTTPS and without your sign-ins. The address that it really connects to is never a private one. A redirect is checked again and never goes to another host. Of its own headers only harmless ones go along, so no `Authorization` or `Cookie`. A key that you gave for it is added by Puffin (section 12). 20 s and 5 MB at most. It does not go through the proxy of a company |
 | `commands`, exactly | Run `npm run size` | In a chat's copy while its agent rests, in the strict sandbox for work alone: it sees only the copy and programs, and no network. 10 minutes, one at a time. What it changed comes on the open card, and a step names the plugin, the command and, when there are more, the repository. When nobody knows what it changed, that counts as changed. Without an open card the chat says that the next result has it |
 | `agents:tools`, `agents:words` | Give agents tools; give agents instructions | Section 4 |
-| `agents:ask` | Ask your agent something from its panel. That uses your subscription, and the text goes to the maker of that agent | Only text goes, and only text comes back. You are asked each time, until you turn that off. Section 14 |
+| `agents:ask` | Ask your agent something from its panel. That uses your subscription, and the text goes to the maker of that agent. The agent knows the email address that you signed in with, and Puffin can only filter it out of the answer | Only text goes, and only text comes back. You are asked each time, until you turn that off. Section 14 |
 | `notify` | Send you notifications | |
 
 - **Together they can be more.** Reading files or chats with a host is a consent of its own, marked: “Can send files of your project to api.example.com”. With `agents:ask` the maker of your agent is such a place too.
@@ -97,7 +97,9 @@ Asked in the fixed window of the prototype, answered over a channel that no plug
 | --- | --- | --- |
 | Plan | Free | Refused |
 | Ask | Free | Asks each time. After a no, not again in that turn |
-| Accept edits, Auto | Free | Asks once per chat. Each time when an account of the plugin can change something (section 13) |
+| Accept edits | Free | Asks once per chat. Each time when an account of the plugin can change something (section 13) |
+| Auto | Free | Puffin asks nothing. The agent's own check judges the call |
+| Auto with Puffin's safeguards | Free | As Accept edits. Free when you turned off the safeguard about tools |
 | Full access | Free | Free |
 | A scheduled run | As its mode | As its mode; a question waits for you |
 | A worker, a lead until its team is done, a watch | None at first | None at first |
@@ -379,7 +381,7 @@ A service that wants a POST only to look something up, such as with GraphQL, fal
 
 ### Tools that only fetch
 
-Looking something up has to ask less often than sending, or people say yes without reading. So a tool can name the one account or key that it fetches with: `"fetches": "teams"`. In Accept edits and Auto it asks once per chat, also when that account is marked. All other tools of that plugin ask each time. Ask still asks each time, Plan refuses it, and Full access asks nothing.
+Looking something up has to ask less often than sending, or people say yes without reading. So a tool can name the one account or key that it fetches with: `"fetches": "teams"`. In Accept edits, and in Auto with Puffin's safeguards, it asks once per chat, also when that account is marked. All other tools of that plugin ask each time there. Ask still asks each time, Plan refuses it, and Auto and Full access ask nothing.
 
 **Asking once rests on four things together, and none can be left out:** only GET and HEAD, only one account, no other way out, and nothing handed on. The code says so too, where it checks them.
 
@@ -415,7 +417,7 @@ Its answer goes to the agent, as words of others. When the agent then wants to s
 | An update wants more scopes, another site or another host | The window with rights comes with what is new, and the tokens are deleted. Also when you go back to another version |
 | Another plugin, or a swapped file | As in section 12: what is encrypted says what it is for |
 | A plugin or an agent starts a sign-in, to surprise you | Only a click on the page of the plugin can. The browser shows the real site, with its address |
-| An agent sends something in your name through a tool | The rules of section 4 hold. A tool that uses an account has the network, so it never counts as one that only reads in the sense of section 4. Plan refuses it and Ask asks each time. **In Accept edits and Auto it asks each time when an account of the plugin is marked,** and once per chat when all of them only read. This is for each tool of that plugin, because Puffin cannot know beforehand which account a tool will use, except one that only fetches (above). Full access asks nothing. Your own choice for a tool comes before all of this (section 4) |
+| An agent sends something in your name through a tool | The rules of section 4 hold. A tool that uses an account has the network, so it never counts as one that only reads in the sense of section 4. Plan refuses it and Ask asks each time. **In Accept edits, and in Auto with Puffin's safeguards, it asks each time when an account of the plugin is marked,** and once per chat when all of them only read. This is for each tool of that plugin, because Puffin cannot know beforehand which account a tool will use, except one that only fetches (above). In Auto the agent's own check judges the call and Puffin asks nothing, and Full access asks nothing. Your own choice for a tool comes before all of this (section 4) |
 | It is in a log, an error or the record | Errors have the name of the site and a known code. The address with the code or the `state` is never logged |
 
 ### In the Studio
@@ -440,7 +442,7 @@ Against a sign-in server of our own, on this computer. It takes exactly the requ
 
 1. **The address to come back to has the sign-in site in it:** yes, with the exception for Microsoft above, if the security reviewer agrees.
 2. **`token` on another site than `authorize`:** yes, clearly marked in the window with rights.
-3. **Ask each time in Accept edits and Auto when the account can send or change something:** yes. In doubt about a scope it counts as changing. Full access stays free, and what only reads asks once per chat. A tool can say that it only fetches, and then asks once per chat too, because Puffin holds it to that.
+3. **Ask each time in Accept edits when the account can send or change something:** yes, and so in Auto with Puffin's safeguards. It was also so in Auto, until the user decided that Puffin asks nothing of its own there. In doubt about a scope it counts as changing. Full access stays free, and what only reads asks once per chat. A tool can say that it only fetches, and then asks once per chat too, because Puffin holds it to that.
 
 ## 14. Asking an agent
 
@@ -460,11 +462,11 @@ A panel can ask your agent something and use the answer, such as a short version
 
 When your agent is Codex or Antigravity, the plugin gets a problem that says so, and which agent can be asked. `cannotAnswer` in an adapter has the reason, and without `answer` there nothing can reach it.
 
-It gets a fixed instruction of Puffin, and then the text, marked as the words of a plugin. Its folder is new and empty, and goes away after it. Each question is a new process, so nothing is remembered. Only text comes back, at most 50,000 characters, without what looks like a key and with what cannot be seen written out.
+It gets a fixed instruction of Puffin, and then the text, marked as the words of a plugin. Its folder is new and empty, and goes away after it. Each question is a new process, so nothing is remembered. Only text comes back, at most 50,000 characters, without what looks like a key and with what cannot be seen written out. When it fails, the plugin hears only of which kind that was, such as that nobody is signed in or that the agent is at its limit, in words of Puffin: what the agent or its maker wrote about it can name your tools and account, so it goes no further.
 
 ### You are asked first
 
-**At first Puffin asks you before each question.** The engine holds it, and nothing goes to an agent before your yes. You see the plugin, the agent, the model and the full text exactly as it is sent, also signs that cannot be seen. A yes counts once.
+**At first Puffin asks you before each question.** The engine holds it, and nothing goes to an agent before your yes. You see the plugin, the agent, the model and the full text exactly as it is sent, also signs that cannot be seen, from left to right as in an approval. A long one says that there is more below. A yes counts once.
 
 - **While it is open that panel can do nothing else:** each other call gets `busy`.
 - **After a no** the plugin hears so, and cannot ask again for 5 seconds.
@@ -514,4 +516,4 @@ In the Studio `ask` only gives what `example.json` has, so a preview never reach
 
 ### Tests
 
-`tests/plugin-asks.test.ts` plays all of the above with the fake agent. `tests/claude.test.ts` has every option that reaches Claude Code, so that whoever adds one has to look at it. `tests/app/plugin-sending.spec.ts` clicks in a real panel. `tests/real/plugin-asks.spec.ts` starts the installed `claude` against a model of our own on this computer, with files, instructions, servers and hooks planted around it, and reads all that it sends. **Nothing goes to Anthropic.**
+`tests/plugin-asks.test.ts` plays all of the above with the fake agent. `tests/claude.test.ts` has every option that reaches Claude Code, so that whoever adds one has to look at it. `tests/app/plugin-sending.spec.ts` clicks in a real panel, and `tests/app/hostile-ask.spec.ts` tries to get a yes for more than the user read. `tests/real/plugin-asks.spec.ts` starts the installed `claude` against a model of our own on this computer, with files, instructions, servers and hooks planted around it, and reads all that it sends. **Nothing goes to Anthropic.**

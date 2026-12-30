@@ -3,7 +3,7 @@ import { WRITE_PULLS } from '../../src/plugins/git/contract.ts';
 import { Agent, emptyState, nextState, ResultItem, Task, TeamItem, type ChatState, type Item, type Team } from '../../src/protocol/index.ts';
 import { broughtBy, lookOf, membersOf, peopleBefore } from '../../src/ui/team/members.ts';
 import { redBefore, proposalWaits, teamNotes } from '../../src/ui/team/notes.ts';
-import { approvedMode, backTo, fitOf, fitWords, fullWords, namesOf, nobodyHas, otherSentences, otherwise, startsIn, worksIn, sameMaker, unpriced, whyNotMode, withAgent, type Choice } from '../../src/ui/team/plan.ts';
+import { approvedMode, backTo, fitOf, fitWords, fullWords, laterWords, namesOf, nobodyHas, otherSentences, otherwise, startsIn, worksIn, sameMaker, unpriced, whyNotMode, withAgent, type Choice } from '../../src/ui/team/plan.ts';
 import { aChat, aTurn } from '../records.ts';
 
 let boardOf: typeof import('../../src/ui/plugins/board/cards.ts').boardOf;
@@ -62,7 +62,7 @@ const task = (id: string, more: Partial<Task> = {}) =>
 const result = (state: ResultItem['state']) => ResultItem.parse({ id: 'res', chatId: 'lead', turnId: 't', number: 2, createdAt: 2, kind: 'result', repositories: [], state, problem: null, canBringBack: false });
 const stateWith = (state: Team['state'], tasks: Task[], items: Item[] = []) =>
   nextState(emptyState, { type: 'welcome', seq: 0, snapshot: {
-    projects: [], repositories: [], agents: [], plugins: [], prompts: [], specialists: [], withSpecialists: 'ask', lowRoom: null, programs: [], tasks, items, later: [], summary: null,
+    projects: [], repositories: [], agents: [], plugins: [], prompts: [], specialists: [], withSpecialists: 'ask', safeguards: [], lowRoom: null, programs: [], tasks, items, later: [], summary: null,
     chats: [aChat('lead', 'p', { team: { itemId: 'card', state, problem: null, messages: 0 } })],
     workers: [aChat('w', 'p', { lead: { chatId: 'lead', itemId: 'card', name: 'Backend', isReviewer: false, taskId: null } })],
     turns: [aTurn('t', 'lead')],
@@ -209,4 +209,14 @@ test('a team starts careful, and what is wider is said with the names of who has
   expect(fullWords(null)).toMatch(/^Everyone who changes files will do anything/);
   expect(fullWords({ where: 'a new chat' })).toMatch(/^When your agent starts a team by itself in a new chat, everyone who changes files will do anything/);
   expect(fullWords({ builder: 'Backend' })).toBe('Backend will do anything without asking, also push, post under your name and change files outside its own copy. Puffin cannot take back what it does outside its copy.');
+});
+
+test('“only from its next turn” is about the turn that ran then, and is gone with it', () => {
+  const later = { mode: 'auto' as const, turns: [{ chatId: 'a', name: 'Backend', turnId: '1' }, { chatId: 'b', name: 'Frontend', turnId: '2' }] };
+  const at = (turnId: string, chatId: string, isWorking = true) => ({ chatId, turnId, isWorking });
+  expect(laterWords(later, [at('1', 'a'), at('2', 'b')])).toBe('For Backend and Frontend, Auto only fully counts from their next turns.');
+  // Backend went on with another task: it has Auto there.
+  expect(laterWords(later, [at('3', 'a'), at('2', 'b')])).toBe('For Frontend, Auto only fully counts from its next turn.');
+  expect(laterWords(later, [at('3', 'a'), at('2', 'b', false)])).toBeNull();
+  expect(laterWords({ ...later, mode: null }, [at('1', 'a')])).toBe('For Backend, this only fully counts from its next turn.');
 });

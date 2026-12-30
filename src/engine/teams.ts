@@ -427,8 +427,19 @@ export class Teams {
     const idOf = new Map([...before, ...tasks].map(({ title, id }) => [title, id]));
     const linked = tasks.map((one, index) => ({ ...one, after: given[index]!.after.map((title) => idOf.get(title)!) }));
     for (const one of linked) this.store.putTask(one);
-    for (const review of before.filter(({ isReview }) => isReview)) this.store.putTask({ ...review, after: [...review.after, ...tasks.map(({ id }) => id)], ...(review.takenInAt !== null && { startedAt: null, takenInAt: null, handedInAt: null }) });
+    for (const one of before.filter(({ isReview }) => isReview)) {
+      const review = { ...one, after: [...one.after, ...tasks.map(({ id }) => id)] };
+      if (one.takenInAt === null) this.store.putTask(review);
+      else this.reviewAgain(review);
+    }
     return linked;
+  }
+
+  /** Its reviewer has nothing in hand until then, or nobody would give it this one. */
+  private reviewAgain(review: Task) {
+    this.store.putTask({ ...review, startedAt: null, takenInAt: null, handedInAt: null });
+    const reviewer = this.store.chat(review.workerId)!;
+    this.store.putChat({ ...reviewer, lead: { ...reviewer.lead!, taskId: null } });
   }
 
   /** The team before this one is over for good: its tasks leave the board, and nobody reads its messages any more. */
@@ -831,7 +842,8 @@ export class Teams {
     const isBeingChecked = now?.handedInAt != null && now.takenInAt === null;
     if (isBeingChecked) return;
     const isWoken = this.inbox(worker).some(wakes);
-    const isAt = now && now.takenInAt === null;
+    // One that waits to begin again is not at work, also when an earlier version left it in hand.
+    const isAt = now && now.takenInAt === null && now.startedAt !== null;
     // Something came back to a task that was finished.
     const back = tasks.find((one) => one.workerId === worker.id && one.startedAt !== null && one.takenInAt === null && one.handedInAt === null && one.id !== now?.id);
     const isReady = (one: Task) => one.workerId === worker.id && one.startedAt === null && one.after.every((id) => tasks.find((other) => other.id === id)?.takenInAt !== null);
@@ -1315,10 +1327,15 @@ export class Teams {
     const tasks = this.open(leadId).filter(({ isReview }) => !isReview);
     const reviews = this.open(leadId).filter(({ isReview }) => isReview);
     const found = tasks.filter(({ findings }) => findings.some((one) => !one.isSolved && one.round === round));
-    // Work that was added during the review has to be reviewed too.
-    const isMissing = tasks.some(({ takenInAt }) => takenInAt === null);
-    const isOver = !isMissing && (!found.length || round > MOST.reviews);
+    // Work that was added during the review has to be reviewed too, also when it came in before the last reviewer was done:
+    // each looks at a copy from when it began.
+    const began = Math.min(...reviews.map(({ startedAt }) => startedAt ?? Infinity));
+    const isMissing = tasks.some(({ takenInAt }) => takenInAt === null || takenInAt > began);
+    // After the last round nothing goes back any more, also when newer work makes the reviewers look once more. The lead hears it at the end.
+    const isLast = round > MOST.reviews;
+    const isOver = !isMissing && (!found.length || isLast);
     for (const task of found) {
+      if (!isOver && isLast) continue;
       if (!isOver) this.store.putTask({ ...task, takenInAt: null, handedInAt: null, check: null });
       for (const { workerId } of reviews) {
         const texts = task.findings.filter((one) => !one.isSolved && one.round === round && one.by === workerId).map(({ text }) => `- ${text}`);
@@ -1329,11 +1346,7 @@ export class Teams {
       for (const one of tasks) this.store.putTask({ ...this.store.task(one.id)!, reviewedAt: Date.now() });
       return;
     }
-    for (const one of reviews) {
-      this.store.putTask({ ...one, takenInAt: null, startedAt: null });
-      const reviewer = this.store.chat(one.workerId)!;
-      this.store.putChat({ ...reviewer, lead: { ...reviewer.lead!, taskId: null } });
-    }
+    for (const one of reviews) this.reviewAgain(one);
   }
 
   /** Of the review that is going on, or comes next. What one reviewer found in it is still open when the other gives its own. */

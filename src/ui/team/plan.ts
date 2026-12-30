@@ -6,13 +6,14 @@ import { listed, shortName } from '../lib/text.ts';
 
 export type TeamMode = WorkerMode;
 /** Wider than Accept edits. Only by the choice of the user, and named wherever a team can be seen. */
-export type WiderMode = Extract<WorkerMode, 'auto' | 'full'>;
-export const isWider = (mode: string | undefined): mode is WiderMode => mode === 'auto' || mode === 'full';
+export type WiderMode = Extract<WorkerMode, 'auto' | 'guarded' | 'full'>;
+export const isWider = (mode: string | undefined): mode is WiderMode => mode === 'auto' || mode === 'guarded' || mode === 'full';
 
 export const ASKS: Record<TeamMode, { name: string; description: string }> = {
   ask: { name: 'Ask', description: 'They ask before edits and commands, except what you always allow.' },
   edits: { name: 'Accept edits', description: 'Edits in their own copies go through. Most commands ask.' },
-  auto: { name: 'Auto', description: 'Another model judges what they do, and not you. It can take what your agent writes for something that you allowed. A push or post that Puffin recognises still asks you.' },
+  auto: { name: 'Auto', description: 'Another model judges what they do, and not you. It can take what your agent writes for something that you allowed. Puffin asks nothing of its own, also not before a push or a post.' },
+  guarded: { name: 'Auto with Puffin’s safeguards', description: 'For who has no Auto of their own. No model judges: what a safeguard is about asks you, the rest runs.' },
   full: { name: 'Full access', description: 'They ask nothing, also not before a push, a post or a change outside their own copies. Several can work at the same time.' },
 };
 
@@ -34,7 +35,22 @@ export function worksIn(mode: WiderMode, names: string[] | null): string {
   const isOne = names?.length === 1;
   const who = names ? listed(names) : 'They';
   const work = isOne ? 'works' : 'work';
+  if (mode === 'guarded') return `${who} ${work} in Auto with Puffin’s safeguards: no model judges, and only what a safeguard is about asks you.`;
   return mode === 'full' ? `${who} ${work} in Full access and ${isOne ? 'asks' : 'ask'} nothing, also not before a push.` : `${who} ${work} in Auto: another model judges what ${isOne ? 'it does' : 'they do'}, and not you.`;
+}
+
+/** A change that some only fully have once the turn that they were in is over. `mode` null is what each had before. */
+export interface Later {
+  mode: TeamMode | null;
+  turns: { chatId: string; name: string; turnId: string }[];
+}
+
+/** For whom that still is so: those who are in that same turn. Null when nobody is, and then it stays null. */
+export function laterWords({ mode, turns }: Later, now: { chatId: string; turnId: string | undefined; isWorking: boolean }[]): string | null {
+  const names = turns.filter((then) => now.some((one) => one.chatId === then.chatId && one.turnId === then.turnId && one.isWorking)).map(({ name }) => name);
+  if (!names.length) return null;
+  const [their, turn] = names.length === 1 ? ['its', 'turn'] : ['their', 'turns'];
+  return `For ${listed(names)}, ${mode ? `${ASKS[mode].name}` : 'this'} only fully counts from ${their} next ${turn}.`;
 }
 
 /** Who did not get what was chosen, and why. One sentence for all with the same. */

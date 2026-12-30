@@ -52,6 +52,8 @@ interface Job {
   itemId: string;
   parts: Part[];
   isShown: boolean;
+  /** The message that asks the agent for the texts. An earlier version did not write it down. */
+  askedBy?: string;
 }
 
 type Drafts = PullRequestItem['drafts'];
@@ -94,7 +96,8 @@ export class Pulls {
   /** While the agent has to write one. */
   toolsFor(chatId: string): AgentTool[] {
     const job = this.jobs().find((one) => one.chatId === chatId && !one.isShown);
-    if (!job) return [];
+    // At a limit the question for it waits, and an agent that works meanwhile does not know of it.
+    if (!job || this.tools.host.chats.get(chatId)?.waiting.some(({ id }) => id === job.askedBy)) return [];
     const names = job.parts.map(({ repository }) => repository);
     const issues = this.issuesOf(chatId);
     const templates = job.parts.flatMap(({ repository, template }) => (template ? [`${repository} has a template for the text. Fill it in:\n${template}`] : []));
@@ -186,10 +189,12 @@ export class Pulls {
   /** The agent begins, and the item follows. */
   private write(chatId: string, resultId: string, parts: Part[], before: Job | undefined, text: string) {
     const { host } = this.tools;
-    const job: Job = { chatId, resultId, itemId: randomUUID(), parts, isShown: false };
+    // Two can only wait together at the limit of the chat. In one turn nobody could tell for which of them a text is.
+    if (this.jobs().some((one) => one.chatId === chatId && one.resultId !== resultId && !one.isShown)) throw new ProblemError('busy', 'The agent still has to write another pull request of this chat.', 'Wait for that one, or take back its message.');
+    const job: Job = { chatId, resultId, itemId: randomUUID(), parts, isShown: false, askedBy: randomUUID() };
     this.put(job);
     try {
-      host.chats.ask(chatId, text);
+      host.chats.ask(chatId, text, job.askedBy);
     } catch (error) {
       host.store.write({ [`draft:${resultId}`]: before });
       throw error;
@@ -220,11 +225,13 @@ export class Pulls {
   private issuesOf = (chatId: string) => this.tools.host.chats.linked(chatId).filter(({ kind }) => kind === 'issue');
 
   /** After the agent wrote them, or did not. */
-  private async show({ chatId, resultId, itemId }: Job) {
+  private async show({ chatId, resultId, itemId, askedBy }: Job) {
     const { host } = this.tools;
-    await host.chats.afterTurn(chatId);
+    await host.chats.afterTurn(chatId, askedBy);
     const job = this.jobs().find((one) => one.resultId === resultId && one.itemId === itemId);
     if (!job) return;
+    // The user took the question back before the agent had it.
+    if (askedBy && host.chats.tookBack(askedBy)) return host.store.write({ [`draft:${resultId}`]: undefined });
     const issues = this.issuesOf(chatId);
     host.chats.addItem(chatId, {
       kind: 'pull-request', problem: null, state: 'open',

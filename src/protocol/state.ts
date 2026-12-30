@@ -1,8 +1,9 @@
 import type { BridgeEvent } from './bridge.ts';
-import type { Change, Snapshot } from './messages.ts';
+import type { Change, Holdup, Snapshot } from './messages.ts';
 import type { Problem } from './problem.ts';
 import type { Plugin, PluginAsk } from './plugins.ts';
-import type { Agent, AgentMessage, ApprovalItem, AskItem, Chat, Item, Later, LimitItem, LowRoom, Program, Project, Prompt, PullRequestItem, QuestionItem, Repository, ResultItem, ReviewItem, Summary, Task, Turn, Usage, WatchItem, WorkerMode } from './records.ts';
+import type { Agent, AgentMessage, ApprovalItem, AskItem, Chat, Item, Later, LimitItem, LowRoom, Program, Project, Prompt, PullRequestItem, QuestionItem, Repository, ResultItem, ReviewItem, Summary, Task, Turn, Usage, WaitingMessage, WatchItem, WorkerMode } from './records.ts';
+import type { Safeguard } from './safeguards.ts';
 import type { Specialist, WithSpecialists } from './specialists.ts';
 import { isSeenLater, statusOf, testsOf, waitWords, type Status } from './status.ts';
 
@@ -41,6 +42,8 @@ export interface ClientState {
   plugins: Plugin[];
   /** What panels of plugins ask an agent now: those that wait for a yes, and those that an agent answers. */
   pluginAsks: PluginAsk[];
+  /** What holds back messages that wait, by chat. See `holdupOf`. */
+  holdups: Holdup[];
   prompts: Prompt[];
   /** In the order of the page. For a lead: `specialistsFor`. */
   specialists: Specialist[];
@@ -48,6 +51,8 @@ export interface ClientState {
   withSpecialists: WithSpecialists;
   /** For new chats, with “By itself”. Null or not there when not chosen. */
   workersMode?: WorkerMode | null;
+  /** Puffin's safeguards, for the chats in “Auto with Puffin's safeguards”. */
+  safeguards: Safeguard[];
   /** Without the workers of teams: those are in the chat of their lead. Find any with `chatOf`. */
   chats: ReadonlyMap<string, ChatState>;
   /** The disk is nearly full, and what Puffin keeps takes a part of it. Say it, and offer the list of `listKept`. */
@@ -66,9 +71,11 @@ export const emptyState: ClientState = {
   agents: [],
   plugins: [],
   pluginAsks: [],
+  holdups: [],
   prompts: [],
   specialists: [],
   withSpecialists: 'ask',
+  safeguards: [],
   chats: new Map(),
   lowRoom: null,
   later: [],
@@ -79,13 +86,13 @@ export const emptyState: ClientState = {
 export function nextState(state: ClientState, event: BridgeEvent): ClientState {
   switch (event.type) {
     case 'offline':
-      return { ...state, connection: state.connection === 'connecting' ? 'connecting' : 'offline', problem: event.problem, pluginAsks: [] }; // The engine withdraws them too.
+      return { ...state, connection: state.connection === 'connecting' ? 'connecting' : 'offline', problem: event.problem, pluginAsks: [], holdups: [] }; // The engine withdraws them too.
     case 'stuck':
       return { ...state, problem: event.problem };
     case 'refused':
-      return { ...state, connection: 'offline', problem: event.problem, pluginAsks: [] };
+      return { ...state, connection: 'offline', problem: event.problem, pluginAsks: [], holdups: [] };
     case 'welcome':
-      return { ...(event.snapshot ? fromSnapshot(event.snapshot) : state), connection: 'online', problem: null, pluginAsks: [] }; // Those that are open come right after.
+      return { ...(event.snapshot ? fromSnapshot(event.snapshot) : state), connection: 'online', problem: null, pluginAsks: [], holdups: [] }; // Those that are open come right after.
     case 'chat':
       return updateChat(state, event.chatId, (chat) => ({
         ...chat,
@@ -99,12 +106,23 @@ export function nextState(state: ClientState, event: BridgeEvent): ClientState {
       return applyChange(state, event.change);
     case 'plugin-asks':
       return { ...state, pluginAsks: event.asks };
+    case 'holdups':
+      return { ...state, holdups: event.holdups };
     case 'plugin':
     case 'plugin-ended':
     case 'branches':
       return state; // For who follows it, and not for all.
   }
 }
+
+/** What holds back the messages that wait in this chat. Undefined when none waits, or when the turn is over: then `sendWaiting` sends them. */
+export const holdupOf = ({ holdups }: Pick<ClientState, 'holdups'>, chatId: string): Holdup | undefined => holdups.find((one) => one.chatId === chatId);
+
+/**
+ * What a button of a plugin wrote does not go into a turn in which Puffin's own data can be open, so in one that the
+ * user began it waits for a turn of its own.
+ */
+export const waitsForOwnTurn = ({ startedBy }: Pick<Turn, 'startedBy'>, { byPuffin }: Pick<WaitingMessage, 'byPuffin'>) => !!byPuffin && startedBy !== 'watch' && startedBy !== 'puffin';
 
 /** A chat, or the one of a worker. */
 export function chatOf({ chats }: Pick<ClientState, 'chats'>, id: string): ChatState | undefined {
@@ -202,7 +220,7 @@ export function answeredBy(items: Item[]): QuestionItem | null {
 
 function fromSnapshot(snapshot: Snapshot): ClientState {
   const chats = new Map(snapshot.chats.map((chat) => [chat.id, withRecords(chat, snapshot)]));
-  return { ...emptyState, projects: snapshot.projects, repositories: snapshot.repositories, agents: snapshot.agents, plugins: snapshot.plugins, prompts: snapshot.prompts, specialists: snapshot.specialists, withSpecialists: snapshot.withSpecialists, workersMode: snapshot.workersMode, chats, lowRoom: snapshot.lowRoom, later: snapshot.later, summary: snapshot.summary };
+  return { ...emptyState, projects: snapshot.projects, repositories: snapshot.repositories, agents: snapshot.agents, plugins: snapshot.plugins, prompts: snapshot.prompts, specialists: snapshot.specialists, withSpecialists: snapshot.withSpecialists, workersMode: snapshot.workersMode, safeguards: snapshot.safeguards, chats, lowRoom: snapshot.lowRoom, later: snapshot.later, summary: snapshot.summary };
 }
 
 /** A chat of which only the last things are known, with its team. */
@@ -239,6 +257,8 @@ function applyChange(state: ClientState, change: Change): ClientState {
       return { ...state, specialists: change.specialists, withSpecialists: change.withSpecialists, workersMode: change.workersMode };
     case 'low-room':
       return { ...state, lowRoom: change.lowRoom };
+    case 'safeguards':
+      return { ...state, safeguards: change.safeguards };
     case 'later':
       return { ...state, later: change.later };
     case 'summary':

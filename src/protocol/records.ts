@@ -46,7 +46,7 @@ export const AllowedAction = z.object({
   /** As the agent itself writes them. */
   rules: z.array(z.string()),
   allowedAt: time,
-  /** It only counts in this chat, while that is in Auto (`forChat`). `rule` says so. */
+  /** It only counts in this chat, while that is in Auto with Puffin's safeguards (`forChat`). `rule` says so. */
   chatId: id.optional(),
 });
 export type AllowedAction = z.infer<typeof AllowedAction>;
@@ -216,7 +216,19 @@ export type KeptInView = z.infer<typeof KeptInView>;
 export const MOST_IN_VIEW = 20;
 
 /** A message the user sent while the agent was working, and that the agent does not have yet. */
-export const WaitingMessage = z.object({ id, /** Can be empty when there are files. */ text: z.string(), createdAt: time, source: Source.optional(), sources, pointed: Pointed.optional(), files, repliesTo: RepliesTo.optional() });
+export const WaitingMessage = z.object({
+  id,
+  /** Can be empty when there are files. */
+  text: z.string(),
+  createdAt: time,
+  source: Source.optional(),
+  sources,
+  pointed: Pointed.optional(),
+  files,
+  repliesTo: RepliesTo.optional(),
+  /** A button of a plugin wrote this, not the user. It stays so while it waits. */
+  byPuffin: z.boolean().optional(),
+});
 export type WaitingMessage = z.infer<typeof WaitingMessage>;
 
 export const Usage = z.object({
@@ -371,9 +383,9 @@ export type ChatRepository = z.infer<typeof ChatRepository>;
 
 /**
  * How much the workers of a team ask, whatever their agent calls it: the `kind` of a mode. Not "plan".
- * "auto" and "full" only when the user chose them by name, never because of the mode of the lead.
+ * "auto", "guarded" and "full" only when the user chose them by name, never because of the mode of the lead.
  */
-export const WorkerMode = z.enum(['ask', 'edits', 'auto', 'full']);
+export const WorkerMode = z.enum(['ask', 'edits', 'auto', 'guarded', 'full']);
 export type WorkerMode = z.infer<typeof WorkerMode>;
 
 /** For a chat with a team: how the team is doing. The tasks are records of their own. */
@@ -654,7 +666,7 @@ export const ApprovalItem = z.object({
   allowed: z.boolean().nullable(),
   /** True when the yes was for the project, and not only for this turn. */
   forProject: z.boolean().default(false),
-  /** In Auto the agent itself would judge this one. Then there is one more answer in the chat: yes, and the chat goes to Auto (`toAuto`). Never for a push, a post or an address. */
+  /** In Auto this would not be asked: the check of the agent judges it. Then there is one more answer in the chat: yes, and the chat goes to Auto (`toAuto`). Never for an address. */
   canGoToAuto: z.boolean().optional(),
   /** `always` is about a tool of a plugin, and holds in every chat. Offer it in a menu, not as a third button. */
   isTool: z.boolean().optional(),
@@ -664,8 +676,8 @@ export const ApprovalItem = z.object({
   byAgent: z.boolean().optional(),
   /**
    * What a yes for this chat would allow from now on, in words: "pushes to acme/web". Then there is one
-   * more answer: the same `forChat`. It counts while the chat is in Auto, where the agent still judges
-   * each by itself. Never for the default branch, a push with force, deleting, merging or publishing.
+   * more answer: the same `forChat`. It counts while the chat is in Auto with Puffin's safeguards, where
+   * nobody judges these. Never for the default branch, a push with force, deleting, merging or publishing.
    */
   forChat: z.string().optional(),
   /** That was the answer. */
@@ -824,6 +836,17 @@ export const TeamItem = z.object({
    * they ask, also by "By itself". Not there in an answer from before it was kept: `mode` above has the card's.
    */
   answer: z.object({ isStarted: z.boolean(), text: z.string().nullable(), mode: WorkerMode.optional() }).nullable(),
+  /**
+   * The next two are only on the card with which a team began (`chat.team.itemId`), for the team that it is now.
+   * How much those who build are to ask, since the user chose it anew with `setTeamMode` or `letTeamAsk`.
+   * Not there: as in `answer.mode`. What each one really has is the mode of its chat.
+   */
+  modeNow: WorkerMode.optional(),
+  /**
+   * There after “Let them ask”, for as long as `undoLetTeamAsk` can take it back. `mode` is what `modeNow` was.
+   * Of each worker that it changed: what it had, and what it got.
+   */
+  beforeLetAsk: z.object({ mode: WorkerMode.optional(), workers: z.array(z.object({ chatId: id, mode: WorkerMode, now: WorkerMode })) }).optional(),
 });
 export type TeamItem = z.infer<typeof TeamItem>;
 
@@ -1215,9 +1238,9 @@ export const AgentMode = Choice.extend({
   /**
    * What it comes down to, for an icon or a warning. "ask": edits and commands ask. "edits": edits in
    * the project go through. "plan": changes nothing. "auto": the agent judges by itself what to ask.
-   * "full": nothing is asked.
+   * "guarded": Puffin's safeguards say what is asked, for who has no "auto". "full": nothing is asked.
    */
-  kind: z.enum(['ask', 'edits', 'plan', 'auto', 'full']),
+  kind: z.enum(['ask', 'edits', 'plan', 'auto', 'guarded', 'full']),
   /** The agent refuses to change to it during a turn. The window says so beforehand. */
   onlyBetweenTurns: z.boolean().optional(),
   /** What the user should know before they give it to the workers of a team. */
@@ -1276,10 +1299,10 @@ export const Done = z.object({
   at: time,
   /**
    * Others see all of these but the last three, under the name of the user: see `isForOthers`. "link": added to the text of a pull request which others belong to it. "review": posted
-   * comments. "command": a command of an agent that sends something, as far as Puffin can read it, and that did not fail. The list cannot be complete: say so where it is shown (`NOT_ALL`). "send": a plugin sent something to a service with an account or key of the user; `about` says which plugin and where. "reply": the user answered in a thread. "answer": an agent did. "run": a schedule ran. "read": an agent reviewed a
+   * comments. "command": a command of an agent that sends something, as far as Puffin can read it, and that did not fail. The list cannot be complete: say so where it is shown (`NOT_ALL`). "send": a plugin sent something to a service with an account or key of the user; `about` says which plugin and where. "auto-merge" and "no-auto-merge": turned on or off at GitHub, which then merges by itself. "reply": the user answered in a thread. "answer": an agent did. "run": a schedule ran. "read": an agent reviewed a
    * pull request, and nothing was posted. "ask": the panel of a plugin asked an agent something; `about` says which plugin and agent, and never what.
    */
-  what: z.enum(['push', 'open', 'link', 'reply', 'answer', 'solve', 'reopen', 'ask-review', 'review', 'approve', 'merge', 'command', 'send', 'run', 'read', 'ask']),
+  what: z.enum(['push', 'open', 'link', 'reply', 'answer', 'solve', 'reopen', 'ask-review', 'review', 'approve', 'merge', 'auto-merge', 'no-auto-merge', 'command', 'send', 'run', 'read', 'ask']),
   /** "itself": nobody was asked about this one. "yes": after a yes to exactly this. "user": the user did it themselves. Only the first counts as done without them. */
   by: z.enum(['itself', 'yes', 'user']),
   /** With its name at that time, because it can be removed since. */

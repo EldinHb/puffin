@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { isInside, realPath } from '../paths.ts';
+import { folded, isInside, realPath } from '../paths.ts';
 import { changesIn } from '../risks.ts';
 
 /** What an agent gets with a message besides the words, so that it sees it without opening a file. */
@@ -39,9 +39,9 @@ export function refusesFile(files: Places | undefined, path: string, isChange: b
 
 export function refusesCommand(files: Places | undefined, command: string, cwd: string): string | null {
   if (!files) return null;
-  const own = files.folder.slice(files.all.length);
+  const own = folded(files.folder.slice(files.all.length));
   // With a longer name it is something else, and so it is a chat.
-  const isOfOthers = command.split(files.all).slice(1).some((rest) => !/^[\w-]/.test(rest) && !(rest.startsWith(own) && !/^[\w-]/.test(rest.slice(own.length))));
+  const isOfOthers = folded(command).split(folded(files.all)).slice(1).some((rest) => !/^[\w-]/.test(rest) && !(rest.startsWith(own) && !/^[\w-]/.test(rest.slice(own.length))));
   if (isOfOthers) return NOT_YOURS;
   return changesIn(command, cwd, files.folder) ? ONLY_COPIES : null;
 }

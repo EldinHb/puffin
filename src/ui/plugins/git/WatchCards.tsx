@@ -23,6 +23,7 @@ import { answerEdits, answerKey, answersLeft, answersOf, forgetAnswers, leaveAns
 import { canRead, openSource } from './github.ts';
 import { goesOut, type GoesOut } from './goes-out.ts';
 import { KeyNotice } from './KeyNotice.tsx';
+import { useMergeBeside } from './MergeCard.tsx';
 import { useCall } from './proposals.ts';
 import { Link, Thread, type Remark } from './Thread.tsx';
 import { answerWatch, type How } from './watching.ts';
@@ -231,54 +232,59 @@ function Ready({ item, title }: { item: WatchItem; title: string }) {
     if (!isBusy && isThere) void send();
   };
   const wrong = wrongHere ?? problem;
+  const merging = useMergeBeside(item.source);
   return (
-    <Entering as="section" kind="grow" className="card ask watchcard" id={item.id} label={title}>
-      <h3>
-        <Icon name="merge" />
-        {title}
-      </h3>
-      <p>
-        <Words text={item.text} />
-      </p>
-      {isThere && <Change files={files} tests={tests} result={goes.result} />}
-      {!canRead() ? (
-        OFF
-      ) : (
-        <form onSubmit={submit}>
-          {answers.map(({ commentId, text: own }) => {
-            const to = comments.find(({ id }) => id === commentId);
-            const name = `Answer to ${to?.author ?? 'a comment'}`;
-            const key = answerKey(item.id, commentId);
-            const isTicked = !left.includes(key);
-            return (
-              <div key={commentId} className="answer">
-                <label className="tickline">
-                  <input type="checkbox" aria-label={`Send the answer to ${to?.author ?? 'a comment'}`} checked={isTicked} disabled={isBusy} onChange={() => leaveAnswer(key, isTicked)} />
-                  <b>{to?.author ?? 'A comment'}</b>
-                </label>
-                {to && <LongTheirs text={to.text} />}
-                {isTicked && <textarea className="input" rows={2} aria-label={name} readOnly={isBusy} value={edits[key] ?? own} onChange={(event) => answerEdits.set((all) => ({ ...all, [key]: event.target.value }))} />}
-              </div>
-            );
-          })}
-          {isThere ? <Say item={item} label="What should be different" placeholder="Say what should be different, if you like" /> : <NotInView goes={goes} wrong={notHere} />}
-          {wrong && <KeyNotice problem={wrong} onMeant={() => void send(true)} />}
-          <div className="row">
-            {isThere && (
-              <button className="filled" aria-disabled={isBusy || undefined}>
-                {wantsMore ? 'Work on it again' : sends}
-              </button>
-            )}
-            {goes.is !== 'loading' && (
-              <button type="button" className="text" aria-disabled={isBusy || undefined} onClick={() => void answer({ goOn: false }, 'Nothing was sent').then((works) => works && forgetAnswers(item.id))}>
-                Send nothing
-              </button>
-            )}
-          </div>
-          <p className="dim">Nothing is sent before your yes.</p>
-        </form>
-      )}
-    </Entering>
+    <>
+      {merging.part}
+      <Entering as="section" kind="grow" className="card ask watchcard" id={item.id} label={title}>
+        <h3>
+          <Icon name="merge" />
+          {title}
+        </h3>
+        {merging.isOffered && <p>Answering is up to you. Merging does not send what is below.</p>}
+        <p>
+          <Words text={item.text} />
+        </p>
+        {isThere && <Change files={files} tests={tests} result={goes.result} />}
+        {!canRead() ? (
+          OFF
+        ) : (
+          <form onSubmit={submit}>
+            {answers.map(({ commentId, text: own }) => {
+              const to = comments.find(({ id }) => id === commentId);
+              const name = `Answer to ${to?.author ?? 'a comment'}`;
+              const key = answerKey(item.id, commentId);
+              const isTicked = !left.includes(key);
+              return (
+                <div key={commentId} className="answer">
+                  <label className="tickline">
+                    <input type="checkbox" aria-label={`Send the answer to ${to?.author ?? 'a comment'}`} checked={isTicked} disabled={isBusy} onChange={() => leaveAnswer(key, isTicked)} />
+                    <b>{to?.author ?? 'A comment'}</b>
+                  </label>
+                  {to && <LongTheirs text={to.text} />}
+                  {isTicked && <textarea className="input" rows={2} aria-label={name} readOnly={isBusy} value={edits[key] ?? own} onChange={(event) => answerEdits.set((all) => ({ ...all, [key]: event.target.value }))} />}
+                </div>
+              );
+            })}
+            {isThere ? <Say item={item} label="What should be different" placeholder="Say what should be different, if you like" /> : <NotInView goes={goes} wrong={notHere} />}
+            {wrong && <KeyNotice problem={wrong} onMeant={() => void send(true)} />}
+            <div className="row">
+              {isThere && (
+                <button className={merging.isOffered && !wantsMore ? 'tonal' : 'filled'} aria-disabled={isBusy || undefined}>
+                  {wantsMore ? 'Work on it again' : sends}
+                </button>
+              )}
+              {goes.is !== 'loading' && (
+                <button type="button" className="text" aria-disabled={isBusy || undefined} onClick={() => void answer({ goOn: false }, 'Nothing was sent').then((works) => works && forgetAnswers(item.id))}>
+                  Send nothing
+                </button>
+              )}
+            </div>
+            <p className="dim">Nothing is sent before your yes.</p>
+          </form>
+        )}
+      </Entering>
+    </>
   );
 }
 

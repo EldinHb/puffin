@@ -215,6 +215,9 @@ function With({ schedule, now, change }: { schedule: Schedule; now: Written; cha
   const noLimit = whyNoLimit(model);
   const hasSandbox = project !== undefined && repositoriesOf({ repositories }, project).some(({ sandbox }) => sandbox);
   const canAuto = modes.some(({ kind, cannot }) => kind === 'auto' && !cannot);
+  // Auto asks nothing of Puffin’s own before a push, and with the safeguards only while that one is on.
+  const asksPush = useEngine((state) => state.safeguards.find(({ id }) => id === 'push')?.isOn ?? true);
+  const mayPush = mode?.kind === 'full' || mode?.kind === 'auto' || (mode?.kind === 'guarded' && !asksPush);
 
   const chooseAgent = (part: Partial<Pick<Written, 'agentId' | 'modelId'>>) => {
     setAsksForFull(null);
@@ -293,7 +296,7 @@ function With({ schedule, now, change }: { schedule: Schedule; now: Written; cha
           )}
         </Field>
       )}
-      <Field label="Limit" hint={`Per run. Results wait for you. Nothing is accepted ${mode?.kind === 'full' ? '' : 'or pushed '}by itself.`}>
+      <Field label="Limit" hint={`Per run. Results wait for you. Nothing is accepted ${mayPush ? '' : 'or pushed '}by itself.`}>
         <Chip label={`Limit: ${noLimit ? 'No limit' : limitName(now.limit)}`} onOpen={(anchor) => openMenu(anchor, 'Limit', limitItems(limitChoices(noLimit ? null : now.limit, 0, noLimit), noLimit, (limit) => change({ limit })))}>
           {noLimit ? 'No limit' : limitName(now.limit)}
         </Chip>
@@ -306,6 +309,7 @@ function With({ schedule, now, change }: { schedule: Schedule; now: Written; cha
 function WillWait({ kind, hasSandbox, canAuto }: { kind: string | undefined; hasSandbox: boolean; canAuto: boolean }) {
   if (kind === 'ask') return <p className="dim">It will wait for you at its first change.</p>;
   if (kind === 'plan') return <p className="dim">It makes a plan, and then waits for you.</p>;
+  if (kind === 'guarded') return <p className="dim">It will wait for you at the first thing that a safeguard is about.</p>;
   if (kind !== 'edits' || hasSandbox) return null;
   return <p className="dim">It will probably wait for you at its first command. With the sandbox on{canAuto && ', or in Auto'}, it can work on.</p>;
 }

@@ -96,7 +96,9 @@ test.each([
   reset(homes[0]!);
   const count = await acceptIn(homes[0]!);
   const isEvery = process.env.PUFFIN_EVERY_STEP !== undefined;
-  const steps = Array.from({ length: count }, (__, step) => step + 1).filter((step) => (isEvery ? step % parts === part % parts : step % 12 === 1));
+  // Before anything moves, around the first branch moving, between the two, and late.
+  const spread = [0.25, 0.4, 0.55, 0.75, 0.95].map((share) => Math.round(count * share));
+  const steps = isEvery ? Array.from({ length: count }, (__, step) => step + 1).filter((step) => step % parts === part % parts) : spread;
   const ends = await forAll(steps.length, async (home, index) => {
     const at = steps[index]!;
     const where = `step ${at} of ${count}`;

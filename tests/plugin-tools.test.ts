@@ -130,8 +130,8 @@ describe.skipIf(platform() !== 'darwin')('tools of plugins and the user', () => 
       for (const mode of ['plan', 'ask', 'edits', 'auto', 'full']) for (const name of ['look', 'send', 'find']) table[`${choice} ${mode} ${name}`] = await asks(mode, name);
     }
     const row = (choice: string, name: string) => ['plan', 'ask', 'edits', 'auto', 'full'].map((mode) => table[`${choice} ${mode} ${name}`]);
-    // The account can write, so what does more than fetch asks each time.
-    expect([row('mode', 'look'), row('mode', 'send'), row('mode', 'find')]).toEqual([[0, 0, 0, 0, 0], ['plan', 2, 2, 2, 0], ['plan', 2, 1, 1, 0]]);
+    // The account can write, so what does more than fetch asks each time. In Auto the agent judges that itself.
+    expect([row('mode', 'look'), row('mode', 'send'), row('mode', 'find')]).toEqual([[0, 0, 0, 0, 0], ['plan', 2, 2, 0, 0], ['plan', 2, 1, 0, 0]]);
     expect([row('always', 'look'), row('always', 'send'), row('always', 'find')]).toEqual([[2, 2, 2, 2, 2], ['plan', 2, 2, 2, 2], ['plan', 2, 2, 2, 2]]);
     expect([row('once', 'look'), row('once', 'send'), row('once', 'find')]).toEqual([[1, 1, 1, 1, 1], ['plan', 1, 1, 1, 1], ['plan', 1, 1, 1, 1]]);
     expect([row('never', 'look'), row('never', 'send'), row('never', 'find')]).toEqual([[0, 0, 0, 0, 0], ['plan', 0, 0, 0, 0], ['plan', 0, 0, 0, 0]]);

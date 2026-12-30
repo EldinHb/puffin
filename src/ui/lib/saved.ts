@@ -71,6 +71,9 @@ export function savedId(): string {
   return id;
 }
 
-addEventListener('pagehide', () => {
-  for (const save of [...unsaved.values()]) save();
-});
+// Not there in a test without a window.
+if (typeof addEventListener === 'function') {
+  addEventListener('pagehide', () => {
+    for (const save of [...unsaved.values()]) save();
+  });
+}

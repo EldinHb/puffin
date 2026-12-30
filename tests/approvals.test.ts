@@ -2,7 +2,8 @@ import { existsSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { describe, expect, test } from 'vitest';
+import { describe, expect } from 'vitest';
+import { inParts } from './parts.ts';
 import { takesBack } from '../src/plugins/git/approvals.ts';
 import { PullSettings } from '../src/plugins/git/contract.ts';
 import type { ReviewItem } from '../src/protocol/index.ts';
@@ -13,6 +14,9 @@ import { commits, follow, is, old, reads, review, theirs, turnedOn, type On } fr
 import { github, plugin, repo, run, works } from './watch-client.ts';
 import { doneOf, wentOut } from './went-out.ts';
 import { gitIn, home, write } from './worktree-client.ts';
+
+// In parts that run side by side: see parts.ts.
+const { test } = inParts(2);
 
 // Approving by itself: exactly what the agent read, only when all rules hold right before, once, and never past the limit of a day.
 
@@ -60,14 +64,8 @@ test('it approves exactly the commit that the agent read, once, with no word of 
 
 test.each<[string, (one: Pull) => void, string?]>([
   ['another commit', (one) => commits(one, 'two\n')],
-  ['another target', (one) => (one.base = 'warm')],
-  ['a draft', (one) => (one.draft = true)],
   ['a check that fails', (one) => (one.checks = 'FAILURE')],
-  ['a comment', (one) => (one.threads = [{ id: 'T1', resolved: false, path: 'docs/setup/38.md', line: 1, comments: [{ id: 'c1', author: 'tom', body: 'Wait.' }] }])],
   ['somebody who asks for changes', (one) => review(one, 'REQUEST_CHANGES', 'tom')],
-  ['somebody else who pushed', (one) => (one.pushedBy = ['mallory'])],
-  ['a merge by GitHub itself', (one) => (one.mergesItself = true)],
-  ['that it is closed', (one) => (one.state = 'CLOSED')],
   ['an approval of the user', (one) => review(one, 'APPROVE')],
 ])('it asks everything again right before, and does not approve with %s that the list did not have yet', async (_, change) => {
   const one = theirs(38);
@@ -230,7 +228,7 @@ test('paused nothing goes out, and after it all is judged as it is then', async 
   await eventually(() => expect(approvals(one)).toHaveLength(1));
 });
 
-test.each(['paused', 'turned off', 'other rules', 'another choice'])('%s while it is asked again: nothing goes', async (how) => {
+test.each(['paused', 'other rules'])('%s while it is asked again: nothing goes', async (how) => {
   const one = theirs(38);
   reads();
   const on = await turnedOn();

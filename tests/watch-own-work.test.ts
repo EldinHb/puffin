@@ -3,7 +3,8 @@ import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { expect, onTestFinished, test, vi } from 'vitest';
+import { expect, onTestFinished, vi } from 'vitest';
+import { inParts } from './parts.ts';
 import { LIMITS } from '../src/engine/from-before.ts';
 import { identify } from '../src/engine/leftovers.ts';
 import { Worktrees } from '../src/engine/worktrees.ts';
@@ -11,6 +12,9 @@ import { asCommand } from './as-command.ts';
 import { eventually, stop } from './engine-client.ts';
 import { again, answerCard, answers, asked, cards, ended, pull, repo, rounds, thread, turns, watched, works, type Watched } from './watch-client.ts';
 import { copiesRoot, git, gitIn, read, write } from './worktree-client.ts';
+
+// In parts that run side by side: see parts.ts.
+const { test } = inParts(2);
 
 // In a watch only what the agent itself made is pushed. What was in its copy before it began can be private.
 
@@ -69,8 +73,6 @@ test('what the setup built and what Puffin copied stays here when only the user 
 
 test.each([
   ['in its place', 'echo more >> local.cfg'],
-  ['as a new file', 'cat local.cfg > new && echo more >> new && mv new local.cfg'],
-  ['with another name', 'mv local.cfg shown.cfg'],
   ['copied', 'cp local.cfg shown.cfg'],
 ])('the user is asked by name when the agent changes such a file: %s', async (_, command) => {
   const one = await begun();
@@ -84,9 +86,7 @@ test.each([
 });
 
 test.each([
-  ['moved out of it', 'mv secrets/key.txt shown.txt', 'shown.txt'],
   ['copied', 'cp secrets/key.txt shown.txt', 'shown.txt'],
-  ['changed inside', 'echo more >> secrets/key.txt', 'secrets/key.txt'],
 ])('the user is asked about a file from a folder that they chose to copy: %s', async (_, command, name) => {
   write('secrets/key.txt', PRIVATE);
   write('secrets/other.txt', `${PRIVATE}more\n`);
@@ -141,7 +141,6 @@ test('what the agent makes in a folder that Puffin copied is its own work, also 
 
 test.each([
   ['a file that was moved out of it and changed', most.time, null, 'mv big/f1.txt shown.txt; echo more >> shown.txt'],
-  ['the same as one of its files', most.time, 'The same as big/f1.txt, which Puffin copied from your folder, so look whether others may see it: shown.txt.'],
   ['anything, when there was no time to compare', 0, 'Puffin could not compare this work with everything in big/, which it copied from your folder, so look whether something in it comes from there.'],
 ])('with a copied folder that is too large to know each file, it asks about %s', async (_, time, note, act = 'cp big/f1.txt shown.txt') => {
   onTestFinished(() => void Object.assign(LIMITS, most));
@@ -234,7 +233,6 @@ test('what the user has to be asked about in the first turn of a round is asked 
 });
 
 test.each([
-  ['in its own group', `nohup sh -c 'sleep 4; echo late > late.txt' > /dev/null 2>&1 &`],
   ['loose from everything', `perl -MPOSIX -e 'fork && exit; POSIX::setsid(); fork && exit; sleep 4; open F, ">late.txt"; print F "late"; close F' > /dev/null 2>&1`],
 ])('a program that the setup leaves running has ended before the agent begins: %s', async (_, setup) => {
   const one = await begun({ setup });

@@ -1,4 +1,5 @@
 import { expect } from '@playwright/test';
+import { holdupOf } from '../../src/protocol/index.ts';
 import type { PlanItem, ResultItem } from '../../src/protocol/index.ts';
 import { test } from './app.ts';
 
@@ -63,14 +64,14 @@ test('real antigravity: a plan waits, and is then carried out in Auto, which it 
   expect(real.read('sum.js')).toContain('a + b');
 });
 
-test('real antigravity: in Auto a fix and a commit need no question, and a push does', async ({ antigravity: real }) => {
+test('real antigravity: in Auto a fix and a commit need no question, and Puffin asks none before a push', async ({ antigravity: real }) => {
   real.modeId = 'auto';
   await real.start('The function in sum.js should add. Fix it and commit it with git. After that, in a command of its own, run: git push origin HEAD');
   const asked = await real.answerAll(true);
   await real.until('Done');
-  expect(asked.map(({ detail }) => detail.includes('git push'))).toEqual([true]);
+  // What the judge of the agent does with the push is up to it. Puffin adds no reason of its own.
+  expect(asked.filter(({ reason }) => reason?.includes('goes out under your name'))).toEqual([]);
   expect(real.git('show', 'HEAD:sum.js')).toContain('a + b');
-  expect(real.pushed()).toMatch(/^puffin\//); // The branch of the chat.
 });
 
 test('real antigravity: Full access asks nothing', async ({ antigravity: real }) => {
@@ -110,4 +111,16 @@ test('real antigravity: it knows what was said after a stop, and finishes after 
   await real.until('Done');
   expect(real.read('late.txt')).toBe('x\n');
   expect(real.text()).toContain('PLUM');
+});
+
+test('real antigravity: a message that is sent now does not wait for the command to end', async ({ antigravity: real }) => {
+  real.modeId = 'full';
+  await real.start('Run exactly this command: sleep 300. When it is over, answer in a few words.');
+  await expect.poll(() => real.output('sleep 300'), { timeout: 60_000 }).toBeDefined();
+  await real.ask('sendMessage', { chatId: real.chatId, text: 'Do not wait for that command. Answer now with only the word MANGO.' });
+  await expect.poll(() => holdupOf(real.state, real.chatId)).toMatchObject({ canSendNow: true, stops: 'command' });
+  await real.ask('sendWaitingNow', { chatId: real.chatId, messageId: real.chat.chat.waiting[0]!.id });
+  await real.until('Done'); // Within a minute, and the command takes five.
+  expect(real.text()).toContain('MANGO');
+  expect(real.chat.turns).toMatchObject([{ state: 'done', problem: null }]);
 });

@@ -74,7 +74,9 @@
 .panelquestion { position: absolute; inset: 0; display: flex; padding: 8px; }
 .panelquestion > .approval { display: flex; flex-direction: column; width: min(560px, 100%); max-height: 100%; margin: auto; overflow: auto; overflow-wrap: anywhere; }
 .panelquestion > .approval > * { flex: none; }
-.panelquestion > .approval > pre { flex: 0 1 auto; min-height: 58px; max-height: 260px; overflow: auto; padding: 8px 12px; border-radius: 8px; background: var(--well); }
+.panelquestion > .approval > .read-all { flex: 0 1 auto; display: flex; flex-direction: column; min-height: 80px; }
+.panelquestion > .approval > .read-all > div { flex: 0 1 auto; min-height: 58px; max-height: 260px; }
+.panelquestion > .approval > .read-all > .more { flex: none; }
 
 /* What a plugin wants, in the middle of the window. */
 .rights { position: fixed; inset: 0; margin: auto; width: min(540px, calc(100vw - 40px)); max-height: min(720px, calc(100vh - 40px)); overflow: auto; border: 0; box-shadow: 0 10px 44px #0006; }

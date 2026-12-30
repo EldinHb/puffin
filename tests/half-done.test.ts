@@ -1,10 +1,10 @@
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, test } from 'vitest';
-import { withFaults } from './steps.ts';
+import { oneStep, someSteps, stepsOf, withFaults } from './steps.ts';
 import { Results } from '../src/engine/results.ts';
 import type { Store } from '../src/engine/store.ts';
-import { acceptIn, AFTER, BEFORE, forAll, homes, idOf, NAMES, open, placesIn, reset, resultIn, useHomes } from './two-homes.ts';
+import { AFTER, BEFORE, forAll, homes, idOf, NAMES, open, placesIn, reset, resultIn, useHomes } from './two-homes.ts';
 
 // An Accept for two repositories that a crash broke off, and that the next engine could not finish yet. The user goes on with something else.
 
@@ -47,15 +47,23 @@ async function breakOff(home: string, at: number) {
   return isBegun;
 }
 
-/** Spread over all steps of an Accept, or all of them. */
-async function atSteps(work: (home: string, where: string) => Promise<string>) {
-  reset(homes[0]!);
-  const count = await acceptIn(homes[0]!);
-  const every = process.env.PUFFIN_EVERY_STEP ? 1 : 7;
-  return forAll(Math.ceil(count / every), async (home, index) => ((await breakOff(home, index * every + 1)) ? work(home, `step ${index * every + 1} of ${count}`) : 'not begun'));
+async function stepsOfAccept(home: string) {
+  reset(home);
+  const { store, results } = open(home);
+  const names = await stepsOf(() => results.accept(idOf(resultIn(store))));
+  store.close();
+  return names;
+}
+
+/** At the steps of an Accept that `choose` takes. */
+async function atSteps(work: (home: string, where: string) => Promise<string>, choose = someSteps) {
+  const names = await stepsOfAccept(homes[0]!);
+  const chosen = choose(names);
+  return forAll(chosen.length, async (home, index) => ((await breakOff(home, chosen[index]!)) ? work(home, `step ${chosen[index]} of ${names.length}`) : 'not begun'));
 }
 
 test.each(Object.keys(REFUSED))('%s waits until that Accept is finished', { timeout: 600_000 }, async (name) => {
+  // By default right after the first branch moved: it is begun, and not finished.
   const ends = await atSteps(async (home, where) => {
     const { store, results } = open(home);
     const chat = store.chat('c')!;
@@ -77,8 +85,8 @@ test.each(Object.keys(REFUSED))('%s waits until that Accept is finished', { time
     expect(leftIn(home), where).toEqual([]);
     next.store.close();
     return 'refused';
-  });
-  expect(new Set(ends)).toContain('refused');
+  }, oneStep);
+  expect(ends).toContain('refused');
 });
 
 test('a message finishes it first, and the card says so', { timeout: 600_000 }, async () => {

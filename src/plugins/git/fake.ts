@@ -4,7 +4,7 @@ import type { EngineHalf, Host } from '../../plugin-api/index.ts';
 import { ProblemError, type Problem, type PullRequestItem, type ReviewItem, type RoundItem, type Source, type WatchItem } from '../../protocol/index.ts';
 import { Followers } from '../followers.ts';
 import { changedMeanwhile, fakeChange, isChanged } from './fake-change.ts';
-import { fakePulls, headOf, REPLIED } from './fake-pulls.ts';
+import { fakePulls, headOf, REPLIED, WORDS } from './fake-pulls.ts';
 import { git as contract, manifest, type AnyPull, type Commit, type GitFile, type GitState, type PullRequest, type Thread, MEANS, MOST_ROUNDS, NOT_WITH, type Watch, SIGNATURE } from './contract.ts';
 import { Otherwise } from './outward.ts';
 import { sendsRound, watchedThere, WORKED_ON, type PullStatus } from './pull-status.ts';
@@ -68,6 +68,8 @@ const PULLS: { number: number; title: string; isMine: boolean; says: Remark[]; s
     number: 47, title: 'One pump for all beds', isMine: true, says: [{ id: 'c16', author: 'noor', text: 'I still think that each bed needs a pump of its own.', path: 'src/water/pump.ts' }],
     stops: { why: 'left', text: 'After three rounds this is the one point that is left. Nothing of it was pushed or answered.', note: 'One pump reaches all beds, as the test shows. A second one costs more and does nothing.' },
   },
+  /** Only with the file `github-approved-words`. */
+  { number: 52, title: 'Open the roof when it is warm', isMine: true, stops: null, says: [{ id: 'c18', author: 'noor', text: 'Looks good, great cleanup of the roof!', path: null }] },
   {
     number: 48, title: 'Shorter names in the log', isMine: true, says: [],
     stops: { why: 'check', text: 'This check fails without your change too, so the agent does not work on it. Nothing was pushed or answered.', note: null, checks: [{ id: 'k1', name: 'integration', url: 'https://example.com/garden/greenhouse/runs/1', said: 'Error: the test garden did not answer', isOlder: true }] },
@@ -88,7 +90,7 @@ const PULLS: { number: number; title: string; isMine: boolean; says: Remark[]; s
 
 /** What the list of all pull requests plays, beside what is watched. */
 const ALL: { number: number; title: string; by: string; status: PullStatus; before?: AnyPull['before']; checks?: PullRequest['checks']; review?: PullRequest['review'] }[] = [
-  ...PULLS.filter(({ isMine }) => isMine).map(({ number, title }) => ({ number, title, by: 'sam', review: 'changes-asked' as const, ...(number === 43 && { before: { comments: 1, checks: 0, from: [{ author: NOOR, text: 'Can it also wait for the rain?', url: sourceOf('pull-request', 43, '').url, path: 'src/water/plan.ts', isRequest: false }] } }), status: ({ 42: { is: 'works', comments: 2, who: ['noor'], checks: 0, round: 1, of: 3 }, 43: { is: 'waits-review', who: ['noor'] }, 44: { is: 'works', comments: 0, who: [], checks: 1, round: 2, of: 3 }, 45: { is: 'turn' } } as Record<number, PullStatus>)[number] ?? { is: 'waits-review' as const, who: ['noor'] } })),
+  ...PULLS.filter(({ isMine, number }) => isMine && number !== 52).map(({ number, title }) => ({ number, title, by: 'sam', review: 'changes-asked' as const, ...(number === 43 && { before: { comments: 1, checks: 0, from: [{ author: NOOR, text: 'Can it also wait for the rain?', url: sourceOf('pull-request', 43, '').url, path: 'src/water/plan.ts', isRequest: false }] } }), status: ({ 42: { is: 'works', comments: 2, who: ['noor'], checks: 0, round: 1, of: 3 }, 43: { is: 'waits-review', who: ['noor'] }, 44: { is: 'works', comments: 0, who: [], checks: 1, round: 2, of: 3 }, 45: { is: 'turn' } } as Record<number, PullStatus>)[number] ?? { is: 'waits-review' as const, who: ['noor'] } })),
   { number: 36, title: 'Sort the plants by thirst', by: 'sam', status: { is: 'to-merge' }, review: 'approved' },
   { number: 37, title: 'A colour for each bed', by: 'sam', status: { is: 'checks' }, checks: 'running' },
   { number: 38, title: 'Read the forecast in parts', by: 'noor', status: { is: 'reviewed', comments: 2 } },
@@ -214,7 +216,7 @@ export const fakeGit = (pace = 15, onOthers: OnOthers = () => {}) => ({
     const isMerged = (number: number) => watchOf(urlOf(number))?.isMerged === true;
     const pulls = new Followers(({ repositoryId }: { repositoryId: string }) => ({
       problem: problem(),
-      pulls: problem() ? [] : PULLS.map(({ number, title, isMine, says }): PullRequest => ({
+      pulls: problem() ? [] : PULLS.filter(({ number }) => number !== 52 || existsSync(WORDS)).map(({ number, title, isMine, says }): PullRequest => ({
         source: sourceOf('pull-request', number, title), repositoryId, author: authorOf(number), isMine, isDraft: false,
         state: isMerged(number) ? 'merged' : 'open', branch: `work-${number}`, base: 'main', updatedAt: Date.now() - number * HOUR,
         review: isMine ? 'changes-asked' : 'asked', checks: 'passed', openComments: isMerged(number) ? 0 : says.filter(({ path, isSolved }) => path && !isSolved).length || says.length,
@@ -275,7 +277,7 @@ export const fakeGit = (pace = 15, onOthers: OnOthers = () => {}) => ({
       },
       saidIn: (number) => newIn(pullOf(number).says, urlOf(number)).comments.map(({ author }) => author),
       begin: (url, repositoryId, asksFirst) => goOn(async () => {
-        const { number, title } = ALL.find((one) => urlOf(one.number) === url)!;
+        const { number, title } = [...ALL, ...PULLS].find((one) => urlOf(one.number) === url)!;
         const project = projectOf(host.projects(), repositoryId);
         const agent = host.agents.usual();
         if (!project || !agent) return;
@@ -288,7 +290,13 @@ export const fakeGit = (pace = 15, onOthers: OnOthers = () => {}) => ({
         const watch: Played = { source, chatId, workId, state: 'working', problem: null, rounds: 0, mostRounds: MOST_ROUNDS, lookedAt: Date.now(), alsoFrom: [], signature: SIGNATURE, asksFirst };
         await round(setWatch(watch, watch), null);
       }),
-      list: () => [...ALL, ...(existsSync(MANY) ? Array.from({ length: 400 }, (_, at) => ({ number: 1000 + at, title: `Plant tree ${at + 1}`, by: 'kim', status: { is: 'others' } as const, ...(at >= 100 && { asOf: Date.now() - HOUR }) })) : [])].map(({ number, title, by, ...rest }) => ({ source: sourceOf('pull-request', number, title), author: { login: by, isBot: false }, isMine: by === ME.login, isDraft: rest.status.is === 'draft', ...rest })),
+      dropCard: (url) => {
+        const card = host.chats.item(watchOf(url)?.cardId ?? '');
+        if (card?.kind !== 'watch' || card.state !== 'open') return;
+        host.chats.changeItem(card.id, { state: 'dropped' });
+        if (card.roundId) host.chats.changeItem(card.roundId, { state: 'stopped' });
+      },
+      list: () => [...ALL, ...(existsSync(WORDS) ? [{ number: 52, title: 'Open the roof when it is warm', by: ME.login, status: { is: 'to-merge' } as const, review: 'approved' as const }] : []), ...(existsSync(MANY) ? Array.from({ length: 400 }, (_, at) => ({ number: 1000 + at, title: `Plant tree ${at + 1}`, by: 'kim', status: { is: 'others' } as const, ...(at >= 100 && { asOf: Date.now() - HOUR }) })) : [])].map(({ number, title, by, ...rest }) => ({ source: sourceOf('pull-request', number, title), author: { login: by, isBot: false }, isMine: by === ME.login, isDraft: rest.status.is === 'draft', ...rest })),
     });
     /** With what the user answered and solved since. */
     const talkIn = (says: Remark[]) => threadsOf(says).map((one): Thread => ({

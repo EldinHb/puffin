@@ -1,14 +1,14 @@
 import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { sendsSomething } from '../guard.ts';
 import { isInside, realPath } from '../paths.ts';
-import { AgentGuard, ONLY_PLANNING, OWN_DATA, PASS, REFUSED, UNREADABLE, type Decision, type GuardTurn, type Known } from './agent-guard.ts';
+import { AgentGuard, ONLY_PLANNING, OWN_DATA, PASS, REFUSED, type Decision, type GuardTurn, type Known } from './agent-guard.ts';
 import type { TurnEvents } from './agent.ts';
 import { ADD_TOOL, approvalDetail, asksItself, describeTool, isProposal, readsKeys, type ToolInput } from './claude-tools.ts';
 import { refusesFile } from './given-files.ts';
 import { isAllowed, ruleAbout, type UserRules } from './antigravity-rules.ts';
 import { commandIn, type PatchedFile } from './codex-commands.ts';
 import { ONLY_MAIN } from './puffin-tools.ts';
+import { UNREADABLE } from './safeguarded.ts';
 
 /** What Antigravity tells our hook, as far as we use it. */
 export interface AgyCall {
@@ -102,7 +102,7 @@ export class AntigravityGuard extends AgentGuard {
       const reason = known.wasAsked ? null : this.whyAskByRule(call);
       if (reason) return (await this.askFor(call, known, reason)) ? first : { do: 'refuse', reason: REFUSED };
       if (this.allowRules === 'count' && this.modeId !== 'plan') known.isAgreed ||= isAllowed(this.rulesOfUser.allow, { ...call, cwd: call.cwd || this.folder }, this.turn.repositories);
-      const isLater = known.isAgreed || ['full', 'auto'].includes(this.modeId);
+      const isLater = known.isAgreed || this.isUnasked;
       return isLater || (await this.agree(call.id, known)) ? first : { do: 'refuse', reason: REFUSED };
     });
     if (decision.do === 'refuse') return decision;
@@ -125,9 +125,6 @@ export class AntigravityGuard extends AgentGuard {
   }
 
   private rulesAbout = (rules: string[], call: AgyCall) => ruleAbout(rules, { ...call, cwd: call.cwd || this.folder }, this.turn.repositories);
-
-  protected override skipsCheck = (command: string, cwd: string) =>
-    this.allowRules !== 'none' && ruleAbout(this.rulesOfUser.allow, { name: 'run_command', args: { CommandLine: command }, cwd }, this.turn.repositories) !== null;
 
   /** Why the user's own rules want a question, wherever our answer would take their place. */
   private whyAskByRule(call: AgyCall): string | null {
@@ -155,9 +152,9 @@ export class AntigravityGuard extends AgentGuard {
     if (translated(call).tool === ADD_TOOL) return call.helper ? { do: 'refuse', reason: ONLY_MAIN } : agreed(known); // It asks the user itself.
     if (isProposal(translated(call).tool)) return agreed(known); // It changes nothing.
     if (asksItself(translated(call).tool)) return agreed(known); // It asks by itself what the mode wants.
-    if (this.modeId === 'full') return PASS;
+    if (this.isUnasked) return PASS;
     if (name === 'manage_task' && args.Action === 'send_input') return { do: 'refuse', reason: NO_INPUT };
-    if (name === 'run_workflow') return (await this.askFor(call, known, WORKFLOW)) ? agreed(known) : { do: 'refuse', reason: REFUSED };
+    if (name === 'run_workflow') return !this.asksUnreadable || (await this.askFor(call, known, WORKFLOW)) ? agreed(known) : { do: 'refuse', reason: REFUSED };
     return HARMLESS.has(name) ? agreed(known) : PASS;
   }
 
@@ -178,7 +175,8 @@ export class AntigravityGuard extends AgentGuard {
     const path = realPath(resolve(known.cwd, text(call.args, 'Path')));
     const closed = this.isOwnData(path) ? OWN_DATA : refusesFile(this.turn.files, path, false);
     if (closed) return { do: 'refuse', reason: closed };
-    const reason = this.modeId === 'full' ? null : readsKeys(this.folder, 'Read', { path });
+    const isAsked = !this.isUnasked && (this.modeId !== 'guarded' || this.isOn('outside'));
+    const reason = isAsked ? readsKeys(this.folder, 'Read', { path }) : null;
     if (reason && !(await this.askFor(call, known, reason))) return { do: 'refuse', reason: REFUSED };
     return agreed(known);
   }
@@ -189,15 +187,20 @@ export class AntigravityGuard extends AgentGuard {
     const { name, args } = call;
     if (known.command !== null) known.isAgreed = await this.onCommand(id, known.command, null);
     else if (name === 'call_mcp_tool') known.isAgreed = await this.onTool(text(args, 'ServerName'), text(args, 'ToolName'), translated(call).input, known.helper, known.at);
-    else if (this.modeId === 'full') known.isAgreed = true;
-    else await this.askFor(call, known, this.modeId === 'plan' ? ONLY_PLANNING : null);
+    else if (this.modeId === 'full' || !this.asksUnreadable) known.isAgreed = true;
+    else await this.askFor(call, known, this.modeId === 'plan' ? ONLY_PLANNING : this.modeId === 'guarded' ? UNREADABLE : null);
     return known.isAgreed;
+  }
+
+  /** With the safeguards, a tool that Puffin does not know, and a script, ask as what it cannot read. */
+  private get asksUnreadable() {
+    return this.modeId !== 'guarded' || this.isOn('unreadable');
   }
 
   private async askFor(call: AgyCall, known: Known, reason: string | null): Promise<boolean> {
     const { tool, input } = isUnreadable(call) ? { ...translated(call), input: call.args } : translated(call);
     known.wasAsked = true;
-    const allowed = await this.approve({ title: describeTool(this.folder, tool, input).title, detail: known.command ?? approvalDetail(this.folder, input, null, this.beside), reason, helper: known.helper, byAgent: reason === null, inAuto: reason === null && !isUnreadable(call) && !(known.command !== null && sendsSomething(known.command)) }, known.at);
+    const allowed = await this.approve({ title: describeTool(this.folder, tool, input).title, detail: known.command ?? approvalDetail(this.folder, input, null, this.beside), reason, helper: known.helper, byAgent: reason === null, inAuto: !isUnreadable(call) }, known.at);
     known.isAgreed = allowed;
     return allowed;
   }

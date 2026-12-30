@@ -229,9 +229,9 @@ export class CodexReader {
   }
 
   /** Throws when the turn did not end well. */
-  result({ status, error }: CodexEnd, wasStopped: boolean, freeAt: number | null = null) {
+  result({ status, error }: CodexEnd, wasStopped: boolean, freeAt: number | null = null, /** Puffin ended the turn, to give it a message. */ isCut = false) {
     if (status === 'completed') for (const name of [null, ...[...this.helpers.values()].map(({ name }) => name)]) this.endSilent(name);
-    if (status === 'completed') return;
+    if (status === 'completed' || (isCut && status === 'interrupted' && !wasStopped)) return;
     if (wasStopped) throw new ProblemError('agent-failed', 'Codex stopped in the middle of its work.', 'Choose Continue to go on.');
     if (error) throw problemFor(error, freeAt);
     throw new ProblemError('agent-failed', 'Codex broke off its work by itself.', 'Choose Continue to go on.');

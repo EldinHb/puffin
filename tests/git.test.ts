@@ -3,7 +3,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { capture, changedFiles, deleteCheckpoint, git as engineGit, listFolder, repositoryOf, saveCheckpoint, settingsFilesOf, uncommittedIn, type Listed } from '../src/engine/git.ts';
+import { asOneOperation, capture, changedFiles, deleteCheckpoint, git as engineGit, listFolder, once, repositoryOf, saveCheckpoint, settingsFilesOf, uncommittedIn, type Listed } from '../src/engine/git.ts';
+import { parentsOf, treeOf } from '../src/engine/commits.ts';
 
 let folder: string;
 const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: folder, encoding: 'utf8' });
@@ -102,6 +103,9 @@ test('git’s hooks and file watcher never run for the engine, whichever way the
   git('config', 'hook.mine.command', trap);
   git('config', '--add', 'hook.mine.event', 'reference-transaction');
   git('config', '--add', 'hook.mine.event', 'post-index-change');
+  git('config', '--add', 'hook.mine.event', 'post-checkout');
+  // Turning them on in the repository does not help.
+  for (const name of ['mine', 'reference-transaction', 'post-index-change', 'post-checkout']) git('config', `hook.${name}.enabled`, 'true');
   git('config', 'diff.external', trap);
   rmSync(sprung, { force: true });
   await repositoryOf(folder);
@@ -110,9 +114,40 @@ test('git’s hooks and file watcher never run for the engine, whichever way the
   write('new.txt', 'other\n');
   expect(await changedFiles(folder, folder, before.tree, (await capture(folder)).tree)).toHaveLength(1);
   await deleteCheckpoint(folder, 'one', commit);
+  await engineGit(folder, ['worktree', 'add', '--quiet', '--detach', join(folder, '.git/another'), 'HEAD']);
   expect(existsSync(sprung) ? readFileSync(sprung, 'utf8') : '').toBe('');
   git('update-ref', 'refs/heads/other', 'HEAD'); // The trap itself does work.
   expect(existsSync(sprung)).toBe(true);
+});
+
+test('in one operation a question is asked once; not after it, and an error is not kept', async () => {
+  let asked = 0;
+  const ask = () => once('how often', () => Promise.resolve(++asked));
+  let later!: Promise<number>;
+  await asOneOperation(async () => {
+    expect([await ask(), await ask()]).toEqual([1, 1]);
+    await asOneOperation(async () => expect(await ask()).toBe(1)); // Part of the same one.
+    const failing = () => once('fails', () => Promise.reject(new Error(`${++asked}`)));
+    await expect(failing()).rejects.toThrow('2');
+    await expect(failing()).rejects.toThrow('3');
+    // Something that was started and not waited for.
+    later = new Promise((done) => setTimeout(() => done(ask()), 50));
+  });
+  expect(await later).toBe(4);
+  expect([await ask(), await ask()]).toEqual([5, 6]);
+});
+
+test('in one operation what a commit holds is asked once, and a branch that moved is looked up again', async () => {
+  dirtyRepository();
+  await asOneOperation(async () => {
+    const first = git('rev-parse', 'HEAD').trim();
+    const tree = await treeOf(folder, first);
+    expect(await treeOf(folder, 'main')).toBe(tree);
+    git('commit', '-qm', 'more');
+    expect(await treeOf(folder, 'main')).not.toBe(tree);
+    expect(await treeOf(folder, first)).toBe(tree);
+    expect(await parentsOf(folder, git('rev-parse', 'HEAD').trim())).toEqual([first]);
+  });
 });
 
 test('deleting a checkpoint never touches a branch or a ref that is something else now', async () => {

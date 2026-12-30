@@ -98,7 +98,7 @@ export class EngineServer {
   }
 
   /** To all windows, not numbered and not kept. */
-  tell(message: Extract<EngineMessage, { type: 'branches' | 'plugin-asks' }>) {
+  tell(message: Extract<EngineMessage, { type: 'branches' | 'plugin-asks' | 'holdups' }>) {
     for (const socket of this.followers) send(socket, message);
   }
 

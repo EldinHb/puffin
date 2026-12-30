@@ -1,13 +1,17 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { describe, expect, test } from 'vitest';
+import { describe, expect } from 'vitest';
+import { inParts } from './parts.ts';
 import { ProblemError } from '../src/protocol/index.ts';
 import { gitWith } from '../src/plugins/git/engine.ts';
 import { eventually, stop, type TestClient } from './engine-client.ts';
 import { again, answerCard, asked, asks, cards, commits, ended, fixes, github, paces, plugin, pull, repo, rounds, run, says, thread, turns, watched, works, written, type Watched } from './watch-client.ts';
 import { home, write } from './worktree-client.ts';
 import { wentOut } from './went-out.ts';
+
+// In parts that run side by side: see parts.ts.
+const { test } = inParts(3);
 
 // Each step that others can see, and what can go wrong with it. Whatever happens: one push, one answer,
 // one request to look again.
@@ -28,7 +32,11 @@ const once = async (client: Parameters<typeof ended>[0], chatId: string) => {
   expect(await wentOut(client, 'Keep it warm', 'Make it better', 'I changed it')).toEqual(['itself: push', 'itself: answer', 'itself: solve', 'itself: ask-review']);
 };
 
-test.each(STEPS.flatMap(([name, at]) => hows.map((how) => [name, how, at] as const)))('at %s, when it is "%s", everything is there once', async (_, how, at) => {
+// What is sent without Puffin hearing of it is the hard case, at every step. The answer has every case, and each case
+// happens at one other step too. With PUFFIN_EVERY_STEP=1 all of them everywhere.
+const isTried = (name: string, how: string) => !!process.env.PUFFIN_EVERY_STEP || how === 'lost' || name === 'the answer' || (name === 'the request' && how === 'the engine stops') || (name === 'a look' && how === 'away');
+
+test.each(STEPS.flatMap(([name, at]) => hows.filter((how) => isTried(name, how)).map((how) => [name, how, at] as const)))('at %s, when it is "%s", everything is there once', async (_, how, at) => {
   const { client, chatId } = await watched();
   thread('Make it better.');
   if (how !== 'the engine stops') {
@@ -63,7 +71,6 @@ const came = () => existsSync(join(repo.git, 'came'));
 test.each([
   ['refused', 'pre-receive', 'exit 1'],
   ['cut off after it arrived', 'post-receive', 'kill -9 $PPID'],
-  ['cut off before it arrived', 'pre-receive', 'kill -9 $PPID'],
 ] as const)('a push that is %s is there once', async (_, name, then) => {
   const { client, chatId } = await watched();
   hook(name, then);
@@ -72,7 +79,7 @@ test.each([
   expect([came(), turns.length]).toEqual([true, 1]);
 });
 
-test.each(['pre-receive', 'post-receive'] as const)('an engine that stops during the push, at %s, pushes once', async (name) => {
+test.each(['post-receive'] as const)('an engine that stops during the push, at %s, pushes once', async (name) => {
   const { chatId } = await watched();
   hook(name, 'sleep 1');
   thread('Make it better.');

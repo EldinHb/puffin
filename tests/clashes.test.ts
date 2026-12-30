@@ -1,11 +1,15 @@
 import { chmodSync, existsSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test } from 'vitest';
+import { expect } from 'vitest';
+import { inParts } from './parts.ts';
 import type { ResultItem } from '../src/protocol/index.ts';
 import type { Store } from '../src/engine/store.ts';
 import { eventually, naming } from './engine-client.ts';
 import { beginIn, copies, heads } from './several-client.ts';
 import { accept, begin, copiesOf, copiesRoot, copy, filesIn, git, gitIn, inputs, project, read, restart, result, setCopies, settled, write, type Begun } from './worktree-client.ts';
+
+// In parts that run side by side: see parts.ts.
+const { test } = inParts(3);
 
 // Newer commits came into a copy and clash, and nobody solved that yet.
 

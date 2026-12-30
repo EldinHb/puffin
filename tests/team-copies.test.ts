@@ -3,7 +3,8 @@ import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, symlink
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { beforeEach, expect, onTestFinished, test } from 'vitest';
+import { beforeEach, expect, onTestFinished } from 'vitest';
+import { inParts } from './parts.ts';
 import { withFaults } from './steps.ts';
 import type { Plan } from '../src/engine/agents/agent.ts';
 import { withoutMarks } from '../src/engine/agents/fake-team.ts';
@@ -17,6 +18,9 @@ import { agentThat, eventually, firstOf, folder, hire, naming, online, openTrust
 import { accept, copiesOf, filesIn, git, gitIn, home, project, read, result, write, type Begun } from './worktree-client.ts';
 import { grouped, make } from './several-client.ts';
 import { wholeOf } from './whole-of.ts';
+
+// In parts that run side by side: see parts.ts.
+const { test } = inParts(6);
 
 // The work of a team in real copies, with real git. The task of a worker is a command that it runs there.
 // What comes after "THEN" it runs when the task comes back.
@@ -307,8 +311,8 @@ test('an engine that dies while the tests run without a task loses nothing of it
   expect(read('one.txt', copy)).toBe('one\n');
 });
 
-/** Every tenth step, and with PUFFIN_EVERY_STEP=1 all of them. */
-const EVERY = process.env.PUFFIN_EVERY_STEP ? 1 : 10;
+/** The first step, one in the middle, one late and the last, and with PUFFIN_EVERY_STEP=1 all of them. */
+const chosenOf = (count: number) => [1, count >> 1, (count * 3) >> 2, count - 1];
 test('after Stop at any step of taking a task in, the card has that task too', { timeout: 3_600_000 }, async () => {
   /** Does something at a step of taking in, while that waits. */
   let atStep: { at: number; count: number; work: () => Promise<void> } | null = null;
@@ -327,7 +331,9 @@ test('after Stop at any step of taking a task in, the card has that task too', {
     return copies;
   });
   const { client, projectId } = await openProject();
-  for (let at = 1; ; at += EVERY) {
+  const steps = [1];
+  for (let next = 0; next < steps.length; next++) {
+    const at = steps[next]!;
     const marked: unknown[] = [];
     const work = { One: 'echo one > one.txt', Two: 'sleep 600' };
     const now = (atStep = { at, count: 0, work: () => Promise.resolve() });
@@ -348,8 +354,13 @@ test('after Stop at any step of taking a task in, the card has that task too', {
     expect(await accept(team), `step ${at}`).toMatchObject({ ok: true });
     expect(read('one.txt')).toBe('one\n');
     git('reset', '-q', '--hard', 'HEAD~1');
+    // The first run says how many there are.
+    if (next === 0) {
+      expect(now.count).toBeGreaterThan(20);
+      const every = Array.from({ length: now.count - 1 }, (_, step) => step + 2);
+      steps.push(...(process.env.PUFFIN_EVERY_STEP ? every : chosenOf(now.count).slice(1)));
+    }
   }
-  expect((atStep as { at: number } | null)?.at).toBeGreaterThan(20);
 });
 
 test('a task that is tested for nothing again and again stops the team, which says what keeps changing', async () => {

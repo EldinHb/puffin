@@ -14,6 +14,7 @@ import {
   waitsForUser,
   withSpecialistsOf,
   workerMode,
+  whyNotWorkerMode,
   TEAM_FULL_ACCESS,
   MOST_FILES,
   MOST_IN_VIEW,
@@ -22,6 +23,7 @@ import {
   type TestRun,
   type AskItem,
   type AgentMode,
+  type AgentModel,
   type Chat,
   type ChatRepository,
   type Item,
@@ -42,16 +44,20 @@ import {
   type RepositoryItem,
   type Usage,
   type TeamItem,
+  type WorkerMode,
   usedBy,
+  type Holdup,
   type StepItem,
   type TextItem,
   type Turn,
   type WaitingMessage,
   type Worktree,
+  waitsForOwnTurn,
 } from '../protocol/index.ts';
 import type { AgentTool, RoundFacts, ToolTurn } from '../plugin-api/index.ts';
 import { teamTools } from './agents/puffin-tools.ts';
 import { aboutAsks, aboutReply, answeredSince, askTools, forgetUndone, inOneLine, openAsks, redo, reopen, replyTo, settle, undoSince } from './asks.ts';
+import { canEndEarly } from './agents/codex-commands.ts';
 import { IN_BACKGROUND, type AgentAdapter, type Always, type Answer, type Plan, type PlanAnswer, type TeamCalls, type TurnEvents, type TurnInput, type TurnRepository } from './agents/agent.ts';
 import { noted } from './branch-records.ts';
 import { hasOfOthers, targetsOf, withBranches, type BranchPlace } from './chat-branches.ts';
@@ -72,7 +78,8 @@ import { allowAddress, allowAlways, findRepository, forgetAllowedIn, openReposit
 import { Queue } from './queue.ts';
 import { factsFor, factsInWords, forgetFacts, keepFacts, keepSubject, subjectsOf } from './round-facts.ts';
 import { Results, titleFrom } from './results.ts';
-import { isTooOld, newId, type Store } from './store.ts';
+import { isSafeguardOn } from './safeguards.ts';
+import { isTooOld, newId, tookBackKey, type Store } from './store.ts';
 import { aboutBefore } from './take-over.ts';
 import type { play, StageTurn } from './stage.ts';
 import { checkWorkersMode, type Specialists } from './specialists.ts';
@@ -83,6 +90,8 @@ import { explained } from '../system/problems.ts';
 
 /** What an agent may do by itself in each kind of mode, the least first. */
 const CAREFUL_FIRST: AgentMode['kind'][] = ['plan', 'ask', 'edits', 'auto', 'full'];
+/** For a chat with Puffin’s safeguards. Nobody goes between those and an agent’s own Auto without choosing it. */
+const SAFEGUARDED_FIRST: AgentMode['kind'][] = ['plan', 'ask', 'edits', 'guarded'];
 /** How many chats of one agent go on by themselves after a limit at a time. Many at once would use up the new limit in a moment, and the computer. */
 const AT_ONCE = 3;
 /** How long nothing tries again by itself at a limit without an end. */
@@ -124,6 +133,10 @@ interface RunningTurn {
   waiting: Map<string, (answer: AnyAnswer) => void>;
   /** Hands the agent another mode, when it can take one during a turn. */
   setMode: ((modeId: string) => Promise<void>) | null;
+  /** How the agent is given what waits at any moment, when it can be. See `TurnEvents.onNow`. */
+  now: Parameters<TurnEvents['onNow']>[0] | null;
+  /** The user wants what waits to be there now, and the agent did not take it yet. */
+  isSending: boolean;
   /** Network addresses that the user allowed for this turn. */
   addresses: Set<string>;
   /** What the agent offered to allow for good, by open item. */
@@ -138,6 +151,8 @@ interface RunningTurn {
   isCarried: boolean;
   /** What came in during the turn, until the agent has it. */
   handed: { text: string; isOfUser: boolean }[];
+  /** Those of it that went as the answer to something that the agent asked. It has them once it goes on. */
+  inAnswer: { text: string; isOfUser: boolean }[];
   /** What the agent got. A repository that is added during the turn comes into it. */
   input: TurnInput | null;
   /** The commit messages that the agent proposes, by repository. */
@@ -169,12 +184,20 @@ interface RunningTurn {
   /** When the agent last gave a sign of life. */
   aliveAt: number;
   /** Steps that are going on, by the agent's own key, and since when. */
-  doing: Map<string, { command: string | null; title: string; since: number }>;
+  doing: Map<string, { action: StepItem['action']; command: string | null; title: string; since: number; /** A helper agent does it, or is at work until it is done. */ isHelper: boolean }>;
 }
 
 type NewStep = Omit<StepItem, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'>;
 /** Shows a step of the engine itself. Returns what changes it. */
 type ShowStep = (step: NewStep) => (next: NewStep) => void;
+
+const whyItWaits = (why: Holdup['why'] | undefined) => ({
+  answer: 'The agent waits for your answer first.',
+  done: 'This agent takes no messages while it works. It gets it when it is done.',
+  puffin: 'Puffin is still at work on this chat.',
+  step: 'The agent does something that cannot be ended halfway. It gets your message when that is done.',
+  now: 'It is on its way.',
+})[why ?? 'done'];
 
 const stillChanging = () => new ProblemError('busy', 'Puffin is still changing the files of this chat.', 'Try again in a moment.');
 
@@ -189,6 +212,9 @@ export class Chats {
   private readonly empty = new Set<string>();
   private readonly agents = new Map<string, { adapter: AgentAdapter; agent: Agent; /** How often in a row it said that nobody is signed in. */ noes: number }>();
   lowRoom: LowRoom | null = null;
+  onHoldups: (holdups: Holdup[]) => void = () => {};
+  private toldHoldups: Holdup[] = [];
+  private isTellingHoldups = false;
   /** What the agent of a chat gets from the plugins. */
   toolsFor: (chatId: string, turn: ToolTurn) => AgentTool[] = () => [];
   /** Who the agents of chats can ask. Set before the first turn. */
@@ -516,10 +542,15 @@ export class Chats {
    * not held up by a no, which can be wrong. What starts by itself waits for a yes, or it would fail all night.
    */
   async signedOut(agentId: string): Promise<Problem | null> {
+    const said = await this.describeAgain(agentId);
+    return isSignedOut(said.problem) ? said.problem : null;
+  }
+
+  private async describeAgain(agentId: string): Promise<Agent> {
     const { adapter } = this.agent(agentId);
     const said = await this.describe(adapter);
     if (this.store.isOpen) this.know(adapter, said);
-    return isSignedOut(said.problem) ? said.problem : null;
+    return said;
   }
 
   /**
@@ -773,6 +804,7 @@ export class Chats {
       this.checkList(repositories);
       choice.repositories = changedList(this.store, chat, repositories);
     }
+    if (choice.modeId && choice.modeId !== chat.modeId && this.isSafeguarded(chat.agentId, choice.modeId)) await this.checkNotTurnedOff(chat.agentId, choice.modeId);
     // The agent first: when it refuses the mode, the chat must not say that it has it.
     if (choice.modeId && choice.modeId !== chat.modeId) await this.running.get(chatId)?.setMode?.(choice.modeId);
     if (limit !== undefined) choice.limit = limit;
@@ -876,9 +908,11 @@ export class Chats {
   }
 
   /** Something that the user asked with a button of a plugin. */
-  askFor(chatId: string, text: string) {
-    checkIsOfUser(this.chat(chatId));
-    this.startTurn({ ...this.chat(chatId), updatedAt: Date.now() }, [newMessage(text)], { startedBy: 'puffin' });
+  askFor(chatId: string, text: string, messageId?: string) {
+    const chat = this.chat(chatId);
+    checkIsOfUser(chat);
+    // What waited since a limit was written before it, so it goes first.
+    this.startTurn({ ...chat, updatedAt: Date.now() }, [...chat.waiting, { ...newMessage(text, messageId), byPuffin: true }], { startedBy: 'puffin' });
   }
 
   /** Keeps what others wrote until the agent has the message. */
@@ -990,9 +1024,72 @@ export class Chats {
   private writeInstead(card: TeamItem, waiting: WaitingMessage[]) {
     const { resolve } = this.openItem({ ...card, itemId: card.id }, 'team');
     this.store.putItem({ ...card, state: 'expired' });
-    const words = waiting.map((one) => this.forAgent(this.chat(card.chatId), one));
-    this.deliver(this.store.lastTurn(card.chatId)!, waiting);
+    const turn = this.store.lastTurn(card.chatId)!;
+    const taken = mayGoInto(turn, waiting);
+    const words = taken.map((one) => this.forAgent(this.chat(card.chatId), one));
+    this.deliver(turn, taken);
+    // Until the agent goes on with it, a crash must not lose it.
+    const running = this.running.get(card.chatId)!;
+    const answers = words.map((text) => ({ text, isOfUser: true }));
+    running.inAnswer.push(...answers);
+    running.handed.push(...answers);
+    this.keepPrompt(card.chatId, running);
     resolve(['The user did not say yes or no to this plan, and wrote this:', ...words, `Answer that first. Nothing of the plan began, and its card is gone.${card.isMore ? ` ${this.teams!.goesOn(card.chatId)}` : ''} Propose it again, changed or not, when it still fits what the user wants.`].join('\n\n'));
+  }
+
+  /** The user does not want to wait until the agent can take the message. */
+  sendWaitingNow(chatId: string, messageId: string) {
+    const chat = this.chat(chatId);
+    if (!chat.waiting.some((one) => one.id === messageId)) throw new ProblemError('already-delivered', 'The agent already has this message.');
+    const running = this.running.get(chatId);
+    const holdup = this.holdupOf(chat);
+    if (holdup?.why === 'now') return; // Asked twice.
+    if (!running?.now || !holdup?.canSendNow) throw new ProblemError('busy', whyItWaits(holdup?.why), 'It goes by itself as soon as it can. You can also take it back.');
+    running.isSending = true;
+    this.tellHoldups();
+    running.now.send(holdup.stops);
+  }
+
+  /** What holds back the messages that wait in a chat. */
+  private holdupOf(chat: Chat): Holdup | null {
+    if (!chat.waiting.length || chat.removedAt !== null) return null;
+    const held = (why: Holdup['why']): Holdup => ({ chatId: chat.id, why, canSendNow: false, stops: null });
+    const running = this.running.get(chat.id);
+    if (!running) return this.held.has(chat.id) || this.resting.has(chat.id) ? held('puffin') : null;
+    if (running.stop.signal.aborted) return null;
+    if (running.waiting.size) return held('answer');
+    if (!mayGoInto(this.store.lastTurn(chat.id)!, chat.waiting).length) return held('done');
+    if (running.isSending) return held('now');
+    // Before the agent began, what Puffin and it do to start is the step.
+    if (!running.now) return held(running.input && !this.agents.get(chat.agentId)?.adapter.takesNow ? 'done' : 'step');
+    const doing = [...running.doing.values()];
+    const can = (stops: Holdup['stops']): Holdup => ({ chatId: chat.id, why: 'step', canSendNow: true, stops });
+    if (doing.some(({ isHelper }) => isHelper)) return running.now.stopsHelper ? can('helper') : held('step');
+    const folder = running.input?.repositories[0].folder ?? '/';
+    const isLeftHalfDone = ({ action, command }: (typeof doing)[number]) => action === 'edit' || action === 'other' || (action === 'command' && !canEndEarly(command!, folder));
+    return doing.some(isLeftHalfDone) ? held('step') : can(doing.some(({ action }) => action === 'command') ? 'command' : null);
+  }
+
+  /** To all windows, when something of it changed. */
+  tellHoldups() {
+    if (this.isTellingHoldups) return;
+    this.isTellingHoldups = true;
+    // Once, after all that changes now is in place.
+    queueMicrotask(() => {
+      this.isTellingHoldups = false;
+      if (!this.store.isOpen) return;
+      const holdups = this.holdups();
+      if (isDeepStrictEqual(holdups, this.toldHoldups)) return;
+      this.toldHoldups = holdups;
+      this.onHoldups(holdups);
+    });
+  }
+
+  holdups(): Holdup[] {
+    return [...new Set([...this.running.keys(), ...this.held, ...this.resting.keys()])].flatMap((chatId) => {
+      const chat = this.store.chat(chatId);
+      return (chat && this.holdupOf(chat)) ?? [];
+    });
   }
 
   takeBackMessage(chatId: string, messageId: string): Pick<WaitingMessage, 'text' | 'pointed' | 'files' | 'sources'> {
@@ -1002,6 +1099,8 @@ export class Chats {
     this.store.write(() => {
       this.store.putChat({ ...chat, waiting: chat.waiting.filter((one) => one !== message) });
       this.store.forgetSaid(message.id);
+      // The plugin that asked it has to know, also after a restart.
+      if (message.byPuffin) this.store.setReceived(tookBackKey(message.id), chatId);
       const asked = message.repliesTo && this.store.item(message.repliesTo.itemId);
       if (asked?.kind === 'question' && asked.settled?.how === 'answered') reopen(this.store, asked);
     });
@@ -1246,8 +1345,9 @@ export class Chats {
     if (!agent.modes.length) return null;
     const without = agent.models.find(({ id }) => id === modelId)?.withoutModes ?? [];
     const has = agent.modes.filter(({ id }) => !without.some(({ modeId }) => modeId === id));
-    const most = kind === undefined ? CAREFUL_FIRST.length - 1 : CAREFUL_FIRST.indexOf(kind);
-    const order = CAREFUL_FIRST.slice(0, most + 1);
+    const all = kind === 'guarded' ? SAFEGUARDED_FIRST : CAREFUL_FIRST;
+    const most = kind === undefined ? all.length - 1 : all.indexOf(kind);
+    const order = all.slice(0, most + 1);
     const found = (kind === undefined ? order : order.toReversed()).flatMap((one) => has.find((mode) => mode.kind === one) ?? [])[0];
     if (!found) throw new ProblemError('invalid', `${agent.name} has no mode that is as careful as the one of this chat.`, 'Choose another mode in the chat first, or another agent.');
     return found.id;
@@ -1388,36 +1488,144 @@ export class Chats {
   }
 
   /**
-   * Brings everyone of the team of this chat who is wider down to Accept edits. The chats first, so that a turn
-   * that begins meanwhile has it, and after Continue too; then the agents that are at work.
+   * How much those who build ask, from now on, by the choice of the user in the window. Nothing that an agent or a
+   * plugin can call leads here. It takes away what “Let them ask” left to take back: this choice is newer.
    */
-  async letTeamAsk(chatId: string): Promise<{ later: string[] }> {
+  async setTeamMode({ chatId, mode: wanted, agreesToFull }: Params<'setTeamMode'>): Promise<Result<'setTeamMode'>> {
+    checkAgrees(wanted, agreesToFull);
+    const isNewest = this.choosesTeamMode(chatId);
+    // Asking more never waits for an agent that has to look something up.
+    const offered = wanted === 'ask' || wanted === 'edits' ? undefined : await this.offeredToTeam(chatId);
+    isNewest();
+    const { card, builders } = this.teamAtWork(chatId, offered);
+    // One that has no way at all to ask that much keeps what it has, and is named with the others.
+    const changes = builders.flatMap((one) => {
+      const mode = workerMode(one.agent, one.worker.modelId, wanted) ?? one.agent.modes.find(({ id }) => id === one.worker.modeId);
+      return mode ? [{ ...one, mode }] : [];
+    });
+    const later = await this.changeWorkers(changes, () => {
+      if (card) this.store.putItem({ ...card, modeNow: wanted, beforeLetAsk: undefined });
+    });
+    return { later, others: othersThan(wanted, changes) };
+  }
+
+  /** `setTeamMode` the short way down, for everyone who is wider than Accept edits. What they had is kept, to take it back. */
+  async letTeamAsk(chatId: string): Promise<Result<'letTeamAsk'>> {
+    const { card, builders } = this.teamAtWork(chatId);
+    this.choosesTeamMode(chatId);
+    const changes = builders.flatMap((one) => {
+      if (one.kind !== 'auto' && one.kind !== 'guarded' && one.kind !== 'full') return [];
+      // Every agent has one. Without any, it stays as it is, and the user hears nothing untrue.
+      const mode = workerMode(one.agent, one.worker.modelId, 'edits');
+      return mode ? [{ ...one, kind: one.kind, mode }] : [];
+    });
+    const later = await this.changeWorkers(changes, () => {
+      // A second click finds nobody wider, and leaves what the first one kept.
+      if (!card || !changes.length) return;
+      const chosen = card.modeNow ?? card.answer?.mode;
+      this.store.putItem({
+        ...card,
+        ...((chosen === 'auto' || chosen === 'guarded' || chosen === 'full') && { modeNow: 'edits' as const }),
+        beforeLetAsk: { ...(card.modeNow && { mode: card.modeNow }), workers: changes.map(({ worker, kind, mode }) => ({ chatId: worker.id, mode: kind, now: mode.kind as WorkerMode })) },
+      });
+    });
+    return { later, before: changes.map(({ worker, kind }) => ({ name: worker.title, mode: kind })) };
+  }
+
+  async undoLetTeamAsk({ chatId, agreesToFull }: Params<'undoLetTeamAsk'>): Promise<Result<'undoLetTeamAsk'>> {
+    const isNewest = this.choosesTeamMode(chatId);
+    const offered = await this.offeredToTeam(chatId);
+    isNewest();
+    const { card, builders } = this.teamAtWork(chatId, offered);
+    const before = card?.beforeLetAsk;
+    if (!card || !before) throw new ProblemError('too-late', 'There is nothing to take back any more.', 'Choose how much the team asks.');
+    if (before.workers.some(({ mode }) => mode === 'full')) checkAgrees('full', agreesToFull);
+    const had = builders.flatMap((one) => {
+      const was = before.workers.find(({ chatId }) => chatId === one.worker.id);
+      return was ? [{ ...one, was }] : [];
+    });
+    // Only who still has what “Let them ask” gave it. What was changed since stays.
+    const changes = had.flatMap((one) => {
+      const mode = one.kind === one.was.now ? workerMode(one.agent, one.worker.modelId, one.was.mode) : null;
+      return mode ? [{ ...one, mode }] : [];
+    });
+    const later = await this.changeWorkers(changes, () => this.store.putItem({ ...card, modeNow: before.mode, beforeLetAsk: undefined }));
+    return {
+      later,
+      others: changes.flatMap((one) => othersThan(one.was.mode, [one])),
+      changed: had.filter((one) => !changes.some(({ worker }) => worker.id === one.worker.id)).map(({ worker }) => worker.title),
+    };
+  }
+
+  /** By chat, how often the user chose how much its team asks. */
+  private readonly teamModeChoices = new Map<string, number>();
+
+  /** Looking up what an agent offers takes a moment. What this returns refuses to go on when the user chose something else meanwhile, or it is another team. */
+  private choosesTeamMode(chatId: string): () => void {
+    const count = (this.teamModeChoices.get(chatId) ?? 0) + 1;
+    this.teamModeChoices.set(chatId, count);
+    const itemId = this.chat(chatId).team?.itemId;
+    return () => {
+      if (this.teamModeChoices.get(chatId) !== count || this.chat(chatId).team?.itemId !== itemId) throw new ProblemError('too-late', 'You chose something else for this team meanwhile.');
+    };
+  }
+
+  /** By agent of those who build in the team of this chat, what it offers at this moment. */
+  private async offeredToTeam(chatId: string): Promise<Map<string, OfferedAgent>> {
+    const agents = [...new Set((this.teams?.workers(chatId) ?? []).filter(({ lead }) => !lead!.isReviewer).map(({ agentId }) => agentId))];
+    return new Map(await Promise.all(agents.map(async (id) => [id, await this.offeredNow(id)] as const)));
+  }
+
+  /** The team of this chat while it is there: those who build in it, and the card with which it began. */
+  private teamAtWork(chatId: string, offered?: Map<string, OfferedAgent>) {
     const { team } = this.chat(chatId);
     if (!team || team.state === 'done') throw new ProblemError('too-late', 'This team is not at work any more.');
-    const lowered = (this.teams?.workers(chatId) ?? []).flatMap((worker) => {
+    const item = this.store.item(team.itemId);
+    const builders = (this.teams?.workers(chatId) ?? []).flatMap((worker) => {
+      // Who reviews only reads, whatever is chosen.
+      if (worker.lead!.isReviewer) return [];
       const { agent, adapter } = this.agent(worker.agentId);
-      const before = agent.modes.find(({ id }) => id === worker.modeId);
-      if (before?.kind !== 'auto' && before?.kind !== 'full') return [];
-      // Every agent has one. Without any, it stays as it is, and the user hears nothing untrue.
-      const mode = workerMode(agent, worker.modelId, 'edits');
-      return mode ? [{ worker, mode, before, adapter }] : [];
+      // One that came in after the look has nothing wide until the user chooses again.
+      const now: OfferedAgent = !offered ? agent : (offered.get(worker.agentId) ?? withoutWide(agent));
+      return [{ worker, agent: now, adapter, kind: agent.modes.find(({ id }) => id === worker.modeId)?.kind }];
     });
-    this.store.write(() => lowered.forEach(({ worker, mode }) => this.store.putChat({ ...this.store.chat(worker.id)!, modeId: mode.id })));
-    const later = await Promise.all(lowered.map(async ({ worker, mode, before, adapter }) => {
+    // Without the card, as after damage to the database, the workers can still be changed.
+    return { card: item?.kind === 'team' ? item : null, builders };
+  }
+
+  /**
+   * Gives these workers another mode: the chats first, so that a turn that begins meanwhile has it, and after
+   * Continue too; then the agents that are at work. Returns those for whom it only fully counts when their turn of
+   * now is over. `also` is stored in the same step.
+   */
+  private async changeWorkers(changes: { worker: Chat; adapter: AgentAdapter; agent: Agent; kind: AgentMode['kind'] | undefined; mode: AgentMode }[], also: () => void): Promise<string[]> {
+    this.store.write(() => {
+      for (const { worker, mode } of changes) this.store.putChat({ ...this.store.chat(worker.id)!, modeId: mode.id });
+      also();
+    });
+    const later = await Promise.all(changes.map(async ({ worker, adapter, agent, kind, mode }) => {
       const running = this.running.get(worker.id);
       if (!running?.setMode) return [];
-      const isKept = await running.setMode(mode.id).then(() => before.kind === 'auto' && (adapter.keepsAutoToTurnEnd ?? false), (error: unknown) => {
-        logFault('making an agent of a team ask again', error);
-        return true;
-      });
-      return isKept ? [worker.title] : [];
+      // A turn that began in Auto can keep the walls of Auto until it ends, whatever is chosen during it.
+      const isKept = adapter.keepsAutoToTurnEnd === true && mode.kind !== 'auto' && agent.modes.find(({ id }) => id === running.input?.modeId)?.kind === 'auto';
+      try {
+        await running.setMode(mode.id);
+        return isKept ? [worker.title] : [];
+      } catch (error) {
+        // It cannot do this during a turn. It has it from the next one on.
+        logFault('changing how much an agent of a team asks', error);
+        // Asking more does not wait for that: from Full access to Auto it works in Accept edits until then.
+        const meanwhile = kind === 'full' && mode.kind === 'auto' ? workerMode(agent, worker.modelId, 'edits') : null;
+        if (meanwhile && this.store.chat(worker.id)!.modeId === mode.id) await running.setMode?.(meanwhile.id).catch((error: unknown) => logFault('making an agent of a team ask more', error));
+        return [worker.title];
+      }
     }));
-    return { later: later.flat() };
+    return later.flat();
   }
 
   answerTeam(ask: AskId, answer: Params<'answerTeam'>['answer'], text: string | null) {
     const { item, resolve } = this.openItem(ask, 'team');
-    if (answer?.mode === 'full' && !answer.agreesToFull) throw new ProblemError('invalid', TEAM_FULL_ACCESS, 'Say that you agree, or choose another mode.');
+    checkAgrees(answer?.mode, answer?.agreesToFull);
     if (answer) this.teams!.check(item, answer);
     const lead = this.chat(item.chatId);
     if (answer?.limit != null && this.isAtLimit({ ...lead, limit: answer.limit })) throw new ProblemError('invalid', `This chat already used about $${this.usedOf(lead)!.dollars!.toFixed(2)}.`, 'Choose a higher limit.');
@@ -1634,7 +1842,7 @@ export class Chats {
       if (!lasts) return;
       const { id, title, repositories, agentId } = this.store.chat(item.chatId)!;
       const repositoryId = item.repositoryId ?? repositories[0]!.repositoryId;
-      if (inChat) return allowAlways(this.store, repositoryId, agentId, { ...inChat, rule: visible(`${inChat.rule}, only in the chat “${title}” while it is in Auto`) }, id);
+      if (inChat) return allowAlways(this.store, repositoryId, agentId, { ...inChat, rule: visible(`${inChat.rule}, only in the chat “${title}” while it is in Auto with Puffin’s safeguards`) }, id);
       if (item.address !== null) allowAddress(this.store, repositoryId, item.address);
       else if (always?.rules.length) allowAlways(this.store, repositoryId, agentId, { ...always, rule: visible(always.rule) });
     });
@@ -1698,8 +1906,10 @@ export class Chats {
     return open;
   }
 
-  answerPlan(ask: AskId, answer: PlanAnswer) {
-    const { item, resolve } = this.openItem(ask, 'plan');
+  async answerPlan(ask: AskId, answer: PlanAnswer) {
+    const { agentId } = this.chat(this.openItem(ask, 'plan').item.chatId);
+    if (answer.modeId !== null && this.isSafeguarded(agentId, answer.modeId)) await this.checkNotTurnedOff(agentId, answer.modeId);
+    const { item, resolve } = this.openItem(ask, 'plan'); // Meanwhile it can have been answered, or the agent stopped.
     const chat = this.chat(item.chatId);
     const { modes } = this.agent(chat.agentId).agent;
     if (answer.modeId !== null) {
@@ -1739,7 +1949,11 @@ export class Chats {
   }
 
   /** Stores the chat with its new turn, and lets the agent begin. Null goes on with the last turn. False when the limit comes first. */
-  private startTurn(chat: Chat, messages: WaitingMessage[] | null, { messageId, startedBy, said, prompt: given, commit, look = null, also }: { look?: LookTurn | null; /** Stored together with the turn. */ also?: () => void; messageId?: string; startedBy?: Turn['startedBy']; /** Text of others, for the agent. */ said?: string; /** Instead of the messages. */ prompt?: string; /** To begin on, in a clean copy. */ commit?: string } = {}): boolean {
+  private startTurn(chat: Chat, messages: WaitingMessage[] | null, { messageId, startedBy: by, said, prompt: given, commit, look = null, also }: { look?: LookTurn | null; /** Stored together with the turn. */ also?: () => void; messageId?: string; startedBy?: Turn['startedBy']; /** Text of others, for the agent. */ said?: string; /** Instead of the messages. */ prompt?: string; /** To begin on, in a clean copy. */ commit?: string } = {}): boolean {
+    // What waited at a limit stays Puffin's, and so does what never reached the agent and goes along now. Also with words
+    // of the user beside it, Puffin's own data stays closed for this turn.
+    const bringsPuffins = by === undefined && (messages?.some((one) => one.byPuffin) || (this.store.prompt(chat.id) !== null && isOfPuffins(this.lastBegun(chat.id))));
+    const startedBy = bringsPuffins ? 'puffin' : by;
     this.checkIsFree(chat.id);
     const { adapter, agent } = this.agent(chat.agentId);
     // Whether somebody is signed in, only the turn itself can say.
@@ -1754,14 +1968,16 @@ export class Chats {
     const prompt = joined([given !== undefined && startedBy !== 'team' ? null : unsent, ...texts]);
 
     if (this.isAtLimit(this.leadOf(chat))) {
-      if (chat.byItself) throw new ProblemError('over-limit', 'This chat used what the user allowed.');
+      // What a watch brings is in words of others, which must not wait as words of the user. It asks and comes again.
+      if (chat.byItself || startedBy === 'watch') throw new ProblemError('over-limit', 'This chat used what the user allowed.');
       if (startedBy === 'team') {
         this.askForMore(this.leadOf(chat));
         return false;
       }
       this.store.write(() => {
         also?.();
-        this.store.putChat({ ...chat, waiting: messages ?? chat.waiting });
+        // Behind what waits already: a button of a plugin brings only its own message.
+        this.store.putChat({ ...chat, waiting: [...chat.waiting.filter(({ id }) => !messages?.some((one) => one.id === id)), ...(messages ?? [])] });
         if (messageId) this.store.setReceived(messageId, chat.id);
         this.askForMore(chat);
       });
@@ -1770,7 +1986,7 @@ export class Chats {
 
     const turn: Turn = { ...newTurn(chat.id, this.store.nextTurnNumber(chat.id)), startedBy };
     const isCarried = this.store.isPromptOfUser(chat.id);
-    const isFirstOfUser = isCarried || (!!messages?.length && (startedBy ?? 'user') === 'user');
+    const isFirstOfUser = isCarried || (!!messages?.some((one) => !one.byPuffin) && (by === undefined || by === 'user' || by === 'puffin'));
     this.store.write(() => {
       also?.();
       // Without a memory, such as after going back, it needs all of what was before.
@@ -1787,7 +2003,7 @@ export class Chats {
     });
     void this.files?.tidy(chat.id).catch((error: unknown) => logFault('deleting files that the user took out', error));
 
-    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, first: prompt, isFirstOfUser, isCarried, handed: [], addresses: new Set(), always: new Map(), forChat: new Map(), messages: new Map(), branch: null, subjects: new Map(), branches: new Map(), input: null, processes: [], isAtLimit: false, unseen: null, hasNews: false, hasShown: false, fault: null, isAwaited: false, aliveAt: Date.now(), doing: new Map(), commands: new Map(), look };
+    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, now: null, isSending: false, first: prompt, isFirstOfUser, isCarried, handed: [], inAnswer: [], addresses: new Set(), always: new Map(), forChat: new Map(), messages: new Map(), branch: null, subjects: new Map(), branches: new Map(), input: null, processes: [], isAtLimit: false, unseen: null, hasNews: false, hasShown: false, fault: null, isAwaited: false, aliveAt: Date.now(), doing: new Map(), commands: new Map(), look };
     this.running.set(chat.id, running);
     const { signal } = running.stop;
     signal.addEventListener('abort', () => {
@@ -1815,6 +2031,7 @@ export class Chats {
             events.flush();
             if (running.fault) end = { ...unseen, ...failed(running.fault) };
             this.store.write(() => {
+              if (end.state === 'done') this.hasAnswer(chat.id, running);
               // One that failed before its agent had the first message says so with its problem.
               const isNews = signal.aborted || running.isCarried || running.handed.length > 0;
               if (isNews && this.store.isPromptOfUser(chat.id)) this.sayNotSent(turn);
@@ -1877,6 +2094,7 @@ export class Chats {
       }, running);
       if (!isKept) for (const one of repositories) one.hasCheckpoint = false; // Then the agent asks more.
     }
+    await this.keepToOffered(turn, adapter);
     const given = await this.arrived(await this.withMemory(turn, prompt), chat, running);
     await this.programs.lookNow();
     const over = new AbortController();
@@ -1967,6 +2185,8 @@ export class Chats {
           unsent = await this.arrived(await this.withMemory(turn, prompt), this.store.chat(turn.chatId)!, running);
           continue;
         }
+        // It can have learned that it cannot do something here, such as judge for itself: the window shows what it offers now.
+        if (error instanceof ProblemError && error.problem.code === 'agent-unavailable') void this.describeAgain(this.store.chat(turn.chatId)!.agentId).catch((failed: unknown) => logFault('looking an agent up again', failed));
         if (!(error instanceof ProblemError) || !isSignedOut(error.problem) || running.hasShown) throw error;
         if (tries === SIGN_IN.tries) {
           this.empty.add(turn.id);
@@ -1976,6 +2196,8 @@ export class Chats {
         unsent = running.first; // As with Continue: null when its session has it.
       } finally {
         running.setMode = null; // What the user chooses now is for the next try.
+        running.now = null;
+        running.isSending = false;
       }
     }
   }
@@ -2027,9 +2249,17 @@ export class Chats {
   private keepPrompt = (chatId: string, { first, isFirstOfUser, handed }: RunningTurn) =>
     this.store.setPrompt(chatId, joined([first, ...handed.map(({ text }) => text)]), (first !== null && isFirstOfUser) || handed.some(({ isOfUser }) => isOfUser));
 
+  /** The agent went on after an answer, so it has that. */
+  private hasAnswer(chatId: string, running: RunningTurn) {
+    if (!running.inAnswer.length) return;
+    const had = running.inAnswer.splice(0);
+    running.handed = running.handed.filter((one) => !had.includes(one));
+    this.keepPrompt(chatId, running);
+  }
+
   private forget(chatId: string) {
     const running = this.running.get(chatId);
-    if (running) Object.assign(running, { first: null, handed: [] });
+    if (running) Object.assign(running, { first: null, handed: [], inAnswer: [] });
     this.store.setPrompt(chatId, null);
   }
 
@@ -2046,6 +2276,7 @@ export class Chats {
       say: (text) => events.text(newId(), text),
       ask: (item) => this.waitForUser<string>(turn, running, item),
       begin: (item, answer) => this.store.write(() => void this.teams!.begin(this.store.chat(chat.id)!, item, answer)),
+      letAsk: () => this.letTeamAsk(chat.id),
     };
   }
 
@@ -2059,7 +2290,8 @@ export class Chats {
     return {
       id,
       signal,
-      mode: () => this.kindOfMode(chatId) ?? 'ask',
+      mode: () => this.kindOfMode(chatId, this.modeFor(chatId, this.store.chat(chatId)?.modeId ?? null)) ?? 'ask',
+      asksAboutPosts: () => isSafeguardOn(this.store, 'post'),
       isWorker: !!this.store.chat(chatId)?.lead,
       isInSandbox: repositories.every(({ sandbox }) => sandbox),
       messages: () => this.store.itemsOfTurn(id).filter((item) => item.kind === 'text' && item.from === 'user').length,
@@ -2086,6 +2318,7 @@ export class Chats {
     if (!this.teams || chat.worksInFolder || chat.byItself) return null;
     const isAlone = () => withSpecialistsOf(this.store.chat(chat.id)!) === 'alone';
     const calls = this.teams.callsFor(chat, { onlyAsked: isAlone(), startsItself: this.startsItself(turn) }, async (plan: Plan) => {
+      this.hasAnswer(chat.id, running); // It proposes again.
       const notAsked = plan.userWords ? whyNotAsked(plan.userWords, this.wordsOfUser(chat.id), calls.specialists.map(({ name }) => name)) : null;
       if (notAsked) throw new ProblemError('invalid', notAsked, 'Copy the words with which they asked for it, or leave them out when they did not.');
       const isAsked = !!plan.userWords;
@@ -2125,6 +2358,24 @@ export class Chats {
   /** Puffin began it, by a schedule or for a pull request. */
   private isUnattended = (turn: Turn) => this.isRun(turn) || turn.startedBy === 'watch' || turn.startedBy === 'puffin';
 
+  /**
+   * Whether this turn is part of work that Puffin began: a run of a schedule, or what it does for a pull request or at
+   * the button of a plugin. Who works for a team has it from the chat of the lead. A turn that only goes on, after a
+   * limit or with Continue, belongs to what came before; what the user writes ends it.
+   */
+  private isByPuffin(turn: Turn): boolean {
+    const { id, lead } = this.store.chat(turn.chatId)!;
+    const of = (turn.startedBy === 'team' && lead?.chatId) || id;
+    const began = this.lastBegun(of);
+    return began !== undefined && (isOfPuffins(began) || (began.number === 1 && this.store.chat(of)?.schedule !== undefined));
+  }
+
+  /** The newest turn of this chat that began with words of its own: of the user, of a watch or of a button of a plugin. */
+  private lastBegun(chatId: string): Turn | undefined {
+    const said = new Set(this.store.items(chatId).flatMap((item) => (item.kind === 'text' && item.from === 'user' ? [item.turnId] : [])));
+    return this.store.turns(chatId).findLast((turn) => isOfPuffins(turn) || (turn.startedBy !== 'team' && said.has(turn.id)));
+  }
+
   /** What the user wrote in this chat, and not what came from elsewhere in turns that Puffin began. */
   private wordsOfUser(chatId: string): string[] {
     const ofUser = new Set(this.store.turns(chatId).flatMap(({ id, startedBy = 'user' }) => (startedBy === 'user' ? [id] : [])));
@@ -2163,7 +2414,7 @@ export class Chats {
       return this.addItem(turn, item);
     }, onlyAsked) ?? []);
     return {
-      repositories: now as [TurnRepository], ...this.around(turn, now, running), notes: this.notesFor(chat), modelId, effortId, modeId: this.modeOfTurn(turn, adapter), signal, isAlone: byItself !== undefined || isReview, ...(isReview && { isLook: true }), opened: byItself?.open, nobodyAnswers: byItself !== undefined || lead !== undefined || this.isRun(turn), team, ...(!byItself && this.files && { files: this.files.forTurn(turn.chatId, adapter.seesVideo ?? false) }),
+      repositories: now as [TurnRepository], isSafeguardOn: (safeguard) => isSafeguardOn(this.store, safeguard), ...this.around(turn, now, running), notes: this.notesFor(chat), modelId, effortId, modeId: this.modeOfTurn(turn), signal, isAlone: byItself !== undefined || isReview, ...(isReview && { isLook: true }), opened: byItself?.open, nobodyAnswers: byItself !== undefined || lead !== undefined || this.isRun(turn), unattended: this.isByPuffin(turn), team, ...(!byItself && this.files && { files: this.files.forTurn(turn.chatId, adapter.seesVideo ?? false) }),
       tools: [...(lead ? [] : this.toolsFor(turn.chatId, this.toolTurn(turn, AbortSignal.any([signal, over]), now, events))), ...(byItself || lead ? [] : askTools(this.store, chat.id, ask, signal)), ...looks, ...teamTools(team)],
     };
   }
@@ -2456,9 +2707,8 @@ export class Chats {
     return this.kindOfMode(chatId) === 'full';
   }
 
-  private kindOfMode(chatId: string) {
-    const chat = this.store.chat(chatId);
-    return this.agents.get(chat?.agentId ?? '')?.agent.modes.find(({ id }) => id === chat?.modeId)?.kind;
+  private kindOfMode(chatId: string, modeId = this.store.chat(chatId)?.modeId) {
+    return this.agents.get(this.store.chat(chatId)?.agentId ?? '')?.agent.modes.find(({ id }) => id === modeId)?.kind;
   }
 
   /** The top of a repository of this chat, for git. Without an id it is the first. */
@@ -2511,9 +2761,9 @@ export class Chats {
     const [first] = repositories.map(({ repositoryId }) => this.store.repository(repositoryId));
     // In the sandbox it reaches only what the user opened.
     if (!wasAsked && first?.sandbox && !first.addresses.length && !running.addresses.size) return;
-    // In Auto Puffin asks about a certain push or post, unless the user allowed that kind for this chat.
-    const wasChosen = modeId === 'auto' && isCertain(sendsSomething(command)) && repositories.some(({ repositoryId }) => this.store.repository(repositoryId)?.allowed.some((one) => one.chatId === turn.chatId));
-    const how = wasAsked ? 'You allowed it in the chat.' : wasChosen ? 'You allowed this kind of thing for the whole chat, so nobody asked again.' : 'Nobody was asked about it.';
+    // With its safeguards Puffin asks about a certain push or post, unless the user allowed that kind for this chat.
+    const wasChosen = modeId === 'guarded' && isCertain(sendsSomething(command)) && repositories.some(({ repositoryId }) => this.store.repository(repositoryId)?.allowed.some((one) => one.chatId === turn.chatId));
+    const how = wasAsked ? 'You allowed it in the chat.' : modeId === 'auto' ? 'The agent’s own check of Auto judged it, and nobody was asked.' : wasChosen ? 'You allowed this kind of thing for the whole chat, so nobody asked again.' : 'Nobody was asked about it.';
     this.store.did({ id: `command:${itemId}`, what: 'command', by: wasAsked ? 'yes' : 'itself', projectId, chatId: turn.chatId, about: plain(command, '', []), facts: [why, how, isEndKnown ? 'It ended without an error. Puffin did not look at what others got.' : 'It went on in the background. Puffin does not know how it ended.'] });
   }
 
@@ -2578,10 +2828,10 @@ export class Chats {
       this.keepPrompt(turn.chatId, running);
     };
 
-    const showStep: TurnEvents['step'] = (key, given, isEndKnown = true) => {
+    const showStep: TurnEvents['step'] = (key, { isHelper, ...given }, isEndKnown = true) => {
       flush();
       if (given.state !== 'working') running.doing.delete(key);
-      else if (!running.doing.has(key)) running.doing.set(key, { command: given.action === 'command' ? (given.detail ?? given.title) : null, title: visible(given.title), since: Date.now() });
+      else if (!running.doing.has(key)) running.doing.set(key, { action: given.action, command: given.action === 'command' ? (given.detail ?? given.title) : null, title: visible(given.title), since: Date.now(), isHelper: isHelper === true || !!given.helper });
       if (given.action === 'command') followCommand(key, given.state === 'working');
       const step = { ...given, title: visible(given.title), detail: given.detail && visible(given.detail), note: given.note ? visible(given.note) : null, helper: given.helper ? visible(given.helper) : null };
       const before = store.item(itemIds.get(key) ?? '');
@@ -2597,6 +2847,7 @@ export class Chats {
       },
       text: (key, piece) => {
         begun();
+        this.hasAnswer(turn.chatId, running);
         const itemId = itemIds.get(key);
         if (!itemId) {
           flush();
@@ -2609,6 +2860,8 @@ export class Chats {
       },
       step: (key, given, isEndKnown) => {
         begun();
+        // The end of what ran already, or something of a helper agent, does not show that it goes on after the answer.
+        if (given.state === 'working' && !itemIds.has(key) && !given.isHelper && !given.helper) this.hasAnswer(turn.chatId, running);
         showStep(key, given, isEndKnown);
       },
       ownStep: (key, given) => {
@@ -2650,7 +2903,7 @@ export class Chats {
         return wait<PlanAnswer>({ kind: 'plan', text, helper: helper ? visible(helper) : null, state: 'open', answer: null }).then((answer) => {
           // Only the user's own words: a yes to a plan is not for another turn.
           if (answer.text) hand([{ text: answer.text, isOfUser: true }]);
-          return answer;
+          return { ...answer, modeId: answer.modeId && this.modeOfTurn(turn, answer.modeId) };
         });
       },
       mode: (modeId) => {
@@ -2659,6 +2912,10 @@ export class Chats {
       },
       onMode: (change) => {
         running.setMode = change;
+      },
+      onNow: (now) => {
+        running.now = now;
+        this.tellHoldups();
       },
       repository: (ask) => {
         if (isAlone) return nobody();
@@ -2741,10 +2998,11 @@ export class Chats {
         if (signal.aborted || !chat) return [];
         flush();
         return store.write(() => {
-          const messages = chat.waiting;
+          const messages = mayGoInto(turn, chat.waiting);
           const others = this.isInTeam(chat.id) ? (this.teams?.take(chat, (text) => this.files?.isHere(text, chat) ?? true) ?? []) : [];
           if (!messages.length && !others.length) return [];
           running.hasShown = true;
+          running.isSending = false;
           const words = messages.map((one) => ({ text: this.forAgent(chat, one), isOfUser: true }));
           if (messages.length) this.deliver(turn, messages);
           const all = [...words, ...others.map((text) => ({ text: fromAgents(this.files?.passOn(text, chat) ?? text), isOfUser: false }))];
@@ -2763,16 +3021,69 @@ export class Chats {
     };
   }
 
-  /** With a team, the messages of its workers are in the conversation. Nobody may take those for a yes of the user. */
-  private modeOfTurn(turn: Turn, { mixesVoices }: AgentAdapter): string | null {
-    const { agentId, modeId, team } = this.store.chat(turn.chatId)!;
-    const { name, modes } = this.agent(agentId).agent;
-    const edits = modes.find(({ kind }) => kind === 'edits');
-    if (!team || !mixesVoices || !edits || modes.find(({ id }) => id === modeId)?.kind !== 'auto') return modeId;
+  /**
+   * The mode in which an agent of this chat works when this one is chosen. With a team, the messages of its workers
+   * are in the conversation, and nobody may take those for a yes of the user: an agent that mixes them is not in Auto.
+   */
+  private modeFor(chatId: string, modeId: string | null): string | null {
+    const chat = this.store.chat(chatId);
+    const found = chat?.team && this.agents.get(chat.agentId);
+    if (!found || !found.adapter.mixesVoices || found.agent.modes.find(({ id }) => id === modeId)?.kind !== 'auto') return modeId;
+    return found.agent.modes.find(({ kind }) => kind === 'edits')?.id ?? modeId;
+  }
+
+  private isSafeguarded = (agentId: string, modeId: string) => this.agent(agentId).agent.modes.find(({ id }) => id === modeId)?.kind === 'guarded';
+
+  /**
+   * Auto can have been turned off since the list of modes was made, and an agent under the safeguards would not notice.
+   * So before anybody goes into them this is read anew.
+   */
+  private async checkNotTurnedOff(agentId: string, modeId: string) {
+    const gone = (await this.agent(agentId).adapter.turnedOff?.())?.find((one) => one.modeId === modeId);
+    if (gone) throw new ProblemError('invalid', gone.reason, 'Choose another mode.');
+  }
+
+  /** The agent as it offers its modes at this moment. When it cannot say, none in which more happens without a question. */
+  private async offeredNow(agentId: string): Promise<OfferedAgent> {
+    const { agent, adapter } = this.agent(agentId);
+    try {
+      return { ...agent, turnedOff: (await adapter.turnedOff?.()) ?? [] };
+    } catch (error) {
+      logFault('asking an agent what is turned off', error);
+      return withoutWide(agent);
+    }
+  }
+
+  /**
+   * The mode of a chat was offered when it was chosen. Since then the user or their organisation can have turned it
+   * off, or what the model offers changed. Then the chat works in another one from this turn on, and says so.
+   */
+  private async keepToOffered(turn: Turn, adapter: AgentAdapter) {
+    const { agentId, modelId, modeId } = this.store.chat(turn.chatId)!;
+    const { modes, models } = this.agent(agentId).agent;
+    const kind = modes.find(({ id }) => id === modeId)?.kind;
+    // Only for the modes that let more happen without a question: looking costs a moment.
+    const isWider = isWide(kind);
+    const without = [...((isWider ? await adapter.turnedOff?.() : null) ?? []), ...(models.find(({ id }) => id === modelId)?.withoutModes ?? [])];
+    const gone = without.find((one) => one.modeId === modeId);
+    if (!gone) return;
+    const instead = modes.find(({ id }) => !without.some((one) => one.modeId === id))!;
+    this.store.write(() => {
+      this.store.putChat({ ...this.store.chat(turn.chatId)!, modeId: instead.id });
+      this.addItem(turn, { kind: 'step', action: 'other', title: `Work in ${instead.name}`, detail: null, about: `The mode of this chat is not there any more. ${gone.reason}`, note: null, helper: null, output: null, state: 'done' });
+    });
+  }
+
+  /** The same, for the agent of a turn, which the user then reads. */
+  private modeOfTurn(turn: Turn, modeId = this.store.chat(turn.chatId)!.modeId): string | null {
+    const given = this.modeFor(turn.chatId, modeId);
+    if (given === modeId) return modeId;
+    const { name, modes } = this.agent(this.store.chat(turn.chatId)!.agentId).agent;
+    const edits = modes.find(({ id }) => id === given)!;
     const title = `Work in ${edits.name}`;
     // Each try of a turn asks for this.
     if (!this.store.itemsOfTurn(turn.id).some((item) => item.kind === 'step' && item.title === title)) this.addItem(turn, { kind: 'step', action: 'other', title, detail: null, about: `This chat has a team. In Auto, ${name} could take what a worker writes for something that you allowed.`, note: null, helper: null, output: null, state: 'done' });
-    return edits.id;
+    return given;
   }
 
   /** What a worker can do, or undefined when this is not one. */
@@ -2898,6 +3209,16 @@ export class Chats {
     }
     return chosen;
   }
+}
+
+/** Full access for a team only with the sign that the user read what it does, each time it is given. */
+function checkAgrees(mode: WorkerMode | undefined, agreesToFull: true | undefined) {
+  if (mode === 'full' && !agreesToFull) throw new ProblemError('invalid', TEAM_FULL_ACCESS, 'Say that you agree, or choose another mode.');
+}
+
+/** Who got something else than was chosen, and why. */
+function othersThan(chosen: WorkerMode, changes: { worker: Chat; agent: OfferedAgent; mode: AgentMode }[]) {
+  return changes.flatMap(({ worker, agent, mode }) => (mode.kind === chosen ? [] : [{ name: worker.title, mode: mode.kind as WorkerMode, why: whyNotWorkerMode(agent, worker.modelId, chosen) ?? `${agent.name} does not have it.` }]));
 }
 
 /** What the agent has to know about a copy. The window tells the user the same. */
@@ -3034,6 +3355,15 @@ function canRead(folder: string) {
 /** A question for the user that has no answer yet. */
 const OPEN = { state: 'open' as const, allowed: null, forProject: false, helper: null, address: null, repositoryId: null, always: null };
 
+/** For an agent that did not say what is turned off. */
+const withoutWide = (agent: Agent): OfferedAgent => ({ ...agent, turnedOff: agent.modes.filter(({ kind }) => isWide(kind)).map(({ id }) => ({ modeId: id, reason: `Puffin could not see what is turned off for ${agent.name}.` })) });
+
+/** `turnedOff`: at this moment, whatever the model. */
+type OfferedAgent = Agent & { turnedOff?: AgentModel['withoutModes'] };
+
+/** More happens in it without a question than in Accept edits. */
+const isWide = (kind: AgentMode['kind'] | undefined) => kind === 'auto' || kind === 'guarded' || kind === 'full';
+
 const NOT_SENT = 'Your last message is not sent yet';
 
 const joined = (texts: (string | null)[]) => texts.filter((text) => text !== null).join('\n\n') || null;
@@ -3041,6 +3371,12 @@ const joined = (texts: (string | null)[]) => texts.filter((text) => text !== nul
 const NO_COPIES: Problem = { code: 'no-git', message: '', fix: null };
 
 const newMessage = (text: string, id: string = newId()): WaitingMessage => ({ id, text, createdAt: Date.now() });
+
+/** A watch or a button of a plugin began it, so Puffin's own data is closed in it. */
+const isOfPuffins = (turn: Turn | undefined) => turn?.startedBy === 'watch' || turn?.startedBy === 'puffin';
+
+/** Of what waits, that which may go into this turn while it goes on. */
+const mayGoInto = (turn: Turn, waiting: WaitingMessage[]) => waiting.filter((one) => !waitsForOwnTurn(turn, one));
 
 const newTurn = (chatId: string, number: number): Turn => ({
   id: newId(),
