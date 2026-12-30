@@ -8,7 +8,7 @@ import type { Store } from '../src/engine/store.ts';
 import { marked } from '../src/platform/mac/sandbox.ts';
 import { eventually } from './engine-client.ts';
 
-const store = { addProcess: () => {}, removeProcess: () => {} } as unknown as Store;
+const store = { addProcess: () => {}, removeProcess: () => {}, write: (work: () => void) => work() } as unknown as Store;
 /** What still reads the log for this mark. */
 const readers = (mark: string) => execFileSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8', maxBuffer: 64 << 20 }).split('\n').filter((line) => line.includes(mark)).map((line) => Number.parseInt(line, 10));
 
@@ -41,7 +41,7 @@ describe.skipIf(platform() !== 'darwin')('what the sandbox refused', () => {
 
   test('has no reader any more when the engine is killed', async () => {
     const script = `import { Refusals } from ${JSON.stringify(join(import.meta.dirname, '../src/engine/refusals.ts'))};
-const one = new Refusals({ addProcess() {}, removeProcess() {} }, ${JSON.stringify(folder)}); await one.ready(); console.log(one.mark); setInterval(() => {}, 1000);`;
+const one = new Refusals({ addProcess() {}, removeProcess() {}, write: (work) => work() }, ${JSON.stringify(folder)}); await one.ready(); console.log(one.mark); setInterval(() => {}, 1000);`;
     const engine = spawn(process.execPath, ['--experimental-transform-types', '--input-type=module', '-e', script], { stdio: ['ignore', 'pipe', 'ignore'] });
     const mark = await new Promise<string>((resolve) => engine.stdout.setEncoding('utf8').once('data', (text: string) => resolve(text.trim())));
     expect(mark).toMatch(/^puffin-/);

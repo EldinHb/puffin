@@ -26,7 +26,11 @@ export interface Process {
   /** Only the program: its arguments may hold a password. */
   program: string;
 }
-export type Listed = Process & { parent: number };
+export interface Listed extends Process {
+  parent: number;
+  /** It ended, and only its number is still there, until what started it looks. It does nothing any more. */
+  isOver?: boolean;
+}
 
 /** What of a child is needed to end it. */
 interface Child {

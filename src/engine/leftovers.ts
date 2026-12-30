@@ -137,11 +137,19 @@ export async function killAfterLook(child: Pick<ChildProcess, 'kill' | 'exitCode
   }
 }
 
+/** Through which other one a process was found, and when. It holds on to those that are gone, for as long as something that came from them is there. */
+interface Origin {
+  pid: number;
+  started: string;
+  from: Origin | null;
+  seenAt: number;
+}
+
 /** The processes of one turn, or of one question to an agent. What a turn leaves running stays in it. */
 export class ProcessTree {
+  /** What is there now, and the leader of a group that is there. All of it is written down, and nothing else. */
   private readonly known = new Map<number, AgentProcess>();
-  /** By process: through which other one it was found, and when. */
-  private readonly origins = new Map<number, { from: number | null; seenAt: number }>();
+  private readonly origins = new Map<number, Origin>();
   /** What goes on after the turn. Null during it. */
   private staying: Set<number> | null = null;
   private readonly leader: AgentProcess | null;
@@ -152,7 +160,7 @@ export class ProcessTree {
   constructor(private readonly store: Store, pid: number) {
     this.leader = identify(pid);
     this.mark = marks.get(pid) ?? null;
-    if (this.leader) this.keep({ ...this.leader, mark: this.mark }, null);
+    if (this.leader) this.keep([[{ ...this.leader, mark: this.mark }, null]]);
     this.timer = setInterval(() => void this.look(), LOOK_EVERY);
   }
 
@@ -161,7 +169,7 @@ export class ProcessTree {
     const tree = new ProcessTree(store, first.pid);
     clearInterval(tree.timer);
     tree.mark = first.mark ?? null;
-    for (const one of [first, ...others]) tree.keep(one, null);
+    tree.keep([first, ...others].map((one) => [one, null]));
     tree.staying = new Set([first, ...others].map(({ pid }) => pid));
     return tree;
   }
@@ -186,12 +194,14 @@ export class ProcessTree {
     const alive = all.filter((one) => this.isKnown(one));
     this.staying = new Set(alive.filter(({ pid }) => this.stays(pid, commands)).map(({ pid }) => pid));
     // The next engine ends all with the mark of an agent, but for that of one that something stays of.
-    for (const pid of this.staying) this.store.addProcess({ ...this.known.get(pid)!, mark: this.mark });
+    const staying = [...this.staying].map((pid) => ({ ...this.known.get(pid)!, mark: this.mark }));
+    this.store.write(() => staying.forEach((one) => this.store.addProcess(one)));
     const held = this.isHeld(alive, [...this.staying]);
     const isCut = ({ pid }: Listed) => this.commandOf(pid, commands)?.isCut === true;
     const over = alive.filter((one) => !this.staying!.has(one.pid) && (!held || isCut(one)));
-    await endProcesses(this.store, over.map(({ pid }) => this.known.get(pid)!), [...this.staying].map((pid) => this.known.get(pid)!));
-    return this.staying.size > 0;
+    // When nothing stays, nobody looks after this again, so also what is gone already is forgotten.
+    await endProcesses(this.store, staying.length ? over.map(({ pid }) => this.known.get(pid)!) : [...this.known.values()], staying);
+    return staying.length > 0;
   }
 
   /** What the agent began in a command and would end with the agent itself. */
@@ -204,16 +214,7 @@ export class ProcessTree {
   /** What still runs of what stayed, and what that started since. The rest is forgotten. */
   follow(all: Listed[]): Listed[] {
     this.take(all);
-    const alive = all.filter((one) => this.isKnown(one));
-    const pids = new Set(alive.map(({ pid }) => pid));
-    for (const [pid, one] of this.known) {
-      if (pids.has(pid) || alive.some(({ group }) => group === pid)) continue;
-      this.known.delete(pid);
-      this.origins.delete(pid);
-      this.staying!.delete(pid);
-      this.store.removeProcess(one);
-    }
-    return alive.filter(({ pid }) => this.staying!.has(pid));
+    return all.filter((one) => !one.isOver && this.isKnown(one) && this.staying!.has(one.pid));
   }
 
   /** For the record, so that the next engine finds them. */
@@ -235,7 +236,7 @@ export class ProcessTree {
     await this.look();
     if (!this.mark || !this.store.isOpen) return;
     const marked = await markedWith([this.mark]).catch((error: unknown) => (logFault('looking for processes', error), []));
-    if (this.store.isOpen) for (const one of marked) if (this.known.get(one.pid)?.started !== one.started) this.keep(one, null);
+    if (this.store.isOpen) this.keep(marked.filter((one) => !this.isKnown(one)).map((one) => [one, null]));
   }
 
   private look(): Promise<void> {
@@ -247,7 +248,7 @@ export class ProcessTree {
 
   private isKnown = (one: AgentProcess) => this.known.get(one.pid)?.started === one.started;
 
-  /** Children of known ones, and everything in a group that a known one started. */
+  /** Children of known ones, and everything in a group that a known one started. What is gone is forgotten. */
   private take(all: Listed[]) {
     const ours = new Map<number, number | null>(all.filter(this.isKnown).map(({ pid }) => [pid, null]));
     /** By group: one of ours in it. */
@@ -263,23 +264,34 @@ export class ProcessTree {
         if (ours.has(pid) && pid === group) groups.set(group, pid);
       }
     }
-    for (const one of all) {
-      const from = ours.get(one.pid);
-      if (from === undefined) continue;
-      if (this.staying && from !== null && this.staying.has(from)) this.staying.add(one.pid);
-      this.keep(withoutParent(one), from);
+    const now = new Map(all.map((one) => [one.pid, one]));
+    const alive = new Set(all.filter(({ isOver }) => !isOver).map(({ group }) => group));
+    /** One that is over still says whose its group is. The number of a group is not used again while something is in it. */
+    const counts = ({ pid, isOver }: Listed) => !isOver || alive.has(pid);
+    const found: [AgentProcess, number | null][] = [];
+    // In the order in which they were found, so what one came from is before it.
+    for (const [pid, from] of ours) {
+      const one = now.get(pid)!;
+      if (!counts(one)) continue;
+      if (this.staying && from !== null && this.staying.has(from)) this.staying.add(pid);
+      found.push([withoutParent(one), from]);
     }
+    const isThere = new Set(found.map(([{ pid }]) => pid)); // Maybe as another one with the same number.
+    this.keep(found, [...this.known.values()].filter(({ pid }) => {
+      if (isThere.has(pid) || (!now.has(pid) && alive.has(pid))) return false;
+      // The next engine finds by the mark of the agent what nothing else leads to.
+      return this.staying !== null || pid !== this.leader?.pid;
+    }));
   }
 
   /** The command that began this one. It is that of the first one on the way from the agent that a command began. */
   private commandOf(pid: number, commands: Command[]): Command | undefined {
-    const way: number[] = [];
-    for (let at: number | null | undefined = pid; at != null && !way.includes(at); at = this.origins.get(at)?.from) way.unshift(at);
-    for (const one of way) {
-      if (one === this.leader?.pid) continue;
-      const { seenAt } = this.origins.get(one)!;
+    const way: Origin[] = [];
+    for (let at = this.origins.get(pid) ?? null; at; at = at.from) way.push(at);
+    for (const { pid: one, started, seenAt } of way.reverse()) {
+      if (one === this.leader?.pid && started === this.leader.started) continue;
       // The system tells whole seconds, and the agent tells of a command just before or just after it begins.
-      const began = Date.parse(this.known.get(one)!.started);
+      const began = Date.parse(started);
       const during = commands.filter(({ since, until }) => seenAt >= since && began + 1500 > since && (until === null || began < until + 1000));
       if (during.length) return during.find(({ isCut }) => isCut) ?? during[0];
     }
@@ -300,14 +312,32 @@ export class ProcessTree {
     });
   }
 
-  /** Again when it became another program. */
-  private keep(one: AgentProcess, from: number | null) {
-    const before = this.known.get(one.pid);
-    if (before?.started !== one.started) this.origins.set(one.pid, { from, seenAt: Date.now() });
-    if (before?.started === one.started && before.program === one.program && before.group === one.group) return;
-    const whole = { ...one, mark: one.mark ?? (this.staying ? this.mark : null) ?? (before?.started === one.started ? before.mark : null) };
-    this.known.set(one.pid, whole);
-    this.store.addProcess(whole);
+  /** Each with the one that it was found through. Again when it became another program. All of it is written down in one go, and only then it counts. */
+  private keep(found: [AgentProcess, number | null][], gone: AgentProcess[] = []) {
+    const changed = found.flatMap(([one, from]) => {
+      const before = this.known.get(one.pid);
+      const isSame = before?.started === one.started;
+      if (isSame && before.program === one.program && before.group === one.group) return [];
+      // The mark of the agent stays written down when one that came from it gets its number.
+      return [{ one: { ...one, mark: one.mark ?? (this.staying ? this.mark : null) ?? before?.mark ?? null }, from, isSame, before }];
+    });
+    if (!changed.length && !gone.length) return;
+    this.store.write(() => {
+      for (const one of gone) this.store.removeProcess(one);
+      for (const { one, isSame, before } of changed) {
+        if (before && !isSame) this.store.removeProcess(before); // Its number is used again.
+        this.store.addProcess(one);
+      }
+    });
+    for (const { pid } of gone) {
+      this.known.delete(pid);
+      this.origins.delete(pid);
+      this.staying?.delete(pid);
+    }
+    for (const { one, from, isSame } of changed) {
+      this.known.set(one.pid, one);
+      if (!isSame) this.origins.set(one.pid, { pid: one.pid, started: one.started, from: from === null ? null : (this.origins.get(from) ?? null), seenAt: Date.now() });
+    }
   }
 }
 
@@ -325,13 +355,26 @@ export async function endLooseIn(store: Store, folder: string, since: number) {
   await endProcesses(store, loose);
 }
 
+/**
+ * Forgets what the last engine wrote down of processes that are gone, without reading it: there can be millions. What stays has the number of something
+ * that runs, or of its group, or a mark. `endLeftBehind` looks closer at those.
+ */
+export async function forgetGone(store: Store) {
+  const last = store.lastProcess();
+  const all = await processes.list();
+  if (!store.isOpen || !all.some(({ pid }) => pid === process.pid)) return; // Without this engine in it, it is no whole list.
+  store.forgetProcesses(last, [...new Set(all.flatMap(({ pid, group }) => [pid, group]))]);
+}
+
 /** After a crash: ends what the last engine wrote down, and what comes from it. Not those that `stay`, and what comes from the same agent. */
 export async function endLeftBehind(store: Store, stay: AgentProcess[] = []) {
-  const isStaying = (one: AgentProcess) => stay.some(({ pid, started }) => pid === one.pid && started === one.started);
-  const records = store.processes().filter((one) => !isStaying(one));
+  const keyOf = ({ pid, started }: AgentProcess) => `${pid} ${started}`;
+  const staying = new Set(stay.map(keyOf));
+  const records = store.processes().filter((one) => !staying.has(keyOf(one)));
   const marked = await markedWith(records.flatMap(({ mark }) => (mark && !stay.some((one) => one.mark === mark) ? mark : []))).catch((error: unknown) => (logFault('looking for processes', error), []));
-  const others = marked.filter(({ pid }) => !records.some((one) => one.pid === pid));
-  for (const one of others) store.addProcess(one);
+  const known = new Set(records.map(keyOf));
+  const others = marked.filter((one) => !known.has(keyOf(one)));
+  store.write(() => others.forEach((one) => store.addProcess(one)));
   await endProcesses(store, [...records, ...others], stay);
 }
 
@@ -347,16 +390,18 @@ export async function endProcesses(store: Store, records: AgentProcess[], stay: 
       }
     }
     if (!store.isOpen) return;
-    for (const one of records) if (!left.includes(one)) store.removeProcess(one);
+    const isLeft = new Set(left);
+    store.write(() => records.forEach((one) => !isLeft.has(one) && store.removeProcess(one)));
     if (!left.length) return;
   }
 }
 
 async function stillThere(records: AgentProcess[]): Promise<AgentProcess[]> {
-  const all = await processes.list();
-  return records.filter((record) =>
-    all.some(({ pid, group, started, program }) => pid === record.pid && group === record.group && started === record.started && program === record.program),
-  );
+  const all = new Map((await processes.list()).map((one) => [one.pid, one]));
+  return records.filter((record) => {
+    const now = all.get(record.pid);
+    return now !== undefined && !now.isOver && now.group === record.group && now.started === record.started && now.program === record.program;
+  });
 }
 
 /**
@@ -364,7 +409,9 @@ async function stillThere(records: AgentProcess[]): Promise<AgentProcess[]> {
  * whole group is ours, also when the one that started it is gone.
  */
 function end(left: AgentProcess[], records: AgentProcess[], how: 'ask' | 'now', stay: AgentProcess[]) {
-  const groups = new Set(left.map(({ group }) => group).filter((group) => records.some(({ pid }) => pid === group) && !stay.some((one) => one.group === group)));
+  const leaders = new Set(records.map(({ pid }) => pid));
+  const staying = new Set(stay.map(({ group }) => group));
+  const groups = new Set(left.map(({ group }) => group).filter((group) => leaders.has(group) && !staying.has(group)));
   processes.end([...groups], left.filter(({ group }) => !groups.has(group)).map(({ pid }) => pid), how);
 }
 

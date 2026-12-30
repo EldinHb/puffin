@@ -17,7 +17,7 @@ const STILL: Record<string, number> = {
   'src/app/browser/names.ts': 1,
   'src/app/browser/profile.ts': 2,
   'src/app/browser/test-names.ts': 1,
-  'src/app/engine-link.ts': 1,
+  'src/app/engine-start.ts': 1,
   'src/app/loopback.ts': 2,
   'src/app/main.ts': 3,
   'src/app/panels/panel.ts': 1,

@@ -20,7 +20,7 @@ test.skipIf(platform() !== 'darwin')('tests in the sandbox cannot let macOS star
   write('Try.app/Contents/Info.plist', `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>run</string><key>CFBundleIdentifier</key><string>${label}.app</string><key>CFBundlePackageType</key><string>APPL</string><key>LSBackgroundOnly</key><true/></dict></plist>`, top);
   write('Try.app/Contents/MacOS/run', `#!/bin/sh\ntouch '${byApp}'\n`, top);
   chmodSync(join(top, 'Try.app/Contents/MacOS/run'), 0o755);
-  const store = { addProcess: () => {}, removeProcess: () => {} } as unknown as Store;
+  const store = { addProcess: () => {}, removeProcess: () => {}, write: (work: () => void) => work() } as unknown as Store;
   try {
     const { output } = await runCommand(store, { top, folder: top } as Worktree, `/usr/bin/open -g Try.app; /bin/launchctl submit -l ${label} -- /usr/bin/touch '${byJob}'; echo works > made.txt; cat made.txt`, true, new AbortController().signal);
     expect(output).toMatch(/works\n$/);
@@ -31,7 +31,7 @@ test.skipIf(platform() !== 'darwin')('tests in the sandbox cannot let macOS star
   }
 });
 
-const noStore = { addProcess: () => {}, removeProcess: () => {}, isOpen: true } as unknown as Store;
+const noStore = { addProcess: () => {}, removeProcess: () => {}, write: (work: () => void) => work(), isOpen: true } as unknown as Store;
 
 test('what a team runs lets everything else go first, one after another', async () => {
   const copies = copiesOf(noStore);

@@ -43,6 +43,10 @@ The engine is a process of its own. After the app quits it finishes its turns, a
 
 **An engine that hangs.** The app asks it for a sign of life every second. After about four seconds without one it tells the window, or after about ten when the engine still uses the processor, because then it may only be busy. Nothing restarts by itself.
 
+**An engine that is not ready yet.** It takes the lock on `engine.lock` and writes `engine.pid` before anything else, and opens its socket when it is ready. While something holds that lock, the app starts no other engine, also when it did not start this one, such as after an update (`src/app/engine-start.ts`). After three seconds the window says that Puffin is still getting ready. When the engine uses no processor time for ten seconds, or is not ready after two minutes, the user can restart it.
+
+**The processes of a turn.** `src/engine/leftovers.ts` looks twice a second what comes from the agent, and writes it in the table `process`, so that the next engine can end it after a crash. The table holds what is there now: what is gone goes out in the same step. Two stay longer: the one that a group is named after, for as long as something is in its group, and the agent itself until the turn ends, for its mark. What came from what is only kept in memory, and only for as long as something that came from it is there. At its start the engine first throws away all rows that cannot be of anything that runs, in one step and without reading them (`forgetGone`). `tests/process-table.test.ts` starts with two million.
+
 ## Where things live
 
 | Folder | Holds | May import |
@@ -272,7 +276,7 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
   - **A click on a file:** `window.puffin.previewFile(fileId)`. The system shows it, as with the space bar in the Finder. False means that the file is gone. For “Show in Finder”, give the `path` of `loadFile` to `showInFinder`.
   - `about` of a file in a message says what the agent gets of it when that is less than all, such as twelve pictures of a video. Show it as it is.
   - `takeBackMessage` and `rewind` return the files with the text. Put them in the draft; the same ids can be sent again in that chat.
-- **An engine that hangs:** `state.problem.code` is `engine-hangs` while `connection` stays as it was. Offer `window.puffin.restartEngine()`. The problem goes when the engine answers again.
+- **An engine that hangs:** `state.problem.code` is `engine-hangs` while `connection` stays as it was. Offer `window.puffin.restartEngine()`. The problem goes when the engine answers again. It also comes for an engine that does not get ready, while `connection` is `offline`. Before that, `offline` with the message “Puffin is still getting ready.” says that waiting is enough.
 - **A damaged database:** `state.problem.code` is `data-damaged`, and the app waits. Offer `window.puffin.startFresh()`, and show what it returns: how many chats were saved, whether that was all, and where the damaged file is. That stays in the title bar until the user closes it (`kept` in `shell/state.ts`).
 - **Never lost, never twice:** give `startChat` and `sendMessage` a `messageId`, a new one for each message. After `offline` nobody knows whether it arrived, so send it again with the same id. The engine carries out one id once, also after a restart. `chat/sending.ts` does this for messages.
 

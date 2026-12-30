@@ -886,11 +886,32 @@ export class Store {
     return this.read(Chat, `from chat where ${IS_OLD}`, now - KEEP_WITH_PROJECT, now - KEEP_REMOVED);
   }
 
-  processes(): AgentProcess[] {
+  processes = (): AgentProcess[] => this.readProcesses('');
+
+  private readProcesses(which: string, ...values: (string | number)[]): AgentProcess[] {
     return this.db
-      .prepare('select * from process')
-      .all()
+      .prepare(`select * from process ${which}`)
+      .all(...values)
       .map(({ pid, group, started, program, mark }) => ({ pid: Number(pid), group: Number(group), started: String(started), program: String(program), mark: mark === null ? null : String(mark) }));
+  }
+
+  /** The last one that was written down. */
+  lastProcess(): number {
+    return Number(this.db.prepare('select max(rowid) as last from process').get()!.last ?? 0);
+  }
+
+  /**
+   * Forgets all processes up to `last`, but for those with a mark and those with one of these numbers. There can be millions: so what stays is taken out
+   * and put back, because emptying a whole table takes SQLite no time.
+   */
+  forgetProcesses(last: number, pids: number[]) {
+    this.write(() => {
+      const count = Number(this.db.prepare('select count(*) as count from process').get()!.count);
+      const stay = this.readProcesses('where mark is not null or rowid > ? or pid in (select value from json_each(?))', last, JSON.stringify(pids));
+      if (stay.length === count) return;
+      this.db.exec('delete from process');
+      for (const one of stay) this.addProcess(one);
+    });
   }
 
   addProcess({ pid, group, started, program, mark }: AgentProcess) {

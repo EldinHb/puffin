@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import type { Listed, Process, Processes } from '../types.ts';
 
-const COLUMNS = ['-o', 'pid=,ppid=,pgid=,lstart=,comm='];
+const COLUMNS = ['-o', 'pid=,ppid=,pgid=,stat=,lstart=,comm='];
 const PS = { encoding: 'utf8', env: { LC_ALL: 'C', TZ: 'UTC', PATH: '/usr/bin:/bin' }, maxBuffer: 16 * 1024 * 1024 } as const;
 
 const HELD = 'read -r go <&3 && exec "$0" "$@" 3<&-';
@@ -22,8 +22,8 @@ function startOf(started: string): string {
 
 function readList(output: string, read = (started: string) => startOf(`${started} UTC`)): Listed[] {
   return output.split('\n').flatMap((line) => {
-    const [, pid, parent, group, started, program] = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+(.*)$/.exec(line) ?? [];
-    return pid ? [{ pid: Number(pid), parent: Number(parent), group: Number(group), started: read(started!), program: program!.trim() }] : [];
+    const [, pid, parent, group, state, started, program] = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+(.*)$/.exec(line) ?? [];
+    return pid ? [{ pid: Number(pid), parent: Number(parent), group: Number(group), started: read(started!), program: program!.trim(), ...(state!.startsWith('Z') && { isOver: true }) }] : [];
   });
 }
 

@@ -70,6 +70,9 @@ try {
   process.exit(1);
 }
 
+// Before it is ready, so that the app can see whether it does something, and can end it.
+writeFileSync(join(folder, 'engine.pid'), String(process.pid), { mode: 0o600 });
+
 if (task === 'start-fresh') {
   try {
     console.log(JSON.stringify(rescue(folder)));
@@ -95,7 +98,6 @@ const engine = await startEngine({
   onDamaged: stop,
   onDone: stop,
 }).catch(cannotStart);
-writeFileSync(join(folder, 'engine.pid'), String(process.pid), { mode: 0o600 });
 
 process.on('SIGTERM', () => void engine.endPrograms().finally(stop));
 

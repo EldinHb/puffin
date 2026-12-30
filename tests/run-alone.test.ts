@@ -10,7 +10,7 @@ import type { Worktree } from '../src/protocol/index.ts';
 import { isOpen, outside } from './outside.ts';
 import { gitIn, home, write } from './worktree-client.ts';
 
-const store = { addProcess: () => {}, removeProcess: () => {} } as unknown as Store;
+const store = { addProcess: () => {}, removeProcess: () => {}, write: (work: () => void) => work() } as unknown as Store;
 let top: string;
 const run = (command: string, opened: string[] = [], asksWhy = false) => runCommand(store, { top, folder: top } as Worktree, command, { hidden: [join(home, 'hidden')], opened, asksWhy }, new AbortController().signal);
 

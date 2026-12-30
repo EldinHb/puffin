@@ -63,7 +63,8 @@ async function enginePid(home: Home): Promise<number | null> {
   }
 }
 
-async function processorTime(home: Home): Promise<string | null> {
+/** How much it used until now. Null when it is not there. */
+export async function processorTime(home: Home): Promise<string | null> {
   const pid = await enginePid(home);
   return pid === null ? null : host.processorTime(pid);
 }

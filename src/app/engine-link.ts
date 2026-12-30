@@ -1,17 +1,14 @@
 import type { WebContents } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { closeSync, openSync } from 'node:fs';
-import { connect, type Socket } from 'node:net';
-import { join } from 'node:path';
+import type { Socket } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { EngineMessage, FreshStart, PageWork, PluginKey, ProblemError, readLines, STUDIO, StudioJob, toProblem, type Bare, type FreshStartReply, type ClientMessage, type Did, type Params, type Problem, type Result, type StudioDid } from '../protocol/index.ts';
 import { listenFor, type Loopback } from './loopback.ts';
 import type { Safe } from './safe.ts';
-import { withoutNodeSettings } from '../system/node-settings.ts';
 import { startProblem } from '../system/problems.ts';
-import { endEngine, watch } from './engine-process.ts';
+import { watch } from './engine-process.ts';
+import { connectOrStart, didNotStart, endStarting, startEngine } from './engine-start.ts';
 import type { Home } from './home.ts';
 import { withoutOutside } from './starts.ts';
 
@@ -24,7 +21,6 @@ type Asked = 'callPlugin' | 'watchPlugin' | 'unwatchPlugin' | 'pluginFailed' | '
 const WORK = 'app:work';
 /** For the page that says to go back, in milliseconds. */
 const LAST_ANSWER = 1000;
-const START_TIME = 10_000;
 const RETRY_AFTER = 500;
 /** When the engine said why it cannot start, trying again helps only after the user did something. */
 const RETRY_KNOWN_AFTER = 3000;
@@ -102,10 +98,10 @@ export class EngineLink {
     };
   }
 
-  /** Only one that hangs. What it was doing is stopped, and can be continued. */
+  /** Only one that hangs, or that does not get ready. What it was doing is stopped, and can be continued. */
   async restartEngine() {
     if (!this.isStuck) return;
-    await endEngine(this.home);
+    await endStarting(this.home);
     this.socket?.destroy();
   }
 
@@ -130,13 +126,19 @@ export class EngineLink {
     while (!this.stopped.signal.aborted) {
       let problem: Problem | null = null;
       try {
-        const socket = await connectOrStart(this.home);
+        const socket = await connectOrStart(this.home, this.stopped.signal, (why, isStuck) => {
+          this.isStuck = isStuck;
+          this.tell({ type: 'offline', problem: why });
+        });
+        this.isStuck = false;
+        if (!socket) return;
         if (this.stopped.signal.aborted) {
           socket.destroy();
           return;
         }
         await this.follow(socket);
       } catch (error) {
+        this.isStuck = false;
         problem = toProblem(error);
       }
       this.tell({ type: 'offline', problem });
@@ -352,54 +354,4 @@ function json(text: string): unknown {
   } catch {
     return null;
   }
-}
-
-/** The engine that this app started last. */
-let started: ChildProcess | null = null;
-
-async function connectOrStart(home: Home): Promise<Socket> {
-  const running = await tryConnect(home.socketPath);
-  if (running) return running;
-
-  // A page that reloads while the engine is starting waits for that one.
-  const isStarting = started !== null && started.exitCode === null && started.signalCode === null;
-  const engine = isStarting ? started! : (started = startEngine(home));
-  const deadline = Date.now() + START_TIME;
-  while (Date.now() < deadline && engine.exitCode === null && engine.signalCode === null) {
-    await sleep(50);
-    const socket = await tryConnect(home.socketPath);
-    if (socket) return socket;
-  }
-  const { code, message, fix } = startProblem(engine.exitCode, home.folder) ?? didNotStart(home);
-  throw new ProblemError(code, message, fix);
-}
-
-const didNotStart = (home: Home): Problem => ({
-  code: 'offline',
-  message: 'The engine did not start.',
-  fix: `Puffin keeps trying. The reason is at the end of ${join(home.folder, 'engine.log')}.`,
-});
-
-function tryConnect(path: string): Promise<Socket | null> {
-  return new Promise((resolve) => {
-    const socket = connect(path);
-    socket.once('connect', () => resolve(socket));
-    socket.once('error', () => resolve(null));
-  });
-}
-
-/** The engine is a process of its own, so that agents go on when the app quits. */
-function startEngine({ folder, socketPath, agent }: Home, task?: 'start-fresh') {
-  const log = openSync(join(folder, 'engine.log'), 'a', 0o600);
-  const script = join(import.meta.dirname, 'engine.js');
-  const engine = spawn(process.execPath, [script, folder, socketPath, agent, ...(task ? [task] : [])], {
-    cwd: folder,
-    detached: true,
-    stdio: ['ignore', task ? 'pipe' : log, log],
-    env: { ...withoutNodeSettings(process.env), ELECTRON_RUN_AS_NODE: '1' },
-  });
-  closeSync(log);
-  engine.on('error', (error) => console.error(error));
-  engine.unref();
-  return engine;
 }

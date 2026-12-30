@@ -1,6 +1,7 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { createRequire } from 'node:module';
-import { chmodSync, existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, makeHome, Puffin, removeHome, test } from './driver.ts';
 
@@ -125,4 +126,42 @@ test('an engine that is only busy does not count as hanging', async ({ garden })
   await garden.send('long');
   await garden.page.waitForTimeout(6000); // Longer than a hanging engine is given.
   await expect(garden.page.locator('.connection')).toHaveCount(0);
+});
+
+test('an engine that is not ready yet is waited for, and one that never gets ready can be restarted', async () => {
+  const puffin = new Puffin(makeHome());
+  const scratch = makeHome();
+  // It has the data folder, as an engine that starts, and never listens. The app did not start it, just as after an update.
+  const script = join(scratch, 'engine.js');
+  writeFileSync(script, `
+    const { writeFileSync } = require('node:fs');
+    const [, , folder] = process.argv;
+    const lock = new (require('node:sqlite').DatabaseSync)(folder + '/engine.lock');
+    lock.exec('begin exclusive');
+    writeFileSync(folder + '/engine.pid', String(process.pid));
+    console.log('has it');
+    process.on('SIGTERM', () => lock.close());
+    setInterval(() => {}, 1e6);`);
+  const slow = spawn(process.execPath, [script, puffin.home, join(puffin.home, 'engine.sock')], { stdio: ['ignore', 'pipe', 'inherit'] });
+  try {
+    await once(slow.stdout, 'data');
+    await puffin.launch();
+    const title = puffin.page.getByRole('heading');
+    await expect(title).toHaveText('Puffin is still getting ready.', { timeout: 8000 });
+    await expect(puffin.page.getByRole('button', { name: 'Restart the engine' })).toHaveCount(0);
+    await expect(title).toHaveText('Puffin does not get ready.', { timeout: 20_000 });
+    const log = join(puffin.home, 'engine.log');
+    expect(existsSync(log) ? readFileSync(log, 'utf8') : '').toBe(''); // No other engine tried.
+    expect(slow.exitCode).toBeNull();
+    await puffin.page.getByRole('button', { name: 'Restart the engine' }).click();
+    await expect(puffin.page.locator('.composer')).toBeVisible({ timeout: 15_000 });
+    expect(slow.signalCode).toBe('SIGKILL');
+    expect(puffin.enginePid).not.toBe(slow.pid);
+    await puffin.close();
+    expect(puffin.errors).toEqual([]);
+  } finally {
+    slow.kill('SIGKILL');
+    removeHome(puffin.home);
+    removeHome(scratch);
+  }
 });

@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -156,6 +156,7 @@ describe.each([
       const ended = new Promise((resolve) => engine.once('exit', resolve));
       try {
         await eventually(() => expect(readFileSync(join(data, 'engine.pid'), 'utf8')).toBe(String(engine.pid)));
+        await eventually(() => expect(existsSync(join(data, 'engine.sock'))).toBe(true)); // Then it is ready.
         check();
       } finally {
         engine.kill();

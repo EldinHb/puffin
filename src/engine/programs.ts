@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { processes, type Listed } from '../platform/index.ts';
 import { visible, type Program } from '../protocol/index.ts';
-import { endLeftBehind, ProcessTree, startOf, type Command } from './leftovers.ts';
+import { endLeftBehind, forgetGone, ProcessTree, startOf, type Command } from './leftovers.ts';
 import { logFault } from './log.ts';
 import type { Store } from './store.ts';
 
@@ -58,7 +58,14 @@ export class Programs {
    */
   async takeUp(isThere: (chatId: string) => boolean): Promise<Map<string, Program[]>> {
     const before = this.saved();
-    for (const one of this.store.processes()) if (one.started !== startOf(one.started)) this.store.addProcess({ ...one, started: startOf(one.started) }); // Of an earlier version.
+    await forgetGone(this.store);
+    this.store.write(() => {
+      for (const one of this.store.processes()) {
+        if (one.started === startOf(one.started)) continue;
+        this.store.removeProcess(one); // As an earlier version wrote it down.
+        this.store.addProcess({ ...one, started: startOf(one.started) });
+      }
+    });
     const records = this.store.processes();
     const chats = Object.entries(before).filter(([chatId]) => isThere(chatId));
     const staying = chats.map(([chatId, { pids }]) => ({ chatId, mine: records.filter((one) => pids.some(([pid, started]) => one.pid === pid && one.started === startOf(started))) }));
