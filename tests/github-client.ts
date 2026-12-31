@@ -1,6 +1,6 @@
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
-import { afterEach, beforeEach, expect, vi } from 'vitest';
+import { afterEach, beforeEach, expect, onTestFinished, vi } from 'vitest';
 import type { AgentAdapter, TurnInput } from '../src/engine/agents/agent.ts';
 import { gitWith } from '../src/plugins/git/engine.ts';
 import type { PullRequestItem, Source } from '../src/protocol/index.ts';
@@ -56,6 +56,18 @@ beforeEach(async () => {
   await run();
 });
 afterEach(() => github.stop());
+
+/** The remote is not in the temporary folder, where Puffin asks none. */
+export function asksRemote() {
+  const base = join(import.meta.dirname, '../.test-work');
+  mkdirSync(base, { recursive: true });
+  const place = realpathSync.native(mkdtempSync(join(base, 'g-')));
+  onTestFinished(() => rmSync(place, { recursive: true, force: true }));
+  gitIn(home, 'config', '--global', '--remove-section', `url.${repo.git}`);
+  Object.assign(repo, github.add(home, AT, place));
+  github.repos.set(AT, repo);
+  git('push', '-q', 'origin', 'main');
+}
 
 export async function opened(at = project) {
   const client = await connected();

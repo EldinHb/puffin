@@ -20,9 +20,9 @@ const define = <Shape extends z.ZodRawShape>(name: string, description: string, 
 /** Which repository a tool is for. Only asked when there are several. */
 const REPOSITORY = { repository: z.string().min(1).nullable().default(null).describe('The folder of the repository. Leave out for the first one, where you started.') };
 
-const ofRepository = (all: TurnRepository[]) => (all.length > 1 ? REPOSITORY : {}) as typeof REPOSITORY;
+export const ofRepository = (all: TurnRepository[]) => (all.length > 1 ? REPOSITORY : {}) as typeof REPOSITORY;
 
-function idOf(repositories: TurnRepository[], given: string | null | undefined): string | undefined {
+export function idOf(repositories: TurnRepository[], given: string | null | undefined): string | undefined {
   if (!given) return undefined;
   const found = repositories.find(({ folder, repository, name }) => name === given || isInside(repository ?? folder, given));
   if (!found) throw new ProblemError('not-found', `${given} is not one of your repositories: ${repositories.map(({ folder }) => folder).join(', ')}.`);

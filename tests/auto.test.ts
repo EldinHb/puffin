@@ -386,3 +386,13 @@ test.each(AGENTS)('who only looks or reviews with %s sends nothing, also in Auto
 });
 
 const isPush = (command: string) => sendsSomething(command)?.kind === 'push';
+
+test.each(['ask', 'edits', 'plan', 'auto', 'guarded'])('“%s” asks nothing about the tools for old branches: one changes nothing, and the other asks by itself', async (modeId) => {
+  const repository = { id: 'one', name: 'web', access: 'change' as const, folder, origin: folder, repository: folder, hasCheckpoint: true, allowRules: [], sandbox: false, settings: [], servers: [] };
+  const places = { worktrees: [], closed: [], hasFilters: false, gitFolders: [], gitToRead: [], branches: new Map(), hookScripts: [] };
+  const guard = new Guard({ repositories: [repository], folder, hasCheckpoint: true, sandbox: false, modeId }, join(top, 'data'), places, { approve: () => Promise.resolve(false) } as never, { id: modeId } as never, { hasToken: false, plans: join(top, 'plans'), say: () => {}, told: () => {} }, { refusal: () => null } as never, { CLAUDE_CONFIG_DIR: join(top, 'no-settings') });
+  for (const [tool_name, helper] of [['mcp__puffin__list_branches', null], ['mcp__puffin__remove_branches', null], ['mcp__puffin__remove_branches', 'Explore']] as const) {
+    const said = await guard.beforeTool({ hook_event_name: 'PreToolUse', tool_name, tool_input: { branches: ['old'], where: 'both' }, tool_use_id: '1', cwd: folder, ...(helper && { agent_id: 'h1', agent_type: helper }) } as never, '1', { signal: new AbortController().signal });
+    expect(said).toMatchObject({ hookSpecificOutput: { permissionDecision: 'allow' } });
+  }
+});

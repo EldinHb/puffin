@@ -50,8 +50,34 @@ export async function placesOf(host: Host, top: string): Promise<Places> {
 /** By its name, as only `gh` knows of a GitHub of a company under another one. */
 export const isOfGitHub = ({ host }: Address) => /(^|\.)github\.|\.ghe\.com$/.test(host);
 
+/**
+ * Whether this computer answers that it is not a GitHub. It is asked without any login, where a GitHub has its API: it says in its answer what it is, also
+ * when it wants a login first. False when nobody can tell.
+ */
+export async function isNoGitHub(host: string): Promise<boolean> {
+  try {
+    const { status, headers } = await fetch(`https://${host}/api/v3/meta`, { redirect: 'manual', signal: AbortSignal.timeout(10_000) });
+    return (status === 404 || status === 410) && ![...headers.keys()].some((name) => name.startsWith('x-github'));
+  } catch {
+    return false; // Also when the connection is refused: a GitHub can be firewalled there and still take pushes over SSH.
+  }
+}
+
+/**
+ * Whether pull requests can be on what this address for a push leads to, for when nobody looked them up. False only when that is sure: it is a folder on
+ * this computer, or has not the owner and name of a repository on a GitHub, or its computer says itself that it is no GitHub.
+ */
+export async function mayBeGitHub(host: Pick<Host, 'env'>, url: string): Promise<boolean> {
+  // "file:" would read as the name of a computer.
+  const computer = /^file:/i.test(url) ? undefined : /^(?:[a-z+]+:\/\/)?(?:[^/@]*@)?([^/:]+)/i.exec(url)?.[1]?.toLowerCase();
+  if (computer === undefined) return false;
+  const name = await hostOf(host, computer, !/^https?:/i.test(url));
+  if (isOfGitHub({ host: name, owner: '', name: '' })) return true;
+  return (await addressIn(host, url)) !== null && !(await isNoGitHub(name));
+}
+
 /** Null when it is not an address of a repository on a computer such as GitHub's. */
-export async function addressIn(host: Host, text: string | null | undefined): Promise<Address | null> {
+export async function addressIn(host: Pick<Host, 'env'>, text: string | null | undefined): Promise<Address | null> {
   if (!text) return null;
   const isSsh = !/^[a-z+]+:\/\//i.test(text) || /^ssh:/i.test(text);
   const found = /^(?:https?|ssh|git):\/\/(?:[^/@]*@)?([^/:]+)(?::\d+)?\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(text) ?? /^(?:[^/@:\s]+@)?([^/:\s]+):\/?([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(text);
@@ -62,7 +88,7 @@ export async function addressIn(host: Host, text: string | null | undefined): Pr
 }
 
 /** The user can have other names for it in their settings of SSH, such as for a second account. This contacts nobody. */
-async function hostOf(host: Host, name: string, isSsh: boolean): Promise<string> {
+async function hostOf(host: Pick<Host, 'env'>, name: string, isSsh: boolean): Promise<string> {
   const plain = name.replace(/^(www|ssh)\.(?=github\.com$)/, '');
   if (!isSsh || plain === 'github.com' || !/^[a-z0-9][\w.-]*$/.test(plain)) return plain;
   const said = await run('ssh', ['-G', plain], { env: await host.env(), timeout: 5000 }).then(({ stdout }) => stdout, () => '');

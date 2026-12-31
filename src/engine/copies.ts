@@ -2,7 +2,8 @@ import type { KnownNames } from './branch-names.ts';
 import type { BranchPlace } from './chat-branches.ts';
 import type { Left } from './from-before.ts';
 import type { Closed, Ran } from './run-command.ts';
-import { ProblemError, type BranchesOf, type ChangedFile, type ChangedRepository, type Chat, type ChatRepository, type FileDiff, type Kept, type Problem, type Repository, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
+import type { BranchPulls } from '../plugin-api/engine.ts';
+import { ProblemError, type BranchesOf, type ChangedFile, type ChangedRepository, type Chat, type ChatRepository, type FileDiff, type Kept, type OldBranches, type Params, type Problem, type Repository, type ResultItem, type Result, type Task, type Turn, type Worktree } from '../protocol/index.ts';
 
 /** An Accept that is half done is only finished as it was asked for. */
 export class HalfDoneError extends ProblemError {}
@@ -37,9 +38,17 @@ export interface BranchFile {
   path: string;
 }
 
+/** Who asked for something that an agent did, for what Puffin writes down about it. */
+export interface Asked {
+  chatId: string;
+  by: 'yes' | 'itself';
+}
+
 export interface Copies {
   /** The files of each copy that the chat may change, as they are now. One that Puffin cannot look at is not in it. */
   trees(chat: Chat): Promise<{ repositoryId: string; tree: string }[]>;
+  /** Asks the plugin that knows them for the pull requests of many branches. Undefined when nobody can say, such as with the Git plugin off. */
+  pullsOf?: PullsOf;
   /** The commands of what an agent left running in the copies of a chat, which can change files at any moment. Whoever knows it sets this. */
   stillRuns?: (chatId: string) => string[];
   /** Asks the plugin that knows it which pull request belongs to this branch now. Null when there is none. `url` is the one that the chat knows. */
@@ -97,6 +106,10 @@ export interface Copies {
   branchDiff(chat: Chat, where: BranchFile): Promise<FileDiff>;
   /** Moves a branch of the chat that is open nowhere forward to the newest commit of its remote. Returns how many commits came. No file changes. */
   getNewer(chat: Chat, repositoryId: string, branch: string): Promise<number>;
+  /** The branches of a repository of the user that can go, here and on its remote. It asks the remote. */
+  oldBranches(repositoryId: string): Promise<OldBranches>;
+  /** Removes what the user saw. A branch that moved since is left alone, with why, and the others go on. With `asked` an agent did it in that chat: after a yes of the user, or by itself in Full access. */
+  removeBranches(params: Params<'removeBranches'>, asked?: Asked): Promise<Result<'removeBranches'>>;
   /**
    * Puts the copies, with their work, on other branches, of which `decide` gets the names. Returns the branches without which the work
    * cannot be there: then nothing changed. The chat comes from `withBranches`.
@@ -209,6 +222,8 @@ export interface PullNow {
   remote: string;
 }
 export type PullOf = (repositoryId: string, branch: string, url: string | undefined, first: string | undefined) => Promise<PullNow | null>;
+/** As `pullsOf` of a plugin, and undefined when there is none to ask. */
+export type PullsOf = (repositoryId: string, remote: string, branches: string[]) => Promise<BranchPulls[] | null | undefined>;
 
 export interface Unsaid {
   repositoryId: string;

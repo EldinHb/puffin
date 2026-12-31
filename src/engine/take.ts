@@ -836,6 +836,32 @@ export async function checkOpenNowhere(repository: string, branch: string, then:
 }
 
 /**
+ * Every branch that a folder has open, or that git comes back to there, with that folder. One look for all branches, for a list and for many at once:
+ * `checkOpenNowhere` says more about one.
+ */
+export async function openBranches(repository: string): Promise<Map<string, { folder: string; what: 'open' | 'rebase' | 'bisect' }>> {
+  const [common, mine] = await Promise.all([commonOf(repository), gitDirOf(repository)]);
+  const found = new Map<string, { folder: string; what: 'open' | 'rebase' | 'bisect' }>();
+  const add = (branch: string, folder: string, what: 'open' | 'rebase' | 'bisect') => {
+    if (!found.has(branch)) found.set(branch, { folder, what });
+  };
+  // Of a submodule, the list does not name the folder itself.
+  // The full name: a short one can be `heads/x` when there is a tag x too.
+  const open = await git(repository, ['symbolic-ref', '--quiet', 'HEAD']).catch(nullIfNone);
+  if (open) add(open.replace(/^refs\/heads\//, ''), repository, 'open');
+  for (const { folder, branch } of await worktreesOf(repository, common)) if (branch !== null) add(branch, folder, 'open');
+  const owns = [{ own: common, folder: realPath(mine) === common ? repository : dirname(common) }, ...(await ownFoldersOf(common))];
+  for (const { own, folder } of owns) {
+    for (const [name, what] of COMES_BACK) {
+      const at = await textIn(join(own, name));
+      if (at !== null) add(at.replace(/^refs\/heads\//, ''), folder, what);
+    }
+    for (const ref of (await alsoMoves(own)).keys()) add(ref.replace(/^refs\/heads\//, ''), folder, 'rebase');
+  }
+  return found;
+}
+
+/**
  * Moves a branch that is open nowhere forward, and no file. Somebody can open it, or begin a rebase of it, in the moment between the look and the
  * move. Their files are of the commit before, so git would show what came in as taken back: then the branch goes back too.
  */

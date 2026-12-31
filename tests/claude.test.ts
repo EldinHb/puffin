@@ -101,6 +101,8 @@ test('titles are ours, and an approval shows every field that changes what happe
     return `${title}\n${approvalDetail(folder, input, note)}`;
   };
   expect(describeTool(folder, 'Read', { file_path })).toMatchObject({ action: 'read', title: 'Read a file', detail: 'src/a.ts' });
+  expect(describeTool(folder, 'mcp__puffin__list_branches', {})).toMatchObject({ title: 'Look at the branches', detail: null });
+  expect(describeTool(folder, 'mcp__puffin__remove_branches', { branches: ['fix/a', 'fix/b'], where: 'both' })).toMatchObject({ title: 'Ask to remove branches', detail: 'fix/a, fix/b · both' });
   expect(describeTool(folder, 'Bash', { command: 'rm x', description: 'List files' })).toMatchObject({ title: 'Run a command', detail: 'rm x', note: 'List files' });
   expect(card('Edit', { file_path, old_string: 'a\nb', new_string: 'c' })).toBe('Change a file\nsrc/a.ts\n\n- a\n- b\n+ c');
   expect(card('SomethingNew', { a: { b: 1 } })).toContain('"b": 1');

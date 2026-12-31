@@ -644,3 +644,30 @@ ul.about { flex-wrap: wrap; gap: 4px; min-width: 0; padding: 0; list-style: none
 .bcard .row :is(.tonal, .filled) { min-height: 30px; margin: 0 4px 0 12px; }
 .bcard .row .text { min-height: 30px; padding: 0 12px; }
 .sep { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+
+/* Clean up branches, below the map. */
+.clean { display: grid; gap: 14px; min-width: 0; padding-top: 14px; border-top: 1px solid var(--outline-variant); }
+.clean h3:focus { outline: none; } /* It has the focus so that a screen reader begins there. */
+.clean h4 { font-size: var(--t-body); font-weight: 600; }
+.cleanhead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+.cleanrepo, .oldgroup, .cleanproblem, .cleankept { display: grid; gap: 8px; min-width: 0; }
+.cleanrepo .trunk { flex-wrap: wrap; overflow-wrap: anywhere; }
+.cleanrepo .trunk .text { margin-left: auto; }
+.cleanrepo .notice { padding: 0; }
+.cleanproblem .tonal { justify-self: start; }
+.cleankept .row { flex-wrap: nowrap; gap: 4px; }
+.cleankept code { flex: 1; min-width: 0; font: var(--t-code) var(--font-code); overflow-wrap: anywhere; user-select: text; }
+.oldgroup ul { display: grid; gap: 8px; }
+.old { display: grid; gap: 4px; min-width: 0; padding: 12px 16px; border-radius: var(--r-l); background: var(--card); overflow-wrap: anywhere; }
+.old:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.old b { font-weight: 600; }
+.oldpull { justify-self: start; min-height: 28px; margin-left: -10px; }
+.oldpull .ic { width: 16px; height: 16px; }
+.wheres { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 20px; }
+.wheres label { display: inline-flex; align-items: center; gap: 8px; min-height: 28px; cursor: pointer; }
+.wheres label.off { color: var(--on-surface-variant); cursor: default; }
+.wheres input { width: 16px; height: 16px; margin: 0; accent-color: var(--primary); }
+.cleanbar { position: sticky; bottom: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 0; background: var(--pane); }
+.cleanbar .filled, .cleanask .filled { white-space: normal; }
+.cleanbar .filled[aria-disabled] { opacity: 1; background: var(--surface-container-highest); color: var(--on-surface-variant); }
+.cleanask { overflow-wrap: anywhere; }

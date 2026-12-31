@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, onTestFinished, test } from 'vitest';
+import { expect, test } from 'vitest';
 import type { ResultItem, TeamItem } from '../src/protocol/index.ts';
 import { eventually, hire, naming, stop } from './engine-client.ts';
-import { accepted, AT, connected, drafted, github, inputs, open, plugin, pullItems, refusal, repo, run, second, works } from './github-client.ts';
+import { accepted, asksRemote, AT, connected, drafted, github, inputs, open, plugin, pullItems, refusal, repo, run, second, works } from './github-client.ts';
 import type { Repo } from './github.ts';
 import { doneOf, wentOut } from './went-out.ts';
 import { git, gitIn, home, project, settled, write } from './worktree-client.ts';
@@ -29,18 +29,6 @@ async function wentOn() {
   const { pull, toPush } = await list();
   const params = { ...naming(result), repositoryId, url: pull!.url, commit: toPush!.commit, count: toPush!.count };
   return { ...made, result, list, params, push: (more: object = {}) => client.call(plugin, 'pushToPull', { ...params, ...more }), before: onGitHub() };
-}
-
-/** The remote is not in the temporary folder, where Puffin asks none. */
-function asksRemote() {
-  const base = join(import.meta.dirname, '../.test-work');
-  mkdirSync(base, { recursive: true });
-  const place = realpathSync.native(mkdtempSync(join(base, 'g-')));
-  onTestFinished(() => rmSync(place, { recursive: true, force: true }));
-  gitIn(home, 'config', '--global', '--remove-section', `url.${repo.git}`);
-  Object.assign(repo, github.add(home, AT, place));
-  github.repos.set(AT, repo);
-  git('push', '-q', 'origin', 'main');
 }
 
 /** Somebody else has a clone. */

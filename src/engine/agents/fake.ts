@@ -422,6 +422,14 @@ export class FakeAgent implements AgentAdapter {
       if (!tool) return 'I cannot ask here.';
       return await tool.call(z.object(tool.input).parse(given) as never).then((answer) => (typeof answer === 'string' ? answer : answer.text), (error: unknown) => (error as Error).message);
     };
+    // "clean up branches" asks to remove three old ones, and with ": a, b" those; with "here" or "remote" before the colon only there. "list branches" says which there are.
+    const cleanUp = /^clean up branches(?: (here|remote))?(?:: (.+))?$/im.exec(prompt);
+    if (cleanUp) {
+      const [, where = 'both', names = 'fix/old-day, tidy-beds, try/drip-lines'] = cleanUp;
+      await say('I look at your branches first.');
+      return say(await later('remove_branches', { branches: names.split(',').map((name) => name.trim()), where: where.toLowerCase() }));
+    }
+    if (asks('list branches')) return say(await later('list_branches', {}));
     const [, taken] = /^take back (\S+)/m.exec(prompt) ?? [];
     if (taken) return say(await later('take_back_question', { id: taken, reason: 'You already said it in other words.' }));
     if (asks('ask later')) {

@@ -87,6 +87,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
   chats.onSignedIn = plugins.signedIn;
   chats.onOther = plugins.withOther;
   chats.pullOf = plugins.pullOf;
+  chats.pullsOf = plugins.pullsOf;
   plugins.start();
   purgeProjects(store);
   const reserved = builtIn.map(({ manifest: { id, name } }) => ({ id, name }));
@@ -299,6 +300,12 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
         return {};
       },
       loadBranches: async ({ chatId, looks }) => ({ repositories: await branches.load(chatId, looks === true) }),
+      loadOldBranches: ({ repositoryId }) => chats.loadOldBranches(repositoryId),
+      removeBranches: async (params) => {
+        const done = await chats.removeBranches(params);
+        branches.acted(); // A chat can have had one of them.
+        return done;
+      },
       loadBranchChanges: (params) => chats.loadBranchChanges(params),
       loadBranchDiff: (params) => chats.loadBranchDiff(params),
       getNewerCommits: async (params) => ({ count: await chats.getNewerCommits(params) }),

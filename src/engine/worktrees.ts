@@ -5,17 +5,18 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { disk, ports } from '../platform/index.ts';
-import { ProblemError, toProblem, visible, type BranchesOf, type ChangedFile, type Chat, type ChatBranch, type ChatRepository, type FileDiff, type Item, type Kept, type Problem, type Repository, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
+import { ProblemError, toProblem, visible, type BranchesOf, type ChangedFile, type Chat, type ChatBranch, type ChatRepository, type FileDiff, type Item, type Kept, type OldBranches, type Params, type Problem, type Repository, type Result, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
 import { GIT_WORDS, knownFrom, plainOf, type KnownNames } from './branch-names.ts';
 import { branchOf, commitAsUser, commitAt, hiddenCommit, isAncestor, mergeFrom, nullIfNone, parentsOf, pathsBetween, treeOf, type Merged } from './commits.ts';
 import { cloneFiles, cloneFolder } from './clone.ts';
 import { clashesIn, clashesOf, inNewCopy, isOpen, namesOf, stillClashing, stillOpen, toAdd, unfinishedIn, withClashes, withSolved, type Clash } from './clashes.ts';
 import { alsoHas, hasOther, refusalOf } from './branch-refusals.ts';
 import { beganAt, tipIn } from './branch-changes.ts';
+import { oldBranches, removeBranches, type CleanUp } from './clean-up.ts';
 import { branchesIn, hasWorkOf, isPulledByUser, placeOf, trackingOf, type Branches } from './branch-state.ts';
 import { BranchLooks } from './branch-looks.ts';
 import { afterNewBranch, type BranchPlace } from './chat-branches.ts';
-import { HalfDoneError, type Accepted, type BranchChanges, type BranchFile, type Copies, type Finished, type PullOf, type Quiet, type Recovered, type Stands, type TellSaved, type Unsaid } from './copies.ts';
+import { HalfDoneError, type Accepted, type Asked, type BranchChanges, type BranchFile, type Copies, type Finished, type PullOf, type PullsOf, type Quiet, type Recovered, type Stands, type TellSaved, type Unsaid } from './copies.ts';
 import { gitPlacesOf, runsOwnHook } from './folder.ts';
 import { finder, LIMITS, hideListed, ignoredThen, listedIn, listNow, notesOnListed, numbersIn, walkCopies, walkTheirs, withListed, withoutListed, type Elsewhere, type Large, type Listed, type Numbers, type Walked } from './from-before.ts';
 import { asOneOperation, capture, changedFiles, checkpointCommit, deleteCheckpoint, entriesOf, fillWorktree, git, GitError, gitFoldersOf, inOneCase, isBinaryText, isSameEntry, linkTo, orElse, putWorktree, replaceKept, repositoryOf, uncommittedIn, withEntries, withEntriesOf, withoutSubmodules, type Entry } from './git.ts';
@@ -115,7 +116,7 @@ export class Worktrees implements Copies {
   ) {
     this.looks = new BranchLooks(store);
     // Each of these is one operation (`asOneOperation`), so that what stays the same is asked of git once in it.
-    for (const name of ['create', 'refill', 'begin', 'afterSetup', 'finish', 'stand', 'getNewer', 'accept', 'finishAccepts', 'startTask', 'withoutTask', 'bringUp', 'beforeTests', 'takeIn', 'update', 'throwAway', 'bringBack', 'rewind', 'undoRewind'] as const) {
+    for (const name of ['create', 'refill', 'begin', 'afterSetup', 'finish', 'stand', 'getNewer', 'oldBranches', 'removeBranches', 'accept', 'finishAccepts', 'startTask', 'withoutTask', 'bringUp', 'beforeTests', 'takeIn', 'update', 'throwAway', 'bringBack', 'rewind', 'undoRewind'] as const) {
       const work = (this[name] as (...given: never[]) => Promise<unknown>).bind(this);
       Object.assign(this, { [name]: (...given: never[]) => asOneOperation(() => work(...given)) });
     }
@@ -1057,6 +1058,27 @@ export class Worktrees implements Copies {
         return { repositoryId, hasRemote: false, target: worktree.target, branches: [], problem };
       }
     }));
+  }
+
+  pullsOf: PullsOf | undefined;
+
+  oldBranches(repositoryId: string): Promise<OldBranches> {
+    return oldBranches(this.cleaning(), repositoryId);
+  }
+
+  removeBranches(params: Params<'removeBranches'>, asked?: Asked): Promise<Result<'removeBranches'>> {
+    return removeBranches(this.cleaning(), params, asked);
+  }
+
+  private cleaning(): CleanUp {
+    return { store: this.store, queue: this.queue, pullsOf: this.pullsOf, isHalfDone: (repositoryId, folder) => this.isHalfDoneIn(repositoryId, folder) };
+  }
+
+  private async isHalfDoneIn(repositoryId: string, folder: string) {
+    for (const job of this.store.jobs()) {
+      if (job.kind === 'accept' && job.takes.some((take) => take.repositoryId === repositoryId || take.repository === folder) && !(await isUntouched({ ...job, done: this.untoldOf(job) }))) return true;
+    }
+    return false;
   }
 
   async branchChanges(chat: Chat, repositoryId: string, branch: string): Promise<BranchChanges> {

@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import type { AgentTool, Contract, EngineHalf } from '../../plugin-api/index.ts';
+import type { AgentTool, BranchPulls, Contract, EngineHalf } from '../../plugin-api/index.ts';
 import { ProblemError, toProblem, visible, type PullRequestItem, type Source } from '../../protocol/index.ts';
-import { placesOf } from './address.ts';
+import { isNoGitHub, isOfGitHub, placesOf } from './address.ts';
 import { SIGNATURE, WRITE_PULLS, writePullOf } from './contract.ts';
 import { isSame, named, NotDone, type Address } from './github.ts';
 import { doPush, messagesOf } from './push.ts';
@@ -24,6 +24,35 @@ export const QUERIES = {
     pullRequests(last: 20, headRefName: $branch) { nodes { number url title state headRefOid headRepository { nameWithOwner } } } } }`,
   body: 'query Body($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { body } } }',
 };
+
+/** How many branches one question about pull requests is for. */
+const AT_ONCE = 25;
+
+/** How many pages of open pull requests from branches of one name are looked through for one of the user's. */
+const MOST_PAGES = 10;
+const FROM_BRANCH = 'nodes { number url state headRefOid baseRefName mergeCommit { oid } headRepository { nameWithOwner } }';
+/** The newest last, with where the ones before them begin. */
+const OPEN_FROM = `pageInfo { hasPreviousPage startCursor } ${FROM_BRANCH}`;
+
+/**
+ * For each branch under its own names: those from it, and the open ones into it. The open ones from it are asked for on their own too: forks can have many
+ * pull requests from a branch of the same name, and they must not push an open one of the user's out of the newest.
+ */
+const ofBranches = (count: number) => {
+  const all = Array.from({ length: count }, (_, at) => at);
+  return `query PullsOfBranches($owner: String!, $name: String!, ${all.map((at) => `$b${at}: String!`).join(', ')}) { repository(owner: $owner, name: $name) { nameWithOwner parent { nameWithOwner }
+    ${all.map((at) => `from${at}: pullRequests(last: 10, headRefName: $b${at}) { ${FROM_BRANCH} }
+    open${at}: pullRequests(last: 100, states: OPEN, headRefName: $b${at}) { ${OPEN_FROM} }
+    into${at}: pullRequests(last: 5, states: OPEN, baseRefName: $b${at}) { nodes { number url } }`).join('\n    ')} } }`;
+};
+/** The open ones from a branch before those that were seen. */
+const OLDER_OPEN = `query OlderPullsOfBranch($owner: String!, $name: String!, $branch: String!, $before: String!) { repository(owner: $owner, name: $name) { nameWithOwner
+    pullRequests(last: 100, states: OPEN, headRefName: $branch, before: $before) { ${OPEN_FROM} } } }`;
+
+interface FromBranch {
+  pageInfo?: { hasPreviousPage: boolean; startCursor: string | null };
+  nodes: ((Found & { baseRefName: string; mergeCommit: { oid: string } | null }) | null)[];
+}
 
 interface Part {
   repositoryId: string;
@@ -318,6 +347,79 @@ export class Pulls {
     });
   }
 
+  /** For a list of old branches of the remote `remote` of the user. */
+  async ofMany(repositoryId: string, remote: string, branches: string[]): Promise<BranchPulls[] | null> {
+    const { host, github, topOf } = this.tools;
+    const top = await topOf(repositoryId);
+    // A branch is removed where a push goes, which is what `placesOf` calls the user's own.
+    const places = await placesOf(host, top).catch((error: unknown) => {
+      if (error instanceof ProblemError) return null; // Not on GitHub, or without a remote.
+      throw error;
+    });
+    if (places?.own.remote !== remote) return null;
+    const own = places.own.address;
+    const base = places.base.address;
+    const found = new Map<string, BranchPulls>(branches.map((branch) => [branch, { branch, from: [], into: [] }]));
+    interface Asked {
+      repository: ({ nameWithOwner: string; parent: { nameWithOwner: string } | null } & Record<string, FromBranch>) | null;
+    }
+    const keep = (one: BranchPulls, pulls: FromBranch['nodes'], from: string) => {
+      for (const pull of pulls) {
+        if (pull?.headRepository?.nameWithOwner.toLowerCase() !== from.toLowerCase() || one.from.some(({ url }) => url === pull.url)) continue;
+        one.from.push({ number: pull.number, url: pull.url, state: stateIn(pull), head: pull.headRefOid, base: pull.baseRefName, merge: pull.mergeCommit?.oid ?? null });
+      }
+    };
+    // Those of the same name from forks can fill a page, so it goes back until one of the user's own is there.
+    const seekOpen = async (at: Address, one: BranchPulls, page: FromBranch, from: string) => {
+      let { pageInfo } = page;
+      for (let pages = 1; pageInfo?.hasPreviousPage && !one.from.some(({ state }) => state === 'open'); pages++) {
+        if (pages === MOST_PAGES) {
+          one.isCut = true;
+          return;
+        }
+        const { repository } = await github.ask<{ repository: { pullRequests: FromBranch } | null }>(at, OLDER_OPEN, { owner: at.owner, name: at.name, branch: one.branch, before: pageInfo.startCursor }, true);
+        if (!repository) throw noRepository(at);
+        keep(one, repository.pullRequests.nodes, from);
+        ({ pageInfo } = repository.pullRequests);
+      }
+    };
+    let answered = false;
+    try {
+      // Where the pull requests from a branch are: in the original of a fork. Those into it are in the repository that has the branch.
+      // The list can grow: a fork names its original, also when no remote of the user does. A pull request never goes from one GitHub to
+      // another, and the names of the user's branches are not for another one to read.
+      const asked = isSame(own, base) || base.host !== own.host ? [own] : [base, own];
+      for (const at of asked) {
+        for (let first = 0; first < branches.length; first += AT_ONCE) {
+          const some = branches.slice(first, first + AT_ONCE);
+          const { repository } = await github.ask<Asked>(at, ofBranches(some.length), { owner: at.owner, name: at.name, ...Object.fromEntries(some.map((branch, index) => [`b${index}`, branch])) }, true);
+          if (!repository) throw noRepository(at);
+          answered = true;
+          if (isSame(own, at) && repository.parent) {
+            const [owner = '', name = ''] = repository.parent.nameWithOwner.split('/');
+            const original = { host: own.host, owner, name };
+            if (!asked.some((one) => isSame(one, original))) asked.push(original);
+          }
+          const from = isSame(own, at) ? repository.nameWithOwner : named(own);
+          for (const [index, branch] of some.entries()) {
+            const one = found.get(branch)!;
+            keep(one, [...repository[`from${index}`]!.nodes, ...repository[`open${index}`]!.nodes], from);
+            await seekOpen(at, one, repository[`open${index}`]!, from);
+            if (isSame(own, at)) one.into.push(...(repository[`into${index}`]!.nodes as ({ number: number; url: string } | null)[]).flatMap((pull) => (pull ? [{ number: pull.number, url: pull.url }] : [])));
+          }
+        }
+      }
+    } catch (error) {
+      // A GitHub of a company can have any name, and `gh` can be signed out of it. Only a computer that answers otherwise has no pull requests
+      // to lose, and not one that gave an answer before, or turned a login away.
+      const isTurnedAway = error instanceof NotDone && (error.status === 401 || error.status === 403);
+      if (!answered && !isTurnedAway && !isOfGitHub(own) && (await isNoGitHub(own.host))) return null;
+      throw error;
+    }
+    for (const { from } of found.values()) from.sort((a, b) => a.number - b.number);
+    return [...found.values()];
+  }
+
   /** The pull request of a branch: the open one, the one that the chat knows, or the last one that ended with work of this branch. */
   async of(repositoryId: string, branch: string, url: string | undefined, first: string | undefined): Promise<PullNow | null> {
     const { host, topOf } = this.tools;
@@ -328,7 +430,9 @@ export class Pulls {
       throw error;
     });
     if (!places) return null;
-    const { own, base: { address: at } } = places;
+    const { own, base } = places;
+    // Another GitHub than the one of the branch has no pull request from it, and is not told its name.
+    const at = base.address.host === own.address.host ? base.address : own.address;
     const all = await this.allOf({ own: own.address, at, branch });
     const shown = (one: Found): PullNow => ({ number: one.number, url: one.url, state: stateIn(one), remote: own.remote }); // `allOf` has only those that come from there.
     const known = all.find((one) => one.state === 'OPEN') ?? all.find((one) => one.url === url);

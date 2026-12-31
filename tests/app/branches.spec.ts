@@ -740,3 +740,106 @@ test('a character that turns a name around is written out, wherever a branch or 
   ]).filter((text) => text.includes('\u202e')));
   expect(left).toEqual([]);
 });
+
+test('old branches are cleaned up by keyboard, after a confirmation that says what goes', async ({ garden }) => {
+  const { page } = garden;
+  await garden.say('A job: warn for frost');
+  await accept(garden, 'fix/frost-warning-time');
+  await garden.palette('clean up branches');
+  const part = panel(garden).getByRole('region', { name: 'Clean up branches' });
+  const old = (name: string) => part.getByRole('group', { name, exact: true });
+  const box = (name: string, where: string) => old(name).getByRole('checkbox', { name: where });
+  await expect(part.getByRole('heading', { name: 'Clean up branches' })).toBeFocused();
+  await expect(old('try/drip-lines')).toContainText('2 commits that main does not have');
+  await expect(part.getByRole('checkbox', { checked: true })).toHaveCount(0);
+  await expect(box('feature/zones', 'On origin')).toBeDisabled();
+  await expect(box('feature/zones', 'On origin')).toHaveAccessibleDescription(/Pull request #52 is open/);
+  const main = part.getByRole('button', { name: /^Remove/ });
+  await expect(main).toHaveAttribute('aria-disabled', 'true');
+
+  await page.keyboard.press('Tab'); // Close
+  await page.keyboard.press('Tab'); // Look again
+  await page.keyboard.press('Tab');
+  await expect(part.getByRole('button', { name: 'Tick all of these' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(main).toHaveText('Remove 2 here and 2 on origin');
+  await box('try/drip-lines', 'On this computer').focus();
+  await page.keyboard.press('Space');
+  await expect(main).toHaveText('Remove 3 here and 2 on origin');
+  await main.focus();
+  await page.keyboard.press('Enter');
+  const ask = part.getByRole('group', { name: 'Remove these branches?' });
+  await expect(ask).toBeFocused();
+  await expect(ask).toContainText('On origin: fix/old-day and sam/seed-list');
+  await expect(ask).toContainText('The default branch does not have all commits of try/drip-lines. Puffin keeps them');
+  await expect(ask).toContainText('Others cannot use them on origin any more.');
+  // Escape goes back, and nothing went.
+  await page.keyboard.press('Escape');
+  await expect(main).toBeFocused();
+  await page.keyboard.press('Enter');
+  await garden.settled();
+  expect((await weakText(page)).weak).toEqual([]);
+  await shoot(garden, 'clean up ask');
+  await ask.focus(); // The palette, which the shots used, puts the focus at the tab.
+  await page.waitForTimeout(450); // An earlier click would be meant for what stood there before.
+  await page.keyboard.press('Tab');
+  await expect(ask.getByRole('button', { name: 'Remove 3 here and 2 on origin' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(snack(garden)).toContainText('Removed 3 here and 2 on origin.');
+  await expect(old('fix/old-day')).toHaveCount(0);
+  await expect(old('try/drip-lines')).toHaveCount(1); // It is still on origin.
+  await expect(part).toContainText('git branch try/drip-lines refs/puffin/removed/try/drip-lines');
+  await expect(part.getByRole('heading', { name: 'Clean up branches' })).toBeFocused();
+
+  // What the remote does not let go stays, with why at its row.
+  await side(garden).locator('[data-chat]').first().click();
+  await garden.say('removal refused');
+  await box('try/drip-lines', 'On origin').check();
+  await main.click();
+  await page.waitForTimeout(450);
+  await ask.getByRole('button', { name: 'Remove 1 on origin' }).press('Enter');
+  await expect(old('try/drip-lines').getByRole('alert')).toContainText('protected branch hook declined');
+  await expect(snack(garden)).toContainText('Nothing was removed.');
+  await expect(box('try/drip-lines', 'On origin')).not.toBeChecked();
+
+  // Without the remote there is still something to do here.
+  await side(garden).locator('[data-chat]').first().click();
+  await expect(part.getByRole('button', { name: 'Look again at garden-planner' })).toBeVisible(); // The list has come again.
+  await garden.say('remote away');
+  await part.getByRole('button', { name: 'Look again at garden-planner' }).press('Enter');
+  await expect(part).toContainText('You can still clean up on this computer.');
+  await expect(box('try/drip-lines', 'On origin')).toBeDisabled();
+  await expect(box('wip/greenhouse', 'On this computer')).toBeDisabled();
+  await expect(box('fix/frost-warning-time', 'On this computer')).toBeEnabled();
+  for (const look of ['dark mode', 'Ledger', 'light mode']) {
+    await garden.palette(look);
+    await garden.settled();
+    expect((await weakText(page)).weak, look).toEqual([]);
+    if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/branches clean up ${look}.png` });
+  }
+  await garden.palette('use the puffin theme');
+  await garden.size(760, 700);
+  await garden.settled();
+  expect(await panel(garden).evaluate((one) => one.scrollWidth - one.clientWidth)).toBe(0);
+  await shoot(garden, 'clean up narrow');
+
+  // It closes, and the focus goes to what opens it.
+  await part.getByRole('button', { name: 'Close clean up' }).press('Enter');
+  await expect(part).toHaveCount(0);
+  await expect(panel(garden).getByRole('button', { name: 'Clean up branches' })).toBeFocused();
+});
+
+test('a finished branch has a button that opens the clean up with it ticked', async ({ garden }) => {
+  await garden.say('A job: warn for frost');
+  await accept(garden, 'fix/frost-warning-time');
+  await openPull(garden);
+  await retitle(garden, 'A merged pull');
+  await chip(garden).click(); // It looks again.
+  await list(garden).locator('.pick', { hasText: 'Branches of this chat' }).click();
+  await card(garden, 'fix/frost-warning-time').getByRole('button', { name: 'Remove fix/frost-warning-time' }).press('Enter');
+  const part = panel(garden).getByRole('region', { name: 'Clean up branches' });
+  const box = part.getByRole('group', { name: 'fix/frost-warning-time', exact: true }).getByRole('checkbox', { name: 'On this computer' });
+  await expect(box).toBeChecked();
+  await expect(box).toBeFocused();
+  await expect(part.getByRole('checkbox', { checked: true })).toHaveCount(1);
+});

@@ -57,12 +57,13 @@ import {
 } from '../protocol/index.ts';
 import type { AgentTool, RoundFacts, ToolTurn } from '../plugin-api/index.ts';
 import { teamTools } from './agents/puffin-tools.ts';
+import { branchTools, type BranchCalls } from './branch-tools.ts';
 import { aboutAsks, aboutReply, answeredSince, askTools, forgetUndone, inOneLine, openAsks, redo, reopen, replyTo, settle, undoSince } from './asks.ts';
 import { canEndEarly } from './agents/codex-commands.ts';
 import { GO_ON_EARLIER, IN_BACKGROUND, type AgentAdapter, type Always, type Answer, type Plan, type PlanAnswer, type TeamCalls, type TurnEvents, type TurnInput, type TurnRepository } from './agents/agent.ts';
 import { noted } from './branch-records.ts';
 import { hasOfOthers, targetsOf, withBranches, type BranchPlace } from './chat-branches.ts';
-import type { Copies, PullOf } from './copies.ts';
+import type { Copies, PullOf, PullsOf } from './copies.ts';
 import { inWords, told, type Files } from './files.ts';
 import { checkFolder, type ProjectSettings } from './folder.ts';
 import { newestBranches, newestSubjects, pathsBetween, treeOf } from './commits.ts';
@@ -1712,6 +1713,10 @@ export class Chats {
     if (this.copies) this.copies.pullOf = ask;
   }
 
+  set pullsOf(ask: PullsOf) {
+    if (this.copies) this.copies.pullsOf = ask;
+  }
+
   /** Where the work of a chat can go. Also while the agent works: it changes nothing. */
   async loadBranches(chatId: string, looks: boolean): Promise<BranchesOf[]> {
     const chat = this.chat(chatId);
@@ -1727,6 +1732,21 @@ export class Chats {
     }) } : one)) };
     if (JSON.stringify(next) !== JSON.stringify(now)) this.store.putChat(next);
     return all;
+  }
+
+  /** The old branches of a repository of the user. No chat is needed for this. */
+  async loadOldBranches(repositoryId: string) {
+    return this.cleaningIn(repositoryId).oldBranches(repositoryId);
+  }
+
+  async removeBranches(params: Params<'removeBranches'>) {
+    return this.cleaningIn(params.repositoryId).removeBranches(params);
+  }
+
+  private cleaningIn(repositoryId: string) {
+    if (!this.copies) throw new ProblemError('invalid', 'Puffin cannot remove branches here.');
+    repository(this.store, repositoryId); // Refused when Puffin does not know it.
+    return this.copies;
   }
 
   async loadBranchChanges({ chatId, repositoryId, branch }: Params<'loadBranchChanges'>) {
@@ -2445,7 +2465,21 @@ export class Chats {
     }, onlyAsked) ?? []);
     return {
       repositories: now as [TurnRepository], isSafeguardOn: (safeguard) => isSafeguardOn(this.store, safeguard), ...this.around(turn, now, running), notes: this.notesFor(chat), modelId, effortId, modeId: this.modeOfTurn(turn), signal, isAlone: byItself !== undefined || isReview, ...(isReview && { isLook: true }), opened: byItself?.open, nobodyAnswers: byItself !== undefined || lead !== undefined || this.isRun(turn), unattended: this.isByPuffin(turn), team, ...(!byItself && this.files && { files: this.files.forTurn(turn.chatId, adapter.seesVideo ?? false) }),
-      tools: [...(lead ? [] : this.toolsFor(turn.chatId, this.toolTurn(turn, AbortSignal.any([signal, over]), now, events))), ...(byItself || lead ? [] : askTools(this.store, chat.id, ask, signal)), ...looks, ...teamTools(team)],
+      tools: [...(lead ? [] : this.toolsFor(turn.chatId, this.toolTurn(turn, AbortSignal.any([signal, over]), now, events))), ...(byItself || lead ? [] : askTools(this.store, chat.id, ask, signal)), ...(byItself || lead || !this.copies ? [] : branchTools(now, this.branchCalls(turn, running, events), signal)), ...looks, ...teamTools(team)],
+    };
+  }
+
+  /** What the tools about old branches need of the chat of this turn. */
+  private branchCalls(turn: Turn, running: RunningTurn, events: { flush(): void }): BranchCalls {
+    return {
+      mayChange: (id) => this.store.chat(turn.chatId)!.repositories.find(({ repositoryId }) => repositoryId === id)?.access === 'change',
+      list: (id) => this.cleaningIn(id).oldBranches(id),
+      asksNothing: () => this.asksNothing(turn),
+      ask: (repositoryId, question) => {
+        events.flush();
+        return this.waitForUser<boolean>(turn, running, { kind: 'approval', ...question, note: null, ...OPEN, repositoryId });
+      },
+      remove: (params, by) => this.cleaningIn(params.repositoryId).removeBranches(params, { chatId: turn.chatId, by }),
     };
   }
 
