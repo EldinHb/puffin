@@ -4,9 +4,11 @@ import { spawn } from 'node:child_process';
 const tsc = (name: string) => ['tsc', '-p', `tsconfig.${name}.json`, '--incremental', '--tsBuildInfoFile', `node_modules/.cache/tsc/${name}.tsbuildinfo`];
 // The lint keeps no cache: its rules read types of other files, and a cache would not see that those changed.
 const steps = [tsc('node'), tsc('ui'), tsc('tests'), ['eslint', '.']];
+// The lint holds the types of the whole project. On a computer with little memory, as at GitHub, Node stops at 2 GB by itself, and that is not enough.
+const NODE_OPTIONS = `${process.env.NODE_OPTIONS ?? ''} --max-old-space-size=4096`.trim();
 
 const codes = await Promise.all(steps.map((args) => new Promise<number>((done) => {
-  const child = spawn('npx', args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, FORCE_COLOR: process.stdout.isTTY ? '1' : '0' } });
+  const child = spawn('npx', args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NODE_OPTIONS, FORCE_COLOR: process.stdout.isTTY ? '1' : '0' } });
   let said = '';
   child.stdout.setEncoding('utf8').on('data', (text: string) => (said += text));
   child.stderr.setEncoding('utf8').on('data', (text: string) => (said += text));
