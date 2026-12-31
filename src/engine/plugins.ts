@@ -21,7 +21,7 @@ import { bindingOf, PluginKeys } from './plugin-keys.ts';
 import { Gate } from './plugin-gate.ts';
 import { isInside, realPath } from './paths.ts';
 import type { PullSeen } from './branch-records.ts';
-import type { PullOf } from './copies.ts';
+import type { PullOf, PullsOf } from './copies.ts';
 import { fetchTip, pushCommit, tipOf } from './push.ts';
 import { shellEnv } from './shell-env.ts';
 import { isSafeguardOn } from './safeguards.ts';
@@ -254,6 +254,9 @@ export class Plugins {
 
   /** The pull request that belongs to this branch now, from the plugin that knows it. */
   pullOf: PullOf = (...about) => [...this.halves.values()].find((one) => 'pullOf' in one)?.pullOf?.(...about) ?? Promise.resolve(null);
+
+  /** The pull requests of many branches, from the same plugin. Undefined when it is off, so that nobody can say. */
+  pullsOf: PullsOf = (...about) => [...this.halves.values()].find((one) => 'pullsOf' in one)?.pullsOf?.(...about) ?? Promise.resolve(undefined);
 
   /** What a plugin saw of the pull requests of a repository, while it asked for its own list. */
   onPulls: (repositoryId: string, pulls: PullSeen[]) => void = () => {};

@@ -27,6 +27,11 @@ export interface EngineHalf<C extends Contract> {
   /** The pull request that this branch of the user belongs to now: the open one, or else the one with this `url`, or that has its work. `first` is the first commit that is of this branch alone, when Puffin knows it: an old pull request with the same name does not have it. `remote` is the one of the user's own that has its branch, and to which a push goes: never an address that only GitHub names. Null when there is none, and also when its remote is not on GitHub. */
   pullOf?(repositoryId: string, branch: string, url: string | undefined, first: string | undefined): Promise<{ number: number; url: string; state: 'open' | 'merged' | 'closed'; remote: string } | null>;
   /**
+   * The pull requests of many branches of one repository of the user, as they are on their remote `remote`: those that come from each, and the open ones that go
+   * into it. Null when that remote is not on GitHub. Throws when GitHub cannot be asked: then nobody knows whether removing a branch closes one.
+   */
+  pullsOf?(repositoryId: string, remote: string, branches: string[]): Promise<BranchPulls[] | null>;
+  /**
    * The text of things on GitHub, in the same order, for a message that is about them. The agent gets each as what others
    * wrote. Together they are not much longer than `room` characters; `isCut` tells that something of one was left out.
    */
@@ -40,6 +45,16 @@ export interface EngineHalf<C extends Contract> {
   tools?(chatId: string, turn: ToolTurn): AgentTool[];
   /** When it is turned off, or the engine ends. Nothing of it runs after this. */
   stop(): void | Promise<void>;
+}
+
+export interface BranchPulls {
+  branch: string;
+  /** From this branch of the user's own repository, the newest last. `head` is its newest commit, `base` the branch that it goes into, and `merge` the commit that its merge made there. */
+  from: { number: number; url: string; state: 'open' | 'merged' | 'closed'; head: string; base: string; merge: string | null }[];
+  /** The open ones into it, in the repository that has the branch. */
+  into: { number: number; url: string }[];
+  /** There are more open ones from branches of this name than were looked through, so one of the user's may be among them. */
+  isCut?: boolean;
 }
 
 /** A tool that an agent gets from Puffin. `call` may trust that its request fits `input`, and returns what the agent hears. A ProblemError reaches it too. */

@@ -87,6 +87,51 @@ export const BranchesOf = z.object({
 });
 export type BranchesOf = z.infer<typeof BranchesOf>;
 
+/** How many old branches `loadOldBranches` lists at most, and so how many one `removeBranches` names. */
+export const MOST_OLD_BRANCHES = 300;
+
+/** An old branch on one side: on this computer, or on the remote. */
+export const BranchSide = z.object({
+  /** Its newest commit. */
+  commit: z.string(),
+  /** The default branch has all of it. */
+  isIn: z.boolean(),
+  /** How many commits it has that the default branch does not have. Null when that is not known here. */
+  own: z.number().int().nullable(),
+  /** Why it cannot be removed, as a sentence for the user. Null when it can. */
+  stays: z.string().nullable(),
+});
+export type BranchSide = z.infer<typeof BranchSide>;
+
+/** The branches of one repository that can go, here and on its remote. */
+export const OldBranches = z.object({
+  repositoryId: id,
+  /** The default branch. Null when Puffin cannot tell which that is. */
+  trunk: z.string().nullable(),
+  /** Null when the repository has none. `address` is without a password. */
+  remote: z.object({ name: z.string(), address: z.string() }).nullable(),
+  /** The newest last commit first. The default branch and names that people share, such as main, develop and release/..., are never in it. */
+  branches: z.array(z.object({
+    name: z.string(),
+    /** Its newest commit: the first line, when it was made and who made it. */
+    last: z.object({ title: z.string(), at: z.number(), by: z.string() }),
+    /** Null when it is not on this computer. */
+    here: BranchSide.nullable(),
+    /** Null when it is not on the remote. When the remote could not be asked, this is what this computer saw last, and `stays` says so. */
+    there: BranchSide.nullable(),
+    pull: z.object({ number: z.number().int(), url: z.string(), state: z.enum(['open', 'merged', 'closed']) }).optional(),
+  })),
+  /** How many old branches are not listed. */
+  more: z.number().int(),
+  /** Why Puffin could not ask the remote or GitHub, or look at the repository at all. */
+  problem: Problem.nullable(),
+});
+export type OldBranches = z.infer<typeof OldBranches>;
+
+/** One side of a branch as the user saw it. Null to leave that side as it is. */
+const seenSide = z.strictObject({ commit: z.string().regex(/^[0-9a-f]{40,64}$/), isIn: z.boolean() }).nullable();
+const outcome = z.enum(['removed', 'stays']).nullable();
+
 export const requests = {
   /** A project with this folder. When there is one that starts in it, that one is returned. */
   addProject: { params: z.strictObject({ folder: z.string().min(1) }), result: z.object({ projectId: id }) },
@@ -373,6 +418,24 @@ export const requests = {
    * have commits, and for a branch that is open, or that a rebase or bisect in a folder comes back to: that is for `git.pull`. No file, stash or open branch of the user changes, and the copy of the chat does not either.
    */
   getNewerCommits: { params: z.strictObject({ chatId: id, repositoryId: id, branch: z.string().min(1) }), result: z.object({ count: z.number().int() }) },
+  /** The old branches of a repository. It always asks the remote, which takes a moment. */
+  loadOldBranches: { params: z.strictObject({ repositoryId: id }), result: OldBranches },
+  /**
+   * Removes branches, on this computer and on the remote. Send what the user saw: `address` is `remote.address`, null when there was no remote, and each side that goes has its `commit`
+   * and `isIn`. What moved since is refused for that branch, with why in `problem`, and the others go on. In the answer `here` and `there` are null where nothing was asked.
+   * `kept` names the refs that still hold the commits of what was removed.
+   */
+  removeBranches: {
+    params: z.strictObject({
+      repositoryId: id,
+      address: z.string().min(1).nullable(),
+      branches: z.array(z.strictObject({ name: z.string().min(1), here: seenSide, there: seenSide }).refine(({ here, there }) => here || there, 'Choose where to remove the branch: here, on the remote, or both.'))
+        .min(1, 'Choose a branch.')
+        .max(MOST_OLD_BRANCHES, `At most ${MOST_OLD_BRANCHES} branches can be removed at once.`)
+        .refine((all) => new Set(all.map(({ name }) => name)).size === all.length, 'A branch is named twice.'),
+    }),
+    result: z.object({ branches: z.array(z.object({ name: z.string(), here: outcome, there: outcome, kept: z.array(z.string()), problem: Problem.nullable() })) }),
+  },
   /**
    * Puts the copies, with the work that is not accepted yet, on another branch. An open result then shows what Accept adds
    * there, and its tests run again. `branch` is one of `loadBranches`; null is the default branch, as it is on the remote when a pull request of this

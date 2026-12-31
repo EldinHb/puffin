@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { isInside, realPath } from '../paths.ts';
 import { AgentGuard, ONLY_PLANNING, OWN_DATA, PASS, REFUSED, type Decision, type GuardTurn, type Known } from './agent-guard.ts';
 import type { TurnEvents } from './agent.ts';
-import { ADD_TOOL, approvalDetail, asksItself, describeTool, isProposal, readsKeys, type ToolInput } from './claude-tools.ts';
+import { ADD_TOOL, approvalDetail, asksItself, describeTool, isOfBranches, isProposal, readsKeys, type ToolInput } from './claude-tools.ts';
 import { refusesFile } from './given-files.ts';
 import { isAllowed, ruleAbout, type UserRules } from './antigravity-rules.ts';
 import { commandIn, type PatchedFile } from './codex-commands.ts';
@@ -152,6 +152,7 @@ export class AntigravityGuard extends AgentGuard {
     if (translated(call).tool === ADD_TOOL) return call.helper ? { do: 'refuse', reason: ONLY_MAIN } : agreed(known); // It asks the user itself.
     if (isProposal(translated(call).tool)) return agreed(known); // It changes nothing.
     if (asksItself(translated(call).tool)) return agreed(known); // It asks by itself what the mode wants.
+    if (isOfBranches(translated(call).tool)) return agreed(known); // One changes nothing, and the other asks by itself.
     if (this.isUnasked) return PASS;
     if (name === 'manage_task' && args.Action === 'send_input') return { do: 'refuse', reason: NO_INPUT };
     if (name === 'run_workflow') return !this.asksUnreadable || (await this.askFor(call, known, WORKFLOW)) ? agreed(known) : { do: 'refuse', reason: REFUSED };

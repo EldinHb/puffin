@@ -6,7 +6,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { disk } from '../platform/index.ts';
-import { fileSize, ProblemError, withoutKeys } from '../protocol/index.ts';
+import { fileSize, ProblemError, visible, withoutKeys } from '../protocol/index.ts';
 import { isAncestor } from './commits.ts';
 import { git, GitError } from './git.ts';
 import { runsOwnHook } from './folder.ts';
@@ -55,6 +55,7 @@ interface Commits {
 }
 
 const MOST_SHOWN = 30;
+const MOST_SAID = 300;
 const LONGEST = 120_000;
 const PROTOCOLS = 'file:https:ssh';
 /** The last line of a list that is cut off. */
@@ -180,6 +181,86 @@ export async function tipOf(repository: string, { remote, branch }: RemoteBranch
     }),
   );
   return said.split('\n').map((line) => line.split('\t')).find(([, ref]) => ref === `refs/heads/${branch}`)?.[0] ?? null;
+}
+
+/** What a remote has now, at the address to which a push goes. */
+export interface RemoteNow {
+  /** Can hold a password. */
+  url: string;
+  /** The branch that it calls its default one. Null when it does not say. */
+  head: string | null;
+  tips: Map<string, string>;
+}
+
+/** All branches that a remote has now, with its default one, in one question. */
+export async function branchesThere(repository: string, remote: string, signal?: AbortSignal): Promise<RemoteNow> {
+  const env = { ...(await signIn()), GIT_ALLOW_PROTOCOL: PROTOCOLS };
+  const url = await pushUrl(repository, remote);
+  const said = await inCleanRepository(repository, url, (folder, name) =>
+    git(folder, ['ls-remote', '--symref', name, 'HEAD', 'refs/heads/*'], { env, timeout: LONGEST, isOurs: true, signal }).catch((error: unknown) => {
+      throw unreachable(error);
+    }),
+  );
+  let head: string | null = null;
+  const tips = new Map<string, string>();
+  for (const [what = '', ref = ''] of said.split('\n').map((line) => line.split('\t'))) {
+    if (ref === 'HEAD' && what.startsWith('ref: refs/heads/')) head = what.slice('ref: refs/heads/'.length);
+    else if (ref.startsWith('refs/heads/')) tips.set(ref.slice('refs/heads/'.length), what);
+  }
+  return { url, head, tips };
+}
+
+/** Why a branch did not go, as far as the remote said. */
+export interface NotRemoved {
+  error: ProblemError;
+  /** Nobody can say that the commit is still there: it may be removed all the same. */
+  mayBeGone: boolean;
+}
+
+/**
+ * Removes branches at this address, each only while it is at this commit there. Nothing else is sent. For each branch it says why it is
+ * not removed, or null when it is. When a part did not work, the remote is asked again which ones are gone.
+ */
+export async function removeThere(repository: string, url: string, branches: { branch: string; commit: string }[], signal?: AbortSignal): Promise<Map<string, NotRemoved | null>> {
+  return inCleanRepository(repository, url, async (folder, remote) => {
+    if ((await git(folder, ['remote', 'get-url', '--push', remote], { isOurs: true })) !== url) throw refuse('Your git settings replace this address twice. Puffin cannot show where it would go.');
+    const env = { ...(await signIn()), GIT_ALLOW_PROTOCOL: PROTOCOLS };
+    const options = [
+      '--porcelain', '--no-verify', '--no-follow-tags', '--no-signed', '--no-mirror', '--no-prune', '--recurse-submodules=no',
+      // Refused for a branch that is not where the user saw it, so no commit that they did not see can go.
+      ...branches.map(({ branch, commit }) => `--force-with-lease=refs/heads/${branch}:${commit}`),
+    ];
+    const failed = await git(folder, ['push', ...options, remote, ...branches.map(({ branch }) => `:refs/heads/${branch}`)], { env, settings: [['push.pushOption', '']], timeout: LONGEST, isOurs: true, signal }).then(() => null, (error: unknown) => {
+      if (!(error instanceof GitError)) throw error;
+      return error;
+    });
+    const outcomes = new Map<string, NotRemoved | null>(branches.map(({ branch }) => [branch, null]));
+    if (!failed) return outcomes;
+    // What the remote answered for each: a flag, what was sent, and in words how it went.
+    const told = failed.output.split('\n').map((line) => line.split('\t'));
+    const left = await git(folder, ['ls-remote', '--refs', remote, 'refs/heads/*'], { env, timeout: LONGEST, isOurs: true, signal }).then(
+      (said) => new Map(said.split('\n').map((line): [string, string] => [line.split('\t')[1] ?? '', line.split('\t')[0]!])),
+      () => null,
+    );
+    for (const { branch, commit } of branches) {
+      const ref = `refs/heads/${branch}`;
+      const [flag, , words = ''] = told.find(([, refs]) => refs?.endsWith(`:${ref}`)) ?? [];
+      if (flag === '-') continue;
+      // What the remote said no to, or what git saw before it sent anything. "[remote failure]" is no answer: it may have been done.
+      const isRefused = flag === '!' && /^\[(remote )?rejected\]/.test(words);
+      // Without an answer for it, only the remote itself can say.
+      if (!isRefused && left && !left.has(ref)) continue;
+      const name = visible(branch);
+      const not = (error: ProblemError, mayBeGone = false) => outcomes.set(branch, { error, mayBeGone });
+      if (words.includes('stale info')) not(new ProblemError('outdated', `${name} has another commit on the remote than you saw, or is gone. Nothing was removed there.`, 'Look at the list again.'));
+      else if (isRefused) not(new ProblemError('command-failed', `The remote did not remove ${name}: ${visible(words).slice(0, MOST_SAID)}`));
+      else if (!left) not(new ProblemError('github-unavailable', `Puffin lost the connection, and does not know whether ${name} was removed on the remote.`, 'Look at the list again when you are online.'), true);
+      else if (left.get(ref) === commit) not(refuse(`The push that removes ${name} did not work. ${failed.reason}`));
+      // Removed, and then made again by somebody, or moved before anything was done.
+      else not(new ProblemError('outdated', `Puffin got no answer, and ${name} is at another commit on the remote now. It may have been removed first.`, 'Look at the list again.'), true);
+    }
+    return outcomes;
+  });
 }
 
 /** The address from where `git pull` of the user gets it. A push can go to another one, such as a fork. */

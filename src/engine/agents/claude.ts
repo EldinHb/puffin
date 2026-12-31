@@ -43,7 +43,7 @@ import { hookScripts, hooksIn } from './claude-hooks.ts';
 import { isAllowed, placedRules, placeOf } from './claude-rules.ts';
 import { besideInstructions, checkedSettings, leftOutInstructions, modesTurnedOff, ownEmail, ownInstructions, ownServers, projectSettings, serversIn, settingsFolder, signInSettings } from './claude-settings.ts';
 import {
-  ADD_TOOL, approvalDetail, asksItself, changedFile, describeTool, GIT_TOOL, helperName, hostOf, isProposal, leavesFolder, MESSAGE_TOOL, outputOf, pathOf, PUSH_TOOL, ruleInWords, ruleText, reaches, readsKeys, searchedBy, type ToolInput,
+  ADD_TOOL, approvalDetail, asksItself, changedFile, describeTool, GIT_TOOL, helperName, hostOf, isOfBranches, isProposal, leavesFolder, MESSAGE_TOOL, outputOf, pathOf, PUSH_TOOL, ruleInWords, ruleText, reaches, readsKeys, searchedBy, type ToolInput,
 } from './claude-tools.ts';
 import { inBase64, isGiven, refusesCommand, refusesFile } from './given-files.ts';
 import { inParts, type Next } from './parts.ts';
@@ -1182,7 +1182,7 @@ export class Guard {
 
 /** These ask the user by themselves, with what they really do. */
 const OURS = new Set([PUSH_TOOL, GIT_TOOL, ADD_TOOL]);
-const isOurs = (tool: string) => OURS.has(tool) || isProposal(tool) || asksItself(tool);
+const isOurs = (tool: string) => OURS.has(tool) || isOfBranches(tool) || isProposal(tool) || asksItself(tool);
 
 /** The first reason that one of the repositories gives. */
 async function firstOf(repositories: TurnRepository[], reasonFor: (repository: string) => Promise<string | null>): Promise<string | null> {

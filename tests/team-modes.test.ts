@@ -487,6 +487,8 @@ test('only the window can choose it: no agent has a tool for it, no message does
   const names = [...new Set(tools.map(({ name }) => name))];
   expect(names).toEqual(expect.arrayContaining(['propose_team', 'team_message', 'team_ask_lead', 'team_change_tasks']));
   expect(names.filter((name) => /mode|full|access|permission/i.test(name))).toEqual([]);
+  // Cleaning up old branches is for who talks to the user: the lead has it, a worker or reviewer does not.
+  for (const { input } of inputs) expect(input.tools!.filter(({ name }) => name.endsWith('_branches'))).toHaveLength(['none', 'lead'].includes(input.team!.role) ? 2 : 0);
   const takes = tools.map(({ name, input: shape }) => `${name} ${JSON.stringify(z.toJSONSchema(z.object(shape), { io: 'input' }))}`);
   expect(takes.filter((one) => /"(mode|modeId|workersMode|agreesToFull)":/.test(one))).toEqual([]);
   expect(workers(client, id)).toMatchObject({ Designer: 'edits', Backend: 'workspace', Tester: 'edits' });

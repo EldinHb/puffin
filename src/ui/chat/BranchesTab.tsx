@@ -20,6 +20,8 @@ import { openChat } from './actions.ts';
 import { hasMerged, isFinished, isOver, isTrouble, saidInFull, type BranchNow } from './branch-words.ts';
 import { getNewer, goOnWith, lookAtBranches, moving, type Refusal } from './branches.ts';
 import { About, defaultOf, Refused } from './BranchList.tsx';
+import { CleanUp } from './CleanUp.tsx';
+import { openCleanUp } from './cleaning.ts';
 import { Notice } from './Notice.tsx';
 import { wantedBranch } from './open-branches.ts';
 import { nameOf } from './repositories.ts';
@@ -146,6 +148,7 @@ function Branches({ tabId, chat: state }: { tabId: string; chat: ChatState }) {
           <span className="dim">A new branch from {from}, without the work above</span>
         </div>
       )}
+      <CleanUp tabId={tabId} chat={chat} />
     </div>
   );
 }
@@ -290,6 +293,11 @@ function Card({ tabId, chat: { chat }, branch, isOff, hasProblem, goesWith, onGo
                 Make a pull request
               </button>
             )
+          )}
+          {isFinished(branch) && (state !== 'gone' || isOnRemote) && (
+            <button type="button" className="text" aria-label={`Remove ${visible(name)}`} onClick={() => openCleanUp(chat.id, { repositoryId, name })}>
+              Remove
+            </button>
           )}
           {state !== 'gone' && (
             <button type="button" className="text" onClick={() => focusInside(openBranchChanges(chat.id, repositoryId, name, tabId).id)}>
