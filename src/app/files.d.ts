@@ -11,3 +11,8 @@ declare module '*.html?raw' {
   const text: string;
   export default text;
 }
+
+declare module '*.png?asset' {
+  const path: string;
+  export default path;
+}

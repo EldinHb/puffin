@@ -18,6 +18,7 @@ import { nameSafe, safe } from './safe.ts';
 import { noDebugger } from '../system/node-settings.ts';
 import { explained } from '../system/problems.ts';
 import { findHome, type Home } from './home.ts';
+import icon from '../../design/logo/puffin-icon.png?asset';
 
 /** Without a data folder there is nothing to open a window for. */
 function homeOrQuit(): Home {
@@ -333,6 +334,7 @@ if (app.requestSingleInstanceLock()) {
   app.on('window-all-closed', () => app.quit());
   void app.whenReady().then(async () => {
     app.setName(PRODUCT);
+    if (!app.isPackaged) app.dock?.setIcon(icon); // From the source the Dock would show the icon of Electron.
     // Copying text is the only thing the page may do. It cannot read the clipboard.
     const mayUse = (permission: string) => permission === 'clipboard-sanitized-write';
     session.defaultSession.setPermissionRequestHandler((_, permission, allow) => allow(mayUse(permission)));
