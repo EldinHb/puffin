@@ -36,7 +36,7 @@ export function forVitest(changed: Change[]): Choice {
   const only: string[] = [];
   for (const { path, isGone } of changed) {
     // Nothing here is imported by a test of vitest.
-    if (NO_TEST.test(path) || /^tests\/(app|real)\/|^playwright[^/]*\.ts$|^src\/.*\.(css|html)$/.test(path)) continue;
+    if (NO_TEST.test(path) || /^tests\/(app|packaged|real)\/|^playwright[^/]*\.ts$|^src\/.*\.(css|html)$/.test(path)) continue;
     if (!/^(src|tests|scripts)\/.*\.tsx?$/.test(path)) return { all: `${path} can matter to any test` };
     // Every test file runs behind it, and no import says so.
     if (path === 'tests/no-posting.ts') return { all: `${path} runs before every test file` };
@@ -69,7 +69,7 @@ export function forApp(changed: Change[]): Choice {
   let unknown: string | undefined;
   for (const { path, isGone } of changed) {
     // The app tests import nothing of the other tests.
-    if (NO_TEST.test(path) || /^tests\/(?!app\/)|^vitest\.config\.ts$|^scripts\//.test(path)) continue;
+    if (NO_TEST.test(path) || /^tests\/(?!app\/)|^vitest\.config\.ts$|^playwright\.packaged\.config\.ts$|^scripts\//.test(path)) continue;
     const spec = /^tests\/app\/([^/]+)\.spec\.ts$/.exec(path)?.[1];
     if (spec) {
       if (!isGone) only.add(spec);

@@ -12,14 +12,30 @@ Needs Node 22.13 or later on macOS. `npm install`, then:
 | `npm run test:changed` | Only the tests of `npm test` that import what differs from `main`, or all quick ones when that could miss one |
 | `npm run test:app -- git chat` | Builds, then drives the real app with these specs. Without names all of them, as with `test:whole`. Windows stay hidden; `page.screenshot()` still works |
 | `npm run test:app:changed` | Builds, then only the specs of the app that belong to what differs from `main`. When nobody knows them all, those that are known to and those that look over the whole window |
+| `npm run test:packaged` | Drives the app that `npm run package` made, after `-- --dir` or whole, not the source: the window, the engine, a chat with the fake agent and a terminal of `node-pty`. It does not build |
 | `npm run test:real` | The same with the real agents: about 14 tiny turns of `claude` on Haiku 15 of `codex` on GPT-6-Luna and 13 of `agy` on Gemini 4 Hydrogen, with your own sign-in, and more with a scripted model, which are free. Without Codex or Antigravity its tests are skipped. Only the free ones: add `-- scripted several modes git-commands --grep-invert "the real model"`. Start it by hand |
 | `npm run build` | Builds into `out/` |
+| `npm run package` | Builds, and makes the app for macOS in `dist/`. See [Packaging](#packaging) |
 
 These can run beside each other, but every run slows the others down a lot; [AGENTS.md](../AGENTS.md) says which to run when, and what each costs. Tests that need a folder outside the system's temporary one use `.test-work`. The tests with the real `git-lfs` are skipped when that program is not on your `PATH`.
 
 `npm test` starts each file with `tests/no-posting.ts`: `gh`, `glab`, `ssh` and others like them refuse, git only knows remotes on this disk, no token is there, and without that no test runs. `tests/github.ts` plays GitHub behind a stand-in for `gh`.
 
 The tests with real agents run in the environment of `tests/real/closed.ts` and in no other. `gh`, `glab`, `ssh`, `docker` and others like them are stand-ins there, git only knows remotes on this disk, and no token of yours is in it. When a real one is still in reach, the test does not start. A new program that can post goes in that list.
+
+## Packaging
+
+`npm run package` builds, and then makes the app for macOS with electron-builder (`electron-builder.yml`, `scripts/package.ts`). In `dist/` come `Puffin-<version>-mac-arm64.dmg` and `.zip`, and both for `x64`. The unpacked apps are `mac-arm64/Puffin.app` and, for x64, `mac/Puffin.app`. Nothing is uploaded, and the app does not look for updates. Arguments go to electron-builder: `npm run package -- --dir` makes only the unpacked apps, which is much quicker. The app is known to macOS as `io.github.eldinhb.puffin`.
+
+The engine and the code of plugins are Puffin itself, run as Node (`ELECTRON_RUN_AS_NODE`), so the Electron fuse `RunAsNode` stays on. The app is in one archive, `app.asar`; only `node-pty` lies beside it, because the system starts its programs.
+
+**Builds on GitHub.** `.github/workflows/build.yml` builds for a push to `main`, for a pull request, and by hand (Actions, Build, Run workflow). It runs `npm run check`, and starts the packaged app with `npm run test:packaged`. The dmg and zip files are at the bottom of the page of the run, as the artifact `puffin-macos`. You have to be signed in to GitHub to download them, and they are kept for 14 days. Nothing is released or published. After a failure, `test-results-macos` has what the test saw. The actions are pinned to a commit, with their version beside it: to update one, change both.
+
+**The builds are not signed** with a certificate, only ad hoc, and not notarized. A downloaded one does not open at first: macOS says that it cannot check it. Choose Open Anyway in System Settings, under Privacy & Security. To macOS each build is another program, so after an update it can ask again whether Puffin may use `puffin-ide Safe Storage` in the Keychain.
+
+So only open a build that you know the source of: one you built yourself, or one of a run of `main` for a commit that you know. A run of a pull request builds what its author wrote, a stranger too, under the same artifact name: do not install that without having read the change.
+
+**With a certificate**, set the usual variables of electron-builder; nothing else changes. `CSC_LINK` and `CSC_KEY_PASSWORD`, or `CSC_NAME` for one that is in the Keychain, and `APPLE_API_KEY`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER` to notarize. A pull request on GitHub is not signed with it unless `CSC_FOR_PULL_REQUEST` is `true`. None of this has been tried with a real certificate.
 
 ## Data and the engine
 

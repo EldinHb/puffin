@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Bridge, Method, Params, Result } from '../../src/protocol/index.ts';
+import { askToEnd } from './engines.ts';
 
 /** Drives the real app and the real engine with the fake agent, in a data folder of its own. */
 export class Puffin {
@@ -266,12 +267,7 @@ export class Puffin {
   }
 
   endEngine() {
-    try {
-      process.kill(this.enginePid, 'SIGTERM');
-      process.kill(this.enginePid, 'SIGCONT'); // A test may have left it standing still.
-    } catch {
-      // It stopped by itself, or never started.
-    }
+    askToEnd(this.home);
   }
 }
 

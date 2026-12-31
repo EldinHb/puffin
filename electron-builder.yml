@@ -1,0 +1,30 @@
+# How `npm run package` makes the app for macOS. See "Packaging" in docs/development.md.
+# Do not turn off the Electron fuse RunAsNode: the engine and the code of plugins are this program run as Node.
+
+appId: io.github.eldinhb.puffin # What macOS knows the app by. It stays the same for good.
+productName: Puffin
+artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+directories:
+  output: dist
+publish: null # Nothing is uploaded, and the app does not look for updates.
+
+# node-pty is the only native module. It comes built for macOS, and needs no rebuild for Electron: it uses Node-API.
+npmRebuild: false
+# The engine reads its scripts from the archive. node-pty has programs that the system starts, so it lies outside.
+asarUnpack:
+  - node_modules/node-pty/**
+# The dependencies of package.json come by themselves. The list begins with `out/**`: one that only leaves things out
+# takes in the whole repository.
+files:
+  - out/**
+  - '!node_modules/node-pty/{build,deps,scripts,src,third_party}/**'
+  - '!node_modules/node-pty/prebuilds/win32-*/**'
+
+mac:
+  icon: design/logo/puffin.icns
+  category: public.app-category.developer-tools
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+    - target: zip
+      arch: [arm64, x64]

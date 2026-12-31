@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "A chat-first IDE for working with coding agents",
+  "author": "Puffin contributors",
   "type": "module",
   "main": "out/main/app.js",
   "engines": {
@@ -13,12 +14,14 @@
     "dev": "PUFFIN_HOME=${PUFFIN_HOME:-.puffin-dev} electron-vite dev",
     "start": "electron-vite build --logLevel warn && electron .",
     "build": "electron-vite build",
+    "package": "electron-vite build --logLevel warn && node --experimental-strip-types scripts/package.ts",
     "check": "node --experimental-strip-types scripts/check.ts",
     "test": "vitest run",
     "test:changed": "node --experimental-strip-types scripts/test-changed.ts",
     "test:whole": "node --experimental-strip-types scripts/test-whole.ts",
     "test:app": "node --experimental-strip-types scripts/test-app.ts",
     "test:app:changed": "node --experimental-strip-types scripts/test-app-changed.ts",
+    "test:packaged": "playwright test --config playwright.packaged.config.ts",
     "test:real": "electron-vite build --logLevel warn && playwright test --config playwright.real.config.ts"
   },
   "dependencies": {
@@ -52,6 +55,7 @@
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.4.0",
     "electron": "45.8.2",
+    "electron-builder": "26.18.0",
     "electron-vite": "6.0.0",
     "eslint": "10.17.0",
     "eslint-plugin-react-hooks": "7.1.1",

@@ -301,7 +301,7 @@ No library for state, panes, animation or components. Search uses `git grep`, an
 
 **Tests.** Git runs against real temporary repositories and compares the user's files before and after. Playwright starts the real app with a scripted fake agent, so approvals, crashes and limits repeat at no cost. A short run with the real agents is started by hand before a release.
 
-**Packaging.** A signed, notarised macOS app. The engine needs Electron's "run as Node" switch, which lets other programs borrow the app's identity. Accepted for now; shipping a separate Node binary removes it.
+**Packaging.** A macOS app, built by a GitHub workflow and not released anywhere. There is no certificate yet, so it is signed ad hoc and not notarised; signing and notarising are for later ([development.md](development.md)). The engine needs Electron's "run as Node" switch, which lets other programs borrow the app's identity. Accepted for now; shipping a separate Node binary removes it.
 
 ## 10. Build order
 

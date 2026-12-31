@@ -43,7 +43,7 @@ test('what changed is all that differs from where the branch left main', () => {
 
 test('vitest gets the changed code, and everything when that could miss a test', () => {
   expect(forVitest(edited('src/engine/git.ts', 'tests/take.test.ts', 'src/ui/shell/Window.tsx'))).toEqual({ only: ['src/engine/git.ts', 'tests/take.test.ts', 'src/ui/shell/Window.tsx'] });
-  expect(forVitest(edited('docs/development.md', 'AGENTS.md', 'tests/app/git.spec.ts', 'src/ui/styles/base.css'))).toEqual({ only: [] });
+  expect(forVitest(edited('docs/development.md', 'AGENTS.md', 'tests/app/git.spec.ts', 'tests/packaged/packaged.spec.ts', 'src/ui/styles/base.css'))).toEqual({ only: [] });
   for (const path of ['package.json', 'package-lock.json', 'vitest.config.ts', 'tsconfig.base.json', 'tests/no-posting.ts', 'tests/fixtures/page.pdf', 'tests/databases/v10.sql', 'src/plugins/ledger/plugin.json', 'something-new']) {
     expect(forVitest(edited('src/engine/git.ts', path)), path).toHaveProperty('all');
   }
@@ -51,7 +51,7 @@ test('vitest gets the changed code, and everything when that could miss a test',
 });
 
 test('the app runs the specs of a folder that the map knows, and all of them for any other code', () => {
-  expect(forApp(edited('docs/development.md', 'tests/take.test.ts', 'vitest.config.ts'))).toEqual({ only: [] });
+  expect(forApp(edited('docs/development.md', 'tests/take.test.ts', 'vitest.config.ts', 'playwright.packaged.config.ts', 'tests/packaged/packaged.spec.ts'))).toEqual({ only: [] });
   expect(forApp(edited('tests/app/git.spec.ts'))).toEqual({ only: ['git'] });
   const some = forApp(edited('src/ui/studio/studio.ts'));
   expect(some).toHaveProperty('only', expect.arrayContaining(['studio', 'studio-window', 'window']));

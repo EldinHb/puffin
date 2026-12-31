@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { Bridge, BrowserEvent, BrowserMethod, BrowserParams, BrowserReply, BrowserResult, Page, Reach } from '../../src/protocol/index.ts';
 import { serve, type Server } from '../browser-servers.ts';
 import { makeHome, removeHome } from './driver.ts';
+import { askToEnd, isRunning } from './engines.ts';
 
 // Drives the real browser of Puffin in a hidden window, with two servers of our own.
 
@@ -77,16 +78,8 @@ export class Browsing {
   }
 
   async endEngine() {
-    const pid = Number(readFileSync(join(this.home, 'engine.pid'), 'utf8'));
-    try {
-      process.kill(pid, 'SIGTERM');
-      for (;;) {
-        process.kill(pid, 0);
-        await pause(20);
-      }
-    } catch {
-      // It is gone.
-    }
+    const asked = askToEnd(this.home);
+    while (asked.some(isRunning)) await pause(20);
   }
 
   reply<M extends BrowserMethod>(method: M, params: BrowserParams<M>): Promise<BrowserReply<M>> {

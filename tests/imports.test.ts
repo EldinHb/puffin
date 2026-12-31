@@ -46,7 +46,7 @@ function forbiddenImports(file: string, source: string): string[] {
     .map((match) => match[2]!)
     .filter((target) => {
       if (target.startsWith('.')) {
-        if (target.endsWith('.woff2?asset')) return false; // A font is no code.
+        if (/\.(woff2|png)\?asset$/.test(target)) return false; // A font or a picture is no code.
         const path = relative('.', join(dirname(file), target));
         const [top, inside] = path.split(sep);
         if (PURE.includes(path) && folder === 'app') return false;
@@ -77,6 +77,7 @@ test('the guard notices a forbidden import', () => {
   expect(forbiddenImports(ui, `import '../../tests/x.ts';`)).toHaveLength(1);
   expect(forbiddenImports(join('src', 'engine', 'chats.ts'), `import '@anthropic-ai/claude-agent-sdk';`)).toHaveLength(1);
   expect(forbiddenImports(join('src', 'extra', 'x.ts'), '')).toHaveLength(1);
+  expect(forbiddenImports(join('src', 'app', 'main.ts'), `import icon from '../../design/logo/puffin-icon.png?asset';`)).toEqual([]);
   const app = join('src', 'app', 'panels', 'try.ts');
   expect(forbiddenImports(app, `import { coloursOf } from '../../ui/theme/colour.ts';`)).toEqual([]);
   expect(forbiddenImports(app, `import { coloursOf } from '../../ui/theme/theme.ts';`)).toHaveLength(1);
