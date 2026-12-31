@@ -105,6 +105,7 @@ One task has one stage: **Plan, Build, Check, Finish**. Finish holds both work t
 - **A result of a team that stopped** says which tasks are not in it, and that Accept ends the team. When the tests also fail without the work of the team, the card says that they held nothing back, or that they maybe fail in a new way now. A task whose tests wait for those of another team says whose.
 - **On the board** a purple card needs you, and a click goes to the question or the result. Any other card opens its task.
 - **A result** is one card for as long as there is something to decide: the files, the tests, what is good to know, Throw away and Accept. After that it is one line. When work goes on, the newer card holds everything and the older one becomes a line. With several repositories the card is grouped by repository, still with one Accept.
+- **What stays in reach.** Asking something takes nothing away: an open result keeps Accept, and stopped work keeps Continue. While one of them, or the card of a team at work, is not on screen, one line above the reply box stands for it. It leads to the result, continues, or unfolds to who is at what. It never accepts by itself. See `design/chat-in-reach.md`.
 - **The changes** open beside the chat at the file you chose, one tab per chat, which goes along with newer results. Long lines wrap, so no pane is too narrow. A line number puts that line in the reply box, for you to say something about.
 - **When Accept cannot be done**, the card says which file or repository is in the way and what to do. When newer commits change the same lines, its button lets the agent solve that. After an Accept in part it says for each repository whether it has the work.
 - **A clash that is not solved** keeps the card at “Cannot be accepted yet”, with the files that still clash. Let the agent go on, or “Solve it yourself”: that opens the copy in the Finder, and then the button asks for “I solved it”. When something is still open after that, the card says that Puffin looked again, and what it is. **A branch that was rewritten** has the button “Bring it up to date”. When nothing clashes no agent starts, and the same card shows what is left.
@@ -188,6 +189,7 @@ Drag a tab to a pane edge to split it, to the middle or the tab row to join it, 
 | [ ], X | Previous or next tab, close |
 | C, T, S | New chat, terminal, sidebar |
 | G | Where the next message goes on: the branches of the chat |
+| W | The work of the chat: its result, what was stopped, or its team |
 | Control B again, Escape | Send Control B to a terminal, done |
 
 When there is no room for all panes at a useful size, the ones you used longest ago make way until there is; a list beside the tabs still has them. Messages with Undo and the strip with keys are in the title bar, where they cover nothing.

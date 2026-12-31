@@ -12,6 +12,7 @@ import { Examples } from '../studio/Examples.tsx';
 import { Asks } from './Asks.tsx';
 import { BranchList } from './BranchList.tsx';
 import { choices } from './drafts.ts';
+import { Stands } from './Stands.tsx';
 import { attempt, warned, warningOf } from './actions.ts';
 import { Composer, ComposerNews, useStart } from './Composer.tsx';
 import { DropPlace, useFileDrop } from './Files.tsx';
@@ -30,6 +31,8 @@ export function ChatTab({ tab }: { tab: Tab }) {
     if (tab.about && needsLoading) void attempt(tab.about, () => loadChat(tab.about!));
   }, [tab.about, needsLoading]);
 
+  const [toEnd] = useState(() => () => conversation.current?.toEnd());
+
   const drop = useFileDrop(tab.id, tab.about ?? tab.id, !chat?.chat.byItself);
 
   return (
@@ -45,7 +48,8 @@ export function ChatTab({ tab }: { tab: Tab }) {
       <div key="foot" className="foot">
         {!isNew && <ComposerNews key="news" tabId={tab.id} chat={chat} />}
         {chat?.loaded && !chat.chat.byItself && <Asks key="asks" tabId={tab.id} chat={chat} />}
-        {chat?.chat.byItself ? <WatchFoot key="watch" chatId={chat.chat.id} /> : <Composer key="composer" tabId={tab.id} chat={chat} onSend={() => conversation.current?.toEnd()} />}
+        {chat?.loaded && !chat.chat.byItself && <Stands key="stands" tabId={tab.id} chatId={chat.chat.id} toEnd={toEnd} />}
+        {chat?.chat.byItself ? <WatchFoot key="watch" chatId={chat.chat.id} /> : <Composer key="composer" tabId={tab.id} chat={chat} onSend={toEnd} />}
         {chat?.loaded && !chat.chat.byItself && <BranchList key="branches" tabId={tab.id} chat={chat} />}
         {isNew && <ComposerNews key="news" tabId={tab.id} chat={undefined} />}
       </div>

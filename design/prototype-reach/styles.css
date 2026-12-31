@@ -1,0 +1,42 @@
+/* The sketch itself. */
+#tour { position: fixed; inset: 0 0 auto; z-index: 9; display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 6px 12px; font-size: 12px; background: var(--surface-container); }
+#tour a { color: var(--on-surface-variant); }
+#tour a[aria-current] { color: var(--primary); font-weight: 650; }
+body { overflow: hidden; }
+.content { inset: 40px 8px 8px; background: var(--pane); border-radius: var(--r-pane); }
+.picture #tour { display: none; }
+.picture .content { inset: 0; border-radius: 0; }
+:root[data-ledger] {
+  --font-display: "Roboto Slab", Georgia, serif; --rond: 0; --w-display: 600; --t-title: 19px; --t-head: 14px; --t-body: 13.5px; --t-small: 12px; --lh: 1.42;
+  --r-s: 0; --r-m: 0; --r-l: 0; --r-xl: 0; --r-full: 0; --r-press: 0; --r-pane: 0; --ctl: 28px; --pad: 13px;
+  --shape-a: polygon(0 0, 100% 0, 100% 100%, 0 100%); --shape-b: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); --shape-c: polygon(30% 0, 70% 0, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0 70%, 0 30%); --shape-d: polygon(50% 0, 100% 100%, 0 100%);
+}
+
+/* What goes into chat.css. The rules of .asks that both need stand there once, as :is(.asks, .stands). */
+.stands { margin-bottom: 8px; border-radius: var(--r-l); background: var(--card); overflow: hidden; }
+.standline { display: flex; align-items: center; min-height: 38px; }
+.standline > .askline { flex: 1; min-width: 0; }
+.standline > .tonal { flex: none; min-height: 28px; font-size: var(--t-small); }
+.standline > .icon { flex: none; width: 28px; height: 28px; margin: 0 6px 0 2px; }
+.stands .askline .good { color: var(--good); }
+.stands .askline .bad { color: var(--error); }
+.stands .askline .mark { width: 18px; height: 18px; }
+.stands.open { display: flex; flex-direction: column; max-height: 40cqh; background: var(--surface-container-high); }
+.stands.open .standline { flex: none; }
+.standbody { flex: 1; min-height: 0; padding-bottom: 8px; display: flex; flex-direction: column; gap: 6px; }
+.standbody .tasks { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; padding: 2px 16px; }
+.standbody .task:hover { background: var(--surface-container-highest); }
+.standbody .tasks :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.standbody .tasks small b { display: inline; }
+.standbody .row { flex: none; justify-content: space-between; padding: 0 4px 0 16px; }
+.foot:has(> .asks.open) > .stands { display: none; }
+@container foot (max-width: 480px) {
+  .stands .askline .t { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+}
+@container foot (max-width: 300px) { .standline:has(> .tonal) > .askline > .ic { display: none; } }
+@container (max-height: 420px) {
+  .asks + .stands { display: none; }
+  .chat:has(> .foot > .stands.open) > .scroll { flex: 0 0 0; }
+  .chat:not(.new) > .foot:has(> .stands.open) { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .chat > .foot > .stands.open { flex: 1; width: 100%; min-height: 0; max-height: none; }
+}

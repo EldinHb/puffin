@@ -115,6 +115,7 @@ function lookAt(state: ChatState): Waiting[] {
     return until === undefined && chat.unread !== turn.id ? [] : one('agent-limit').map((it) => ({ ...it, limit: { agentId: chat.agentId, ...(until !== undefined && { until }) } }));
   }
   if (chat.unread !== turn.id || chat.forPull) return []; // What else went wrong there is told with the pull request.
+  if (turn.continueDismissed) return []; // The user leaves it as it is, so there is nothing to offer.
   if (status === 'stopped') return turn.stoppedBy === 'engine' ? one('cut') : [];
   return status === 'failed' ? one('failed') : status === 'done' ? one('answer') : [];
 }

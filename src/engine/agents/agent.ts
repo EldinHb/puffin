@@ -257,6 +257,7 @@ export type Answer = NonNullable<QuestionItem['answer']>;
  * Said after what the user did not want to wait with, so that the cut is not taken for a stop. It goes by what the user wrote, and
  * never after words of another agent, which it would make the user's own.
  */
+export const GO_ON_EARLIER = '(Puffin: the user chose Continue. Go on with the work that was stopped earlier, and finish it. Do not go on with what was asked in between: that has its answer. What was said since still counts for the work.)';
 export const UNSTOPPED = '(Puffin: the user sent the message above without stopping you. Anything that was cut off for it was cut off only so that you get it at once. Go on with your work, and take it along.)';
 export function unstopped(texts: string[]): string[] {
   const at = texts.findLastIndex((text) => !text.startsWith('<teammate-message>'));

@@ -6,6 +6,9 @@ import { canRead } from '../plugins/git/github.ts';
 import { chooseLinks } from '../plugins/git/linking.ts';
 import { modeOf, newChat, openFolder, openNewChat, openPluginStart, removeChat, setLimit, specialistsIn, stopTurn } from '../chat/actions.ts';
 import { openAsks } from '../chat/Asks.tsx';
+import { openWork } from '../chat/Stands.tsx';
+import { NO_WORK, openResultOf, workOf } from '../chat/stands.ts';
+import { dealings } from '../chat/results.ts';
 import { askRows } from '../chat/asks.ts';
 import { openBranchList } from '../chat/BranchList.tsx';
 import { openBranches } from '../chat/open-branches.ts';
@@ -110,6 +113,16 @@ function asksCommand({ id, kind, about }: Tab): Command {
   const chat = kind === 'chat' && about ? engineState().chats.get(about) : undefined;
   const hasSome = chat?.loaded && !chat.chat.byItself && askRows(chat).length > 0;
   return { id: 'asks', cannot: !hasSome && 'This chat asks nothing.', name: 'Show what this chat asks', also: 'open questions answer approval kept in view', icon: 'help', key: 'Q', leaves: true, run: () => chat && openAsks(id, chat) };
+}
+
+/** For the chat in view: the line above its reply box, or what it stands for. */
+function workCommand({ id, kind, about }: Tab): Command {
+  const chat = kind === 'chat' && about ? engineState().chats.get(about) : undefined;
+  const resultId = openResultOf(chat)?.id;
+  const isRefused = Boolean(resultId && dealings.get()[resultId]?.problem);
+  const { team, result, stop } = chat?.loaded ? workOf(chat, studioOf(about) !== undefined, isRefused) : NO_WORK;
+  const place = team?.place ?? result?.place ?? stop?.place;
+  return { id: 'work', cannot: !place && 'Nothing in this chat is at work, stopped or ready to accept.', name: 'Go to the work of this chat', also: 'result accept continue stopped team tasks', icon: 'difference', key: 'W', leaves: true, run: () => place && openWork(id, about!, place) };
 }
 
 /** For the chat in view, at its message box. */
@@ -217,6 +230,7 @@ export function allCommands(): Command[] {
     ...(last ? [{ id: 'undo', name: last.name, also: 'undo restore', icon: 'undo', leaves: true, run: () => undo(last) } satisfies Command] : []),
     { id: 'inbox', name: 'Inbox', also: 'needs you waiting questions approvals', icon: 'inbox', key: 'I', leaves: true, run: openInbox },
     asksCommand(tab),
+    workCommand(tab),
     branchCommand(tab),
     { id: 'chat', name: 'New chat', icon: 'add', key: 'C', leaves: true, run: newChat },
     { id: 'folder', name: 'Open a folder', also: 'project add', icon: 'folder_open', leaves: true, run: () => void openFolderInNewChat() },

@@ -193,6 +193,110 @@ test('what a worker may do is asked in the chat of the lead, by name, and the bo
   await isOver(garden);
 });
 
+test('a team at work stays in reach: one line says how far it is, and unfolds to who is at something, by keyboard', async ({ garden }) => {
+  const { page } = garden;
+  const line = page.getByRole('region', { name: 'Work of this chat' });
+  const count = line.getByRole('button', { name: /tasks done\./ });
+  await garden.size(1100, 900);
+  garden.holdAfter('I look at the code'); // Both who build stay at work.
+  await begin(garden);
+  await expect(row(garden, 'Draw the button')).toContainText('Working', { timeout: 20_000 });
+  await expect(line).toHaveCount(0); // The card is on screen itself.
+
+  // The chat stays at its end, and what is said after the card sends its top above the view.
+  await garden.size(1100, 700);
+  for (const text of ['One more thing', 'And another', 'And a last one']) {
+    await garden.send(text);
+    await garden.wrote('I take that along when the work is together.');
+  }
+  await expect(count).toHaveText(/^0 of 4 tasks done\. Backend and Frontend are at work$/);
+  await expect(count).toHaveAttribute('aria-expanded', 'false');
+
+  await garden.box.fill('A thought of my own');
+  await garden.paneKey('w');
+  await expect(count).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(count).toBeFocused();
+  await expect(count).toHaveAttribute('aria-expanded', 'true');
+  await expect(line.locator('.task b:first-child')).toHaveText(['Make the links', 'Draw the button']);
+  await expect(line).toContainText('2 still to come');
+  // Two tasks do not scroll, also while the marks of those at work turn: looked at in eight places of a turn.
+  const over = await line.locator('.tasks').evaluate((list) =>
+    Array.from({ length: 8 }, (_, step) => {
+      for (const turning of list.getAnimations({ subtree: true })) {
+        turning.pause();
+        turning.currentTime = step * 875;
+      }
+      return list.scrollHeight - list.clientHeight;
+    }),
+  );
+  expect(over).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+  if (shots) await page.screenshot({ path: `${shots}/team-line.png` });
+  await page.keyboard.press('Tab');
+  await expect(line.getByRole('button', { name: /Make the links/ })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(count).toHaveAttribute('aria-expanded', 'false');
+  await expect(garden.box).toBeFocused();
+  await expect(garden.box).toHaveValue('A thought of my own');
+
+  await count.click();
+  await line.getByRole('button', { name: 'Show the whole team' }).press('Enter');
+  await expect(card(garden)).toBeFocused();
+  await expect(line).toHaveCount(0);
+  await page.getByRole('button', { name: 'To the newest' }).click();
+  await expect(count).toHaveAttribute('aria-expanded', 'true'); // As the user left it.
+
+  await line.getByRole('button', { name: /Draw the button/ }).focus();
+  garden.goOn();
+  await isOver(garden);
+  await expect(line.getByRole('button', { name: /tasks done/ })).toHaveCount(0);
+  expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('BODY');
+});
+
+test('in a low pane the open list of the team folds for an approval that comes', async ({ garden }) => {
+  const { page } = garden;
+  const line = page.getByRole('region', { name: 'Work of this chat' });
+  const count = line.getByRole('button', { name: /tasks done\./ });
+  garden.holdAfter('I look at the code'); // Nobody has asked for anything yet.
+  await begin(garden, 'Share it with a team, approval');
+  await expect(row(garden, 'Make the links')).toContainText('Working', { timeout: 20_000 });
+  await garden.size(1100, 500);
+  await garden.send('One more thing');
+  await garden.wrote('I take that along when the work is together.');
+  await count.click();
+  await expect(count).toHaveAttribute('aria-expanded', 'true');
+
+  garden.goOn();
+  // Its card, or the line that leads to it: one of the two is on screen.
+  const allow = page.getByRole('region', { name: 'Approval' }).getByRole('button', { name: 'Allow', exact: true });
+  const strip = page.locator('.foot > .asks');
+  await expect(allow.or(strip).first()).toBeInViewport({ timeout: 20_000 });
+  await expect(line.locator('.standbody')).toHaveCount(0);
+});
+
+test('in a low pane, what moved out of view behind the open list of the team is told when the list folds', async ({ garden }) => {
+  const { page } = garden;
+  const count = page.getByRole('region', { name: 'Work of this chat' }).getByRole('button', { name: /tasks done\./ });
+  const strip = page.locator('.foot > .asks');
+  const replies = garden.view.locator('.scroll').getByText('I take that along when the work is together.');
+  garden.holdAfter('I look at the code');
+  await begin(garden);
+  await expect(row(garden, 'Draw the button')).toContainText('Working', { timeout: 20_000 });
+  await garden.size(1100, 500);
+  await garden.send('One more thing');
+  await garden.wrote('I take that along when the work is together.');
+  await garden.view.getByRole('button', { name: 'Keep in view' }).last().click();
+  await expect(strip).toHaveCount(0); // It is on screen itself.
+
+  await count.click();
+  for (const [index, text] of ['And another', 'And a last one'].entries()) {
+    await garden.send(text);
+    await expect(replies).toHaveCount(index + 2);
+  }
+  await count.click();
+  await expect(strip).toBeInViewport();
+});
+
 test('Stop stops all of them, the result names what is missing, and Continue goes on', async ({ garden }) => {
   const { page } = garden;
   await begin(garden, 'Share it with a team, slow');

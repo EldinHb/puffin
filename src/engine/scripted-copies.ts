@@ -214,6 +214,11 @@ export class ScriptedCopies implements Copies {
     return { hasWorked, output: hasWorked ? '43 passed in 1.8 s' : '✗ uses the day of the garden\n42 passed, 1 failed' };
   }
 
+  /** Its tests write nothing. */
+  trees() {
+    return Promise.resolve([]);
+  }
+
   isBusy() {
     return false;
   }
@@ -382,6 +387,9 @@ export class ScriptedCopies implements Copies {
       return Promise.resolve({ accepted: [], problem: { code: 'cannot-accept' as const, message: 'Accept was broken off, because src/zones.ts changed since then.', fix: 'Commit or undo your change in src/zones.ts, then accept again.' } });
     }
     if (isFirst && title.includes('halfway') && accepted.length > 1) {
+      // As with real git, what is in is no longer among the changes of the copy.
+      const rest = Object.entries(copy.history.at(-1)?.files ?? {}).filter(([id]) => id !== accepted[0]!.repositoryId);
+      this.set(copy, copy.history.at(-1)?.turn ?? 1, Object.fromEntries(rest));
       return Promise.resolve({ accepted: accepted.slice(0, 1), problem: { code: 'cannot-accept' as const, message: `Puffin was cut off, and src/zones.ts changed since then. Only ${basename(chat.repositories[0]!.worktree!.folder)} has the work.`, fix: 'Commit or undo your change in that file, then accept the rest.' } });
     }
     copy.halfDone = null;

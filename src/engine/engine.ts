@@ -213,6 +213,11 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
         plugins.userActed();
         return {};
       },
+      dismissContinue: ({ chatId, turnId }) => {
+        chats.dismissContinue(chatId, turnId);
+        plugins.userActed();
+        return {};
+      },
       goOnLater: ({ chats: which, isOn }) => {
         const refused = chats.goOnLater(which, isOn);
         plugins.userActed();

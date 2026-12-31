@@ -5,7 +5,7 @@ import type { ResultItem, Turn } from '../src/protocol/index.ts';
 import type { Results } from '../src/engine/results.ts';
 import type { Store } from '../src/engine/store.ts';
 import type { Worktrees } from '../src/engine/worktrees.ts';
-import { acceptIn, AFTER, BEFORE, forAll, git, homes, idOf, NAMES, OLD, open, placesIn, reset, resultIn, useHomes } from './two-homes.ts';
+import { acceptIn, AFTER, BEFORE, forAll, git, homes, idOf, NAMES, NEW, OLD, open, placesIn, reset, resultIn, useHomes } from './two-homes.ts';
 import { withFaults } from './steps.ts';
 
 // After an Accept that did not get everything in, the agent takes work back. Nothing that it took back comes in after that.
@@ -59,6 +59,30 @@ async function acceptInPart(home: string) {
   return { ...engine, web };
 }
 const webOf = (web: string) => [git(web, 'rev-list', '--count', 'main'), git(web, 'show', 'main:a.txt')];
+
+test('a turn that changes nothing leaves a partly accepted result as it is, and the rest can be accepted', async () => {
+  const home = homes[2]!;
+  const { web, ...engine } = await acceptInPart(home);
+  const before = lastIn(engine.store);
+  await turn(engine, 2, () => {});
+  expect([cardsIn(engine.store).length, lastIn(engine.store), acceptsIn(engine.store).length]).toEqual([1, before, 1]);
+  rmSync(join(web, 'new.txt')); // Out of the way.
+  await engine.results.accept(idOf(lastIn(engine.store)));
+  expect([lastIn(engine.store).state, toldIn(engine.store), webOf(web)[1]]).toEqual(['accepted', [true, true], NEW.trimEnd()]);
+  engine.store.close();
+});
+
+test('also when the repository that has its part may only be read from now on', async () => {
+  const home = homes[3]!;
+  const engine = await acceptInPart(home);
+  const before = lastIn(engine.store);
+  const chat = engine.store.chat('c')!;
+  const [done] = before.repositories.filter(({ accepted }) => accepted);
+  engine.store.putChat({ ...chat, repositories: chat.repositories.map((one) => (one.repositoryId === done!.repositoryId ? { ...one, access: 'read' } : one)) });
+  await turn(engine, 2, () => {});
+  expect([cardsIn(engine.store).length, lastIn(engine.store)]).toEqual([1, before]);
+  engine.store.close();
+});
 
 test('the rest of a partly accepted result that the agent took back cannot be accepted any more', async () => {
   const home = homes[0]!;

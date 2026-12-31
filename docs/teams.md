@@ -63,6 +63,8 @@ There is no `update_task` and no `finish`: the engine knows both.
 
 **The lead's turn ends** once the team runs. The engine wakes it for a question, a task that is stuck, or the end, and gives it all that came meanwhile in one turn. You can write to it at any time.
 
+**How the team does** is on the card with its plan: the tasks done, who is at what, and how much they ask. While the first line of that card is off screen and the team works, one line above the reply box stands for it (`stands.ts`): “3 of 7 tasks done. Backend and Frontend are at work”. It unfolds to the tasks that are being worked on or checked, ask you, wait at a limit, failed or are stopped, in the order of the plan, with a way to the whole card. It is folded at first, and keeps your choice for that chat. What needs you is not said there: the question stands above it, and in a low pane, where the open list takes all the room, the list folds for a question that is new. Once the team stops, the line is the one for Continue. The design is in `design/chat-in-reach.md`.
+
 **Mixing agents.** The lead chooses from those that are installed, signed in and possible here. The card shows the others in grey with the reason.
 
 | | Lacks | So |
@@ -158,7 +160,7 @@ A **reviewer** only reads, in the same closed sandbox as a look (section 2), wha
 
 **One limit** for the chat and its team. It follows the chat: without a limit there the card has “No limit” chosen, with $10 to choose beside it; with one, that one is chosen. An amount on the card is for all that the chat and its team use, also before the team, so it is the number that you see from then on. One that the chat already used cannot be chosen. The engine adds up after every report of use. At the limit all turns stop and one card asks. A turn can go a little over it, because agents report late. When a model has no known price, the card says that the amount does not cover it. The rules against circles then still hold.
 
-**Stop** in the chat stops the lead, all workers and the queue. Continue goes on with everything that was cut off. In the tab with the messages one worker can be stopped, and the lead hears that.
+**Stop** in the chat stops the lead, all workers and the queue. Continue goes on with everything that was cut off, also after you asked the lead something. In the tab with the messages one worker can be stopped, and the lead hears that.
 
 **Rewind** does not work while the team works. Many copies would have to go back to moments that do not match, so a stopped team goes as a whole or not at all: back to before its plan, or an earlier message. Its tasks and messages go with it, and the undo brings all of it back, still stopped. After the end a rewind works as in any chat, and takes the team with it only from before the plan; a team before it is then on the board again.
 

@@ -37,11 +37,13 @@ export function useStickyScroll(isBusy: boolean) {
     if (!view || !content.current) return;
     let last = view.scrollTop;
     let height = view.scrollHeight;
-    // When something goes away the view can get too short for where it was, and the browser moves it up to
-    // the new end. That is not the user, also when more has come below it before we hear of it.
+    // When something goes away the view can get too short for where it was, also for a moment within one
+    // change, and the browser moves it up. That is not the user, also when more has come below since: back to the end.
+    // Who scrolls up with the wheel is not at the end any more, and stays where they are.
     const losses = new MutationObserver((changes) => {
       if (!isAtEnd.current || !changes.some(({ removedNodes }) => removedNodes.length > 0)) return;
-      if (view.scrollHeight - view.scrollTop - view.clientHeight <= 1) last = Math.min(last, view.scrollTop);
+      if (view.scrollTop < last) view.scrollTop = view.scrollHeight;
+      last = view.scrollTop;
     });
 
     const onScroll = () => {
@@ -64,6 +66,15 @@ export function useStickyScroll(isBusy: boolean) {
       last = view.scrollTop;
     };
 
+    // Something took the user to a place further back. The way to the end is there then, also when nothing is new.
+    const onJump = () => {
+      if (view.scrollHeight - view.scrollTop - view.clientHeight <= 1) return;
+      isAtEnd.current = false;
+      last = view.scrollTop;
+      setNew(true);
+    };
+
+    view.addEventListener('jumped', onJump);
     view.addEventListener('scroll', onScroll, { passive: true });
     view.addEventListener('wheel', onWheel, { passive: true });
     const sizes = new ResizeObserver(follow);
@@ -72,6 +83,7 @@ export function useStickyScroll(isBusy: boolean) {
     losses.observe(content.current, { childList: true, subtree: true });
     follow();
     return () => {
+      view.removeEventListener('jumped', onJump);
       view.removeEventListener('scroll', onScroll);
       view.removeEventListener('wheel', onWheel);
       sizes.disconnect();

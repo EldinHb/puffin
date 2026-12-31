@@ -1,3 +1,5 @@
+import { focusInside } from '../lib/focus.ts';
+import { inStands, unfoldTeam } from '../chat/stands.ts';
 import { foldAsks } from '../chat/Asks.tsx';
 import { isEditingText } from '../lib/focus.ts';
 import { flash } from '../lib/motion.ts';
@@ -43,6 +45,13 @@ const buttonFor = (letter: string, inside: Element | null) => (/^[a-z1-9]$/.test
 
 /** The same letters on a card above a reply box, while the focus is there. */
 export function onAsksKey(event: KeyboardEvent): boolean {
+  if (event.key === 'Escape' && !event.metaKey && !event.ctrlKey && !event.altKey && document.activeElement?.closest('.stands')) {
+    const { about, id } = activeTab();
+    if (about) unfoldTeam(about, false);
+    inStands.set(null);
+    focusInside(id);
+    return true;
+  }
   const asks = document.activeElement?.closest('.asks');
   if (!asks || event.metaKey || event.ctrlKey || event.altKey) return false;
   if (event.key === 'Escape') {

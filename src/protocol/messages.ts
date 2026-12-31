@@ -198,8 +198,18 @@ export const requests = {
   sendWaitingNow: { params: z.strictObject({ chatId: id, messageId: id }), result: nothing },
   /** Sends what is still waiting after a turn was stopped or failed. */
   sendWaiting: { params: z.strictObject({ chatId: id }), result: nothing },
-  /** Goes on after a turn that was stopped or failed. */
+  /**
+   * Goes on after a turn that was stopped or failed: the last one, or the earlier one that `unfinishedTurn` gives, such
+   * as when the user asked something after stopping. A stopped team goes on too. Refused with "nothing-to-continue"
+   * when there is neither, and after `dismissContinue`.
+   */
   continueChat: { params: z.strictObject({ chatId: id }), result: nothing },
+  /**
+   * The user does not want to go on with this turn, the one that `unfinishedTurn` gives. It is kept with the chat
+   * (`turn.continueDismissed`), so it holds in every window. Once more for the same turn is no error. Refused with
+   * "nothing-to-continue" for another turn. A stopped team keeps its own Continue.
+   */
+  dismissContinue: { params: z.strictObject({ chatId: id, turnId: id }), result: nothing },
   /**
    * For chats that stand still because their agent is at its limit: they go on by themselves when that is over, or with
    * `isOn: false` no longer. Each names the turn that ended there, so that it counts once. What cannot is in `refused`, and stays as it was.

@@ -1,6 +1,8 @@
 import { ANOTHER, LIKE_CHAT, Strength, type Agent, type AgentModel, type Specialist, type SpecialistDraft } from '../../protocol/index.ts';
-import type { AgentShape } from '../components/Mark.tsx';
 import type { IconName } from '../icons/icons.ts';
+
+/** The shapes that agents have, each its own. */
+export type AgentShape = 'a' | 'b' | 'c' | 'd';
 
 // How a specialist looks, and what its choices are called.
 

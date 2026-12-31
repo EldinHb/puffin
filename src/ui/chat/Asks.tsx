@@ -13,10 +13,10 @@ import { attempt, goToAsk, keepInView, sendReply } from './actions.ts';
 import { AnsweringContext, useTyped, type Answering } from './answering.ts';
 import { Approval, Limit, Question } from './Ask.tsx';
 import { Gist } from './Exact.tsx';
-import { askRows, inAsks, isElsewhere, outOfView, unfold, unfolded, type AskRow } from './asks.ts';
+import { askRows, inAsks, isElsewhere, outOfView, unfold, unfolded, type AskRow, type Out } from './asks.ts';
 import { askerOf } from '../team/members.ts';
 
-const NONE: string[] = [];
+const NOWHERE: Out = {};
 const answering: Answering = { isInbox: false, hasKeys: true, give: async (chatId, work) => void (await attempt(chatId, work)) };
 
 const textOf = ({ item, kept }: AskRow) => (kept ? kept.text : item.kind === 'approval' ? item.title : nameOfItem(item));
@@ -26,11 +26,11 @@ const labelOf = ({ isNeeded, kept }: AskRow) => (kept ? 'Kept' : isNeeded ? 'Nee
 export function Asks({ tabId, chat }: { tabId: string; chat: ChatState }) {
   const chatId = chat.chat.id;
   const rows = askRows(chat);
-  const out = useStore(outOfView, (all) => all[chatId] ?? NONE);
+  const out = useStore(outOfView, (all) => all[chatId] ?? NOWHERE);
   const isHeld = useStore(inAsks, (id) => id === chatId);
-  const first = rows.find(({ id }) => out.includes(id)) ?? (isHeld ? rows[0] : undefined);
+  const first = rows.find(({ id }) => id in out) ?? (isHeld ? rows[0] : undefined);
   useNews(tabId, chat, rows, first !== undefined);
-  return first ? <Strip tabId={tabId} chat={chat} rows={rows} first={first} /> : null;
+  return first ? <Strip tabId={tabId} chat={chat} rows={rows} first={first} out={out} /> : null;
 }
 
 /** A screen reader hears a new question once, when the user is with this chat. And a new one is a line: only the user makes that a card. */
@@ -45,7 +45,7 @@ function useNews(tabId: string, { chat: { id: chatId }, loaded }: ChatState, row
   }, [tabId, chatId, loaded, rows, isShown]);
 }
 
-function Strip({ tabId, chat, rows, first }: { tabId: string; chat: ChatState; rows: AskRow[]; first: AskRow }) {
+function Strip({ tabId, chat, rows, first, out }: { tabId: string; chat: ChatState; rows: AskRow[]; first: AskRow; out: Out }) {
   const chatId = chat.chat.id;
   const isOpen = useStore(unfolded, (all) => all.includes(chatId));
   const [chosen, setChosen] = useState({ id: first.id, place: rows.indexOf(first) });
@@ -123,7 +123,7 @@ function Strip({ tabId, chat, rows, first }: { tabId: string; chat: ChatState; r
             <b>{labelOf(row)}:</b> {!row.kept && row.item.kind === 'approval' ? <Gist item={row.item} /> : <bdi>{textOf(row)}</bdi>}
           </span>
           {rows.length > 1 && <small>{rows.length} open</small>}
-          <Icon name={isElsewhere(row) ? 'arrow_upward' : 'keyboard_arrow_down'} className={isElsewhere(row) ? undefined : 'up'} />
+          <Icon name={isElsewhere(row) ? (out[row.id] === 'down' ? 'arrow_downward' : 'arrow_upward') : 'keyboard_arrow_down'} className={isElsewhere(row) ? undefined : 'up'} />
         </button>
       )}
     </section>

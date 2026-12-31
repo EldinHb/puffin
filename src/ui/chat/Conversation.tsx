@@ -1,18 +1,19 @@
 import { memo, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import type { ChatState, Item, Problem, StepItem, TextItem, Turn } from '../../protocol/index.ts';
 import { isUnhurried, sourcesOf, teamAsks, waitsForUser } from '../../protocol/index.ts';
-import { request, useEngine } from '../client.ts';
+import { useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { markSeen } from '../lib/motion.ts';
 import { withoutFix } from '../lib/problems.ts';
 import { useStore } from '../lib/store.ts';
+import { studioOf } from '../studio/studio.ts';
 import { PullRequestCard, ReviewCard } from '../plugins/git/Cards.tsx';
 import { CameIn, Round, WatchCard } from '../plugins/git/WatchCards.tsx';
 import { FromTeam, TeamStopped } from '../team/AtWork.tsx';
 import { Look } from '../team/Look.tsx';
 import { askerOf } from '../team/members.ts';
 import { TeamProposal } from '../team/Proposal.tsx';
-import { attempt, problems } from './actions.ts';
+import { goingOn, goOn, problems } from './actions.ts';
 import { Allowed, Approval, AskedRepository, Limit, Plan, Question } from './Ask.tsx';
 import { GoesOn, WaysOn } from './AtLimit.tsx';
 import { askRows, useOnScreen, wanted } from './asks.ts';
@@ -23,12 +24,13 @@ import { Markdown } from './markdown/Markdown.tsx';
 import { Notice } from './Notice.tsx';
 import { Result } from './Result.tsx';
 import { useReplaced } from './replaced.ts';
-import { rewind, undoRewind } from './results.ts';
+import { dealings, rewind, undoRewind } from './results.ts';
 import { Saved } from './Saved.tsx';
 import { PointedNote } from './PointedNote.tsx';
 import { SentFiles } from './Files.tsx';
 import { RepliesTo } from './RepliesTo.tsx';
 import { SentLinks } from './Linked.tsx';
+import { askedIn, openResultOf, workOf } from './stands.ts';
 import { isAfter, isAtWork, otherModels, saidIn, turnsOf, whyUnanswered, type TurnView } from './turns.ts';
 import { useStickyScroll } from './useStickyScroll.ts';
 import { Work } from './Work.tsx';
@@ -47,6 +49,7 @@ export interface ConversationHandle {
 export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNew: boolean; ref: Ref<ConversationHandle> }) {
   const { scroller, content, toEnd, holdPlace, hasNew } = useStickyScroll(isAtWork(chat));
   useImperativeHandle(ref, () => ({ toEnd }));
+  const [stableToEnd] = useState(() => toEnd); // It only reads refs, and a turn is not drawn again for it.
   const views = turnsOf(chat);
   const isAlone = chat.chat.byItself !== undefined;
   // The copies of a team cannot go back together to a moment within it. One that has to go on goes as a whole.
@@ -54,7 +57,6 @@ export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNe
   const teamTurn = team?.state === 'stopped' && chat.items.find(({ id }) => id === team.itemId)?.turnId;
   const lastBefore = teamTurn ? chat.turns.find(({ id }) => id === teamTurn)?.number : undefined;
   const asked = teamAsks(chat);
-  const isAtLimit = chat.items.some((item) => item.kind === 'limit' && item.state === 'open');
   const canRewind = !isAlone && !isAtWork(chat) && chat.chat.repositories.some(({ worktree }) => worktree);
   // The ids as one text, so that no turn is drawn again while they stay the same.
   const kept = isAlone ? null : (chat.chat.inView ?? []).map(({ itemId }) => itemId).join(' ');
@@ -66,9 +68,15 @@ export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNe
 
   // What the user goes to can be further back than what is drawn.
   const target = useStore(wanted, (one) => (one?.chatId === chat.chat.id ? one.itemId : null));
-  const targetAt = target ? views.findIndex(({ items }) => items.some(({ id }) => id === target)) : -1;
+  const targetAt = target ? views.findIndex(({ turn, items }) => target === `${turn.id}-end` || items.some(({ id }) => target === id || target.startsWith(`${id}-`))) : -1;
   if (targetAt >= 0 && targetAt < hidden) setHidden(targetAt);
-  useOnScreen(chat.chat.id, isAlone ? [] : askRows(chat).map(({ id }) => id), hidden, scroller);
+  // What can be accepted, and where Continue stands. The line above the reply box says the same while it is off screen.
+  const resultId = openResultOf(chat)?.id;
+  const isRefused = useStore(dealings, (all) => Boolean(resultId && all[resultId]?.problem));
+  const isPlugin = useEngine((state) => studioOf(chat.chat.id, state) !== undefined);
+  const { team: working, result, stop } = workOf(chat, isPlugin, isRefused);
+  const reach = [working?.place, result?.place, stop?.place].filter((id) => id !== undefined);
+  useOnScreen(chat.chat.id, isAlone ? [] : [...askRows(chat).map(({ id }) => id), ...reach], hidden, scroller);
 
   // What a way back did, and how to undo it, stands at the end.
   const { rewoundAt } = chat.chat;
@@ -107,12 +115,12 @@ export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNe
         <div className="col" ref={content}>
           <div ref={top} />
           {views.slice(hidden).map((view, index, shown) => (
-            <TurnBlock key={view.turn.id} view={view} canContinue={!isAlone && index === shown.length - 1} canRewind={canRewind && (lastBefore === undefined || view.turn.number <= lastBefore)} kept={kept} />
+            <TurnBlock key={view.turn.id} view={view} isLast={!isAlone && index === shown.length - 1} canContinue={stop?.turnId === view.turn.id} goesOnWith={goesOnWith(chat, view.turn, views[hidden + index - 1]?.turn)} canRewind={canRewind && (lastBefore === undefined || view.turn.number <= lastBefore)} kept={kept} toEnd={stableToEnd} />
           ))}
           {asked.map((item) => (
             <Approval key={item.id} item={item} unanswered="" from={askerOf(chat, item)} />
           ))}
-          {team?.state === 'stopped' && chat.turns.at(-1)?.state === 'done' && !isAtLimit && <TeamStopped chatId={chat.chat.id} />}
+          {stop && stop.turnId === null && <TeamStopped chatId={chat.chat.id} toEnd={stableToEnd} />}
           {rewoundAt !== null && <Rewound key={rewoundAt} chatId={chat.chat.id} at={rewoundAt} />}
           {replaced && (
             <div className="msg">
@@ -147,9 +155,16 @@ const keysOf = (views: TurnView[]) =>
 /** What the user decides about it is still to come, and enters then. */
 const isOpen = (item: Item) => waitsForUser(item) || isUnhurried(item) || ((item.kind === 'limit' || item.kind === 'pull-request' || item.kind === 'review' || item.kind === 'watch') && item.state === 'open') || (item.kind === 'result' && (item.state === 'open' || item.state === 'partly-accepted'));
 
-const TurnBlock = memo(function TurnBlock({ view: { turn, items }, canContinue, canRewind, kept }: { view: TurnView; canContinue: boolean; canRewind: boolean; kept: string | null }) {
+/** What a turn that goes on with earlier work says first, when there was talk in between. */
+function goesOnWith({ items }: ChatState, { continues }: Turn, before: Turn | undefined): string | null {
+  if (!continues || before?.id === continues || before?.continues === continues) return null;
+  const words = askedIn(items, continues);
+  return words ? `Goes on with “${words.length > 80 ? `${words.slice(0, 80).trimEnd()}…` : words}”.` : 'Goes on with what was stopped.';
+}
+
+const TurnBlock = memo(function TurnBlock({ view: { turn, items }, isLast, canContinue, goesOnWith, canRewind, kept, toEnd }: { view: TurnView; isLast: boolean; canContinue: boolean; goesOnWith: string | null; canRewind: boolean; kept: string | null; toEnd: () => void }) {
   const all = items.filter((item): item is StepItem => item.kind === 'step');
-  const doings = all.filter((step) => isTold(step) && (canContinue || step.title !== NOT_SENT));
+  const doings = all.filter((step) => isTold(step) && (isLast || step.title !== NOT_SENT));
   const steps = all.filter((step) => !isTold(step));
   const first = canRewind && turn.startedBy !== 'team' && items.find((item) => item.kind === 'text' && item.from === 'user');
   const isWatched = turn.startedBy === 'watch';
@@ -159,6 +174,13 @@ const TurnBlock = memo(function TurnBlock({ view: { turn, items }, canContinue, 
   const writing = turn.state === 'working' ? items.at(-1)?.id : undefined;
   return (
     <div className="turn">
+      {goesOnWith && (
+        <Entering as="div" kind="rise" className="msg" id={`${turn.id}-goes-on`}>
+          <p className="dim">
+            <Icon name="play_arrow" /> {goesOnWith}
+          </p>
+        </Entering>
+      )}
       {isWatched && <CameIn items={items} />}
       {told && told.kind === 'text' && <FromTeam item={told} />}
       {/* What the user wrote while a turn of a team went on stands where the agent got it. */}
@@ -177,7 +199,7 @@ const TurnBlock = memo(function TurnBlock({ view: { turn, items }, canContinue, 
       {doings.map((step) => (
         <Told key={step.id} step={step} />
       ))}
-      {(turn.state === 'failed' || (turn.state === 'stopped' && turn.stoppedBy !== 'limit') || unseenIn(turn)) && <Ending turn={turn} canContinue={canContinue} isWatched={isWatched} />}
+      {(canContinue || turn.state === 'failed' || (turn.state === 'stopped' && turn.stoppedBy !== 'limit') || unseenIn(turn)) && <Ending turn={turn} isLast={isLast} canContinue={canContinue} isWatched={isWatched} toEnd={toEnd} />}
       {turn.state === 'done' && turn.isUnseen && <Unseen steps={steps} />}
     </div>
   );
@@ -277,13 +299,14 @@ function Unseen({ steps }: { steps: StepItem[] }) {
 }
 
 /** How a turn ended that did not finish, with the way to go on. */
-function Ending({ turn, canContinue, isWatched }: { turn: Turn; canContinue: boolean; isWatched: boolean }) {
+function Ending({ turn, isLast, canContinue, isWatched, toEnd }: { turn: Turn; isLast: boolean; canContinue: boolean; isWatched: boolean; toEnd: () => void }) {
   const wrong = turn.state === 'failed' ? turn.problem : unseenIn(turn);
-  const problem = wrong && isWatched ? { ...wrong, fix: null } : wrong; // There the card says how to go on.
+  const isLeft = turn.continueDismissed === true;
+  const isOnItsWay = useStore(goingOn, (all) => all.includes(turn.chatId)) || undefined;
+  const problem = wrong && (isWatched || isLeft) ? { ...wrong, fix: null } : wrong; // There the card says how to go on, or the user does not want to.
   const goesOn = useEngine((state) => state.chats.get(turn.chatId)?.chat.goesOn);
   const agentId = useEngine((state) => state.chats.get(turn.chatId)?.chat.agentId);
   const isAtLimit = problem?.code === 'agent-at-limit' && agentId !== undefined;
-  const goOn = () => attempt(turn.chatId, () => request('continueChat', { chatId: turn.chatId }));
   return (
     <Entering as="div" kind="rise" className="msg" id={`${turn.id}-end`}>
       {turn.state === 'stopped' && turn.stoppedBy !== 'limit' && (
@@ -297,11 +320,13 @@ function Ending({ turn, canContinue, isWatched }: { turn: Turn; canContinue: boo
           <Icon name="check" /> Puffin has looked since then. The result has all of the work.
         </p>
       )}
-      {canContinue && isAtLimit && (goesOn?.turnId === turn.id ? <GoesOn chatId={turn.chatId} goesOn={goesOn} /> : <WaysOn chats={[{ chatId: turn.chatId, turnId: turn.id }]} agentId={agentId} until={problem.until} canTry />)}
-      {canContinue && !isAtLimit && (
-        <button type="button" className="tonal" onClick={() => void goOn()}>
-          Continue
-        </button>
+      {isLast && isAtLimit && (goesOn?.turnId === turn.id ? <GoesOn chatId={turn.chatId} goesOn={goesOn} /> : <WaysOn chats={[{ chatId: turn.chatId, turnId: turn.id }]} agentId={agentId} until={problem.until} canTry />)}
+      {canContinue && (
+        <div className="row" data-reach={`${turn.id}-end`}>
+          <button type="button" className="tonal" aria-disabled={isOnItsWay} onClick={() => void goOn(turn.chatId, toEnd)}>
+            Continue
+          </button>
+        </div>
       )}
     </Entering>
   );

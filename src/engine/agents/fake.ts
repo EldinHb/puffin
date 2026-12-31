@@ -10,7 +10,7 @@ import { spawnRecorded } from '../leftovers.ts';
 import type { ScriptedCopies } from '../scripted-copies.ts';
 import { FakeTeam, withoutMarks } from './fake-team.ts';
 import { atLimit } from './subscription.ts';
-import { ADDRESS_REASON, HAS_OWN_AUTO, MODES, SENDS_REASON, type AgentAdapter, type Answered, type Ask, type Step, type TurnEvents, type TurnInput } from './agent.ts';
+import { ADDRESS_REASON, GO_ON_EARLIER, HAS_OWN_AUTO, MODES, SENDS_REASON, type AgentAdapter, type Answered, type Ask, type Step, type TurnEvents, type TurnInput } from './agent.ts';
 
 /** While a file with this name is in the data folder, where the engine runs, nobody is signed in. */
 const SIGNED_OUT = 'signed-out';
@@ -239,6 +239,7 @@ export class FakeAgent implements AgentAdapter {
 
     if (prompt === null && team?.role === 'worker') prompt = 'Go on with your task.';
     if (prompt === null) return say('I picked up where I was. Everything is finished now.');
+    if (prompt.includes(GO_ON_EARLIER)) return say('I go on with what was stopped earlier. Everything is finished now.');
     if (prompt.startsWith('The user answers your question:')) return say('Then I change that now.');
     const asks = (word: string) => prompt.toLowerCase().includes(word);
 

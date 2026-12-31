@@ -542,6 +542,16 @@ export const Turn = z.object({
    * "team": a task or messages of other agents in a team, so the first text is not from the user.
    */
   startedBy: z.enum(['user', 'watch', 'puffin', 'team']).optional(),
+  /**
+   * It began without a message, with Continue: the turn that was stopped or failed and that it goes on with. After one
+   * Continue on another, the first of them, which has the words of the user. Not there on turns from before Puffin wrote it down.
+   */
+  continues: id.optional(),
+  /**
+   * The user does not want to go on with this turn, which was stopped or failed (`dismissContinue`). Kept with the turn,
+   * so that it also holds when a rewind makes it the newest one again. Another that stops later is offered.
+   */
+  continueDismissed: z.boolean().optional(),
   /** The code as it was before this turn. */
   checkpointId: id.nullable(),
   /**
@@ -728,6 +738,8 @@ export const LimitItem = z.object({
   state: z.enum(['open', 'answered']),
   /** The new limit, or `none` to go on without one. Null when the user stopped here. */
   raisedTo: z.union([z.number(), z.literal('none')]).nullable(),
+  /** It came when the user chose Continue, so a higher limit goes on with that. */
+  isForContinue: z.boolean().optional(),
 });
 export type LimitItem = z.infer<typeof LimitItem>;
 
@@ -941,6 +953,11 @@ export const ResultItem = z.object({
    * threw it away. Say so, also when it is brought back. While the team is only stopped, its tasks say it themselves.
    */
   missing: z.array(z.string()).optional(),
+  /**
+   * How the tests left each copy that the chat may change, as a git tree. A later turn that finds the copies like that
+   * changed nothing, although the tests wrote something there. Only for the engine.
+   */
+  asTested: z.array(z.object({ repositoryId: id, tree: z.string() })).optional(),
 });
 export type ResultItem = z.infer<typeof ResultItem>;
 

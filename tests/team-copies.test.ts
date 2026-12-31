@@ -156,6 +156,18 @@ test('two workers in their own copies make one result, on top of what the chat h
   expect([read('three.txt'), git('log', '--format=%s').split('\n').length]).toEqual(['lead\none\ntwo\nb\n', 2]);
 });
 
+test('a question after a finished team leaves its result as it is, to be accepted', async () => {
+  const { client, projectId } = await openProject();
+  const team = await together(client, projectId, { One: 'echo one > one.txt', Two: 'echo two > two.txt' });
+  await isDone(team);
+  await eventually(() => expect(result(team).state).toBe('open'));
+  const before = result(team);
+  await team.say('true');
+  expect(result(team)).toEqual(before);
+  expect(await accept(team)).toMatchObject({ ok: true });
+  expect([read('one.txt'), read('two.txt')]).toEqual(['one\n', 'two\n']);
+});
+
 test('what clashes comes back to the one who was later, with markers, and is not taken in with them', async () => {
   const { client, projectId } = await openProject();
   const { closed, open } = gate();

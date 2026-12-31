@@ -44,6 +44,8 @@ const UNSEEN_IN_PART = new ProblemError('outdated', UNSEEN.message, 'Send a mess
 const UNPUT = new ProblemError('outdated', 'The copy of this chat is not as this result says yet, because Puffin could not put its files in place.', 'Bring the result up to date. Then look at it again.');
 const UNPUT_IN_PART = new ProblemError('outdated', UNPUT.message, 'Send a message. Puffin tries it again first.');
 const isAboutUnseen = (problem: Problem | null) => problem?.message === UNSEEN.message || problem?.message === UNPUT.message;
+/** Why tests are ended when Puffin is about to change the copies itself. How they then are says nothing about the tests. */
+const CHANGES = 'Puffin changes the copies';
 
 /** Whether the card has these files already. An engine that was cut off can have kept them without telling the card. */
 const isShown = (result: ResultItem, made: Finished) => {
@@ -55,6 +57,10 @@ const isShown = (result: ResultItem, made: Finished) => {
 export class Results {
   /** By chat. */
   private readonly testing = new Map<string, AbortController>();
+  /** By chat: over when its tests are, and it is written down how they left the copies. */
+  private readonly ending = new Map<string, Promise<unknown>>();
+  /** The test runs that began on copies that held what the card says. Only those tell how tests leave them. */
+  private readonly ofCard = new WeakSet<AbortController>();
 
   constructor(
     private readonly store: Store,
@@ -99,6 +105,8 @@ export class Results {
     }
     const last = this.last(turn.chatId);
     const before = last?.state === 'open' || last?.state === 'partly-accepted' ? last : undefined;
+    /** What the card still offers: of one that is accepted in part, the rest. */
+    const offered = before && { ...before, repositories: before.repositories.filter(({ accepted }) => !accepted) };
     const messageOf = ({ repositoryId, message }: Finished['repositories'][number]) =>
       messages.get(repositoryId) ?? message ?? (before?.repositories.find((one) => one.repositoryId === repositoryId && !one.accepted)?.message || this.subjectFor(turn));
     // The work of before is in it too, so its name is still about this.
@@ -114,11 +122,15 @@ export class Results {
       }
     };
     // From here on nobody looks again, so that is stored in one step with what the card says.
-    if (before?.state === 'open' && repositories.length && !made.isNew && isShown(before, made)) {
+    // One that is accepted in part and says that it lacks work says too that the next result has it.
+    const canStay = before?.state === 'open' || (before?.state === 'partly-accepted' && !isAboutUnseen(before.problem) && !this.isBehind(turn.chatId));
+    // With copies that are as the tests left them, nothing needs to be left: the tests can have taken all of it away.
+    if (canStay && (made.isAsTested || (repositories.length && !made.isNew && isShown(offered!, made)))) {
+      const isOutOfDate = before.state === 'open' && isAboutUnseen(before.problem);
       this.store.write(() => {
         sayLeft([]);
         this.setSeen(turn.chatId);
-        if (messages.size || isAboutUnseen(before.problem)) this.store.putItem({ ...before, problem: isAboutUnseen(before.problem) ? this.troubleOf(before) : before.problem, repositories: before.repositories.map((one) => ({ ...one, message: messages.get(one.repositoryId) ?? one.message })), ...named });
+        if (messages.size || isOutOfDate) this.store.putItem({ ...before, problem: isOutOfDate ? this.troubleOf(before) : before.problem, repositories: before.repositories.map((one) => ({ ...one, message: (!one.accepted && messages.get(one.repositoryId)) || one.message })), ...named });
       });
       await this.markSaid(chat, turn, made);
       return false;
@@ -221,8 +233,8 @@ export class Results {
     return subjectFrom(chat.title);
   }
 
-  /** Runs the tests of the repositories in the open result, unless they already ran. */
-  test(chatId: string) {
+  /** Runs the tests of the repositories in the open result, unless they already ran. `isAsCard`: the copies hold what it says, and nothing else. */
+  test(chatId: string, isAsCard = false) {
     const result = this.open(chatId);
     const copies = this.store.chat(chatId)?.repositories;
     if (!result || !copies || result.repositories.some(({ clashes }) => clashes?.length)) return;
@@ -234,20 +246,38 @@ export class Results {
     if (!runs.length) return;
     const stop = new AbortController();
     this.testing.set(chatId, stop);
+    if (isAsCard) this.ofCard.add(stop);
     this.store.write(() => {
       for (const { repositoryId, command } of runs) this.putTests(result.id, repositoryId, { command, state: 'running', output: '' });
     });
+    let left = runs.length;
     const each = runs.map(async ({ repositoryId, command, copy, inSandbox }) => {
       const { hasWorked, output } = await this.copies.run(copy, command, inSandbox, stop.signal).catch((error: unknown) => {
         if (!stop.signal.aborted) logFault('running the tests', error);
         return { hasWorked: false, output: 'The command could not be run.' };
       });
-      if (!stop.signal.aborted && this.store.isOpen) this.putTests(result.id, repositoryId, { command, state: hasWorked ? 'passed' : 'failed', output: output.slice(-KEPT_OUTPUT) });
+      const hasEnded = !stop.signal.aborted;
+      // With the last one, and in one step with what it says, so that the card is whole when it says that the tests are done.
+      const asTested = --left === 0 && this.ofCard.has(stop) && stop.signal.reason !== CHANGES && this.store.isOpen ? await this.copies.trees(this.store.chat(chatId)!) : null;
+      // Puffin can have begun to change the copies meanwhile. The card can be another one by now.
+      if (!this.store.isOpen || stop.signal.reason === CHANGES) return;
+      this.store.write(() => {
+        if (hasEnded) this.putTests(result.id, repositoryId, { command, state: hasWorked ? 'passed' : 'failed', output: output.slice(-KEPT_OUTPUT) });
+        const item = asTested && this.store.item(result.id);
+        if (item && item.kind === 'result') this.store.putItem({ ...item, asTested });
+      });
     });
-    void Promise.allSettled(each).then((ends) => {
+    const ended = Promise.allSettled(each).then((ends) => {
       if (this.testing.get(chatId) === stop) this.testing.delete(chatId);
+      if (this.ending.get(chatId) === ended) this.ending.delete(chatId);
       for (const end of ends) if (end.status === 'rejected') logFault('storing the tests', end.reason);
     });
+    this.ending.set(chatId, ended);
+  }
+
+  /** Waits for tests that were ended. Until then they can write in the copies. */
+  async testsOver(chatId: string): Promise<void> {
+    await this.ending.get(chatId);
   }
 
   private putTests(id: string, repositoryId: string, tests: TestRun) {
@@ -267,9 +297,14 @@ export class Results {
     }
   }
 
-  /** From here on the copies may change. */
-  endTests(chatId: string) {
-    this.testing.get(chatId)?.abort();
+  private isTestingCard(chatId: string): boolean {
+    const run = this.testing.get(chatId);
+    return run !== undefined && this.ofCard.has(run);
+  }
+
+  /** From here on the copies may change. `isByPuffin`: Puffin itself changes them, and not only an agent that begins. */
+  endTests(chatId: string, isByPuffin = true) {
+    this.testing.get(chatId)?.abort(isByPuffin ? CHANGES : undefined);
     this.testing.delete(chatId);
     const result = this.last(chatId);
     if (!result || testsOf(result) !== 'running') return;
@@ -279,7 +314,7 @@ export class Results {
 
   /** The agent goes on, so what was thrown away stays away. */
   goOn(chatId: string) {
-    this.endTests(chatId);
+    this.endTests(chatId, false);
     const result = this.last(chatId);
     if (result?.canBringBack) this.store.putItem({ ...result, canBringBack: false });
   }
@@ -397,6 +432,7 @@ export class Results {
     if (this.isBehind(chatId)) throw UNSEEN;
     if (last?.state === 'partly-accepted') throw UNFINISHED;
     let isMoved = false;
+    const isAsCard = this.isTestingCard(chatId);
     const buildsOn = await this.change(chatId, () => this.copies.stand(withBranches(this.store, this.store.chat(chatId)!), places, (to) => {
       isMoved = true;
       const chat = this.store.chat(chatId)!;
@@ -408,7 +444,7 @@ export class Results {
     }));
     // Nothing that it would look at changed.
     if (isMoved) await this.carryOut(chatId);
-    else this.test(chatId);
+    else this.test(chatId, isAsCard);
     return buildsOn;
   }
 
@@ -438,7 +474,7 @@ export class Results {
     // First the user sees what is in it.
     if (this.isBehind(id.chatId) || isAboutUnseen(open.problem)) {
       await this.change(id.chatId, () => this.refresh(id, 'engine'));
-      this.test(id.chatId);
+      this.test(id.chatId, true);
       return null;
     }
     const clashes = await this.change(id.chatId, (chat) => this.copies.update(chat, () => this.toShow(id.chatId)));
@@ -457,7 +493,7 @@ export class Results {
     const chat = this.store.chat(id.chatId)!;
     const made = await this.copies.finish(chat, this.store.turns(id.chatId).find((turn) => turn.id === id.turnId)!, by).catch((error: unknown) => {
       // The copy can hold something else by now than the result shows.
-      if (!(error instanceof ProblemError) && this.store.isOpen) this.store.putItem({ ...this.find(id), problem: (this.isPut(id.chatId) ? UNSEEN : UNPUT).problem });
+      if (!(error instanceof ProblemError) && this.store.isOpen) this.store.putItem({ ...this.find(id), problem: (this.isPut(id.chatId) ? UNSEEN : UNPUT).problem, asTested: undefined });
       throw error;
     });
     // In one step: otherwise nobody looks again after a crash in between, and the card stays as it was.
@@ -469,7 +505,7 @@ export class Results {
   }
 
   private putCard(result: ResultItem, made: Finished, by: 'engine' | 'user') {
-    if (!made.isNew && by === 'engine' && isShown(result, made)) {
+    if (by === 'engine' && (made.isAsTested || (!made.isNew && isShown(result, made)))) {
       this.store.putItem({ ...result, problem: this.clashIn(result.repositories) }); // With its tests, which are still true.
       return;
     }
@@ -478,14 +514,15 @@ export class Results {
     // Nothing changed in why an Accept was refused, when the copy only has what the user did.
     const before = by === 'user' && !this.clashIn(result.repositories) && !isAboutUnseen(result.problem) ? result.problem : null;
     // With nothing left, the branch has all of it already.
-    this.store.putItem({ ...result, problem: this.clashIn(repositories) ?? before, ...(repositories.length ? { repositories } : { state: 'replaced' }) });
+    // How the tests left the copies was for what the card said until now.
+    this.store.putItem({ ...result, problem: this.clashIn(repositories) ?? before, asTested: undefined, ...(repositories.length ? { repositories } : { state: 'replaced' }) });
   }
 
   /** After someone changed the copies by hand. */
   async lookAgain(id: ResultId) {
     this.findOpen(id);
     await this.change(id.chatId, () => this.refresh(id, 'user'));
-    this.test(id.chatId);
+    this.test(id.chatId, true);
   }
 
   async throwAway(id: ResultId) {
@@ -565,11 +602,12 @@ export class Results {
   /** Everything but an Accept that changes a result or the copies goes through here. When it is refused, everything is as it was. */
   private async change<T>(chatId: string, work: (chat: Chat) => Promise<T>): Promise<T> {
     await this.copies.checkFinished(this.store.chat(chatId)!);
+    const isAsCard = this.isTestingCard(chatId); // Then so are the tests that begin again.
     this.endTests(chatId);
     try {
       return await work(this.store.chat(chatId)!);
     } catch (error) {
-      if (this.store.isOpen) this.test(chatId);
+      if (this.store.isOpen) this.test(chatId, isAsCard);
       throw error;
     }
   }
@@ -617,7 +655,7 @@ export class Results {
       if (!this.store.isOpen) return { isPut: false, saved: [] };
       logFault('putting files in the copies', error);
       const last = this.last(chatId);
-      if (last?.state === 'open' || last?.state === 'partly-accepted') this.store.putItem({ ...last, problem: (last.state === 'open' ? UNPUT : UNPUT_IN_PART).problem });
+      if (last?.state === 'open' || last?.state === 'partly-accepted') this.store.putItem({ ...last, problem: (last.state === 'open' ? UNPUT : UNPUT_IN_PART).problem, asTested: undefined });
       else this.tellHidden(chatId, 'Puffin could not put the files in the copy as they belong with this chat now. Your next message does that first.', false);
       return { isPut: false, saved: [] };
     }
@@ -634,9 +672,12 @@ export class Results {
     const [job] = this.store.jobs().filter((one) => one.kind === 'look' && one.chatId === chatId);
     const { isClean, command } = job?.kind === 'look' ? job : {};
     if (command && changed?.length !== 0) this.tellCommand(chatId, command, changed, id !== undefined);
+    let isAsCard = false;
     try {
-      if (id) await this.refresh(id, 'engine');
-      else if (isClean) this.setSeen(chatId);
+      if (id) {
+        await this.refresh(id, 'engine');
+        isAsCard = true;
+      } else if (isClean) this.setSeen(chatId);
       else if (command && changed?.length !== 0 && this.last(chatId)?.state === 'partly-accepted') this.markUnseen(chatId);
       else if (await this.hasHidden(chatId)) this.tellHidden(chatId, 'There is work in the copy of this chat that no result shows. Send a message. The next result has all of it.');
     } catch (error) {
@@ -647,7 +688,7 @@ export class Results {
     }
     if (!this.store.isOpen) return;
     this.store.removeJob(`look-${chatId}`);
-    this.test(chatId);
+    this.test(chatId, isAsCard);
   }
 
   /** Whether there is work without a card. */

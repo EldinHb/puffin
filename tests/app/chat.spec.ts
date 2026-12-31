@@ -86,6 +86,43 @@ test('stop, continue, and go on after a failure', async ({ garden }) => {
   await expect(view.getByRole('button', { name: 'Continue' })).toBeVisible();
 });
 
+test('what was stopped stays in reach after a question: Continue goes on with it, or it is left stopped', async ({ garden }) => {
+  const { view } = garden;
+  const line = view.getByRole('region', { name: 'Work of this chat' });
+  const inChat = view.locator('.scroll').getByRole('button', { name: 'Continue' });
+  await garden.size(1100, 700);
+  const longReply = async () => {
+    await garden.send('Give me a long reply');
+    await garden.wrote('This is the end of the long reply.');
+    await garden.finished();
+  };
+  const stop = async () => {
+    garden.holdAfter('Paragraph 1.');
+    await garden.send('Give me a long reply');
+    await garden.wrote('Paragraph 1.');
+    await view.getByRole('button', { name: 'Stop', exact: true }).click();
+    await expect(inChat).toBeVisible();
+    await expect(line).toHaveCount(0); // The button is on screen itself.
+    garden.goOn();
+  };
+  await stop();
+  await longReply();
+  await expect(line.getByRole('button', { name: /Stopped: Give me a long reply/ })).toBeVisible();
+  await line.getByRole('button', { name: 'Continue with “Give me a long reply”' }).click();
+  await garden.wrote('Everything is finished now.');
+  await expect(view.getByText('Goes on with “Give me a long reply”.')).toBeVisible();
+  await expect(garden.box).toBeFocused();
+  await expect(line).toHaveCount(0);
+  await expect(inChat).toHaveCount(0);
+
+  await stop();
+  await longReply();
+  await line.getByRole('button', { name: 'Leave it stopped' }).click();
+  await expect(line).toHaveCount(0);
+  await expect(inChat).toHaveCount(0);
+  await expect(garden.box).toBeFocused();
+});
+
 test('what was going on at a stop is not shown as done', async ({ garden }) => {
   const { view } = garden;
   await garden.send('Ask a helper for approval');

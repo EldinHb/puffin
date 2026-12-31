@@ -38,6 +38,8 @@ export interface BranchFile {
 }
 
 export interface Copies {
+  /** The files of each copy that the chat may change, as they are now. One that Puffin cannot look at is not in it. */
+  trees(chat: Chat): Promise<{ repositoryId: string; tree: string }[]>;
   /** The commands of what an agent left running in the copies of a chat, which can change files at any moment. Whoever knows it sets this. */
   stillRuns?: (chatId: string) => string[];
   /** Asks the plugin that knows it which pull request belongs to this branch now. Null when there is none. `url` is the one that the chat knows. */
@@ -219,6 +221,8 @@ export interface Finished {
   repositories: (Pick<ChangedRepository, 'repositoryId' | 'files' | 'clashes' | 'gaps' | 'skippedHooks' | 'notes'> & { message: string | null })[];
   /** False when nothing changed since the last time. */
   isNew: boolean;
+  /** Every copy is as the tests of the open result left it, on the same base. So nothing changed since, and what differs from that result the tests wrote. */
+  isAsTested?: boolean;
   /** What changed in this turn in the copies that the chat may only read. It is not in the result. */
   leftOut: { repositoryId: string; paths: string[] }[];
   /** What was in the copies before the agent began and is not in the result, with the notes about it, as far as the chat never said it. Call `markSaid` once it did. */

@@ -38,46 +38,79 @@ export const wanted = createStore<{ chatId: string; itemId: string } | null>(nul
 
 // ---- What is on screen ----
 
+/** What is not on screen, with where it is from there. */
+export type Out = Record<string, 'up' | 'down'>;
+
 /** By chat, what of it is not on screen. */
-export const outOfView = createStore<Record<string, string[] | undefined>>({});
+export const outOfView = createStore<Record<string, Out | undefined>>({});
 
 /** Not only 0 and 1, because a message can be longer than the view. */
 const STEPS = Array.from({ length: 21 }, (_, index) => index / 20);
 const FIRST_LINE = 24;
 
-/** Follows whether the first line of these is on screen. `drawn` changes when there is more to find. */
+/**
+ * Follows whether the first line of these is on screen, and for what has buttons in `data-reach` whether their lower edge is:
+ * those are what the user needs. `drawn` changes when there is more to find.
+ */
 export function useOnScreen(chatId: string, ids: string[], drawn: number, scroller: RefObject<HTMLElement | null>) {
   const key = ids.join('\n');
   useEffect(() => {
-    if (!key) return;
-    const all = key.split('\n');
-    const isOut = new Map<string, boolean>();
+    const all = key ? key.split('\n') : [];
+    const isOut = new Map<string, Out[string] | null>();
     const tell = () => {
       if (isOut.size < all.length) return;
-      const out = all.filter((id) => isOut.get(id));
+      const out: Out = Object.fromEntries(all.flatMap((id) => (isOut.get(id) ? [[id, isOut.get(id)!]] : [])));
       const before = outOfView.get()[chatId];
-      if (!before || before.join('\n') !== out.join('\n')) outOfView.set((now) => ({ ...now, [chatId]: out }));
+      if (!before || JSON.stringify(before) !== JSON.stringify(out)) outOfView.set((now) => ({ ...now, [chatId]: out }));
     };
-    const idOf = new Map<Element, string>();
+    const watched = new Map<Element, { id: string; isReach: boolean }>();
+    const look = (element: Element, view: DOMRectReadOnly, { top, bottom, height }: DOMRectReadOnly) => {
+      const { id, isReach } = watched.get(element)!;
+      const isAbove = isReach ? bottom < view.top : top < view.top - 1;
+      const isBelow = isReach ? bottom > view.bottom + 1 : top + Math.min(height, FIRST_LINE) > view.bottom + 1;
+      isOut.set(id, isAbove ? 'up' : isBelow ? 'down' : null);
+    };
+    const list = scroller.current;
+    // While the view had no room nothing was looked at, and the observer says nothing of what is out of view before and
+    // after. So all of it is looked at when the room is back.
+    const room = new ResizeObserver(() => {
+      const view = list!.getBoundingClientRect();
+      if (!view.height) return;
+      for (const element of watched.keys()) look(element, view, element.getBoundingClientRect());
+      tell();
+    });
+    if (list) room.observe(list);
     const watcher = new IntersectionObserver(
       (entries) => {
-        for (const { target, rootBounds: view, boundingClientRect: { top, height } } of entries) {
-          if (!view?.height) continue; // An open card has all the room.
-          isOut.set(idOf.get(target)!, top < view.top - 1 || top + Math.min(height, FIRST_LINE) > view.bottom + 1);
+        for (const { target, rootBounds: view, boundingClientRect } of entries) {
+          if (view?.height) look(target, view, boundingClientRect); // An open card has all the room.
         }
         tell();
       },
-      { root: scroller.current, threshold: STEPS },
+      { root: list, threshold: STEPS },
     );
     for (const id of all) {
-      const line = scroller.current?.querySelector(`[data-item="${CSS.escape(id)}"]`)?.firstElementChild;
+      const buttons = scroller.current?.querySelector(`[data-reach="${CSS.escape(id)}"]`);
+      const line = buttons ?? scroller.current?.querySelector(`[data-item="${CSS.escape(id)}"]`)?.firstElementChild;
       if (line) {
-        idOf.set(line, id);
+        watched.set(line, { id, isReach: Boolean(buttons) });
         watcher.observe(line);
-      } else isOut.set(id, true);
+      } else isOut.set(id, 'up'); // Further back than what is drawn.
     }
     tell();
-    return () => watcher.disconnect();
+    // From above the view to below it in one jump nothing comes into view, and the observer says nothing.
+    const onScroll = () => {
+      const view = scroller.current!.getBoundingClientRect();
+      if (!view.height) return;
+      for (const [element, { id }] of watched) if (isOut.get(id)) look(element, view, element.getBoundingClientRect());
+      tell();
+    };
+    list?.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      watcher.disconnect();
+      room.disconnect();
+      list?.removeEventListener('scroll', onScroll);
+    };
   }, [chatId, key, drawn, scroller]);
   useEffect(() => () => outOfView.set((now) => ({ ...now, [chatId]: undefined })), [chatId]);
 }

@@ -234,7 +234,7 @@ test('a version of an agent that Puffin tried is a step, one that it could not t
   const looks = async (name: string) => {
     for (const mode of ['light', 'dark']) {
       await garden.palette(`${mode} mode`);
-      await view.getByRole('button', { name: 'Continue' }).scrollIntoViewIfNeeded();
+      await view.locator('.scroll').getByRole('button', { name: 'Continue' }).scrollIntoViewIfNeeded();
       await garden.settled();
       expect.soft((await weakText(page)).weak, mode).toEqual([]);
       if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/${name}-${mode}.png` });

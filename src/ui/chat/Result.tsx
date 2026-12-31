@@ -286,6 +286,8 @@ function OpenResult({ item }: { item: ResultItem }) {
       )}
       <StillOpen item={item} />
       <Trouble item={item} />
+      <div data-reach={item.id}>
+      {isBusy && <p className="dim">You can accept this when the {chat?.team?.state === 'working' ? 'team' : 'agent'} is done. If it changes files again, a newer result takes its place.</p>}
       {!isBusy && (isPart || needsUpdate) && (
         <div className="row end">
           {!isPart && (
@@ -306,6 +308,7 @@ function OpenResult({ item }: { item: ResultItem }) {
         </div>
       )}
       {!isBusy && !isPart && !needsUpdate && <AcceptWays item={item} chat={chat} isReady={icon === 'result'} isWaiting={isWaiting} />}
+      </div>
     </Entering>
   );
 }

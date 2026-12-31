@@ -46,6 +46,7 @@ import {
   type TeamItem,
   type WorkerMode,
   usedBy,
+  unfinishedTurn,
   type Holdup,
   type StepItem,
   type TextItem,
@@ -58,7 +59,7 @@ import type { AgentTool, RoundFacts, ToolTurn } from '../plugin-api/index.ts';
 import { teamTools } from './agents/puffin-tools.ts';
 import { aboutAsks, aboutReply, answeredSince, askTools, forgetUndone, inOneLine, openAsks, redo, reopen, replyTo, settle, undoSince } from './asks.ts';
 import { canEndEarly } from './agents/codex-commands.ts';
-import { IN_BACKGROUND, type AgentAdapter, type Always, type Answer, type Plan, type PlanAnswer, type TeamCalls, type TurnEvents, type TurnInput, type TurnRepository } from './agents/agent.ts';
+import { GO_ON_EARLIER, IN_BACKGROUND, type AgentAdapter, type Always, type Answer, type Plan, type PlanAnswer, type TeamCalls, type TurnEvents, type TurnInput, type TurnRepository } from './agents/agent.ts';
 import { noted } from './branch-records.ts';
 import { hasOfOthers, targetsOf, withBranches, type BranchPlace } from './chat-branches.ts';
 import type { Copies, PullOf } from './copies.ts';
@@ -1197,13 +1198,34 @@ export class Chats {
     const before = this.store.lastTurn(chatId);
     if (chat.lead && (this.store.item(chat.lead.itemId)?.kind === 'look' || (before && this.isLook(before)))) throw new ProblemError('invalid', 'Your agent went on without the answer of this specialist.', 'Write to your agent when you want it to ask again.');
     if (chat.lead && this.store.chat(chat.lead.chatId)?.team?.state !== 'working') throw new ProblemError('invalid', 'The team of this agent stopped.', 'Choose Continue in the chat of the team.');
-    if (!chat.lead && this.store.lastTurn(chatId)?.state === 'done' && this.teams?.resume(chatId)) return;
-    const last = this.store.lastTurn(chatId)?.state;
-    if (last === 'done') throw new ProblemError('nothing-to-continue', 'The agent already finished.', 'Send a message instead.');
-    if (last === undefined && !chat.waiting.length) throw new ProblemError('nothing-to-continue', 'There is nothing to go on with.', 'Send a message instead.'); // All of it was rewound.
+    // A last turn that did not finish counts also where `unfinishedTurn` leaves the way on to something else: at a limit, and for a worker.
+    const isDismissed = before !== undefined && before.state !== 'done' && before.continueDismissed === true;
+    const turn = this.unfinished(chat) ?? (before?.state === 'done' || isDismissed ? undefined : before);
+    if (!turn) {
+      if (!chat.lead && this.teams?.resume(chatId)) return;
+      if (isDismissed) throw new ProblemError('nothing-to-continue', 'You dismissed going on with this.', 'Send a message instead.');
+      if (before) throw new ProblemError('nothing-to-continue', 'The agent already finished.', 'Send a message instead.');
+      if (!chat.waiting.length) throw new ProblemError('nothing-to-continue', 'There is nothing to go on with.', 'Send a message instead.'); // All of it was rewound.
+    }
     if (chat.lead) this.teams?.goesAgain(chat);
-    this.startTurn(chat, null, { startedBy: chat.lead && 'team' });
+    const isEarlier = turn !== undefined && turn.id !== before!.id;
+    // What Puffin began stays closed to Puffin's own data, also with words of the user in between.
+    const startedBy = chat.lead ? 'team' : isEarlier && this.isByPuffin(turn) ? 'puffin' : undefined;
+    this.startTurn(chat, null, { startedBy, ...(isEarlier && { said: GO_ON_EARLIER, from: turn }) });
     if (!chat.lead) this.teams?.resume(chatId);
+  }
+
+  private unfinished(chat: Chat): Turn | null {
+    return unfinishedTurn({ chat, turns: this.store.turns(chat.id), items: this.store.items(chat.id) });
+  }
+
+  dismissContinue(chatId: string, turnId: string) {
+    const chat = this.chat(chatId);
+    checkIsOfUser(chat);
+    if (this.store.turns(chatId).some((turn) => turn.id === turnId && turn.continueDismissed)) return; // Another window was first.
+    const turn = this.unfinished(chat);
+    if (turn?.id !== turnId) throw new ProblemError('nothing-to-continue', 'This is not what Continue goes on with any more.', 'Look at how the chat is now.');
+    this.store.putTurn({ ...turn, continueDismissed: true });
   }
 
   /** One that stands still because its agent is at its limit. */
@@ -1484,6 +1506,7 @@ export class Chats {
     if (limit === null) return;
     if (chat.waiting.length) this.startTurn(raised, chat.waiting);
     else if (this.store.lastTurn(chatId)?.state !== 'done') this.startTurn(raised, null);
+    else if (item.isForContinue && this.unfinished(raised)) this.continueChat(chatId); // An earlier turn than the last one.
     this.teams?.resume(chatId);
   }
 
@@ -1949,7 +1972,7 @@ export class Chats {
   }
 
   /** Stores the chat with its new turn, and lets the agent begin. Null goes on with the last turn. False when the limit comes first. */
-  private startTurn(chat: Chat, messages: WaitingMessage[] | null, { messageId, startedBy: by, said, prompt: given, commit, look = null, also }: { look?: LookTurn | null; /** Stored together with the turn. */ also?: () => void; messageId?: string; startedBy?: Turn['startedBy']; /** Text of others, for the agent. */ said?: string; /** Instead of the messages. */ prompt?: string; /** To begin on, in a clean copy. */ commit?: string } = {}): boolean {
+  private startTurn(chat: Chat, messages: WaitingMessage[] | null, { messageId, startedBy: by, said, prompt: given, commit, look = null, also, from }: { /** For Continue, when it is not the last turn that it goes on with. */ from?: Turn; look?: LookTurn | null; /** Stored together with the turn. */ also?: () => void; messageId?: string; startedBy?: Turn['startedBy']; /** Text of others, for the agent. */ said?: string; /** Instead of the messages. */ prompt?: string; /** To begin on, in a clean copy. */ commit?: string } = {}): boolean {
     // What waited at a limit stays Puffin's, and so does what never reached the agent and goes along now. Also with words
     // of the user beside it, Puffin's own data stays closed for this turn.
     const bringsPuffins = by === undefined && (messages?.some((one) => one.byPuffin) || (this.store.prompt(chat.id) !== null && isOfPuffins(this.lastBegun(chat.id))));
@@ -1960,8 +1983,10 @@ export class Chats {
     if (agent.problem && !isSignedOut(agent.problem)) throw new ProblemError(agent.problem.code, agent.problem.message, agent.problem.fix);
     // When a folder cannot be read, the turn starts and fails, so that the chat shows why and offers Continue.
     const settings = new Map(this.repositoriesOf(chat).map((one) => [one.id, canRead(one.folder) ? trustedSettings(this.store, one) : NO_SETTINGS]));
-    // What the agent never got, because the last turn broke off before it began, goes along.
-    const unsent = this.store.prompt(chat.id);
+    // What the agent never got, because the last turn broke off before it began, goes along. A message of the user takes
+    // the place of a Continue that never reached it.
+    const carried = this.store.prompt(chat.id);
+    const unsent = messages || said === GO_ON_EARLIER ? without(carried, GO_ON_EARLIER) : carried;
     const pass = (text: string) => this.files?.passOn(text, chat) ?? text;
     const facts = given === undefined && messages ? factsInWords(factsFor(this.store, chat.id)) : null;
     const texts = given !== undefined ? [startedBy === 'team' ? pass(given) : given] : [facts, ...(messages ? (this.teams?.about(chat).map(pass) ?? []) : []), ...(messages ?? []).map((one) => this.forAgent(chat, one)), said ?? null];
@@ -1979,12 +2004,14 @@ export class Chats {
         // Behind what waits already: a button of a plugin brings only its own message.
         this.store.putChat({ ...chat, waiting: [...chat.waiting.filter(({ id }) => !messages?.some((one) => one.id === id)), ...(messages ?? [])] });
         if (messageId) this.store.setReceived(messageId, chat.id);
-        this.askForMore(chat);
+        this.askForMore(chat, messages === null);
       });
       return false;
     }
 
-    const turn: Turn = { ...newTurn(chat.id, this.store.nextTurnNumber(chat.id)), startedBy };
+    const stopped = messages ? undefined : (from ?? this.store.lastTurn(chat.id));
+    const continues = stopped && stopped.state !== 'done' ? (stopped.continues ?? stopped.id) : undefined;
+    const turn: Turn = { ...newTurn(chat.id, this.store.nextTurnNumber(chat.id)), startedBy, ...(continues && { continues }) };
     const isCarried = this.store.isPromptOfUser(chat.id);
     const isFirstOfUser = isCarried || (!!messages?.some((one) => !one.byPuffin) && (by === undefined || by === 'user' || by === 'puffin'));
     this.store.write(() => {
@@ -2060,7 +2087,7 @@ export class Chats {
   private goOnAfter({ chatId }: Turn, { state }: Pick<Turn, 'state'>) {
     if (state !== 'done') return;
     this.sendHeld(chatId);
-    if (!this.running.has(chatId) && this.store.chat(chatId)?.removedAt === null && !this.isInTeam(chatId)) this.results?.test(chatId);
+    if (!this.running.has(chatId) && this.store.chat(chatId)?.removedAt === null && !this.isInTeam(chatId)) this.results?.test(chatId, true);
   }
 
   /** Whether the user is there to see what its agent leaves running, and to stop it. */
@@ -2074,7 +2101,10 @@ export class Chats {
     if (chat.lead?.isReviewer && !adapter.onlyLooks) throw new ProblemError('agent-unavailable', 'This agent cannot be kept from changing files here, so it cannot review.', 'Let another agent do it.');
     const all = this.repositoriesOf(chat);
     for (const { folder } of all) checkFolder(folder, 'choose Continue');
-    if (!chat.worksInFolder) await this.results?.finishAccepts(chat.id);
+    if (!chat.worksInFolder) {
+      await this.results?.testsOver(chat.id); // Those of before can still be writing there.
+      await this.results?.finishAccepts(chat.id);
+    }
     await this.copies?.finishPut(chat).catch((error: unknown) => {
       if (!(error instanceof GitError) || error.code) throw error;
       logFault('putting files in the copies', error);
@@ -2366,14 +2396,14 @@ export class Chats {
   private isByPuffin(turn: Turn): boolean {
     const { id, lead } = this.store.chat(turn.chatId)!;
     const of = (turn.startedBy === 'team' && lead?.chatId) || id;
-    const began = this.lastBegun(of);
+    const began = this.lastBegun(of, of === id ? turn.number : undefined);
     return began !== undefined && (isOfPuffins(began) || (began.number === 1 && this.store.chat(of)?.schedule !== undefined));
   }
 
   /** The newest turn of this chat that began with words of its own: of the user, of a watch or of a button of a plugin. */
-  private lastBegun(chatId: string): Turn | undefined {
+  private lastBegun(chatId: string, upTo = Infinity): Turn | undefined {
     const said = new Set(this.store.items(chatId).flatMap((item) => (item.kind === 'text' && item.from === 'user' ? [item.turnId] : [])));
-    return this.store.turns(chatId).findLast((turn) => isOfPuffins(turn) || (turn.startedBy !== 'team' && said.has(turn.id)));
+    return this.store.turns(chatId).findLast((turn) => turn.number <= upTo && (isOfPuffins(turn) || (turn.startedBy !== 'team' && said.has(turn.id))));
   }
 
   /** What the user wrote in this chat, and not what came from elsewhere in turns that Puffin began. */
@@ -3138,13 +3168,13 @@ export class Chats {
   }
 
   /** Shows that the limit was reached. It belongs to the last turn. */
-  private askForMore(chat: Chat) {
+  private askForMore(chat: Chat, isForContinue = false) {
     const { id, limit } = chat;
     if (this.openLimit(id)) return;
     const turn = this.store.lastTurn(id);
     const used = this.usedOf(chat)?.dollars ?? limit!;
     if (!turn) throw new ProblemError('over-limit', `This chat already used about $${used.toFixed(2)}, which is its limit.`, 'Choose a higher limit, then send it again.');
-    this.addItem(turn, { kind: 'limit', limit: limit!, used, state: 'open', raisedTo: null });
+    this.addItem(turn, { kind: 'limit', limit: limit!, used, state: 'open', raisedTo: null, ...(isForContinue && { isForContinue }) });
   }
 
   private expireQuestions(turn: Turn) {
@@ -3367,6 +3397,7 @@ const isWide = (kind: AgentMode['kind'] | undefined) => kind === 'auto' || kind 
 const NOT_SENT = 'Your last message is not sent yet';
 
 const joined = (texts: (string | null)[]) => texts.filter((text) => text !== null).join('\n\n') || null;
+const without = (text: string | null, part: string) => (text === null ? null : joined(text.split(part).map((one) => one.trim() || null)));
 
 const NO_COPIES: Problem = { code: 'no-git', message: '', fix: null };
 

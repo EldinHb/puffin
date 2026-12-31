@@ -785,6 +785,19 @@ export class Worktrees implements Copies {
     return found;
   }
 
+  async trees(chat: Chat) {
+    const mine = this.all(chat).filter(({ access, worktree }) => access !== 'read' && this.hasWork(worktree));
+    const trees = await Promise.all(mine.map(async ({ repositoryId, worktree: { top } }) => {
+      try {
+        return { repositoryId, tree: (await capture(top)).tree };
+      } catch (error) {
+        logFault('looking how the tests left a copy', error); // Then the next turn compares what is there with the card.
+        return null;
+      }
+    }));
+    return trees.filter((one) => one !== null);
+  }
+
   /** On a busy computer a git command can fail once without a reason. Looking twice gives the same, so then it looks once more. */
   async finish(chat: Chat, turn: Turn, by: 'turn' | 'engine' | 'user' = 'turn'): Promise<Finished> {
     try {
@@ -799,13 +812,20 @@ export class Worktrees implements Copies {
   }
 
   private async look(chat: Chat, turn: Turn, by: 'turn' | 'engine' | 'user'): Promise<Finished> {
-    const before = this.store.lastItems(chat.id).findLast((item) => item.kind === 'result' && item.state === 'open');
+    const before = this.store.lastItems(chat.id).findLast((item) => item.kind === 'result' && (item.state === 'open' || item.state === 'partly-accepted'));
+    /** Where a part of that one is accepted already. What is there now is measured against the rest of it, and none of this is new there. */
+    const isIn = (id: string) => before?.kind === 'result' && before.repositories.some((one) => one.repositoryId === id && one.accepted);
     const repositories: Finished['repositories'] = [];
     const leftOut: Finished['leftOut'] = [];
     const unsaid: Unsaid[] = [];
     const branches: Finished['branches'] = [];
     const others: Finished['kept'] = [];
     let isNew = false;
+    const tested = before?.kind === 'result' ? before.asTested : undefined;
+    // Not after a turn that Puffin could not look at, and not while a program writes there: the card says that what it
+    // changes comes with the next result. Who asks to look again wants to see what is there.
+    let isAsTested = by !== 'user' && tested !== undefined && !this.stillRuns(chat.id).length && !this.store.turns(chat.id).some(({ isUnseen }) => isUnseen);
+    const results: { repositoryId: string; commit: string }[] = [];
     await this.finishPut(chat);
     // It goes on beside the rest, so that nobody waits for it.
     const walked = walkTheirs(await this.allLarge(chat), this.walked.get(chat.id));
@@ -814,10 +834,13 @@ export class Worktrees implements Copies {
       const { repositoryId, worktree, access } = one;
       const { top } = worktree;
       const last = isHere ? undefined : this.store.checkpointIn(repositoryId, chat.id);
-      if (!isHere && (by === 'turn' || !last)) continue;
+      const shown = before?.kind === 'result' ? before.repositories.find((changed) => changed.repositoryId === repositoryId) : undefined;
+      if (!isHere && (by === 'turn' || !last)) {
+        if (shown) isAsTested = false; // The card has what is not there to compare with.
+        continue;
+      }
       // Of a copy that is gone, what Puffin kept of it counts.
       const repository = last ? last.repository : await this.mend(chat, one);
-      const shown = before?.kind === 'result' ? before.repositories.find((changed) => changed.repositoryId === repositoryId) : undefined;
       const now: Pick<Awaited<ReturnType<typeof capture>>, 'tree' | 'gaps'> = last ? { tree: await treeOf(repository, last.commit), gaps: shown?.gaps ?? [] } : await capture(top);
       const start = this.before(chat, repositoryId, turn);
       const names = last ? [] : await this.newBranches(worktree);
@@ -840,12 +863,15 @@ export class Worktrees implements Copies {
         const [before = '', after = ''] = start ? await Promise.all([await treeOf(repository, start.commit), now.tree].map((tree) => this.withLinksBack(chat, repositoryId, tree, { base: head, others: true }))) : [];
         const files = await this.changes(one, before, after);
         if (files.length) leftOut.push({ repositoryId, paths: files.map(({ path }) => path) });
-        // The user may have said "only read" after it was changed.
-        if (shown) isNew = true;
+        // The user may have said "only read" after it was changed. What is accepted there already stays on the card.
+        if (shown && !isIn(repositoryId)) {
+          isNew = true;
+          isAsTested = false;
+        }
         continue;
       }
       const base = await this.baseOf(chat, repositoryId, worktree, head);
-      const known = before?.kind === 'result' ? await this.resultOf(chat, before, repositoryId).catch(() => null) : null;
+      const known = before?.kind === 'result' && !isIn(repositoryId) ? await this.resultOf(chat, before, repositoryId).catch(() => null) : null;
       const { listed } = await this.listedOf(chat, repositoryId, last ? null : worktree);
       const here = last ? null : top;
       const without = await withoutListed(repository, here, { tree: now.tree, base: await treeOf(repository, base), known: (known && (await asksIn(known.repository, known.commit))) ?? [], ...(known && { shown: known.commit }) }, listed, { elsewhere: await this.elsewhere(chat, repositoryId), large: await this.large(chat, repositoryId), walked, numbers: this.numbers.get(chat.id)?.get(worktree.top) });
@@ -855,16 +881,20 @@ export class Worktrees implements Copies {
       const own = await this.withLinksBack(chat, repositoryId, alone?.tree ?? without.tree, { base });
       const ofAgent = await this.withoutSetup(chat, repositoryId, own, base);
       const { tree, hadSome } = await withoutSubmodules(repository, await this.withLinksBack(chat, repositoryId, ofAgent, { base, others: true }), base);
-      if (!known || known.base !== base || (await treeOf(repository, known.commit)) !== tree || hadSome !== wasLeftOut(before, repositoryId)) isNew = true;
+      if (!isIn(repositoryId) && (!known || known.base !== base || (await treeOf(repository, known.commit)) !== tree || hadSome !== wasLeftOut(before, repositoryId))) isNew = true;
       // Also when it is the only thing: otherwise nobody hears that Accept leaves it out.
       const isOnlyThat = hadSome && start !== null && (await treeOf(repository, start.commit)) !== now.tree;
       const pathOf = ({ path }: Clash) => relative(worktree.folder, join(top, path));
       const clashes = all.filter(isOpen).map(pathOf);
       const waiting = all.filter((clash) => isOpen(clash) && clash.isToAdd).map(pathOf);
-      if (!isDeepStrictEqual(clashes, shown?.clashes ?? [])) isNew = true;
+      if (!isDeepStrictEqual(clashes, shown?.clashes ?? [])) {
+        isNew = true;
+        isAsTested = false;
+      }
+      if (isAsTested) isAsTested = tested!.some((left) => left.repositoryId === repositoryId && left.tree === now.tree) && (isIn(repositoryId) || known?.base === base);
       // Two parents that are the same would become one, so the base has a commit of its own.
       const commit = await hiddenCommit(repository, tree, [head, await hiddenCommit(repository, await treeOf(repository, base), [base], 'Puffin: where this work began')], withClashes(withAsks('Puffin: a result', alone ? asks : [...without.changed.flatMap(({ path, like, isMoved }) => (like && !isMoved ? [] : [path])), ...without.unsure.old]), all));
-      await this.keep(chat.id, repositoryId, resultName(turn.id), commit);
+      results.push({ repositoryId, commit });
       const files = await this.withClashing(one, await this.changes(one, await treeOf(repository, base), tree), clashes, commit);
       const gaps = [...new Set([...now.gaps.filter((gap) => gap !== 'staged'), ...(hadSome ? ['submodules' as const] : [])])];
       const nameOf = (path: string) => nameIn(worktree, path);
@@ -873,9 +903,13 @@ export class Worktrees implements Copies {
       const saidAs = new Map(listed.flatMap(({ path, said, saidIn }) => (saidIn && inChat.has(saidIn) ? [[path, said]] : [])));
       const news = without.left.filter(({ from, path }) => saidAs.get(from) !== path);
       if (news.length) unsaid.push({ repositoryId, notes: notesOnListed({ left: news, changed: [] }, nameOf, someOf).map((note) => visible(note)), paths: news });
+      if (isIn(repositoryId) && (files.length || clashes.length)) isNew = true;
       if (files.length || isOnlyThat || clashes.length) repositories.push({ repositoryId, files, ...(clashes.length && { clashes }), gaps, skippedHooks: await this.skippedHooks(repository), ...(notes.length && { notes }), message: await this.ownMessage(repository, commit, base) });
     }
-    return { repositories, isNew, leftOut, unsaid, branches, kept: others };
+    // A look of the engine at copies that are as the tests left them changes nothing of the card, so that keeps the work
+    // it has: without what the tests wrote or took away.
+    if (by !== 'engine' || !isAsTested) for (const { repositoryId, commit } of results) await this.keep(chat.id, repositoryId, resultName(turn.id), commit);
+    return { repositories, isNew, isAsTested, leftOut, unsaid, branches, kept: others };
   }
 
   /** What the agent of a chat that Puffin runs by itself did, without what was in the copy before. */

@@ -39,7 +39,7 @@ SQLite, from the module built into Node, behind one file so it can be swapped. T
 
 **When the engine hangs** the app notices by itself, and the user chooses whether to restart it. A message has a number, so sending it again after a lost connection never does it twice.
 
-**After a crash** runs become "Stopped", open approvals expire, and the chat offers **Continue**, which resumes the agent's own session. Nothing continues by itself, because a half-finished command could run twice.
+**After a crash** runs become "Stopped", open approvals expire, and the chat offers **Continue**, which resumes the agent's own session. Nothing continues by itself, because a half-finished command could run twice. Continue stays when you only ask something in between, until a later turn makes a result or you leave it as it is.
 
 ## 3. Agents
 

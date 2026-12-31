@@ -57,6 +57,33 @@ test('the tests of the project are told: running, passed, and failed with what t
   await expect(card(view).getByRole('button', { name: 'Accept into main' })).toBeVisible();
 });
 
+test('an open result stays in reach after a question: one line above the reply box leads to its card, which accepts', async ({ garden }) => {
+  const { view } = garden;
+  const line = view.getByRole('region', { name: 'Work of this chat' });
+  await garden.size(1100, 700);
+  const longReply = async () => {
+    await garden.send('Why? Give me a long reply'); // The scripted copies change nothing for a why.
+    await garden.wrote('This is the end of the long reply.');
+    await garden.finished();
+  };
+  await garden.say('A job');
+  await expect(card(view).getByRole('button', { name: 'Accept into main' })).toBeInViewport();
+  await expect(line).toHaveCount(0); // It is on screen itself.
+
+  await longReply();
+  await expect(line.getByRole('button')).toHaveText([/Ready to accept: 1 changed file/]);
+  await line.getByRole('button', { name: /Ready to accept/ }).click();
+  await expect(card(view)).toBeFocused(); // A second Enter accepts nothing.
+  await expect(card(view).getByRole('button', { name: 'Accept into main' })).toBeInViewport();
+  await expect(line).toHaveCount(0);
+  await expect(view.getByRole('button', { name: 'To the newest' })).toBeVisible();
+
+  await card(view).getByRole('button', { name: 'Accept into main' }).click();
+  await expect(card(view)).toHaveCount(0);
+  await view.getByRole('button', { name: 'To the newest' }).click();
+  await expect(line).toHaveCount(0);
+});
+
 test('what was thrown away can come back until work goes on', async ({ garden }) => {
   const { view, page } = garden;
   await garden.say('A job');

@@ -248,6 +248,39 @@
 
 /* What plugins say at the reply box and on a result: small, and always after the name of the plugin. */
 .pluginlines { display: flex; flex-wrap: wrap; gap: 2px 4px; min-width: 0; font-size: var(--t-small); }
+/* How the work of the chat stands, below what it asks. Finished work can wait, so never in the colour of what needs the user. */
+.stands { margin-bottom: 8px; border-radius: var(--r-l); background: var(--card); overflow: hidden; }
+.standline { display: flex; align-items: center; min-height: 38px; border-radius: inherit; }
+.standline > .askline { flex: 1; min-width: 0; }
+.standline > .tonal { flex: none; min-height: 28px; font-size: var(--t-small); }
+.standline > .icon { flex: none; width: 28px; height: 28px; margin: 0 6px 0 2px; }
+.standline > .tonal:last-child { margin-right: 6px; }
+.stands .askline .good { color: var(--good); }
+.stands .askline .bad { color: var(--error); }
+.stands .askline .mark { width: 18px; height: 18px; flex: none; }
+.stands.open { display: flex; flex-direction: column; max-height: 40cqh; background: var(--surface-container-high); }
+.stands.open .standline { flex: none; }
+.standbody { flex: 1; min-height: 0; padding-bottom: 8px; display: flex; flex-direction: column; gap: 6px; }
+/* The mark of who works turns, and its corners come 7px outside it: less room below would make a list that fits scroll. */
+.standbody .tasks { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--outline-variant) transparent; padding: 4px 16px; }
+.standbody .task:hover { background: var(--surface-container-highest); }
+.standbody .task:focus-visible { outline-offset: -2px; }
+.standbody .task :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.standbody .task small b { display: inline; }
+.standbody .row { flex: none; justify-content: space-between; padding: 0 4px 0 16px; }
+.foot:has(> .asks.open) > .stands { display: none; }
+@container foot (max-width: 480px) {
+  .stands .askline .t { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+}
+@container foot (max-width: 300px) { .standline:has(> .tonal) > .askline > .ic { display: none; } }
+/* In a low pane there is room for one line, and a question goes first. */
+@container (max-height: 420px) {
+  .asks + .stands { display: none; }
+  .chat:not(:has(> .foot > .asks)):has(> .foot > .stands.open) > .scroll { flex: 0 0 0; }
+  .chat:not(.new) > .foot:not(:has(> .asks)):has(> .stands.open) { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .chat > .foot > .stands.open { flex: 1; width: 100%; min-height: 0; max-height: none; }
+}
+
 .foot > .pluginlines { padding: 0 8px 6px; }
 .pluginlines li { min-width: 0; max-width: 100%; }
 .pluginlines :is(button, .line) { display: flex; align-items: center; gap: 6px; max-width: 100%; min-height: 26px; padding: 2px 10px; border-radius: var(--r-full); color: var(--on-surface); }

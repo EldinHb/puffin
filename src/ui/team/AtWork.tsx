@@ -1,11 +1,11 @@
 import { useId, useState } from 'react';
 import { progressOf, type TextItem } from '../../protocol/index.ts';
-import { attempt } from '../chat/actions.ts';
+import { goingOn, goOn } from '../chat/actions.ts';
 import { MODE_ICONS } from '../chat/modes.ts';
 import { Entering } from '../chat/Entering.tsx';
 import { Markdown } from '../chat/markdown/Markdown.tsx';
 import { Notice } from '../chat/Notice.tsx';
-import { request, useEngine } from '../client.ts';
+import { useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { AgentMark } from '../components/Mark.tsx';
 import { cx, listed, plural, withNames } from '../lib/text.ts';
@@ -86,7 +86,7 @@ function HowMuch({ chatId, asks: { builders, wider }, mode: { builders: all, kin
   };
   return (
     <div className="howmuch">
-      <div className="asks">
+      <div className="howasks">
         <span>How much they ask</span>
         <button type="button" data-asks className={cx('chip', kinds.includes('full') && 'full')} aria-haspopup="menu" aria-label={`How much they ask: ${words}`} data-tip={kinds.length === 1 ? ASKS[kinds[0]!].description : 'Not the same for all of them. Choose one for all.'} onClick={(event) => pickTeamModes(chatId, event.currentTarget, 'card')}>
           <Icon name={teamModeIcon(kinds)} />
@@ -138,11 +138,12 @@ const Progress = ({ done, all, isMoving }: { done: number; all: number; isMoving
   </div>
 );
 
-const Tasks = ({ chatId, rows }: { chatId: string; rows: TaskRow[] }) => (
+/** `hasTips`: where a title takes one line, the tip has all of it. */
+export const Tasks = ({ chatId, rows, hasTips }: { chatId: string; rows: TaskRow[]; hasTips?: boolean }) => (
   <ul className="tasks">
     {rows.map(({ id, title, worker, look, status, isDone, asks, limit }) => (
       <li key={id}>
-        <button type="button" className="task" data-task={id} onClick={() => openTask(chatId, id)}>
+        <button type="button" className="task" data-task={id} data-tip={hasTips ? title : undefined} onClick={() => openTask(chatId, id)}>
           <AgentMark {...look} isWorking={status.state === 'working'} />
           <span>
             <b>{title}</b>
@@ -177,11 +178,13 @@ export function FromTeam({ item }: { item: TextItem }) {
 }
 
 /** At the end of the chat when the team stopped and nothing else says so. */
-export function TeamStopped({ chatId }: { chatId: string }) {
+export function TeamStopped({ chatId, toEnd }: { chatId: string; toEnd: () => void }) {
   const team = useEngine((state) => state.chats.get(chatId)?.chat.team);
+  const isOnItsWay = useStore(goingOn, (all) => all.includes(chatId)) || undefined;
   if (!team) return null;
+  const place = `${team.itemId}-stopped-${team.messages}`;
   return (
-    <Entering as="div" kind="rise" className="msg" id={`${team.itemId}-stopped-${team.messages}`}>
+    <Entering as="div" kind="rise" className="msg" id={place}>
       {team.problem ? (
         <Notice problem={team.problem} />
       ) : (
@@ -189,9 +192,11 @@ export function TeamStopped({ chatId }: { chatId: string }) {
           <Icon name="pause_circle" /> The team stopped.
         </p>
       )}
-      <button type="button" className="tonal" onClick={() => void attempt(chatId, () => request('continueChat', { chatId }))}>
-        Continue
-      </button>
+      <div className="row" data-reach={place}>
+        <button type="button" className="tonal" aria-disabled={isOnItsWay} onClick={() => void goOn(chatId, toEnd)}>
+          Continue
+        </button>
+      </div>
     </Entering>
   );
 }

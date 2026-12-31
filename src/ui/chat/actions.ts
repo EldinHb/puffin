@@ -495,13 +495,18 @@ export const sendNow = (chatId: string, messageId: string) =>
     }
   });
 
+/** A moment too late the agent has it, and the chat shows that itself: no error. */
 export async function takeBack(chatId: string, messageId: string) {
   await attempt(chatId, async () => {
-    const { text, pointed, files, sources } = await request('takeBackMessage', { chatId, messageId });
-    addToDraft(chatId, text);
-    addPoint(chatId, pointed);
-    returnFiles(chatId, files);
-    returnLinks(chatId, sources);
+    try {
+      const { text, pointed, files, sources } = await request('takeBackMessage', { chatId, messageId });
+      addToDraft(chatId, text);
+      addPoint(chatId, pointed);
+      returnFiles(chatId, files);
+      returnLinks(chatId, sources);
+    } catch (error) {
+      if (toProblem(error).code !== 'already-delivered') throw error;
+    }
   });
 }
 
@@ -579,6 +584,35 @@ export async function answer(chatId: string, work: () => Promise<unknown>) {
   if ((await attempt(chatId, work)) && activeTab().about === chatId) focusInside(activeTab().id);
 }
 
+/** The chats for which Continue or “Leave it stopped” is on its way. */
+export const goingOn = createStore<string[]>([]);
+
+async function onItsWay(chatId: string, work: () => Promise<void>) {
+  if (goingOn.get().includes(chatId)) return;
+  goingOn.set((all) => [...all, chatId]);
+  try {
+    await work();
+  } finally {
+    goingOn.set((all) => all.filter((id) => id !== chatId));
+  }
+}
+
+/** Goes on with what was stopped or failed, or with a stopped team. `toEnd` shows what comes, as after sending. */
+export const goOn = (chatId: string, toEnd: () => void) =>
+  onItsWay(chatId, async () => {
+    if (!(await attempt(chatId, () => request('continueChat', { chatId })))) return;
+    toEnd();
+    if (activeTab().about === chatId) focusInside(activeTab().id); // The button is gone.
+    say('It goes on');
+  });
+
+export const leaveStopped = (chatId: string, turnId: string) =>
+  onItsWay(chatId, async () => {
+    if (!(await attempt(chatId, () => request('dismissContinue', { chatId, turnId })))) return;
+    if (activeTab().about === chatId) focusInside(activeTab().id);
+    showSnack('It stays stopped. Write to the agent if it should go on after all.');
+  });
+
 /** Goes to something in a chat, such as what waits for the user. The focus is on the card itself, so that a second Enter answers nothing. */
 export function goToAsk(chatId: string, itemId: string) {
   wanted.set({ chatId, itemId });
@@ -590,7 +624,10 @@ export function goToAsk(chatId: string, itemId: string) {
     if (!card && triesLeft > 0) return void requestAnimationFrame(() => find(triesLeft - 1));
     wanted.set(null);
     if (!card) return;
-    card.scrollIntoView({ block: 'nearest' });
+    // Of what is taller than the view the top counts: there it says what it is.
+    card.scrollIntoView({ block: card.offsetHeight > card.closest('.scroll')!.clientHeight ? 'start' : 'nearest' });
+    card.querySelector('[data-reach]')?.scrollIntoView({ block: 'nearest' }); // Of a tall card its buttons, too.
+    card.closest('.scroll')!.dispatchEvent(new Event('jumped'));
     flash(card);
     card.tabIndex = -1;
     card.focus({ preventScroll: true });

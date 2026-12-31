@@ -44,8 +44,8 @@ test('chats that were cut off at the same moment stand in the order of the chats
   expect(rows([cut('c'), cut('a'), cut('b')])[0]!.all.map(({ chatId }) => chatId)).toEqual(['c', 'a', 'b']);
 });
 
-test('an answer that was seen, a later turn and a plugin that is off or came from others are not there', () => {
-  expect(kinds([chat('a', [], { state: 'done' }), chat('b', [], { state: 'working', unread: 'before' }), chat('c', [], { state: 'stopped', unread: 'c-t' })])).toEqual([]);
+test('an answer that was seen, a later turn, a dismissed one and a plugin that is off or came from others are not there', () => {
+  expect(kinds([chat('a', [], { state: 'done' }), chat('b', [], { state: 'working', unread: 'before' }), chat('c', [], { state: 'stopped', unread: 'c-t' }), { ...chat('d', [], { state: 'failed', unread: 'd-t' }), turns: [aTurn('d-t', 'd', { state: 'failed', continueDismissed: true })] }])).toEqual([]);
   expect(kinds([], [plugin([wait('s')], { isOn: false }), plugin([wait('s')], { outside: {} })])).toEqual([]);
   expect(inboxOf(state([chat('a', [], { state: 'done', unread: 'a-t' })]), 100, ({ kind }) => kind === 'answer').now).toEqual([]);
 });
