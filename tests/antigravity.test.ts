@@ -548,3 +548,20 @@ test('no plugin can ask it something, because its model always has all its tools
   expect(agent.answer).toBeUndefined();
   expect(agent.cannotAnswer).toContain('all its tools');
 });
+
+test('the tools about old branches do not ask here: one changes nothing, and the other asks by itself', async () => {
+  for (const modeId of ['ask', 'edits', 'plan', 'auto', 'guarded']) {
+    const { one, before, asked } = guard(modeId);
+    for (const ToolName of ['list_branches', 'remove_branches']) {
+      expect(await before('call_mcp_tool', { ServerName: 'puffin', ToolName, Arguments: {} }), `${modeId} ${ToolName}`).not.toMatchObject({ do: 'refuse' });
+      expect(await one.onAsk('x', { ServerName: 'puffin', ToolName, Arguments: {} }), `${modeId} ${ToolName}`).toBe(true);
+    }
+    expect(asked).toEqual([]);
+  }
+});
+
+test('the steps of the tools about old branches can be read', () => {
+  const { reader: one, steps } = reader();
+  one.start({ id: 'a', name: 'call_mcp_tool', args: { ServerName: 'puffin', ToolName: 'remove_branches', Arguments: { branches: ['fix/a'], where: 'remote' } }, cwd: folder, helper: null });
+  expect(steps.get('a')).toMatchObject({ title: 'Ask to remove branches', detail: 'fix/a · remote' });
+});

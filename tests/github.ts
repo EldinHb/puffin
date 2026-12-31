@@ -80,6 +80,8 @@ export interface Check {
 export interface Repo {
   /** The bare repository on this disk. */
   git: string;
+  /** The repository that this one is a fork of. */
+  parent?: string;
   pulls: Pull[];
   /** The checks of its branch main. */
   runs?: Check[];
@@ -130,6 +132,11 @@ export class GitHubStandIn {
   readonly calls: string[] = [];
   /** How often `gh` was started at all, also for a computer that this one does not play. */
   starts = 0;
+  /** What `gh` says for a computer that it does not play. */
+  elsewhere: string | null = null;
+  /** The computers that it plays, and those that it was asked about beside them. */
+  readonly hosts = ['github.com'];
+  readonly others: string[] = [];
   me = 'sam';
   /** Runs when it did what was asked, and before anybody hears it. */
   after: (name: string) => void = () => {};
@@ -206,7 +213,9 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
       const pull = this.repos.get(activity[1]!)?.pulls.find(({ head }) => head === decodeURIComponent(activity[2]!));
       return pull ? { code: 0, output: JSON.stringify((pull.pushedBy ?? [pull.author]).map((login) => ({ after: this.headOf(pull), actor: { login }, timestamp: AT }))), said: '' } : refused(404, { message: 'Not Found' });
     }
-    if (args[0] !== 'api' || option('--hostname') !== 'github.com' || option('--input') !== '-') return { code: 1, output: '', said: `The stand-in does not know ${args.join(' ')}.` };
+    const isPlayed = this.hosts.includes(option('--hostname')!);
+    if (!isPlayed) this.others.push(option('--hostname')!);
+    if (args[0] !== 'api' || !isPlayed || option('--input') !== '-') return { code: 1, output: '', said: this.elsewhere ?? `The stand-in does not know ${args.join(' ')}.` };
     const isQuestion = args[1] === 'graphql';
     const name = isQuestion ? /^(?:query|mutation) (\w+)/.exec(body.query as string)![1]! : `${option('--method')} ${args[5]}`;
     this.calls.push(name);
@@ -219,6 +228,17 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
     const answer = isQuestion ? this.question(name, body.variables as never) : this.change(name, body as never);
     this.after(name);
     return fault?.how === 'lost' ? { code: 1, output: '', said: 'error connecting to api.github.com\n' } : answer;
+  }
+
+  private ofBranch(at: string, one: Pull) {
+    return { number: one.number, url: urlOf(at, one), state: one.state, headRefOid: this.headOf(one), baseRefName: one.base, mergeCommit: one.merged ? { oid: one.merged.oid } : null, headRepository: { nameWithOwner: one.from } };
+  }
+
+  /** As GitHub pages them: the last 100 of the open ones among the first `end`, and where those begin. */
+  private openFrom(at: string, all: Pull[], end: number) {
+    const open = all.slice(0, end).flatMap((one, index) => (one.state === 'OPEN' ? [{ one, index }] : []));
+    const page = open.slice(-100);
+    return { pageInfo: { hasPreviousPage: open.length > page.length, startCursor: page.length ? String(page[0]!.index) : null }, nodes: page.map(({ one }) => this.ofBranch(at, one)) };
   }
 
   private question(name: string, given: { owner: string; name: string; number: number; branch: string; ref: string; text: string }) {
@@ -272,6 +292,23 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
     switch (name) {
       case 'Account': return answer({}, { viewer: { login: this.me } });
       case 'Target': return answer({ isArchived: false, defaultBranchRef: { name: 'main' }, ref: branches.includes(given.ref.slice(11)) ? { name: given.ref.slice(11) } : null });
+      case 'PullsOfBranches': {
+        const some = Object.entries(given as unknown as Record<string, string>).filter(([key]) => /^b\d+$/.test(key));
+        const fromOf = (all: Pull[]) => ({ nodes: all.map((one) => this.ofBranch(at, one)) });
+        return answer({ parent: repo.parent ? { nameWithOwner: repo.parent } : null, ...Object.fromEntries(some.flatMap(([key, branch]) => {
+          const from = repo.pulls.filter(({ head }) => head === branch);
+          const into = repo.pulls.filter(({ base, state }) => base === branch && state === 'OPEN');
+          return [
+            [`from${key.slice(1)}`, fromOf(from.slice(-10))],
+            [`open${key.slice(1)}`, this.openFrom(at, from, from.length)],
+            [`into${key.slice(1)}`, { nodes: into.slice(-5).map((one) => ({ number: one.number, url: urlOf(at, one) })) }],
+          ];
+        })) });
+      }
+      case 'OlderPullsOfBranch': {
+        const { branch, before } = given as unknown as { branch: string; before: string };
+        return answer({ pullRequests: this.openFrom(at, repo.pulls.filter(({ head }) => head === branch), Number(before)) });
+      }
       case 'OfBranch': return answer({ pullRequests: { nodes: repo.pulls.filter(({ head }) => head === given.branch).map((one) => ({ number: one.number, url: urlOf(at, one), title: one.title, state: one.state, headRefOid: one.headOid, headRepository: { nameWithOwner: one.from } })) } });
       case 'Body': return answer({ pullRequest: pull && { body: pull.body } });
       case 'Reviews': return answer({ pullRequest: pull && { reviews: { nodes: pull.reviews.map(({ url, body, author, event, dismissed, comments }) => ({ url, body, state: stateOf({ event, dismissed }), viewerDidAuthor: author === this.me, comments: { nodes: comments.map((one) => ({ path: one.path, body: one.body })) } })) } } });

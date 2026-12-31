@@ -1,6 +1,6 @@
 import { basename, dirname } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { ProblemError, type BranchesOf, type ChangedFile, type Chat, type ChatBranch, type FileDiff, type Kept, type Repository, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
+import { ProblemError, type BranchesOf, type ChangedFile, type Chat, type ChatBranch, type FileDiff, type Kept, type OldBranches, type Params, type Problem, type Repository, type Result, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
 import { pullIn } from './branch-looks.ts';
 import type { BranchPlace } from './chat-branches.ts';
 import { HalfDoneError, type Accepted, type BranchChanges, type BranchFile, type Copies, type Finished, type Stands } from './copies.ts';
@@ -54,6 +54,38 @@ const COMMIT = 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe';
 const PROPOSED = 'Warn about frost on the day of the garden\n\nThe warning used the day in Greenwich, so gardens east of it got it too late.';
 
 const DAY = 24 * 60 * 60 * 1000;
+
+type OldBranch = OldBranches['branches'][number];
+type Side = OldBranch['here'];
+
+const REMOTE = { name: 'origin', address: 'https://example.com/garden/greenhouse.git' };
+
+/** What an old branch has on one side: all of it is in main, or so many commits of its own, at another commit for each name. */
+const sideOf = (digit: string, own = 0, stays: string | null = null): Side => ({ commit: digit.repeat(40), isIn: own === 0, own, stays });
+
+/** The old branches of each repository, before any is removed. */
+function playedBranches(): OldBranch[] {
+  const last = (title: string, days: number, by = 'Robin Vermeer') => ({ title, at: Date.now() - days * DAY, by });
+  const pull = (number: number, state: 'open' | 'merged') => ({ number, url: `https://example.com/garden/greenhouse/pull/${number}`, state });
+  return [
+    // Its pull request is open, so it stays on the remote.
+    { name: 'feature/zones', last: last('Give each bed its zone', 6), here: sideOf('1', 1), there: sideOf('1', 1, 'Pull request #52 is open, and removing the branch there would close it.'), pull: pull(52, 'open') },
+    // Open in the user's folder, so it stays here.
+    { name: 'wip/greenhouse', last: last('Try the greenhouse view', 12), here: sideOf('2', 3, 'It is open in your folder. Switch to another branch first.'), there: null },
+    // Merged, here and on the remote.
+    { name: 'fix/old-day', last: last('Use the day of the garden', 40), here: sideOf('3'), there: sideOf('3'), pull: pull(41, 'merged') },
+    // Merged, and only here.
+    { name: 'tidy-beds', last: last('Tidy the list of beds', 75), here: sideOf('4'), there: null },
+    // Only on the remote, of somebody else.
+    { name: 'sam/seed-list', last: last('Sort the seed list', 110, 'Sam de Wit'), here: null, there: sideOf('5') },
+    // Two commits that main does not have.
+    { name: 'try/drip-lines', last: last('Draw the drip lines', 190), here: sideOf('6', 2), there: sideOf('6', 2) },
+  ];
+}
+
+/** As Git says it in `push.ts`. */
+const UNREACHABLE: Problem = { code: 'github-unavailable', message: 'Git could not reach the remote. fatal: unable to access https://example.com/garden/greenhouse.git/: Could not resolve host: example.com', fix: 'Look whether you are online, and whether `git fetch` works in a terminal.' };
+
 const keptOf = (one: Pick<Kept, 'id' | 'kind' | 'chatTitle' | 'from' | 'size'> & Partial<Kept>, days: number): Kept => {
   const keptAt = Date.now() - days * DAY;
   return { keptAt, daysLeft: 14 - days, until: keptAt + 14 * DAY, place: `/tmp/puffin-fake/kept/${one.id}/was`, files: [], fileCount: 0, commits: [], leftOut: [], ...one };
@@ -110,6 +142,10 @@ export class ScriptedCopies implements Copies {
   private keptNow = KEPT;
   /** The branches that Accept made, in all chats, by repository. */
   private readonly made = new Map<string, Set<string>>();
+  /** The old branches that are left, by repository and by name. */
+  private readonly old = new Map<string, Map<string, OldBranch>>();
+  /** Branches that were removed on this computer, as `repositoryId` and name. */
+  private readonly goneHere = new Set<string>();
 
   constructor(private readonly pace = 15) {}
 
@@ -269,8 +305,8 @@ export class ScriptedCopies implements Copies {
     return Promise.resolve(chat.repositories.flatMap(({ repositoryId, worktree, branches = [] }) => {
       if (!worktree) return [];
       const made = branches.toReversed().map((one) => {
-        const now = this.stateIn(chat, one, looks);
-        return { ...plain, name: one.name, isOfChat: true, isOnRemote: !!now.pull, base: one.base, last: one.last ?? { title: chat.title, at }, ...now };
+        const now = this.goneHere.has(`${repositoryId} ${one.name}`) ? { state: 'gone' as const } : this.stateIn(chat, one, looks);
+        return { ...plain, name: one.name, isOfChat: true, isOnRemote: 'pull' in now, base: one.base, last: one.last ?? { title: chat.title, at }, ...now };
       });
       const all = [...made, { ...plain, name: 'main', isOpen: true, isOnRemote: true, isDefault: true, isShared: true }];
       const { target } = worktree;
@@ -299,6 +335,64 @@ export class ScriptedCopies implements Copies {
     const { files } = await this.branchChanges(chat, repositoryId, branch);
     if (!files.some((file) => file.path === path)) throw new ProblemError('not-found', `${path} is not in the changes of ${branch}.`);
     return linesOf(path);
+  }
+
+  /**
+   * The same branches in each repository, and those that an Accept made there. What is removed is gone at the next load. These words in the last message of any chat play what goes wrong:
+   * "removal refused" that the remote does not let a branch go, and "remote away" that the remote cannot be reached.
+   */
+  async oldBranches(repositoryId: string): Promise<OldBranches> {
+    await sleep(this.pace * 20);
+    const isAway = this.said('remote away');
+    const branches = [...this.oldIn(repositoryId).values()].sort((a, b) => b.last.at - a.last.at).map((one) => (isAway && one.there ? { ...one, there: { ...one.there, stays: one.there.stays ?? 'Puffin could not reach origin, so it stays there.' } } : { ...one }));
+    return { repositoryId, trunk: 'main', remote: REMOTE, branches, more: 0, problem: isAway ? UNREACHABLE : null };
+  }
+
+  async removeBranches({ repositoryId, address, branches }: Params<'removeBranches'>): Promise<Result<'removeBranches'>> {
+    await sleep(this.pace * 20);
+    const left = this.oldIn(repositoryId);
+    return { branches: branches.map(({ name, ...asked }) => {
+      const known = left.get(name);
+      const kept = new Set<string>();
+      let problem: Problem | null = null;
+      const remove = (side: 'here' | 'there'): 'removed' | 'stays' | null => {
+        const seen = asked[side];
+        if (!seen) return null;
+        const now = known?.[side];
+        const refusal: Problem | null = !known || !now ? { code: 'not-found', message: `${name} is not ${side === 'here' ? 'on this computer' : 'on origin'} any more. Nothing was removed there.`, fix: null }
+          : now.commit !== seen.commit || now.isIn !== seen.isIn ? { code: 'outdated', message: `${name} changed since you looked. Nothing was removed there.`, fix: 'Look at the list again.' }
+          : side === 'there' && address !== REMOTE.address ? { code: 'outdated', message: `origin has another address than you saw. ${name} stays there.`, fix: 'Look at the list again.' }
+          : now.stays ? { code: 'invalid', message: now.stays, fix: null }
+          : side === 'there' && this.said('remote away') ? UNREACHABLE
+          : side === 'there' && this.said('removal refused') ? { code: 'command-failed', message: `origin did not remove ${name}: protected branch hook declined.`, fix: 'Remove it on the website of the remote, or ask who can.' }
+          : null;
+        if (refusal) {
+          problem ??= refusal;
+          return 'stays';
+        }
+        if (!now!.isIn) kept.add(`refs/puffin/removed/${name}`);
+        known![side] = null;
+        if (side === 'here') this.goneHere.add(`${repositoryId} ${name}`);
+        return 'removed';
+      };
+      const done = { name, here: remove('here'), there: remove('there'), kept: [...kept], problem };
+      if (known && !known.here && !known.there) {
+        left.delete(name);
+        this.made.get(repositoryId)?.delete(name);
+      }
+      return done;
+    }) };
+  }
+
+  private oldIn(repositoryId: string) {
+    let left = this.old.get(repositoryId);
+    if (!left) this.old.set(repositoryId, (left = new Map(playedBranches().map((one) => [one.name, one]))));
+    return left;
+  }
+
+  /** Whether the last message of some chat has these words. */
+  private said(words: string) {
+    return [...this.copies.values()].some(({ text }) => text.includes(words));
   }
 
   /** Somebody else pushed to the pull request of this chat, or opened it, which it heard when its own push or pull request was refused. */
@@ -366,7 +460,12 @@ export class ScriptedCopies implements Copies {
       const refusal = refusalOf(target, this.stateIn(chat, made), newBranch) ?? (newBranch && !buildsOn?.includes(target) ? alsoHas(newBranch, target) : null);
       if (refusal) return Promise.reject(refusal);
     }
-    if (newBranch) for (const { repositoryId } of result.repositories) this.made.set(repositoryId, (this.made.get(repositoryId) ?? new Set()).add(newBranch));
+    for (const { repositoryId } of newBranch ? result.repositories : []) {
+      this.made.set(repositoryId, (this.made.get(repositoryId) ?? new Set()).add(newBranch!));
+      this.goneHere.delete(`${repositoryId} ${newBranch}`);
+      // Only on this computer, with a commit that main does not have.
+      this.oldIn(repositoryId).set(newBranch!, { name: newBranch!, last: { title: result.repositories.find((one) => one.repositoryId === repositoryId)!.message.split('\n')[0]!, at: Date.now(), by: 'Robin Vermeer' }, here: { commit: COMMIT, isIn: false, own: 1, stays: null }, there: null });
+    }
     const accepted: Accepted[] = result.repositories.map(({ repositoryId }) => ({ repositoryId, commit: COMMIT, base: targetOf(repositoryId), branch: newBranch ?? targetOf(repositoryId), isNewBranch: !!newBranch, newer: title.includes('newer') ? 3 : 0, isElsewhere: title.includes('elsewhere'), saved: title.includes('saving') ? [{ path: 'src/frost/warning.ts', place: '/tmp/puffin-fake/kept/now/was/old/src/frost/warning.ts' }] : [] }));
     const messages = Object.fromEntries(result.repositories.map(({ repositoryId, message }) => [repositoryId, message]));
     const other = Object.entries(copy.halfDone?.messages ?? {}).find(([id, message]) => messages[id] !== message);

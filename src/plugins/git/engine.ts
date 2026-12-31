@@ -482,6 +482,7 @@ export const gitWith = (paces: Paces) => ({
       },
       running: () => [...new Set([...busy].map(({ what }) => what)), ...watching.running(), ...pulls.running()],
       pullOf: (repositoryId, branch, url, first) => pullRequests.of(repositoryId, branch, url, first),
+      pullsOf: (repositoryId, remote, branches) => pullRequests.ofMany(repositoryId, remote, branches),
       withOther: (chatId, to) => watching.withOther(chatId, to) || others.withOther(chatId, to),
       inProject: (projectId) => [...watching.inProject(projectId), ...pulls.inProject(projectId), ...merges.auto.inProject(projectId)],
       onProject: (projectId, change) => {

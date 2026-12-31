@@ -8,6 +8,7 @@ import { modeOf, newChat, openFolder, openNewChat, openPluginStart, removeChat, 
 import { openAsks } from '../chat/Asks.tsx';
 import { askRows } from '../chat/asks.ts';
 import { openBranchList } from '../chat/BranchList.tsx';
+import { openCleanUp } from '../chat/cleaning.ts';
 import { openBranches } from '../chat/open-branches.ts';
 import { limitChoices, limitName, whyNoLimit } from '../chat/limit.ts';
 import { MODE_ICONS } from '../chat/modes.ts';
@@ -60,6 +61,12 @@ const MODE_COMMANDS: Record<Mode, { name: string; icon: IconName }> = {
 
 const hasBranches = (chatId: string | null) => engineState().chats.get(chatId ?? '')?.chat.repositories.some(({ worktree, branches }) => worktree && branches?.length) ?? false;
 
+/** In the panel with the branches of the chat, where the focus goes to it. */
+function cleanUp(chatId: string) {
+  openBranches(chatId);
+  openCleanUp(chatId);
+}
+
 /** What can be done with one chat: its menu in the sidebar, and the palette for the chat in view. */
 export function chatCommands(chatId: string): Command[] {
   const chat = engineState().chats.get(chatId);
@@ -82,6 +89,7 @@ export function chatCommands(chatId: string): Command[] {
       },
     },
     ...(hasBranches(chatId) ? [{ id: 'branches', name: 'Branches of this chat', also: 'pull request git', icon: 'account_tree', leaves: true, run: () => openBranches(chatId) } satisfies Command] : []),
+    ...(chat.chat.repositories.length && !chat.chat.byItself ? [{ id: 'clean-up', name: 'Clean up branches', also: 'remove delete old merged git remote', icon: 'delete', leaves: true, run: () => cleanUp(chatId) } satisfies Command] : []),
     ...repositoryCommand({ id: '', kind: 'chat', about: chatId }),
     { id: 'remove', name: 'Remove this chat', also: 'delete', icon: 'delete', run: () => void removeChat(chatId) },
   ];

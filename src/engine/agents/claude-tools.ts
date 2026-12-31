@@ -21,6 +21,10 @@ export const PUSH_TOOL = 'mcp__puffin__push';
 export const ADD_TOOL = 'mcp__puffin__add_repository';
 export const GIT_TOOL = 'mcp__puffin__git';
 export const MESSAGE_TOOL = 'mcp__puffin__propose_commit_message';
+export const LIST_BRANCHES_TOOL = 'mcp__puffin__list_branches';
+export const REMOVE_BRANCHES_TOOL = 'mcp__puffin__remove_branches';
+/** About the old branches of the user. The one changes nothing, and the other asks the user itself. */
+export const isOfBranches = (tool: string) => tool === LIST_BRANCHES_TOOL || tool === REMOVE_BRANCHES_TOOL;
 /** One that only proposes or asks something, or belongs to a team. It changes nothing, and the user sees elsewhere what it did. */
 export const isProposal = (tool: string) => /^mcp__puffin__(propose_|team_|ask_without_waiting$|ask_specialist$|take_back_question$)/.test(tool);
 /** One of the browser or of a plugin, which asks the user itself what the mode wants, and shows its own steps. Not for an agent that works alone. */
@@ -68,6 +72,12 @@ export function describeTool(folder: string, tool: string, input: ToolInput, bes
       return describe('other', 'Ask for another repository', text('folder'));
     case PUSH_TOOL:
       return describe('other', 'Ask to push', text('branch'));
+    case LIST_BRANCHES_TOOL:
+      return describe('other', 'Look at the branches', null);
+    case REMOVE_BRANCHES_TOOL: {
+      const names = Array.isArray(input.branches) ? input.branches.filter((one) => typeof one === 'string').join(', ') : '';
+      return describe('other', 'Ask to remove branches', [names, text('where')].filter(Boolean).join(' · ') || null);
+    }
     default: {
       const [, server, name] = /^mcp__(.+?)__(.+)$/.exec(tool) ?? [];
       return describe('other', server ? `Use the tool ${name} of ${server}` : tool, null);
