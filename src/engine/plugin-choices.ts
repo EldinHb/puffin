@@ -3,8 +3,8 @@ import { accountFaults, addsOf, askedBy, ClientId, FillValue, isKnownApp, mayBeP
 import type { Chosen } from './sign-in.ts';
 import type { Store } from './store.ts';
 
-// What only the user chooses for plugins from outside: whether agents ask before they use a tool, and what they filled in for
-// an account. It is not with what a plugin keeps, so no plugin can read or write it, and it belongs to where the plugin came from.
+// What only the user chooses for plugins from outside: whether agents ask before they use a tool, what they filled in for an
+// account, and whether its panels run on their other devices. It is not with what a plugin keeps, so no plugin can read or write it, and it belongs to where the plugin came from.
 
 const NAME = 'plugin-choices';
 const Kept = z.object({
@@ -13,6 +13,10 @@ const Kept = z.object({
   accounts: z.record(z.string(), z.object({ filled: z.record(z.string(), z.string()), isPlain: z.boolean() })),
   /** The user chose that its panels ask an agent without asking them first. Not there while they are asked, which is how it begins. */
   asksFreely: z.object({ /** What it was chosen for. */ stamp: z.string() }).optional(),
+  /** The user chose that its panels are also drawn in the browser of their other devices. Not there while they are not, which is how it begins. */
+  drawnAfar: z.object({ /** What it was chosen for. */ stamp: z.string() }).optional(),
+  /** The same was turned off by an update, and the user did not choose since. To say so. */
+  afarLapsed: z.literal(true).optional(),
 });
 type Kept = z.infer<typeof Kept>;
 
@@ -45,6 +49,15 @@ export class PluginChoices {
     if (!askedBy(manifest.permissions).has('agents:ask')) throw new ProblemError('invalid', `${manifest.name} cannot ask an agent.`);
     const kept = this.of(manifest.id) ?? { origin, accounts: {}, tools: {} };
     this.put(manifest.id, { ...kept, asksFreely: asksFirst ? undefined : { stamp: allOf(manifest) } });
+  }
+
+  isDrawnAfar = (pluginId: string): boolean => !!this.of(pluginId)?.drawnAfar;
+
+  isAfarLapsed = (pluginId: string): boolean => !!this.of(pluginId)?.afarLapsed;
+
+  setDrawnAfar(manifest: Manifest, origin: PluginOrigin, isDrawnAfar: boolean) {
+    const kept = { ...(this.of(manifest.id) ?? { origin, accounts: {}, tools: {} }), afarLapsed: undefined };
+    this.put(manifest.id, { ...kept, drawnAfar: isDrawnAfar ? { stamp: allOf(manifest) } : undefined });
   }
 
   account(pluginId: string, { id }: Account): { filled: Record<string, string>; isPlain: boolean } {
@@ -87,9 +100,11 @@ export class PluginChoices {
       const filled = Object.fromEntries(Object.entries(had.filled).filter(([id]) => (id === 'client' ? account.client === undefined : account.fill.some((one) => one.id === id))));
       return [[account.id, { filled, isPlain: had.isPlain && mayBePlain(account) }]];
     }));
-    const { asksFreely, ...rest } = kept;
-    // Also when the user removed it and can still bring it back: then it asks first again.
-    const next: Kept = { ...rest, tools, accounts, ...(!isRemoved && asksFreely?.stamp === allOf(manifest) && { asksFreely }) };
+    const { asksFreely, drawnAfar, ...rest } = kept;
+    // Also when the user removed it and can still bring it back: then it asks first again, and is not drawn on other devices.
+    const holds = (chosen: { stamp: string } | undefined) => !isRemoved && chosen?.stamp === allOf(manifest);
+    const hasLapsed = !isRemoved && drawnAfar !== undefined && !holds(drawnAfar);
+    const next: Kept = { ...rest, tools, accounts, ...(holds(asksFreely) && { asksFreely }), ...(holds(drawnAfar) && { drawnAfar }), ...(hasLapsed && { afarLapsed: true }) };
     if (JSON.stringify(next) !== JSON.stringify(kept)) this.put(manifest.id, next);
   }
 

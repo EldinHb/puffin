@@ -1,9 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { toProblem, type Plugin, type PluginAsk, type Problem } from '../../../protocol/index.ts';
-import { request, useEngine } from '../../client.ts';
+import { onBack, request, useEngine } from '../../client.ts';
 import { Icon } from '../../components/Icon.tsx';
+import { useAway } from '../../components/Waits.tsx';
+import { theMac } from '../../lib/here.ts';
 import { cx } from '../../lib/text.ts';
 import { iconOf, turn } from '../../manage/manage.ts';
+import { goToSwitch } from '../../manage/OnOtherDevices.tsx';
+import { showsPanels } from '../registry.ts';
 import { Stage } from '../stage.ts';
 import { AskQuestion } from './AskQuestion.tsx';
 import { askPanel, shown, tellPanel, type PanelPlace } from './panels.ts';
@@ -31,7 +35,10 @@ interface PanelProps {
 }
 
 /** A screen of a plugin from outside, below a bar that is always Puffin's. */
-export function Panel({ plugin, children, ...rest }: PanelProps) {
+export function Panel({ plugin: given, children, ...rest }: PanelProps) {
+  // The one of now: the tabs of a plugin keep the one that they were made with, and a switch changes.
+  const plugin = useEngine(({ plugins }) => plugins.find(({ id }) => id === given.id)) ?? given;
+  const isShown = showsPanels(plugin);
   const { name } = plugin.manifest;
   const [panelId, setPanelId] = useState<string | null>(null);
   const ask = useAskOf(panelId);
@@ -58,16 +65,38 @@ export function Panel({ plugin, children, ...rest }: PanelProps) {
         )}
         {children}
       </div>
-      <PanelView pluginId={plugin.id} hash={plugin.outside!.hash} name={name} onPanel={setPanelId} {...rest}>
-        <button type="button" className="text" onClick={() => void turn(plugin, false)}>
-          Turn off
-        </button>
-      </PanelView>
+      {isShown ? (
+        <PanelView pluginId={plugin.id} hash={plugin.outside!.hash} name={name} onPanel={setPanelId} {...rest}>
+          <button type="button" className="text" onClick={() => void turn(plugin, false)}>
+            Turn off
+          </button>
+        </PanelView>
+      ) : (
+        <NotHere pluginId={plugin.id} name={name} isFirst={!rest.isBeside} />
+      )}
     </div>
   );
 }
 
+/** In the place of a panel that may not run in the browser of this device. */
+const NotHere = ({ pluginId, name, isFirst }: { pluginId: string; name: string; isFirst: boolean }) => (
+  <div className="webbody">
+    <div className="empty" role="status">
+      <h2>
+        <bdi>{name}</bdi> does not show on this device yet
+      </h2>
+      <p>Turn this on if you trust the plugin.</p>
+      <button type="button" className="tonal" data-first={isFirst || undefined} onClick={() => goToSwitch(pluginId)}>
+        Go to the switch
+      </button>
+    </div>
+  </div>
+);
+
 const useAskOf = (panelId: string | null) => useEngine(({ pluginAsks }) => pluginAsks.find((one) => one.panelId === panelId));
+
+/** Any place at all: in the page the frame fills its element. */
+const WHOLE = { x: 0, y: 0, width: 0, height: 0 };
 
 interface PanelViewProps extends Omit<PanelProps, 'plugin'> {
   pluginId: string;
@@ -85,7 +114,7 @@ interface PanelViewProps extends Omit<PanelProps, 'plugin'> {
   children?: ReactNode;
 }
 
-/** The screen itself. It is a view of the app, which lies over this. */
+/** The screen itself. It is a view of the app, which lies over this, or from another device a frame in it. */
 export function PanelView({ pluginId, hash, name, file, origin: { projectId, chatId }, text = null, isInView, opens = null, isBeside, isOther = false, isWaiting = false, onThere, onPanel, children }: PanelViewProps) {
   const element = useRef<HTMLDivElement>(null);
   const picture = useRef<HTMLImageElement>(null);
@@ -102,12 +131,23 @@ export function PanelView({ pluginId, hash, name, file, origin: { projectId, cha
   const [wasInView, setWasInView] = useState(isInView);
   if (isInView && !wasInView) setWasInView(true);
   const ask = useAskOf(panelId);
+  // From another device without a connection: the frame goes, as the engine knows it no more.
+  const isAway = useAway();
   const isAsking = ask?.state === 'asks';
   const asking = useRef(isAsking);
   useEffect(() => onPanel?.(panelId), [onPanel, panelId]);
+  // From another device a panel ends with the connection, and opens again when that is back.
+  useEffect(() => {
+    if (!window.puffin.afar) return;
+    return onBack(() => {
+      setProblem(null);
+      setRound((now) => now + 1);
+    });
+  }, []);
 
   useEffect(() => {
-    if (!wasInView) return;
+    if (!wasInView || isAway) return;
+    const held = element.current!;
     let isOver = false;
     let own: string | null = null;
     const end = () => {
@@ -137,20 +177,27 @@ export function PanelView({ pluginId, hash, name, file, origin: { projectId, cha
     );
     return () => {
       isOver = true;
+      if (window.puffin.afar && held.contains(document.activeElement)) held.focus(); // The frame goes from under it.
       if (own && shown.has(own)) tellPanel('close', { panelId: own });
       end();
     };
-  }, [wasInView, pluginId, hash, file, projectId, chatId, text, round]);
+  }, [wasInView, pluginId, hash, file, projectId, chatId, text, round, isAway]);
 
   useLayoutEffect(() => {
     if (!panelId) return;
+    // From another device it is a frame in this element, with nothing to lay over the window.
+    if (window.puffin.afar) return window.puffin.afar.holdPanel(panelId, element.current!, name);
     const own = (stage.current = new Stage({ place: (at) => tellPanel('place', { panelId, at }), still: async () => (await askPanel('still', { panelId })).picture }, element.current!, picture.current!));
     own.set({ isInView: inView.current, isThere: true, isBusy: false, isUnder: asking.current });
     return () => {
       own.end();
       stage.current = null;
     };
-  }, [panelId]);
+  }, [panelId, name]);
+  // There it only goes out of sight behind a question.
+  useLayoutEffect(() => {
+    if (panelId && window.puffin.afar) tellPanel('place', { panelId, at: isAsking ? null : WHOLE });
+  }, [panelId, isAsking]);
   useLayoutEffect(() => {
     inView.current = isSeen;
     asking.current = isAsking;
@@ -184,10 +231,15 @@ export function PanelView({ pluginId, hash, name, file, origin: { projectId, cha
   };
 
   return (
-    <div ref={element} className={cx('webbody', isAsking && 'asked')} role="group" aria-label={panelId && !isAsking ? `${name}. Enter goes into it.` : name} aria-busy={wasInView && !panelId && !problem} tabIndex={problem || isAsking ? -1 : 0} data-first={(!problem && !isBeside && !isAsking) || undefined} onKeyDown={onKeyDown}>
+    <div ref={element} className={cx('webbody', isAsking && 'asked')} role="group" aria-label={panelId && !isAsking ? `${name}. Enter goes into it.` : name} aria-busy={wasInView && !panelId && !problem && !isAway} tabIndex={problem || isAsking ? -1 : 0} data-first={(!problem && !isBeside && !isAsking) || undefined} onKeyDown={onKeyDown}>
       <img ref={picture} className="still" alt="" hidden={!panelId} />
       {isAsking && <AskQuestion key={ask.id} ask={ask} isInView={isSeen} panel={element} />}
-      {problem && (
+      {isAway && !problem && (
+        <div className="empty" role="status">
+          <h2>Comes back when {theMac()} answers.</h2>
+        </div>
+      )}
+      {problem && !isAway && (
         <div className="empty" role="alert">
           <h2>{problem.message}</h2>
           {problem.fix && <p>{problem.fix}</p>}

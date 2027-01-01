@@ -25,9 +25,8 @@ import { KeyOf } from './KeyOf.tsx';
 import { ADD, iconOf, turn } from './manage.ts';
 import { ToolChoices } from './ToolChoices.tsx';
 import { lookAgain, Repair, sayTaken } from './Repair.tsx';
-import { theMac } from '../lib/here.ts';
-import { isDrawnHere } from '../plugins/registry.ts';
-import { OnlyThere } from './OnlyThere.tsx';
+import { hasPanels, showsPanels } from '../plugins/registry.ts';
+import { OnOtherDevices } from './OnOtherDevices.tsx';
 
 export function PluginPage({ tab }: { tab: Tab }) {
   const plugin = useEngine((state) => state.plugins.find(({ id }) => id === tab.about));
@@ -44,7 +43,7 @@ function About({ plugin }: { plugin: Plugin }) {
   const cancel = useRef<HTMLButtonElement>(null);
   const isRemoved = outside?.removed != null;
   const isMade = useEngine((state) => madeIn(plugin, state) !== undefined);
-  const places = outside && isOn && !isRemoved && !outside.problem && isDrawnHere(plugin) ? placesOf(manifest) : [];
+  const places = outside && isOn && !isRemoved && !outside.problem ? placesOf(manifest) : [];
   const adds = outside ? addsOf(manifest, null).filter(({ kind }) => kind !== 'name') : [];
   return (
     <>
@@ -56,7 +55,6 @@ function About({ plugin }: { plugin: Plugin }) {
         {!isRemoved && !outside?.problem && <Switch isOn={isOn} label={manifest.name} onChange={(next) => (!next && running.length ? setAsked(true) : void turn(plugin, next))} />}
       </div>
       <p>{outside ? manifest.description : <Words text={manifest.description} />}</p>
-      {!isDrawnHere(plugin) && !isRemoved && <OnlyThere>You added this plugin. Your agents use it from here too. Its own tabs and panels only show on {theMac()}.</OnlyThere>}
       {!isRemoved && !outside?.problem && <p className="dim">{isOn ? 'Turn it off and it disappears from the window. What it kept is there again when you turn it on.' : 'Off. It leaves nothing on the screen and runs nothing.'}</p>}
       {outside?.problem && !isRemoved && (
         <>
@@ -70,7 +68,7 @@ function About({ plugin }: { plugin: Plugin }) {
           Settings of {manifest.name}
         </button>
       )}
-      {(manifest.theme || manifest.layout) && isOn && isDrawnHere(plugin) && (
+      {(manifest.theme || manifest.layout) && isOn && (
         <button type="button" className="tonal own" onClick={() => openTab('settings', 'look')}>
           Choose it in Appearance
         </button>
@@ -97,7 +95,8 @@ function About({ plugin }: { plugin: Plugin }) {
           <AddsList adds={adds} />
         </>
       )}
-      {outside && isOn && !outside.problem && !isRemoved && isDrawnHere(plugin) && <InPlaceOf plugin={plugin} />}
+      {outside && !outside.problem && !isRemoved && hasPanels(plugin) && <OnOtherDevices plugin={plugin} />}
+      {outside && isOn && !outside.problem && !isRemoved && showsPanels(plugin) && <InPlaceOf plugin={plugin} />}
       {outside && !outside.problem && !isRemoved && manifest.keys.map((one) => <KeyOf key={one.id} plugin={plugin} wanted={one} />)}
       {outside && !outside.problem && !isRemoved && manifest.accounts.map((one) => <AccountOf key={one.id} plugin={plugin} account={one} />)}
       {outside && !outside.problem && !isRemoved && <ToolChoices plugin={plugin} />}

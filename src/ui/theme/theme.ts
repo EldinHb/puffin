@@ -9,7 +9,6 @@ import { spaced } from './layout.ts';
 import { partRules } from './parts.ts';
 import { screen } from './screen.ts';
 import { tokensOf, type OtherToken } from './tokens.ts';
-import { isDrawnHere } from '../plugins/registry.ts';
 
 export const MODES = ['light', 'dark', 'system'] as const;
 export type Mode = (typeof MODES)[number];
@@ -71,7 +70,7 @@ export const themesOf = (plugins: Plugin[]): ThemeChoice[] => [
   { id: STANDARD, name: PRODUCT, about: 'Round, soft and springy', theme: null, layout: null },
   ...plugins.flatMap((plugin) => {
     const { id, isOn, manifest: { name, description, theme, layout } } = plugin;
-    return isOn && isDrawnHere(plugin) && (theme || layout) ? [{ id, name, about: description, theme: theme ?? null, layout: layout ?? null }] : [];
+    return isOn && (theme || layout) ? [{ id, name, about: description, theme: theme ?? null, layout: layout ?? null }] : [];
   }),
 ];
 

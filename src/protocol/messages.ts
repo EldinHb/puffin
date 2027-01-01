@@ -564,8 +564,23 @@ export const requests = {
   answerPluginAsk: { params: z.strictObject({ askId: id, allowed: z.boolean() }), result: nothing },
   /** The user stops one that "works". Nothing happens when it is over. */
   stopPluginAsk: { params: z.strictObject({ askId: id }), result: nothing },
-  /** For the app: this panel is gone, and what it asked ends. */
+  /** For the app: this panel is gone, and what it asked ends. From afar it is the same as `closeFarPanel`. */
   panelClosed: { params: z.strictObject({ panelId: id }), result: nothing },
+  /**
+   * The user chose that the panels of this plugin are also drawn in the browser of their other devices: `outside.isDrawnAfar`. Only after a
+   * click of the user. `hash` is the version that they have in view. An update that wants more, or says something else, sets it to false again.
+   */
+  setPluginAfar: { params: z.strictObject({ pluginId: id, hash: id, isDrawnAfar: z.boolean() }), result: nothing },
+  /**
+   * Only from afar: a panel for a frame in the page of this device. `file` is an .html file of the plugin, of exactly the version `hash`.
+   * `path` is where the door gives it, and goes with the panel. Refused with "plugin-off" when this version is not on, with "no-access" when the user
+   * did not choose `isDrawnAfar`, with "not-found" when it has no such file, and with "busy" when this connection has too many. A panel ends with the
+   * connection, and when the plugin is turned off, changes its version or may not be drawn from afar any more: `plugin` changes say which.
+   * `callPlugin` and `watchPlugin` for it name it with `panelId`, and never give `from`: the engine knows who it is. "not-found" when it is gone.
+   */
+  openFarPanel: { params: z.strictObject({ pluginId: id, hash: id, file: z.string().min(1).max(200), /** Where the user has it open. All that it can ask is about this project. */ projectId: id.nullable(), chatId: id.nullable() }), result: z.object({ panelId: id, path: z.string() }) },
+  /** What it follows and what it asked an agent end with it. One that is gone already is no error. */
+  closeFarPanel: { params: z.strictObject({ panelId: id }), result: nothing },
   /**
    * What the user fills in for one of `manifest.accounts`: each of its `fill`, and "client" when the plugin names none. An empty one
    * is left out. `isPlain`: their app only has `http://localhost`; only when `mayBePlain`. A change signs out.
@@ -615,12 +630,12 @@ export const requests = {
   removePlugin: { params: z.strictObject({ pluginId: id, isForGood: z.boolean().default(false) }), result: nothing },
   undoRemovePlugin: { params: z.strictObject({ pluginId: id }), result: nothing },
   /** What `name` takes and gives is in the contract of the plugin. Refused with "plugin-off" when it is not on. */
-  callPlugin: { params: z.strictObject({ pluginId: id, name: id, params: z.unknown(), from: From.optional(), /** The user clicked or typed in this panel for it, just now. Only the app knows that. */ byUser: z.boolean().optional(), /** The panel that asks. The app fills it in too. */ panelId: id.optional() }), result: z.object({ value: z.unknown() }) },
+  callPlugin: { params: z.strictObject({ pluginId: id, name: id, params: z.unknown(), from: From.optional(), /** The user clicked or typed in this panel for it, just now. Only who draws the panel knows that: the app, or the page of a device. */ byUser: z.boolean().optional(), /** The panel that asks. The app fills it in too. From afar it is one of `openFarPanel`, without `from`. */ panelId: id.optional() }), result: z.object({ value: z.unknown() }) },
   /**
    * Follows a topic of a plugin; its values come as "plugin" messages with this `watchId`, made by the
    * window. It ends with the connection. After a new one, ask again: the first value is complete.
    */
-  watchPlugin: { params: z.strictObject({ watchId: id, pluginId: id, topic: id, params: z.unknown(), from: From.optional(), /** As in `callPlugin`. */ panelId: id.optional() }), result: nothing },
+  watchPlugin: { params: z.strictObject({ watchId: id, pluginId: id, topic: id, params: z.unknown(), from: From.optional(), /** As in `callPlugin`. No topic depends on it; a page says it in the same way for both. */ byUser: z.boolean().optional(), /** As in `callPlugin`. */ panelId: id.optional() }), result: nothing },
   unwatchPlugin: { params: z.strictObject({ watchId: id }), result: nothing },
   /** Send true each time the user comes back to the window: what follows the disk looks again at once. While it is hidden, nothing looks by itself. */
   setInView: { params: z.strictObject({ isInView: z.boolean() }), result: nothing },
@@ -636,6 +651,16 @@ export const requests = {
   renameDevice: { params: z.strictObject({ deviceId: id, name: DeviceName }), result: nothing },
   /** Ends its connections at once. It has to be paired again. A device that removes itself hears "refused" with "not-paired" instead of a reply. */
   removeDevice: { params: z.strictObject({ deviceId: id }), result: nothing },
+  /**
+   * Only from afar. A server on localhost of this computer, as a page in the browser of the device: `port` is where it listens, `path` where to go
+   * there, beginning with "/". Gives the address to open, in a new tab or the browser of the device. It signs in whoever opens it first, once and
+   * within 60 seconds, so ask again for each time. That port then stays reachable for this device until `closeLocal`, until Remote is turned off,
+   * or until nobody asked it anything for 12 hours (`remote.localPorts`). Refused with "not-found" when nothing listens there, "invalid" for a
+   * port of Puffin, "busy" when 8 are open, and "remote-off".
+   */
+  openLocal: { params: z.strictObject({ port: z.number().int().min(1).max(65_535), path: z.string().max(2000) }), result: z.object({ address: z.string() }) },
+  /** No device can reach this port any more, and what is open there ends. Nothing when it is not open. */
+  closeLocal: { params: z.strictObject({ port: z.number().int().min(1).max(65_535) }), result: nothing },
   /** The folders in a folder of the computer that the engine is on. Null is the home folder of the user. Refused with "no-access" or "folder-missing". */
   listFolders: { params: z.strictObject({ path: z.string().min(1).nullable() }), result: Folders },
   /** A new folder in this one. */

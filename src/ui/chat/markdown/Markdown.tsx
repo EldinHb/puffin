@@ -1,6 +1,7 @@
 import { memo, useMemo, type ReactNode } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import { linkProps } from '../../shell/links.ts';
+import { OpenHere } from '../../remote/OpenHere.tsx';
 import { splitBlocks, settle } from './blocks.ts';
 import { CodeBlock } from './CodeBlock.tsx';
 import { extras } from './extras.ts';
@@ -36,9 +37,12 @@ function Link({ href, children }: { href?: string | undefined; children?: ReactN
   const isOutside = /^(https?|mailto):/i.test(href ?? '');
   if (!href || !isOutside) return <span>{children}</span>;
   return (
-    <a href={href} data-tip={href} {...linkProps(href)} draggable={false}>
-      {children}
-    </a>
+    <>
+      <a href={href} data-tip={href} {...linkProps(href)} draggable={false}>
+        {children}
+      </a>
+      <OpenHere address={href} />
+    </>
   );
 }
 

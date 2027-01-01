@@ -366,6 +366,25 @@ export class Plugins {
     this.tell(one);
   }
 
+  /** Whether its panels run in the browser of the user's other devices. Only the user chooses this. */
+  setDrawnAfar(id: string, isDrawnAfar: boolean, hash: string) {
+    const one = this.find(id);
+    this.choices.setDrawnAfar(one.manifest, this.inView(id, hash).origin, isDrawnAfar);
+    this.tell(one);
+  }
+
+  /**
+   * For a panel of it on another device: throws unless exactly this version is on and the user chose that it runs there. Gives what reads its files,
+   * which are checked to be the ones that they agreed to.
+   */
+  filesAfar(id: string, hash: string): () => Promise<Map<string, Buffer>> {
+    const { one: { manifest } } = this.on(id);
+    const outside = this.outside.get(id);
+    if (outside?.hash !== hash) throw new ProblemError('plugin-off', `Another version of ${manifest.name} is in use now.`, 'Open it again.');
+    if (!this.choices.isDrawnAfar(id)) throw new ProblemError('no-access', `${manifest.name} does not run on your other devices.`, 'You can turn that on for it at Plugins.');
+    return this.files.get(id)!;
+  }
+
   /** What the user filled in to sign in. With anything else than before, what they signed in to does not count any more. */
   setAccount(id: string, accountId: string, filled: Record<string, string>, isPlain: boolean, hash: string) {
     const one = this.find(id);
@@ -800,7 +819,7 @@ export class Plugins {
     if (!known) return null;
     const { settings: fields } = this.find(id).manifest;
     const chosen = this.fieldsOf(id);
-    const outside = { ...known, shown: this.codes.shownBy(id), keys: this.keys.states(id), accounts: this.accountsShown(id), tools: this.choices.tools(id), asksFirst: this.choices.asksFirst(id), asked: this.asks.used(id), settings: Object.fromEntries(Object.entries(chosen).filter(([name, value]) => fields.some((field) => field.id === name && fitsField(field, value)))) as Record<string, FieldValue> };
+    const outside = { ...known, shown: this.codes.shownBy(id), keys: this.keys.states(id), accounts: this.accountsShown(id), tools: this.choices.tools(id), asksFirst: this.choices.asksFirst(id), isDrawnAfar: this.choices.isDrawnAfar(id), isAfarLapsed: this.choices.isAfarLapsed(id), asked: this.asks.used(id), settings: Object.fromEntries(Object.entries(chosen).filter(([name, value]) => fields.some((field) => field.id === name && fitsField(field, value)))) as Record<string, FieldValue> };
     const why = this.stopped()[id];
     if (why?.hash !== outside.hash) return outside; // Another version has a new chance.
     return { ...outside, stopped: { code: 'command-failed', message: `Puffin turned this plugin off, because it went wrong three times in ten minutes. The last time: ${why.message}`, fix: 'Turn it on to try it again, or look for an update.' } };

@@ -293,13 +293,11 @@ test('what belongs to the app on this computer is closed from afar, and open her
     openPluginAccounts: [{ accounts: [] }],
     leaveOutPlugins: [{ isOut: true }],
     pluginFailed: [{ pluginId: 'x', hash: 'x', message: 'x' }],
-    panelClosed: [{ panelId: 'x' }],
-    showPlugins: [{ projectIds: [] }],
     callPlugin: [
       { pluginId: 'browser', name: 'did', params: {} }, { pluginId: STUDIO, name: 'did', params: {} },
-      { pluginId: 'git', name: 'x', params: {}, byUser: false }, { pluginId: 'git', name: 'x', params: {}, panelId: 'x' }, { pluginId: 'git', name: 'x', params: {}, from },
+      { pluginId: 'git', name: 'x', params: {}, byUser: false }, { pluginId: 'git', name: 'x', params: {}, from }, { pluginId: 'git', name: 'x', params: {}, panelId: 'x', from },
     ],
-    watchPlugin: [{ watchId: 'x', pluginId: 'browser', topic: 'work', params: {} }, { watchId: 'x', pluginId: STUDIO, topic: 'work', params: {} }, { watchId: 'x', pluginId: 'git', topic: 'x', params: {}, panelId: 'x' }],
+    watchPlugin: [{ watchId: 'x', pluginId: 'browser', topic: 'work', params: {} }, { watchId: 'x', pluginId: STUDIO, topic: 'work', params: {} }, { watchId: 'x', pluginId: 'git', topic: 'x', params: {}, from }],
   };
   for (const [method, all] of Object.entries(closed)) for (const params of all) {
     const reply = await phone.request(method as Method, params as never);

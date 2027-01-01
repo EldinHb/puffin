@@ -9,8 +9,12 @@ type Given<M extends Method> = z.output<(typeof requests)[M]['params']>;
 /** The types want an answer for each method, so whoever adds one has to choose. */
 type Allowed = { [M in Method]: true | false | ((params: Given<M>) => boolean) };
 
-/** The app fills these in, for a panel of a plugin. A client that sent them could speak for a plugin, or say that the user clicked. */
-const isOfApp = ({ from, byUser, panelId }: { from?: unknown; byUser?: unknown; panelId?: unknown }) => from !== undefined || byUser !== undefined || panelId !== undefined;
+/**
+ * `from` says which plugin asks: the app fills it in for its panels, and a client that sent it could speak for any plugin. From afar a panel is named with
+ * `panelId` alone, which counts only for the connection that opened it (`panels.ts`), and the engine fills in `from`. `byUser` says that the user clicked
+ * in a panel, so it means something only with one.
+ */
+const isOfApp = ({ from, byUser, panelId }: { from?: unknown; byUser?: unknown; panelId?: unknown }) => from !== undefined || (byUser !== undefined && panelId === undefined);
 /** Where the app does work for agents: pages of the browser, and what is tried in Plugin Studio. Who follows it gets that work, and who calls it says how it went. */
 const doesWork = (pluginId: string, name: string, call: string) => [STUDIO, 'browser'].includes(pluginId) && name === call;
 
@@ -26,10 +30,10 @@ const ALLOWED: Allowed = {
   openPluginAccounts: false,
   leaveOutPlugins: false,
   pluginFailed: false,
-  panelClosed: false,
+  panelClosed: true, // Only for a panel that this connection opened.
   serveBrowser: false,
   tellFar: false,
-  showPlugins: false, // The code of plugins with slots runs for what is on the screen, and from afar there are none.
+  showPlugins: true,
   callPlugin: (params) => !isOfApp(params) && !doesWork(params.pluginId, params.name, 'did'),
   watchPlugin: (params) => !isOfApp(params) && !doesWork(params.pluginId, params.topic, 'work'),
 
@@ -122,6 +126,9 @@ const ALLOWED: Allowed = {
   removePluginKey: true,
   setPluginTool: true,
   setPluginAsksFirst: true,
+  setPluginAfar: true,
+  openFarPanel: true,
+  closeFarPanel: true,
   answerPluginAsk: true,
   stopPluginAsk: true,
   setPluginAccount: true,
@@ -143,6 +150,8 @@ const ALLOWED: Allowed = {
   cancelPairing: true,
   renameDevice: true,
   removeDevice: true,
+  openLocal: true,
+  closeLocal: true,
   listFolders: true,
   makeFolder: true,
   browse: true,

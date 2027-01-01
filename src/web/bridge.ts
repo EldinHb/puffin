@@ -3,6 +3,7 @@ import { makeBrowser } from './browser.ts';
 import { inApp } from './in-app.ts';
 import { chooseFiles, fileAddress, upload } from './files.ts';
 import { makeLink, type LinkOptions } from './link.ts';
+import { makePanels } from './panels.ts';
 import { stillsOf } from './stills.ts';
 
 // `window.puffin` of the page that the engine serves to other devices. What only the app on its computer can do is
@@ -14,6 +15,7 @@ export function makeBridge(me: Me, options: Pick<LinkOptions, 'open' | 'isSame' 
   const mac = me.computer;
   const link = makeLink({ ...options, build: __BUILD__, mac });
   const browser = makeBrowser((method, params) => link.request(method, params));
+  const panels = makePanels((method, params) => link.request(method, params));
   const refused: WentWell = { ok: false, problem: onlyThere(mac) };
   const there = () => Promise.resolve(refused);
   let tell: (event: SystemEvent) => void = () => {};
@@ -37,6 +39,7 @@ export function makeBridge(me: Me, options: Pick<LinkOptions, 'open' | 'isSame' 
     fileAddress,
     retry: () => link.retry(),
     followPage: browser.followPage,
+    holdPanel: panels.hold,
     isInApp: inApp !== null,
     notifications: inApp
       ? { state: () => 'allowed', ask: () => Promise.resolve('allowed') }
@@ -73,7 +76,7 @@ export function makeBridge(me: Me, options: Pick<LinkOptions, 'open' | 'isSame' 
     here: { mac, secrets: false, finder: false, repair: false, zoom: inApp !== null, folderDialog: false, browser: true },
     afar,
     listen(listener) {
-      link.listen((event) => browser.hear(event) || listener(event));
+      link.listen((event) => browser.hear(event) || panels.hear(event) || listener(event));
       document.addEventListener('visibilitychange', back);
       addEventListener('online', back);
       addEventListener('pageshow', back);
@@ -115,8 +118,8 @@ export function makeBridge(me: Me, options: Pick<LinkOptions, 'open' | 'isSame' 
     },
     browse: browser.browse,
     onBrowser: browser.onBrowser,
-    panel: () => Promise.resolve({ ok: false, problem: onlyThere(mac) }),
-    onPanel: () => {},
+    panel: (method, params) => panels.ask(method, params),
+    onPanel: (listener) => panels.on(listener),
     restartEngine: () => Promise.resolve(),
     startFresh: () => Promise.resolve({ ok: false, problem: onlyThere(mac) }),
     others: () => {},

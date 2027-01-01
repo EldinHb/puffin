@@ -87,6 +87,6 @@ const SCREENS = [
   ['Files from the phone', 'What differs', 'phone', phone('chat:export', { files: true })],
   ['Look at a file', 'What differs', 'phone', phone('chat:export', { files: true, dialog: 'file' })],
   ['A key of a plugin', 'What differs', 'phone', phone('plugin', { cat: 'plugins' })],
-  ['A tab of an added plugin', 'What differs', 'phone', phone('panel', { cat: 'plugins' })],
+  ['A tab of a plugin that is not switched on', 'What differs', 'phone', phone('panel', { cat: 'plugins' })],
   ['Remote, seen from this device', 'What differs', 'phone', settings({ place: 'remote' })],
 ];

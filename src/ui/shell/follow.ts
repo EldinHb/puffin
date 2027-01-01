@@ -2,6 +2,7 @@ import { chatStatus, type WorkState } from '../../protocol/index.ts';
 import { isUntouched } from '../chat/actions.ts';
 import { engineState, subscribe } from '../client.ts';
 import { close, setBlankTest, workspace } from '../panes/workspace.ts';
+import { shown } from '../plugins/outside/panels.ts';
 import { wordsFor } from '../studio/studio.ts';
 import { kindOf } from '../tabs/kinds.tsx';
 import { say } from './state.ts';
@@ -30,9 +31,9 @@ function sayStatus() {
 
 let asked = new Set<string>();
 
-/** Reads out that a panel waits for an answer, also when nothing of it is in view. */
+/** Reads out that a panel of this window waits for an answer, also when nothing of it is in view. One of another device is answered there. */
 function sayAsks() {
-  const open = engineState().pluginAsks.filter(({ state }) => state === 'asks');
+  const open = engineState().pluginAsks.filter(({ panelId, state }) => state === 'asks' && shown.has(panelId));
   for (const { id, pluginName, agentName } of open) if (!asked.has(id)) say(`The plugin ${pluginName} asks to use ${agentName}. Answer it in its panel.`);
   asked = new Set(open.map(({ id }) => id));
 }

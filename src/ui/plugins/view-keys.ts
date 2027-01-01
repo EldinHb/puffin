@@ -19,7 +19,8 @@ export function takeKeys(tell: (taken: Key[]) => void) {
 /** As if it happened on the place of the view in the window, so that everything else there just works. */
 export function passOn(place: HTMLElement | null | undefined, event: { type: 'focused' } | ({ type: 'key'; code: string } & Key)) {
   if (!place) return;
-  place.focus({ preventScroll: true });
+  // A frame in the page keeps the keyboard when the user clicked in it.
+  if (event.type !== 'focused' || !place.contains(document.activeElement)) place.focus({ preventScroll: true });
   if (event.type === 'focused') {
     place.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
   } else {

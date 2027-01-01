@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { firstVisit, TailscaleWay, type Entry } from '../src/engine/remote/tailscale.ts';
+import { firstVisit, SIDE_PORTS, TailscaleWay, type Entry } from '../src/engine/remote/tailscale.ts';
 import { NoWay } from '../src/engine/remote/way.ts';
 import { HOST, playTailscale, signedIn } from './played-tailscale.ts';
 
@@ -270,4 +270,117 @@ test('the first visit tries again until the address answers, and not for ever', 
   await firstVisit(`https://localhost:${port}`, 1500);
   server.close();
   expect(tries).toBe(2);
+});
+
+describe('the addresses beside that of Puffin, for servers on localhost', () => {
+  const proxies = (played: ReturnType<typeof playTailscale>) => Object.fromEntries(Object.entries(played.read().serve.Web ?? {}).map(([name, one]) => [name.slice(HOST.length + 1), (one.Handlers['/'] as { Proxy: string }).Proxy]));
+
+  test('each has a number of its own from 8500, and only its own is taken away', async () => {
+    const { played, way } = begin();
+    await way.open(5001);
+    expect(await way.add(6001, null, [])).toEqual({ address: `https://${HOST}:8500`, at: 8500 });
+    expect((await way.add(6002, null, [])).at).toBe(8501);
+    expect((await way.add(6001, null, [])).at).toBe(8500); // Asked again, nothing changes.
+    expect(played.read().calls).toHaveLength(3);
+    expect([way.leadsTo(6001), way.leadsTo(5001), way.leadsTo(6003)]).toEqual([true, false, false]);
+    await way.remove(6001);
+    await way.remove(6001);
+    expect(proxies(played)).toEqual({ 443: to(5001), 8501: to(6002) });
+    await way.close();
+    expect(played.read().serve).toEqual({});
+    expect(way.isLeft()).toBe(false);
+  });
+
+  test('it takes the number of before when it can, and stays away from those of others', async () => {
+    const { way } = begin();
+    await way.open(5001);
+    expect((await way.add(6001, 8507, [8500])).at).toBe(8507);
+    expect((await way.add(6002, 8507, [8500])).at).toBe(8501);
+    expect((await way.add(6003, 443, [])).at).toBe(8500); // 443 is not one of these.
+  });
+
+  test('what the user serves there stays, also with Funnel or in a terminal', async () => {
+    const serve = {
+      TCP: { 8500: { HTTPS: true }, 8501: { TCPForward: '127.0.0.1:22' }, 8503: { HTTPS: true } },
+      Web: { ...web(8500, to(3000)), ...web(8503, to(3001)) },
+      AllowFunnel: { [`${HOST}:8502`]: true },
+      Foreground: { abc: { TCP: { 8504: { HTTPS: true } }, Web: web(8504, to(3002)) } },
+    };
+    const { played, way } = begin({ serve });
+    await way.open(5001);
+    expect((await way.add(6001, 8500, [])).at).toBe(8505);
+    await way.close();
+    expect(played.read().serve).toMatchObject(serve);
+    expect(played.read().calls.every((call) => /--https=(443|8505)\b/.test(call))).toBe(true);
+  });
+
+  test('when the user puts something of their own in its place, that stays and it goes elsewhere', async () => {
+    const { played, way } = begin();
+    await way.open(5001);
+    await way.add(6001, null, []);
+    played.change({ serve: { TCP: { 443: { HTTPS: true }, 8500: { HTTPS: true } }, Web: { ...web(443, to(5001)), ...web(8500, to(3000)) } } });
+    expect((await way.add(6001, 8500, [])).at).toBe(8501);
+    await way.remove(6001);
+    expect(proxies(played)).toEqual({ 443: to(5001), 8500: to(3000) });
+    expect(kept).toHaveLength(1);
+  });
+
+  test('they never move the address of Puffin, which devices know', async () => {
+    const { played, way } = begin();
+    await way.open(5001);
+    await way.add(6001, null, []);
+    expect(await way.open(5001)).toBe(`https://${HOST}`);
+    // Somebody takes 443: it goes where it would go without them.
+    played.change({ serve: { TCP: { 443: { HTTPS: true }, 8500: { HTTPS: true } }, Web: { ...web(443, to(3000)), ...web(8500, to(6001)) } } });
+    expect(await way.open(5001)).toBe(`https://${HOST}:8443`);
+    played.change({ serve: { TCP: { 8443: { HTTPS: true }, 8500: { HTTPS: true } }, Web: { ...web(8443, to(5001)), ...web(8500, to(6001)) } } });
+    expect(await way.open(5001)).toBe(`https://${HOST}:8443`);
+    expect(proxies(played)).toEqual({ 8443: to(5001), 8500: to(6001) });
+  });
+
+  test('those of an engine before this one go with the next look, those of this one stay', async () => {
+    const { played, way } = begin();
+    await way.open(5001);
+    await way.add(6001, null, []);
+    const next = new TailscaleWay(memory, played.programs);
+    await next.add(6002, null, []);
+    expect(await next.open(5001)).toBe(`https://${HOST}`);
+    expect(proxies(played)).toEqual({ 443: to(5001), 8501: to(6002) });
+    expect(kept.map((entry) => entry.target)).toEqual([to(5001), to(6002)]);
+  });
+
+  test('asked for all at once, one thing happens at a time and nothing is lost', async () => {
+    const { played, way } = begin({ serving: 'slowly' });
+    await Promise.all([way.open(5001), way.add(6001, null, []), way.add(6002, null, []), way.open(5001), way.add(6003, null, [])]);
+    expect(proxies(played)).toEqual({ 443: to(5001), 8500: to(6001), 8501: to(6002), 8502: to(6003) });
+    await Promise.all([way.remove(6001), way.open(5001), way.remove(6003)]);
+    expect(proxies(played)).toEqual({ 443: to(5001), 8501: to(6002) });
+    expect(kept).toHaveLength(2);
+  }, 30_000);
+
+  test('it is written down before it is made, and what cannot be taken away now goes later', async () => {
+    const { played, way } = begin();
+    await way.open(5001);
+    played.change({ serving: 'nothing' });
+    expect(await problemOf(way.add(6001, null, []))).toMatchObject({ code: 'other' });
+    expect(kept).toMatchObject([{ port: 443 }, { port: 8500, side: true }]);
+    played.change({ serving: undefined });
+    await way.remove(6001);
+    expect(kept).toHaveLength(1);
+    await way.add(6002, null, []);
+    const { status } = played.read();
+    played.change({ status: null });
+    expect(await problemOf(way.remove(6002))).toMatchObject({ code: 'not-running' });
+    expect([way.leadsTo(6002), way.isLeft()]).toEqual([true, true]);
+    played.change({ status });
+    await way.open(5001);
+    expect(way.leadsTo(6002)).toBe(false);
+    expect(proxies(played)).toEqual({ 443: to(5001) });
+  });
+
+  test('when all of them are taken it says so', async () => {
+    const { way } = begin({ serve: { TCP: Object.fromEntries(SIDE_PORTS.map((port) => [port, { TCPForward: '127.0.0.1:22' }])) } });
+    await way.open(5001);
+    expect(await problemOf(way.add(6001, null, []))).toMatchObject({ code: 'port-in-use' });
+  });
 });

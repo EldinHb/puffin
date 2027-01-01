@@ -15,6 +15,8 @@ import { enter } from '../lib/motion.ts';
 import { useStore } from '../lib/store.ts';
 import { cx, plural } from '../lib/text.ts';
 import { AwayLine, RemoteOff, WhichMac } from './Afar.tsx';
+import { cancelOpening } from '../remote/local.ts';
+import { OpeningPage } from '../remote/OpeningPage.tsx';
 import { OtherDialogs } from '../remote/OtherDialogs.tsx';
 import { asked as otherAsked } from '../remote/others.ts';
 import { PhoneBar } from './Phone.tsx';
@@ -49,6 +51,7 @@ function CloseAll({ onDone }: { onDone: () => void }) {
     choosing.set(null);
     viewing.set(null);
     otherAsked.set(null);
+    cancelOpening();
     folderAsk.get()?.done(null);
     snack.set(null);
     const timer = setTimeout(onDone, 500);
@@ -79,6 +82,7 @@ function All() {
       {file && <FileView key={file.id} file={file} />}
       {folder && <Folders {...folder} />}
       <OtherDialogs />
+      {window.puffin.afar && <OpeningPage />}
       <Tip />
       {window.puffin.afar && <RemoteOff />}
       <div className="sr" aria-live="polite">

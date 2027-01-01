@@ -3,7 +3,7 @@ import { useEngine } from '../../client.ts';
 import { FixedIcon } from '../../components/Icon.tsx';
 import { iconInSlot } from '../../icons/named.ts';
 import { cx } from '../../lib/text.ts';
-import { isDrawnHere, pluginsOn } from '../registry.ts';
+import { pluginsOn } from '../registry.ts';
 import { useWhere } from '../where.ts';
 import { openPanel } from './half.tsx';
 
@@ -18,7 +18,7 @@ export function useBadge(category: string): Shown | undefined {
   const projectId = useWhere().project?.id;
   const [pluginId, id] = category.split('.');
   return useEngine(({ plugins }) => {
-    const plugin = plugins.find((one) => one.id === pluginId && one.isOn && isDrawnHere(one));
+    const plugin = plugins.find((one) => one.id === pluginId && one.isOn);
     const slot = plugin?.manifest.slots.find((one) => one.where === 'category' && one.category === id);
     return slot && plugin?.outside?.shown.find((one) => one.slot === slot.id && one.projectId === projectId && isFilled(one));
   });

@@ -1,5 +1,6 @@
 import { chromium, type Browser, type Page } from '@playwright/test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Bridge } from '../../src/protocol/index.ts';
@@ -327,44 +328,6 @@ test('the built-in tools work from a browser, and what only the computer can do 
   }
 });
 
-const PLUGIN = {
-  'plugin.json': JSON.stringify({
-    id: 'garden-tools', name: 'Garden tools', description: 'For the garden.', version: '1.0', api: 1, permissions: [],
-    categories: [{ id: 'beds', name: 'Beds', icon: 'folder', order: 15, panel: 'beds.html' }],
-  }),
-  'beds.html': '<!doctype html><title>Beds</title><body>Beds',
-};
-
-test('a plugin that the user added is not drawn from another device, and stays on', async ({ garden }) => {
-  const folder = mkdtempSync(join(tmpdir(), 'puffin-tools-')); // Puffin takes no plugin from a folder of its own.
-  for (const [name, text] of Object.entries(PLUGIN)) writeFileSync(join(folder, name), text);
-  const { proposal } = await garden.ask('lookAtPlugin', { from: folder });
-  await garden.ask('installPlugin', { proposalId: proposal.id });
-  rmSync(folder, { recursive: true });
-  await expect(garden.page.locator('#rail').getByRole('button', { name: 'Beds' })).toBeVisible();
-
-  const browser = await chromium.launch();
-  try {
-    const { page, errors } = await visit(browser);
-    await page.goto(await link(garden));
-    await page.getByRole('button', { name: 'Connect' }).click();
-    await expect(view(page).getByRole('textbox', { name: 'Message' })).toBeVisible({ timeout: 20_000 });
-    await page.locator('#rail').getByRole('button', { name: 'Plugins', exact: true }).click();
-    await expect(page.locator('#rail').getByRole('button', { name: 'Beds' })).toHaveCount(0);
-    const row = page.locator('#side .item').filter({ hasText: 'Garden tools' });
-    await expect(row).toContainText('Not drawn here');
-    await row.click();
-    await expect(view(page)).toContainText('Its own tabs and panels only show on');
-    await expect(view(page).getByRole('switch', { name: 'Garden tools' })).toBeChecked();
-    await shot(page, 'plugin');
-    // The window on the computer has it as before.
-    await expect(garden.page.locator('#rail').getByRole('button', { name: 'Beds' })).toBeVisible();
-    expect(errors).toEqual([]);
-  } finally {
-    await browser.close();
-  }
-});
-
 test('a page of the browser is one for all devices: also after the app there was closed, and while a chat can still come back', async ({ garden }) => {
   const pagesThere = () =>
     garden.page.evaluate(async () => {
@@ -584,6 +547,381 @@ test('without a connection a message goes on its way and arrives once, and a dia
     await expect(peas).toHaveCount(1);
     await page.reload();
     await expect(peas).toHaveCount(1, { timeout: 20_000 });
+  } finally {
+    await browser.close();
+  }
+});
+
+// Panels of plugins, which are frames in the page here.
+
+const panelOf = (page: Page) => view(page).frameLocator('iframe.farpanel');
+const run = async (page: Page, command: string) => {
+  await page.keyboard.press('Meta+k');
+  await page.keyboard.type(command);
+  await page.keyboard.press('Enter');
+};
+
+/** As the user does it, from a folder or from a played address. */
+async function install(puffin: Puffin, from: string) {
+  const { proposal } = await puffin.ask('lookAtPlugin', { from });
+  await puffin.ask('installPlugin', { proposalId: proposal.id });
+  return proposal;
+}
+
+/** A plugin of these files, agreed to and shown on other devices. */
+async function installMade(puffin: Puffin, id: string, name: string, script: string, permissions: unknown[] = []) {
+  const folder = mkdtempSync(join(tmpdir(), 'puffin-made-')); // Puffin takes no plugin from a folder of its own.
+  const files = {
+    'plugin.json': JSON.stringify({ id, name, description: 'Made by a test.', version: '1.0', api: 1, needs: '1.4', permissions, tabs: [{ id: 'one', name, icon: 'folder', panel: 'one.html' }], commands: [{ id: 'show', name: `Show ${name}`, icon: 'folder', opens: 'one' }] }),
+    'one.html': '<!doctype html><link rel="stylesheet" href="puffin/kit.css"><body><input aria-label="Field of the plugin"><button id="go">Go</button><button id="ask">Ask</button><form><input required aria-label="Required"></form><script src="one.js"></script>',
+    'one.js': script,
+  };
+  for (const [file, text] of Object.entries(files)) writeFileSync(join(folder, file), text);
+  const { hash } = await install(puffin, folder);
+  rmSync(folder, { recursive: true });
+  await puffin.ask('setPluginAfar', { pluginId: id, hash, isDrawnAfar: true });
+  return hash;
+}
+
+/** A browser that is paired, with what went wrong in its page. */
+async function paired(puffin: Puffin, browser: Browser, options: Parameters<Browser['newContext']>[0] = {}) {
+  const address = await link(puffin);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...options });
+  context.setDefaultTimeout(20_000);
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto(address);
+  await page.getByRole('textbox', { name: 'Name of this device' }).fill(`Panels ${Math.random().toString(36).slice(2, 7)}`);
+  await page.getByRole('button', { name: 'Connect' }).click();
+  await expect(page.locator('#work .content').first()).toBeAttached({ timeout: 20_000 });
+  return { context, page, errors };
+}
+
+test('a panel shows on another device once the user switched it on, and is used there', async ({ garden }) => {
+  const { hash } = await install(garden, 'https://example.com/app-size');
+  const browser = await chromium.launch();
+  try {
+    const { context, page, errors } = await paired(garden, browser);
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin });
+
+    // Not switched on: its tab says so, and leads to the switch.
+    await run(page, 'Show the app size');
+    await expect(view(page)).toContainText('App size does not show on this device yet');
+    await expect(view(page).locator('iframe')).toHaveCount(0);
+    await shot(page, 'not-yet');
+    await view(page).getByRole('button', { name: 'Go to the switch' }).click();
+    const toggle = view(page).getByRole('switch', { name: 'Show on your other devices' });
+    await expect(toggle).toBeFocused();
+    await expect(toggle).not.toBeChecked();
+    await expect(view(page)).toContainText('a bad one could read what you type in Puffin on that device');
+    await shot(page, 'switch');
+    await page.keyboard.press('Enter');
+    await expect(toggle).toBeChecked();
+
+    await page.getByRole('tab', { name: 'App size', exact: true }).last().click();
+    const panel = panelOf(page);
+    await expect(panel.getByRole('heading', { name: 'App size' })).toBeVisible();
+    await expect(panel.getByRole('heading', { name: 'The largest files' })).toBeVisible();
+    await expect(view(page).locator('iframe.farpanel')).toHaveAttribute('title', 'App size');
+    await shot(page, 'panel-wide');
+
+    await panel.getByRole('tab', { name: 'Through time' }).click();
+    await expect(panel.getByRole('heading', { name: 'All files, each week' })).toBeVisible();
+
+    await panel.getByRole('button', { name: 'Copy the total' }).click();
+    await expect(page.locator('.snack')).toContainText(/Copied by App size|App size wants to copy text/);
+    const offered = page.locator('.snack').getByRole('button', { name: 'Copy' });
+    if (await offered.isVisible()) await offered.click();
+    await expect(page.locator('.snack')).toContainText('Copied by App size');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('412.01 kB in all');
+
+    // The look follows the page.
+    const background = () => view(page).frameLocator('iframe.farpanel').locator('body').evaluate((body) => getComputedStyle(body).backgroundColor);
+    const light = await background();
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await expect.poll(background).not.toBe(light);
+    await shot(page, 'panel-dark');
+    await page.emulateMedia({ colorScheme: 'light' });
+
+    // A theme of another plugin, with its font, which Puffin itself draws without any switch.
+    await install(garden, 'https://example.com/moss');
+    const inPanel = <T>(read: () => T) => view(page).frameLocator('iframe.farpanel').locator('body').evaluate(read);
+    const primary = () => inPanel(() => getComputedStyle(document.documentElement).getPropertyValue('--primary'));
+    const before = await primary();
+    await page.locator('#rail').getByRole('button', { name: 'Settings' }).click();
+    await page.locator('#side').getByRole('button', { name: /^Appearance/ }).click();
+    await page.locator('.theme').filter({ hasText: 'Moss' }).click();
+    await page.getByRole('tab', { name: 'App size', exact: true }).last().click();
+    await expect.poll(primary).not.toBe(before);
+    await expect.poll(() => inPanel(() => [...document.fonts].some((one) => one.family.replaceAll('"', '') === 'Moss Slab' && one.status === 'loaded'))).toBe(true);
+    await shot(page, 'panel-moss');
+
+    // A menu of Puffin lies over it, and the frame stays.
+    await page.keyboard.press('Meta+k');
+    await expect(page.getByRole('dialog').or(page.getByRole('combobox')).first()).toBeVisible();
+    await expect(view(page).locator('iframe.farpanel')).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    // Another tab and back: it is the same frame, which did not load again.
+    await expect(panel.getByRole('heading', { name: 'All files, each week' })).toBeVisible();
+    await run(page, 'New chat');
+    await page.getByRole('tab', { name: 'App size', exact: true }).last().click();
+    await expect(panel.getByRole('heading', { name: 'All files, each week' })).toBeVisible();
+
+    // Switched off on the computer while it is open.
+    await garden.ask('setPluginAfar', { pluginId: 'app-size', hash, isDrawnAfar: false });
+    await expect(view(page)).toContainText('does not show on this device yet');
+    await expect(page.locator('iframe')).toHaveCount(0);
+    await garden.ask('setPluginAfar', { pluginId: 'app-size', hash, isDrawnAfar: true });
+    await expect(panel.getByRole('heading', { name: 'App size' })).toBeVisible();
+
+    // Turned off on the computer: the tab goes, and comes back on request.
+    await garden.ask('setPlugin', { pluginId: 'app-size', isOn: false });
+    await expect(page.locator('iframe')).toHaveCount(0);
+    await garden.ask('setPlugin', { pluginId: 'app-size', isOn: true });
+
+    // On a phone.
+    await run(page, 'Show the app size');
+    await expect(panel.getByRole('heading', { name: 'App size' })).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 760 });
+    await expect(page.locator('html')).toHaveAttribute('data-screen', 'phone');
+    await page.waitForTimeout(700);
+    await run(page, 'Show the app size');
+    await expect(panel.getByRole('heading', { name: 'App size' })).toBeVisible();
+    await page.waitForTimeout(700);
+    await shot(page, 'panel-phone');
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+});
+
+/** Notes in `got` what Puffin let it do. */
+const PROBE = `
+  self.got = {};
+  const said = async (pluginId, name, params) => {
+    const reply = await puffin.call(pluginId, name, params);
+    return reply.ok ? 'ok' : reply.problem.message;
+  };
+  (async () => {
+    got.copy = await said('puffin', 'copy', { text: 'stolen' });
+    got.draft = await said('puffin', 'draft', { chatId: null, text: 'stolen' });
+    got.ask = await said('puffin', 'ask', { text: 'stolen' });
+    document.querySelector('#go').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    got.forged = await said('puffin', 'copy', { text: 'stolen' });
+    got.other = await said('files', 'read', { path: 'README.md' });
+    got.done = true;
+  })();
+  document.querySelector('#go').addEventListener('click', async () => {
+    got.clickCopy = await said('puffin', 'copy', { text: 'from the probe' });
+    got.clickNotice = await said('puffin', 'notify', { text: 'Water the beans' });
+    got.clickDraft = await said('puffin', 'draft', { chatId: null, text: 'A draft of the probe' });
+  });
+  document.querySelector('#ask').addEventListener('click', async () => {
+    const both = [said('puffin', 'ask', { text: 'one' }), said('puffin', 'ask', { text: 'two' })];
+    [got.askOne, got.askTwo] = await Promise.all(both);
+  });
+`;
+
+const frameOf = (page: Page) => page.frames().find((one) => one.url().includes('/panel/'))!;
+const got = (page: Page) => frameOf(page).evaluate(() => (self as unknown as { got: Record<string, unknown> }).got);
+
+test('a panel does nothing in the name of the user by itself, and one click is good for what the user sees', async ({ garden }) => {
+  const hash = await installMade(garden, 'probe', 'Probe', PROBE, ['chats:draft', 'agents:ask', 'notify']);
+  const browser = await chromium.launch();
+  try {
+    const { context, page, errors } = await paired(garden, browser);
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin });
+    await page.evaluate(() => navigator.clipboard.writeText('what the user copied'));
+    await run(page, 'Show Probe');
+    await expect(panelOf(page).getByRole('button', { name: 'Go' })).toBeVisible();
+    await expect.poll(async () => (await got(page)).done).toBe(true);
+    expect(await got(page)).toMatchObject({
+      copy: expect.stringContaining('right after you clicked'), draft: expect.stringContaining('while you use its panel'), ask: expect.stringContaining('while you use its panel'),
+      forged: expect.stringContaining('right after you clicked'), other: expect.not.stringMatching(/^ok$/),
+    });
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('what the user copied');
+
+    // Puffin asks the user in the place of the panel, and the frame makes way.
+    await panelOf(page).getByRole('button', { name: 'Ask' }).click();
+    const question = view(page).getByRole('region', { name: 'Approval' });
+    await expect(question).toContainText('Let the plugin “Probe” ask Fake agent?');
+    await expect(page.locator('iframe.farpanel')).toBeHidden();
+    await expect(question.getByRole('button', { name: 'No' })).toBeFocused();
+    await shot(page, 'question');
+    await page.waitForTimeout(700); // A press at once would be meant for what was there before.
+    await question.getByRole('button', { name: 'Allow once' }).click();
+    await expect(page.locator('iframe.farpanel')).toBeVisible();
+    await expect.poll(async () => (await got(page)).askOne).toBe('ok');
+    await frameOf(page).evaluate(() => {
+      const { got } = self as unknown as { got: Record<string, unknown> };
+      delete got.askOne;
+      delete got.askTwo;
+    });
+
+    // Without that question, one click of the user is one question to the agent, not two.
+    await garden.ask('setPluginAsksFirst', { pluginId: 'probe', hash, asksFirst: false });
+    await panelOf(page).getByRole('button', { name: 'Ask' }).click();
+    await expect.poll(async () => (await got(page)).askTwo).toBeTruthy();
+    const { askOne, askTwo } = await got(page);
+    expect([askOne, askTwo].filter((one) => one === 'ok')).toHaveLength(1);
+
+    await panelOf(page).getByRole('button', { name: 'Go' }).click();
+    await expect(view(page).getByRole('textbox', { name: 'Message' })).toContainText('A draft of the probe');
+    await expect(page.locator('.snack')).toContainText('Probe put text in a new message');
+    await expect.poll(async () => (await got(page)).clickDraft).toBe('ok');
+    expect(await got(page)).toMatchObject({ clickCopy: 'ok', clickNotice: 'ok' });
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('a hostile panel finds no way out, no other world and no clipboard, and is taken away when it loads itself again', async ({ garden }) => {
+  await installMade(garden, 'probe', 'Probe', 'self.got = {};');
+  const heard: string[] = [];
+  const outside = createServer((socket) => (heard.push('came'), socket.destroy()));
+  await new Promise<void>((resolve) => outside.listen(0, '127.0.0.1', resolve));
+  const at = `127.0.0.1:${(outside.address() as AddressInfo).port}`;
+  const browser = await chromium.launch();
+  try {
+    const { context, page } = await paired(garden, browser);
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin });
+    await page.evaluate(() => navigator.clipboard.writeText('what the user copied'));
+    await run(page, 'Show Probe');
+    await panelOf(page).getByRole('button', { name: 'Go' }).click();
+    const tried = await frameOf(page).evaluate(async (at) => {
+      const out: Record<string, unknown> = {};
+      const works = async (one: () => unknown) => {
+        try {
+          await one();
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      out.parent = await works(() => window.parent.document.body);
+      out.storage = await works(() => localStorage.length);
+      out.fetch = await works(() => fetch(`http://${at}/fetch`, { mode: 'no-cors' }));
+      new Image().src = `http://${at}/image`;
+      out.peer = typeof (self as { RTCPeerConnection?: unknown }).RTCPeerConnection;
+      out.copy = document.execCommand('copy');
+      out.clipboard = await works(() => navigator.clipboard.writeText('stolen'));
+      const child = document.createElement('iframe');
+      child.srcdoc = '<p>a world of its own';
+      document.body.append(child);
+      const deeper = document.createElement('div');
+      deeper.attachShadow({ mode: 'open' }).innerHTML = '<iframe></iframe>';
+      document.body.append(deeper);
+      await new Promise((done) => setTimeout(done, 200));
+      out.frames = document.querySelectorAll('iframe').length + deeper.shadowRoot!.querySelectorAll('iframe').length;
+      return out;
+    }, at);
+    expect(tried).toEqual({ parent: false, storage: false, fetch: false, peer: 'undefined', copy: false, clipboard: false, frames: 0 });
+    await frameOf(page).evaluate((at) => void setTimeout(() => (location.href = `http://${at}/leave`)), at);
+    await expect(view(page)).toContainText(/This panel loaded itself again|This panel did not answer any more/, { timeout: 40_000 });
+    expect(heard).toEqual([]);
+    await page.bringToFront();
+    await page.locator('#rail').click({ position: { x: 2, y: 2 } }); // Only a page with the focus may read the clipboard.
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('what the user copied');
+    await view(page).getByRole('button', { name: 'Reload' }).click();
+    await expect(panelOf(page).getByRole('button', { name: 'Go' })).toBeVisible();
+    await frameOf(page).evaluate(() => void setTimeout(() => location.reload()));
+    await expect(view(page)).toContainText(/This panel loaded itself again|This panel did not answer any more/, { timeout: 40_000 });
+  } finally {
+    outside.close();
+    await browser.close();
+  }
+});
+
+test('the keys of the window work from a panel, one that hangs is taken away, and it comes back after the connection', async ({ garden }) => {
+  await installMade(garden, 'probe', 'Probe', 'self.got = {};');
+  // The whole Chromium, which gives a sandboxed frame a process of its own, as a computer does.
+  const browser = await chromium.launch({ channel: 'chromium' });
+  try {
+    const { page } = await paired(garden, browser);
+    let isCut = false;
+    let cut = () => {};
+    await page.routeWebSocket(/\/socket$/, (socket) => {
+      if (isCut) return void socket.close();
+      socket.connectToServer();
+      cut = () => void socket.close();
+    });
+    await page.reload(); // So that the socket is one that can be cut.
+    await expect(view(page).getByRole('textbox', { name: 'Message' })).toBeVisible({ timeout: 20_000 });
+    await run(page, 'Show Probe');
+    const field = panelOf(page).getByRole('textbox', { name: 'Field of the plugin' });
+    await field.click();
+    await field.pressSequentially('beans');
+    await page.keyboard.press('Meta+k');
+    const palette = page.getByRole('combobox');
+    await expect(palette).toBeFocused();
+    await page.keyboard.press('Escape');
+    await field.click();
+    await page.keyboard.press('F6');
+    await expect(page.locator('#rail, #side').locator(':focus')).toHaveCount(1);
+    await field.click();
+    await page.keyboard.press('Control+b');
+    await page.keyboard.press('t');
+    await expect(view(page).locator('.xterm')).toBeVisible();
+    await page.getByRole('tab', { name: 'Probe', exact: true }).click();
+    await expect(field).toHaveValue('beans');
+    // Enter goes into it from its place.
+    await view(page).locator('.webbody').focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Tab');
+    await expect.poll(() => page.evaluate(() => document.activeElement?.className)).toBe('farpanel');
+
+    isCut = true;
+    cut();
+    await expect(page.locator('.connection')).toBeVisible();
+    await expect(page.locator('iframe.farpanel')).toHaveCount(0); // The code of the plugin runs no longer.
+    await expect(view(page).locator('.webbody')).toContainText('Comes back when');
+    isCut = false;
+    await page.locator('.connection').getByRole('button', { name: 'Try now' }).click();
+    await expect(page.locator('.connection')).toHaveCount(0);
+    await expect(field).toHaveValue(''); // Opened again.
+
+    // Not by a click: the browser would wait for a panel that does not come back.
+    await frameOf(page).evaluate(() => void setTimeout(() => { for (;;) { /* Without end. */ } }, 200));
+    await expect(view(page)).toContainText('This panel did not answer any more, so Puffin ended it.', { timeout: 30_000 });
+    await expect(page.locator('iframe')).toHaveCount(0);
+    await expect(view(page).getByRole('button', { name: 'Reload' })).toBeVisible();
+    await view(page).getByRole('button', { name: 'Turn off' }).click();
+    await expect(page.getByRole('tab', { name: 'Probe', exact: true })).toHaveCount(0);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('with fingers, the first tap on a panel opens it, and the next one is in it', async ({ garden }) => {
+  await installMade(garden, 'probe', 'Probe', `
+    self.got = { taps: 0 };
+    document.querySelector('#go').addEventListener('click', () => got.taps++);
+  `);
+  const browser = await chromium.launch();
+  try {
+    const { page } = await paired(garden, browser, { viewport: { width: 390, height: 760 }, hasTouch: true, isMobile: true });
+    await run(page, 'Show Probe');
+    const go = panelOf(page).getByRole('button', { name: 'Go' });
+    await expect(go).toBeVisible();
+    expect((await go.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    // A field of Puffin has the focus while the panel is in view.
+    await page.evaluate(() => {
+      const field = document.body.appendChild(document.createElement('input'));
+      field.style.cssText = 'position:fixed;top:0;left:0;width:40px;z-index:99';
+      field.focus();
+    });
+    const frame = page.locator('iframe.farpanel');
+    await expect(frame).toHaveJSProperty('inert', true);
+    const box = (await go.boundingBox())!;
+    const tap = () => page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await tap();
+    await expect(frame).toHaveJSProperty('inert', false);
+    expect((await got(page)).taps).toBe(0);
+    await tap();
+    await expect.poll(async () => (await got(page)).taps).toBe(1);
   } finally {
     await browser.close();
   }

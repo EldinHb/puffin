@@ -129,6 +129,7 @@ const DO = {
   nav(id) { if (id === 'find') S.dialog = 'find'; else if (SHEETS[id]) S.sheet = id; else { S.cat = id; S.view = 'list'; } },
   dialog(id) { S.dialog = id || null; S.added = null; S.code = 'ready'; S.sheet = null; },
   switch() { if (S.isOn && S.place === 'remote') { S.dialog = 'turn-off'; return; } S.isOn = !S.isOn; S.state = S.isOn ? 'starting' : 'off'; if (S.isOn) setTimeout(() => { if (S.state === 'starting') { S.state = 'on'; draw(); } }, 1400); },
+  trusted() { S.trusted = !S.trusted; },
   'off-now'() { S.place = 'pair'; S.pair = 'off'; S.dialog = null; },
   solve() { S.state = S.isOn ? 'on' : 'off'; S.isTrouble = false; }, trouble(id) { S.state = id; S.isOn = id !== 'not-undone'; },
   copy() { snack('Copied'); },
@@ -171,7 +172,7 @@ document.addEventListener('click', (event) => {
   DO[does](arg);
   draw();
   const again = [...document.querySelectorAll(`[data-do="${does}"]`)].find((other) => other.dataset.arg === arg);
-  if (['key', 'asks', 'line-by', 'rename', 'trouble', 'switch'].includes(does)) again?.focus();
+  if (['key', 'asks', 'line-by', 'rename', 'trouble', 'switch', 'trusted'].includes(does)) again?.focus();
 });
 document.addEventListener('submit', (event) => {
   event.preventDefault();

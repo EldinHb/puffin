@@ -84,8 +84,7 @@ const start = () => {
   if (engineState().connection !== 'online') return false;
   followBrowser(followPoint);
   followPanels(placeOfPlugin);
-  // Only for the code of added plugins, which is not drawn from another device.
-  if (!window.puffin.afar) followProjectsOnScreen();
+  followProjectsOnScreen();
   followEngine();
   followNotices();
   followInbox();

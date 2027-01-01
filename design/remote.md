@@ -4,7 +4,7 @@ You reach the Puffin on your Mac from a phone, a tablet, another browser, or the
 
 **One rule.** *It is the same Puffin, on a Mac that is somewhere else.* Everything that can be done there can be done here, in the same words. What differs follows from three things: you do not see the Mac, the connection can go, and a finger is not a mouse.
 
-**What was decided before this design:** browsers and the app are both clients; only through Tailscale Serve, with https; a paired device may do everything; plugins that the user added are not drawn on other devices.
+**What was decided before this design:** browsers and the app are both clients; only through Tailscale Serve, with https; a paired device may do everything; plugins that the user added are not drawn on other devices. That last one the user changed later: see “Plugins that you added”.
 
 **The words.** “Remote” is the page. What connects is a “device”. You “add” and “remove” one; never pair, withdraw, revoke, client, host, session or token on screen. The Mac is called by its name on every device but itself, and there it is “this Mac”.
 
@@ -259,9 +259,22 @@ They stay on the page of the plugin, with their state. Instead of the field: `la
 
 ## Plugins that you added
 
-Other devices show no category, tab, panel, line or badge of them, and `+` and the palette leave them out. Their colours and fonts still apply. The page Plugins lists them with “Not drawn here”, and turning on, turning off, trusting, updating and removing work. The page of one says: “You added this plugin. Your agents use it from here too. Its own tabs and panels only show on Studio Mac.”
+Badges, lines, commands, themes and fonts of them show on other devices as on the Mac. So do their categories and tabs. Only their panels, where their own code runs, wait for you to trust the plugin there, plugin by plugin. Plugin Studio’s preview stays on the Mac.
 
-A tab of one that is asked for all the same, such as from a link in a chat, says: “This only shows on Studio Mac” “Garden notes is a plugin that you added, and Puffin does not draw those on other devices. Your agents go on using it.” Button “Close this tab”.
+**The switch** is on the page of a plugin that has a panel, on the Mac and on devices: “Show on your other devices”, off as it begins. Below it: “Its panels then run in the browser there. Only turn this on for a plugin that you trust: a bad one could read what you type in Puffin on that device, and send it out from some browsers, such as Safari.” When an update turned it off: “An update changed what it may do or what it says, so this was turned off.” Keys and sign-ins stay on the Mac.
+
+**Not switched on.** In the place of the panel, below its bar: “Garden notes does not show on this device yet” “Turn this on if you trust the plugin.” Button **Go to the switch**, which opens the page of the plugin with the focus on the switch. The page Plugins lists such a plugin with “Not drawn here”.
+
+**Switched on.** The panel is as on the Mac: the same bar, colours, fonts and keys, and on a touch screen larger buttons and fields (the kit). A question to an agent is asked in its place. A menu lies over it. It begins again after the connection was lost. On a touch screen the first tap on a panel, while you were typing elsewhere, only goes to it.
+
+| State | Text |
+| --- | --- |
+| The browser does not take the copy | a notice: “Garden notes wants to copy text” with **Copy** |
+| No answer for 5 seconds | “This panel did not answer any more, so Puffin ended it.” |
+| It loaded itself again | “This panel loaded itself again, so Puffin ended it.” |
+| It kept taking the keyboard | “This panel kept taking the keyboard while you typed, so Puffin took it away.” |
+
+Under each of the last three: “Open it again, or turn the plugin off.” with Reload and Turn off.
 
 ## The Browser tab
 
@@ -269,7 +282,7 @@ The page runs on the Mac. You see a live picture of it, and what you do goes the
 
 - **Finger:** a tap is a click. One finger scrolls the page, two make the picture larger, and then one finger moves it. A long press is a right click. With a mouse and keyboard it works as on the Mac.
 - **Typing:** when a text field in the page has the focus, a field “Type in the page” comes under the picture, with “Enter” and “Done typing”. A tap in it opens the keyboard. *An iPhone only opens its keyboard for a field that you tap yourself.* Each letter goes at once. For a password the field hides it, and it is not kept.
-- **The bar on a phone:** Back, the address, and “More for this page”: Forward, Load again, Point at something to change it, Show the page as text, Open here (not for localhost).
+- **The bar on a phone:** Back, the address, and “More for this page”: Forward, Load again, Point at something to change it, Show the page as text, Open here (not for localhost), Open on this device (only for localhost).
 - **The size** of the page is that of the device that touched it last. On the others the picture keeps its shape, with a line under it: “Shown at the size of iPhone”. A click or key there takes it over. A terminal does the same.
 - **Take over:** as on the Mac, a tap or a key takes the page from an agent and scrolling does not. The bars of the page and the agent stand above the picture.
 - **Links** in chats open in the browser of the device, where you are signed in. A link to localhost opens in the Browser tab, because only the Mac has it. So Settings, Browser is not there on other devices.
@@ -286,6 +299,28 @@ The page runs on the Mac. You see a live picture of it, and what you do goes the
 If the task “Shared browser from afar” gives a way to open the app from here, the third row gets the button “Open Puffin there”. The text is right without it.
 
 **For a screen reader** the picture is one thing with the name “Live picture of the page “My garden” on Studio Mac. More for this page has it as text.” “Show the page as text” opens the outline that agents get (`outline.ts`) as real headings, links, fields and buttons in place of the picture. Pressing one presses it in the page. “Show the picture” goes back.
+
+## Pages of the Mac on the device
+
+A server on localhost of the Mac can also be a real page in a tab of the browser of the device, beside the picture in the Browser tab. Only over http, and only on another device.
+
+**Where it is offered:**
+
+- The bar of the Browser tab, on a page of localhost: **Open on this device** (`open_in_new`), tip “Opens the real page in a new tab”. On a phone in “More for this page”.
+- A link to localhost in a chat, and the port of a program that runs: a small `open_in_new` button beside it, named “Open localhost:3000 on this device”. A click on the link itself opens the Browser tab, as before. Its menu has “Open on this device” in the place of “Open in your own browser”, which would be the device itself.
+
+**The click** opens a new tab at once, which says “Opening the page on Studio Mac…” and becomes the page. A dialog in Puffin says how it goes until then.
+
+| State | Text |
+| --- | --- |
+| Asking | “Opening localhost:3000” “Opening the page on Studio Mac…” “The first time this can take a minute or two.” “Closing this does not stop it: localhost:3000 can still become open to your devices. You can close it in Settings, Remote.” **Close** |
+| No tab (the browser keeps it away, or the app on another Mac after a few seconds) | “Open localhost:3000” “The page is ready. It opens in a new tab of your browser.” “A page that itself calls another port of localhost does not find it from here.” **Close**, **Open the page** |
+| That was a minute ago | “The address was only good for a minute.” **Try again** |
+| Nothing listens | “Cannot open localhost:3000” “Nothing on Studio Mac answers on port 3000.” “Start the server there, then try again.” |
+| No connection | “There is no connection to Studio Mac now. Try again when it is back.” |
+| Anything else | the words of the engine |
+
+**Settings, Remote**, on the Mac and on devices, has “Pages of this Mac that are open to your devices” (“Pages of Studio Mac …” on a device) when there are any: “localhost:3000”, the program when it is known, and **Close**. Below the title: “Only devices that you added can open them.”
 
 ## What else is not there
 

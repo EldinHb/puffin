@@ -7,6 +7,7 @@ import { logFault } from '../log.ts';
 import type { Afar, Carried, Line, Window } from '../server.ts';
 import { newId, type Store } from '../store.ts';
 import { Door, type DoorOptions } from './door.ts';
+import { LocalPages } from './local.ts';
 import { newToken, Pairing, tokenHash } from './pairing.ts';
 import { notUndone } from './problems.ts';
 import { Entry, type Memory } from './tailscale.ts';
@@ -17,6 +18,9 @@ import { NoWay, type Way } from './way.ts';
 
 const SETTING = 'remote';
 const ENTRIES = 'remote-entries';
+const NUMBERS = 'remote-local-ports';
+/** A port of a server, and a number that its address had. */
+const Numbers = z.array(z.tuple([z.number().int(), z.number().int()]));
 /** How often it looks how it is now, in milliseconds. While something is wrong and the user can be watching, soon. And while a code counts: its link has the address in it. */
 export const LOOK = { on: 60_000, pairing: 5000, problem: 5000, problemUnseen: 60_000 };
 /** How long quitting waits for what leads here to be taken away, in milliseconds. */
@@ -33,6 +37,8 @@ export interface RemoteOptions {
   build: string;
   /** Where the built web client is. */
   web: string;
+  /** A file of a panel that a device has open, by the token in its address. */
+  panelFile: DoorOptions['panelFile'];
   way: (memory: Memory) => Way;
   accept: (line: Line, afar: Afar) => Carried;
   /** Whether a window is open somewhere. */
@@ -43,6 +49,7 @@ export class Remote {
   private readonly store: Store;
   private readonly way: Way;
   private readonly door: Door;
+  private readonly local: LocalPages;
   private readonly pairing = new Pairing(() => this.tell());
   private kept: Kept;
   private computer = '';
@@ -60,7 +67,7 @@ export class Remote {
   private isClosed = false;
 
   constructor(private readonly options: RemoteOptions) {
-    const { store, files, build, web, way, accept } = options;
+    const { store, files, build, web, panelFile, way, accept } = options;
     this.store = store;
     this.kept = this.read();
     this.way = way({
@@ -70,6 +77,7 @@ export class Remote {
     this.door = new Door({
       build,
       web,
+      panelFile,
       files,
       accept,
       cookieId: () => this.kept.cookieId,
@@ -79,6 +87,17 @@ export class Remote {
       pair: (request, before) => this.pair(request, before),
       isProof: (secret, proof) => isSame(this.proofOf(secret), proof),
       onConnections: (deviceId, count) => this.counted(deviceId, count),
+    });
+    this.local = new LocalPages({
+      way: this.way,
+      doorPort: () => this.door.port,
+      cookieId: () => this.kept.cookieId,
+      hasDevice: (deviceId) => store.devices().some(({ id }) => id === deviceId),
+      numbers: {
+        get: () => Numbers.safeParse(parsed(store.setting(NUMBERS))).data ?? [],
+        set: (numbers) => store.isOpen && store.setSetting(NUMBERS, JSON.stringify(numbers)),
+      },
+      changed: () => this.tell(),
     });
     if (this.kept.isOn) this.state = 'starting';
     this.told = JSON.stringify(this.shown());
@@ -92,12 +111,12 @@ export class Remote {
 
   /** The engine has to stay: others may come, or something still leads them to this port. */
   get isNeeded(): boolean {
-    return this.kept.isOn || this.door.port !== null;
+    return this.kept.isOn || this.door.port !== null || this.local.isHolding;
   }
 
   shown(): RemoteState {
     const devices = this.store.devices().map((one): Device => ({ ...one, isConnected: this.connected.has(one.id) }));
-    return { isOn: this.kept.isOn, state: this.state, address: this.address, problem: this.problem, pairingEndsAt: this.pairing.endsAt, devices };
+    return { isOn: this.kept.isOn, state: this.state, address: this.address, problem: this.problem, pairingEndsAt: this.pairing.endsAt, devices, localPorts: this.local.shown() };
   }
 
   /** Asked for what it is already, it looks again how it is, and this settles when it did. */
@@ -108,7 +127,10 @@ export class Remote {
     }
     this.keep({ isOn });
     this.become(isOn ? 'starting' : 'off');
-    if (!isOn) this.shut();
+    if (!isOn) {
+      void this.local.closeAll();
+      this.shut();
+    }
     this.look();
   }
 
@@ -127,6 +149,17 @@ export class Remote {
     this.pairing.cancel(window, code);
   }
 
+  /** A server on localhost, as a page in the browser of the device that asks. Gives the address that signs it in there. */
+  async openLocal(window: Window, port: number, path: string): Promise<{ address: string }> {
+    if (!window.afar) throw new ProblemError('invalid', 'This is for another device. Here, open localhost itself.');
+    if (this.address === null) throw new ProblemError('remote-off', 'Other devices cannot reach Puffin now.', 'Look at Settings, Remote.');
+    return { address: await this.local.open(window.afar.deviceId, port, path) };
+  }
+
+  closeLocal(port: number): Promise<void> {
+    return this.local.close(port);
+  }
+
   rename(deviceId: string, name: string) {
     const device = this.known(deviceId);
     this.checkName(name, deviceId);
@@ -139,6 +172,7 @@ export class Remote {
     this.pairing.end(); // It can know the code, and would come back with it.
     this.store.removeDevice(deviceId); // First, so that it cannot come back in between.
     this.door.removed(deviceId);
+    this.local.removed(deviceId);
     this.connected.delete(deviceId);
     this.tell();
   }
@@ -147,6 +181,7 @@ export class Remote {
   async end() {
     this.isEnding = true;
     this.shut();
+    void this.local.closeAll();
     const away = (async () => {
       await this.looking;
       await this.way.close();
@@ -175,6 +210,7 @@ export class Remote {
   private letGo() {
     this.isClosed = true;
     this.door.close();
+    this.local.release();
   }
 
   /** `before` is the device that asks, when it is paired already: it gets another place in the list, and not a second one. */
@@ -234,6 +270,7 @@ export class Remote {
       .finally(() => {
         this.looking = null;
         if (this.isEnding || !this.store.isOpen) return;
+        this.local.sweep();
         if (this.isStale) return this.look();
         const next = this.state === 'on' ? (this.pairing.endsAt === null ? LOOK.on : LOOK.pairing) : this.problem ? (this.options.isWatched() ? LOOK.problem : LOOK.problemUnseen) : null;
         if (next !== null) this.timer = setTimeout(() => this.look(), next).unref();
@@ -292,6 +329,7 @@ export class Remote {
     if (this.kept.address !== null) {
       this.pairing.end();
       for (const { id } of this.store.devices()) this.remove(id);
+      void this.local.closeAll(); // Their addresses have the name of before.
     }
     this.keep({ address });
   }

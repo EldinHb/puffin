@@ -62,8 +62,8 @@ export const APP_MAP: [folder: RegExp, specs: string[]][] = [
   [/^src\/(ui\/)?plugins\/search\//, ['approval', 'github', 'outside', 'plugin-accounts', 'tools']],
   [/^src\/(ui\/)?plugins\/schedules\//, ['schedules', 'summaries', 'tools']],
   [/^src\/ui\/studio\//, ['links', 'studio', 'studio-window']],
-  [/^src\/web\//, ['remote', 'small', 'web']],
-  [/^src\/ui\/remote\//, ['others', 'remote', 'small', 'web']],
+  [/^src\/web\//, ['local-pages', 'remote', 'small', 'web', 'web-panels-typing']],
+  [/^src\/ui\/remote\//, ['local-pages', 'others', 'remote', 'small', 'web']],
 ];
 
 export function forApp(changed: Change[]): Choice {

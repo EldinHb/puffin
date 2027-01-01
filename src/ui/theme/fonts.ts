@@ -1,6 +1,5 @@
 import { engineState, request, subscribe } from '../client.ts';
 import { appearance, lookNow } from './theme.ts';
-import { isDrawnHere } from '../plugins/registry.ts';
 
 // The fonts that the theme in use brings. Until they are here, and when one cannot be used, the letters are those of the next font in its list.
 
@@ -46,7 +45,7 @@ function follow() {
   wasOnline = connection === 'online';
   if (!plugins.length) return; // Before the engine says which there are.
   const { theme: wanted } = appearance.get();
-  const plugin = plugins.find((one) => one.id === wanted && one.isOn && isDrawnHere(one));
+  const plugin = plugins.find((one) => one.id === wanted && one.isOn);
   const fonts = plugin?.manifest.theme?.fonts ?? [];
   const hash = plugin?.outside?.hash;
   const next = hash && fonts.length ? `${plugin.id} ${hash}` : '';

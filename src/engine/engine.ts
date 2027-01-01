@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import type { EnginePlugin } from '../plugin-api/index.ts';
 import { systemClock, type Clock } from '../plugins/schedules/engine.ts';
-import { isPreview, ProblemError, STUDIO, StudioDid, toProblem, type Result } from '../protocol/index.ts';
+import { isPreview, ProblemError, STUDIO, StudioDid, toProblem, type Params, type Result } from '../protocol/index.ts';
 import { filesFolder, studioFolder } from '../system/data-folder.ts';
 import { explained } from '../system/problems.ts';
 import type { AgentAdapter } from './agents/agent.ts';
@@ -26,10 +26,11 @@ import { Queue } from './queue.ts';
 import { FarBrowser } from './remote/browser.ts';
 import { listFolders, makeFolder } from './remote/folders.ts';
 import { Remote } from './remote/remote.ts';
+import { FarPanels } from './remote/panels.ts';
 import type { Memory } from './remote/tailscale.ts';
 import { PlayedWay, type Way } from './remote/way.ts';
 import { logFault } from './log.ts';
-import { EngineServer } from './server.ts';
+import { EngineServer, type Window } from './server.ts';
 import { Store } from './store.ts';
 import { resetSafeguards, safeguards, setSafeguard } from './safeguards.ts';
 import { Specialists } from './specialists.ts';
@@ -70,6 +71,8 @@ export interface EngineOptions {
   way?: (memory: Memory) => Way;
   /** The web client for them, as it was built. */
   web?: string;
+  /** What Puffin adds to the folder of each plugin, for their panels on those devices. */
+  kit?: (path: string) => Buffer | undefined;
   /** Opens the app on this computer. Without it nobody from afar can. */
   openApp?: () => Promise<void>;
   /** How long it stays when no window is open and nothing runs, in milliseconds. */
@@ -84,7 +87,7 @@ export interface EngineOptions {
 
 const cannotOpen = () => Promise.reject(new ProblemError('only-there', 'This Puffin runs from its source, so only who sits at that computer can open it.', 'Open it there. This goes on by itself after that.'));
 
-export async function startEngine({ folder, socketPath, key, build, agents, hasStage = false, plugins: builtIn = [], fetchPlugin = (source, place) => fetchWithGit(source, place), askToken: askTokens = askToken, copies, clock: wall = systemClock, way = () => new PlayedWay(folder), web = join(folder, 'web'), openApp = cannotOpen, idleTime = 10_000, onDamaged = () => {}, onDone }: EngineOptions) {
+export async function startEngine({ folder, socketPath, key, build, agents, hasStage = false, plugins: builtIn = [], fetchPlugin = (source, place) => fetchWithGit(source, place), askToken: askTokens = askToken, copies, clock: wall = systemClock, way = () => new PlayedWay(folder), web = join(folder, 'web'), kit = () => undefined, openApp = cannotOpen, idleTime = 10_000, onDamaged = () => {}, onDone }: EngineOptions) {
   const store = new Store(folder);
   const queue = new Queue();
   const kept = join(folder, 'kept');
@@ -118,7 +121,11 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
   const summaries = new Summaries(store, wall);
   const specialists = new Specialists(store);
   specialists.plugins = () => plugins.outsideOn().map(({ manifest }) => manifest);
-  plugins.onChange = () => specialists.tell();
+  const farPanels = new FarPanels({ allowed: (id, hash) => plugins.filesAfar(id, hash), kit, closed: (panelId) => plugins.asks.closed(panelId) });
+  plugins.onChange = () => {
+    specialists.tell();
+    farPanels.check();
+  };
   chats.specialists = specialists;
   if (hasStage) chats.play = play;
 
@@ -136,6 +143,34 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
   let purgedAt = Date.now();
   let goneOnAt = 0;
   let roomAt = Date.now();
+  const callPlugin = async ({ pluginId, name, params, from, byUser, panelId }: Params<'callPlugin'>, { watches }: Window): Promise<Result<'callPlugin'>> => {
+    // A preview never gets to what is real.
+    if (from && isPreview(from.pluginId)) return { value: await previews.call(pluginId, name, params, from) };
+    if (pluginId === STUDIO && name === 'did' && !from) {
+      const { id, did } = z.object({ id: z.string(), did: StudioDid }).parse(params);
+      previews.did(id, did);
+      return { value: {} };
+    }
+    return { value: await plugins.call(pluginId, name, params, from, byUser, panelId === undefined ? null : { id: panelId, watches }) };
+  };
+  const watchPlugin = async ({ watchId, ...what }: Params<'watchPlugin'>, { send, watches }: Window): Promise<void> => {
+    const { from } = what;
+    const give = (value: unknown) => send({ type: 'plugin', watchId, value });
+    if (from && isPreview(from.pluginId)) return previews.watch(watches, watchId, { ...what, params: what.params, from }, give);
+    if (what.pluginId === STUDIO && !from && !watches.has(watchId)) {
+      const stop = what.topic === 'work' ? previews.followJobs(give) : previews.follow(studio.known(z.object({ chatId: z.string() }).parse(what.params).chatId), give);
+      watches.set(watchId, () => {
+        watches.delete(watchId);
+        stop();
+      });
+      return;
+    }
+    await plugins.watch(watches, watchId, what, give, (error) => {
+      if (!(error instanceof ProblemError)) logFault(`following ${what.pluginId}`, error);
+      send({ type: 'plugin-ended', watchId, problem: toProblem(explained(error)) });
+    });
+  };
+
   const server: EngineServer = new EngineServer({
     socketPath,
     key,
@@ -454,10 +489,17 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
         plugins.asks.stop(askId);
         return {};
       },
-      panelClosed: ({ panelId }) => {
-        plugins.asks.closed(panelId);
+      panelClosed: ({ panelId }, window) => {
+        if (window.afar) farPanels.close(window, panelId);
+        else plugins.asks.closed(panelId);
         return {};
       },
+      setPluginAfar: ({ pluginId, hash, isDrawnAfar }) => {
+        plugins.setDrawnAfar(pluginId, isDrawnAfar, hash);
+        return {};
+      },
+      openFarPanel: (params, window) => farPanels.open(window, params),
+      closeFarPanel: ({ panelId }, window) => (farPanels.close(window, panelId), {}),
       setPluginAccount: ({ pluginId, accountId, hash, filled, isPlain }) => {
         plugins.setAccount(pluginId, accountId, filled, isPlain, hash);
         return {};
@@ -517,35 +559,16 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
         return {};
       },
       loadPluginFont: async ({ pluginId, hash, file }) => ({ data: isPreview(pluginId) ? previews.font(pluginId, hash, file) : await outside.font(pluginId, hash, file) }),
-      callPlugin: async ({ pluginId, name, params, from, byUser, panelId }, { watches }) => {
-        // A preview never gets to what is real.
-        if (from && isPreview(from.pluginId)) return { value: await previews.call(pluginId, name, params, from) };
-        if (pluginId === STUDIO && name === 'did' && !from) {
-          const { id, did } = z.object({ id: z.string(), did: StudioDid }).parse(params);
-          previews.did(id, did);
-          return { value: {} };
-        }
-        return { value: await plugins.call(pluginId, name, params, from, byUser, panelId === undefined ? null : { id: panelId, watches }) };
+      callPlugin: async (given, window) => {
+        const { panelId } = given;
+        // A panel on another device says which one it is, and never whose: that was written down when it was opened.
+        if (window.afar && panelId !== undefined) return farPanels.call(window, panelId, [given.pluginId, given.name, given.params], (from) => callPlugin({ ...given, from }, window));
+        return callPlugin(given, window);
       },
-      watchPlugin: async ({ watchId, ...what }, { send, watches }) => {
-        const { from } = what;
-        const give = (value: unknown) => send({ type: 'plugin', watchId, value });
-        if (from && isPreview(from.pluginId)) {
-          previews.watch(watches, watchId, { ...what, params: what.params, from }, give);
-          return {};
-        }
-        if (what.pluginId === STUDIO && !from && !watches.has(watchId)) {
-          const stop = what.topic === 'work' ? previews.followJobs(give) : previews.follow(studio.known(z.object({ chatId: z.string() }).parse(what.params).chatId), give);
-          watches.set(watchId, () => {
-            watches.delete(watchId);
-            stop();
-          });
-          return {};
-        }
-        await plugins.watch(watches, watchId, what, (value) => send({ type: 'plugin', watchId, value }), (error) => {
-          if (!(error instanceof ProblemError)) logFault(`following ${what.pluginId}`, error);
-          send({ type: 'plugin-ended', watchId, problem: toProblem(explained(error)) });
-        });
+      watchPlugin: async (given, window) => {
+        const { panelId, watchId, ...what } = given;
+        if (window.afar && panelId !== undefined) await farPanels.watch(window, panelId, watchId, [watchId, what.pluginId, what.topic, what.params], (from) => watchPlugin({ ...given, from }, window));
+        else await watchPlugin(given, window);
         return {};
       },
       setInView: ({ isInView }, { watches }) => {
@@ -563,6 +586,11 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
       startPairing: (_, window) => remote.startPairing(window),
       cancelPairing: ({ code }, window) => {
         remote.cancelPairing(window, code);
+        return {};
+      },
+      openLocal: ({ port, path }, window) => remote.openLocal(window, port, path),
+      closeLocal: async ({ port }) => {
+        await remote.closeLocal(port);
         return {};
       },
       renameDevice: ({ deviceId, name }) => {
@@ -592,7 +620,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
       tellFar: (said, window) => farBrowser.said(window, said),
     },
   });
-  const remote: Remote = new Remote({ store, files, build, web, way, accept: (line, afar) => server.accept(line, afar), isWatched: () => server.hasWindows() });
+  const remote: Remote = new Remote({ store, files, build, web, panelFile: (token, path) => farPanels.file(token, path), way, accept: (line, afar) => server.accept(line, afar), isWatched: () => server.hasWindows() });
   chats.onHoldups = (holdups) => server.tell({ type: 'holdups', holdups });
   store.onChange = (change) => {
     server.broadcast(change);

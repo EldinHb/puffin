@@ -258,6 +258,13 @@ export const Outside = z.object({
   tools: z.record(z.string(), ToolChoice).default({}),
   /** Whether the user is asked before each question of its panels to an agent. Only means something with the right `agents:ask`. Set it with `setPluginAsksFirst`. */
   asksFirst: z.boolean().default(true),
+  /**
+   * Whether its panels are also drawn in the browser of another device, where its code then runs. Off as it begins. Set it with `setPluginAfar`.
+   * All that Puffin draws itself, such as badges and themes, is there without this.
+   */
+  isDrawnAfar: z.boolean().default(false),
+  /** An update that wants or says something else turned that off, and the user did not choose since. */
+  isAfarLapsed: z.boolean().default(false),
   /** What its questions to agents used, since it was installed. Null when it never asked one. */
   asked: z.object({ count: z.number(), usage: Usage }).nullable().default(null),
   /** What its slots show now, in the projects that `showPlugins` named. */
@@ -275,7 +282,7 @@ export const PluginAsk = z.object({
   /** For `answerPluginAsk` and `stopPluginAsk`. */
   id,
   pluginId: id,
-  /** The one of `PanelResult<'open'>`. Until the user answered, every other call of this panel is refused. */
+  /** The one of `PanelResult<'open'>`, or of `openFarPanel`. Until the user answered, every other call of this panel is refused. */
   panelId: id,
   pluginName: z.string(),
   /** Exactly what the agent gets of the plugin. Show all of it as plain text: the plugin wrote it, and not the user. */

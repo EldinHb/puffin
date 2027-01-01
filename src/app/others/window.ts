@@ -294,10 +294,10 @@ export class OtherWindow {
       if (statusCode === 200) this.options.onPaired();
       this.asks(() => this.asking.delete(id));
     });
-    // Copying text, as in our own window. Notifications go through the app.
-    const mayUse = (permission: string, from: string) => permission === 'clipboard-sanitized-write' && this.isOwn(from);
-    own.setPermissionRequestHandler((_, permission, answer, { requestingUrl }) => answer(mayUse(permission, requestingUrl)));
-    own.setPermissionCheckHandler((_, permission, from) => mayUse(permission, from));
+    // Copying text, as in our own window, and only for the page itself: not for a plugin in a frame. Notifications go through the app.
+    const mayUse = (permission: string, from: string, isMainFrame: boolean) => permission === 'clipboard-sanitized-write' && isMainFrame && this.isOwn(from);
+    own.setPermissionRequestHandler((_, permission, answer, { requestingUrl, isMainFrame }) => answer(mayUse(permission, requestingUrl, isMainFrame)));
+    own.setPermissionCheckHandler((_, permission, from, { isMainFrame }) => mayUse(permission, from, isMainFrame));
     own.setDevicePermissionHandler(() => false);
     own.setDisplayMediaRequestHandler(null);
     own.removeAllListeners('will-download'); // Of the window before this one.
@@ -317,8 +317,9 @@ export class OtherWindow {
       const isItself = event.isMainFrame && this.away === null && this.isOwn(event.url) && new URL(event.url).pathname === '/';
       if (!isItself) event.preventDefault();
     });
+    // A frame only for a panel of a plugin there. The policy of the page and of the panel keep it at that.
     page.on('will-frame-navigate', (event) => {
-      if (!event.isMainFrame) event.preventDefault();
+      if (!event.isMainFrame && !(this.isOwn(event.url) && new URL(event.url).pathname.startsWith(`${REMOTE_PATHS.panels}/`))) event.preventDefault();
     });
     page.on('will-redirect', (event) => event.preventDefault());
     page.on('will-attach-webview', (event) => event.preventDefault());

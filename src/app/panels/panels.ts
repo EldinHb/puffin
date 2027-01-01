@@ -1,10 +1,11 @@
 import { protocol, session, type BrowserWindow, type Session } from 'electron';
 import { dirname, join } from 'node:path';
+import { decodedPath, encodedPath, panelPolicy, panelType } from '../../system/panel-files.ts';
+import { kitFiles } from '../../system/panel-kit.ts';
 import { hashOf, readFolder } from '../../system/plugin-files.ts';
 import { isPreview, panelRequests, ProblemError, type Key, type Problem, type PanelEvent, type PanelLook, type PanelMethod, type PanelParams, type PanelResult, type StudioDid, type StudioJob } from '../../protocol/index.ts';
 import type { EngineLink } from '../engine-link.ts';
 import { isTaken, keyOf } from '../taken-keys.ts';
-import { kitFile } from './kit/files.ts';
 import { Panel } from './panel.ts';
 import { Tries } from './try.ts';
 
@@ -14,20 +15,8 @@ const MOST_PANELS = 30;
 /** Before the app is ready. With `corsEnabled`, a panel without an origin can load its own modules and fonts; `connect-src` still lets it fetch nothing. */
 export const registerPanels = () => protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: true, secure: true, corsEnabled: true } }]);
 
-/**
- * `sandbox` without more takes its origin away, and with it all storage and workers of the kind that stay. Nothing in
- * it lets a panel open, print, download or show a dialog. With `allow-forms` its code hears that a form is sent;
- * without it there is no such event. `form-action` keeps the form itself in. All that it loads is in its folder.
- */
-const POLICY = [
-  'sandbox allow-scripts allow-forms', "default-src 'none'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "font-src 'self' data:", "media-src 'self' data: blob:",
-  "connect-src 'none'", "frame-src 'none'", "worker-src 'none'", "form-action 'none'", "base-uri 'none'",
-].join('; ');
-
-const TYPES: Record<string, string> = {
-  html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', json: 'application/json', svg: 'image/svg+xml',
-  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', woff2: 'font/woff2', mp3: 'audio/mpeg', mp4: 'video/mp4', webm: 'video/webm',
-};
+const POLICY = panelPolicy("'self'");
+const kitFile = kitFiles(join(import.meta.dirname, '..'));
 
 type Handlers = { [M in PanelMethod]: (params: PanelParams<M>) => PanelResult<M> | Promise<PanelResult<M>> };
 
@@ -190,10 +179,10 @@ export class Panels {
     const own = session.fromPartition(`panel-${key}`);
     own.protocol.handle(SCHEME, ({ url, method }) => {
       const { host, pathname } = new URL(url);
-      const path = decoded(pathname.slice(1));
+      const path = decodedPath(pathname.slice(1));
       const bytes = method === 'GET' && host === pluginId && path !== null ? (kitFile(path) ?? files.get(path)) : undefined;
       if (!bytes) return new Response(null, { status: 404 });
-      const type = TYPES[/\.(\w+)$/.exec(path!)?.[1]?.toLowerCase() ?? ''] ?? 'application/octet-stream';
+      const type = panelType(path!);
       // Without an origin of its own, a panel loads modules and fonts as if from elsewhere.
       return new Response(new Uint8Array(bytes), { headers: { 'content-type': type, 'content-security-policy': POLICY, 'x-content-type-options': 'nosniff', 'access-control-allow-origin': '*', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } });
     });
@@ -210,12 +199,4 @@ export class Panels {
   }
 }
 
-const addressOf = (pluginId: string, file: string) => `${SCHEME}://${pluginId}/${file.split('/').map(encodeURIComponent).join('/')}`;
-
-function decoded(path: string): string | null {
-  try {
-    return decodeURIComponent(path);
-  } catch {
-    return null;
-  }
-}
+const addressOf = (pluginId: string, file: string) => `${SCHEME}://${pluginId}/${encodedPath(file)}`;

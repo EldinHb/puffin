@@ -55,10 +55,12 @@ export const RemoteState = z.object({
   pairingEndsAt: z.number().nullable(),
   /** In the order in which they were paired. */
   devices: z.array(Device),
+  /** The ports of this computer that a device opened with `openLocal` and that can be reached now, from low to high. `closeLocal` ends one. */
+  localPorts: z.array(z.number()),
 });
 export type RemoteState = z.infer<typeof RemoteState>;
 
-export const REMOTE_OFF: RemoteState = { isOn: false, state: 'off', address: null, problem: null, pairingEndsAt: null, devices: [] };
+export const REMOTE_OFF: RemoteState = { isOn: false, state: 'off', address: null, problem: null, pairingEndsAt: null, devices: [], localPorts: [] };
 
 /** The name that the user gives a device. No two have the same. */
 export const DeviceName = z.string().trim().min(1, 'A device needs a name.').max(40, 'A name has at most 40 characters.');
@@ -95,6 +97,8 @@ export const REMOTE_PATHS = {
    * its type and its name in `FILE_NAME_HEADER`. Gives the same as `addFile`, and can be as large as `LARGEST_FILE`.
    */
   files: '/files',
+  /** GET `/panel/<token>/<file>`: a file of a panel of a plugin, with the path that `openFarPanel` gave. The token lets it in, and a page needs the cookie too. */
+  panels: '/panel',
 } as const;
 
 /**

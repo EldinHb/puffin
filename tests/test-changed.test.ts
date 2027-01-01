@@ -89,8 +89,9 @@ test('each spec that is named runs in the project that has it', () => {
 });
 
 test('the slow files run only when they are named, or in the whole', () => {
-  const isIn = (name: string, ...args: string[]) => !leftOut(args, undefined).includes(`tests/${name}.test.ts`);
-  for (const args of [['run'], ['run', 'tests'], ['run', 'tests/'], ['run', '-t', 'watch'], ['run', 'tests/take.test.ts']]) expect(leftOut(args, undefined), args.join(' ')).toHaveLength(SLOW.length * 2);
+  // Not `undefined`, which takes `PUFFIN_TESTS`, and `test:changed` sets that.
+  const isIn = (name: string, ...args: string[]) => !leftOut(args, '').includes(`tests/${name}.test.ts`);
+  for (const args of [['run'], ['run', 'tests'], ['run', 'tests/'], ['run', '-t', 'watch'], ['run', 'tests/take.test.ts']]) expect(leftOut(args, ''), args.join(' ')).toHaveLength(SLOW.length * 2);
   expect(isIn('watch-again', 'run', 'tests/watch')).toBe(true);
   expect(isIn('watch-again', 'run', 'tests/watch.test.ts')).toBe(false);
   for (const arg of ['tests/watch.test.ts', 'tests/watch-2.test.ts', 'watch', `${process.cwd()}/tests/watch.test.ts`]) expect(isIn('watch', 'run', arg), arg).toBe(true);

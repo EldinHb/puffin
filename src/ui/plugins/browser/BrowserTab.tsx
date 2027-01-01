@@ -6,6 +6,9 @@ import { Notice } from '../../chat/Notice.tsx';
 import { useEngine } from '../../client.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { useStore } from '../../lib/store.ts';
+import { useAway } from '../../components/Waits.tsx';
+import { canOpenOnDevice, openOnDevice } from '../../remote/local.ts';
+import { isOnMac } from '../../remote/local-address.ts';
 import { findTab } from '../../panes/workspace.ts';
 import { openMenu, type MenuItem } from '../../shell/state.ts';
 import { useIsPhone } from '../../theme/screen.ts';
@@ -86,9 +89,12 @@ function Bar({ page, isFrozen, address, attempt }: BarProps) {
   };
 
   const cannotPoint = !page?.address || !!page.problem || page.isHanging;
+  /** A server on localhost of the Mac, which can be a real page here. */
+  const server = page && canOpenOnDevice(page.address) ? page.address : null;
+  const away = useAway();
   /** What the device itself can do with the page, and on a phone what has no room in the bar. */
   const more = (): MenuItem[] => {
-    const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/.test(page!.address);
+    const local = URL.canParse(page!.address) && isOnMac(new URL(page!.address).hostname);
     return [
       ...(isPhone
         ? [
@@ -98,8 +104,9 @@ function Bar({ page, isFrozen, address, attempt }: BarProps) {
           ]
         : []),
       { text: 'Show the page as text', icon: 'description', cannot: page!.problem ? 'The page did not load.' : null, run: () => void showAsText(page!.id) },
-      // An address of the other computer itself leads nowhere from here.
+      // An address of the other computer itself leads nowhere from here, unless Puffin takes it there.
       ...(local ? [] : [{ text: 'Open here', icon: 'web' as const, run: () => void window.puffin.openLink(page!.address) }]),
+      ...(isPhone && server ? [{ text: 'Open on this device', sub: 'Opens the real page in a new tab', icon: 'open_in_new' as const, cannot: away ? 'There is no connection now.' : null, run: () => openOnDevice(server) }] : []),
     ];
   };
 
@@ -159,6 +166,12 @@ function Bar({ page, isFrozen, address, attempt }: BarProps) {
         <button type="button" className="toggle" aria-pressed={isPointing} data-tip="Point at something to change it" disabled={cannotPoint} onClick={point}>
           <Icon name="ads_click" />
           <span>Point</span>
+        </button>
+      )}
+      {!isPhone && server && (
+        <button type="button" className="toggle" aria-label="Open on this device" data-tip="Opens the real page in a new tab" aria-disabled={away || undefined} onClick={() => !away && openOnDevice(server)}>
+          <Icon name="open_in_new" />
+          <span>Open on this device</span>
         </button>
       )}
       {window.puffin.afar && (

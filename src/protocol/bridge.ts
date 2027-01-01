@@ -84,6 +84,11 @@ export interface Afar {
    * in the page goes with `request`: `inputPage`, `copyInPage`, `readPage`, `givePageFiles`. And `openApp` when the event "app" says that it is closed.
    */
   followPage(pageId: string, size: PageSize, draw: (picture: PagePicture) => unknown, refused: (problem: Problem) => void): Followed;
+  /**
+   * Puts a panel that `panel('open')` made in this element, as a frame that fills it. `name` is what a screen reader calls it. There it stays until
+   * it is closed, also behind another tab: a frame that moves in the page loads again. `place` only says whether it shows.
+   */
+  holdPanel(panelId: string, element: HTMLElement, name: string): void;
   /** The device that this page is, as the engine knows it. */
   readonly deviceId: string;
   /** The page is in the Puffin app on another Mac, and not in a browser. */

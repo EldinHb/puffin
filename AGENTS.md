@@ -1,6 +1,37 @@
 # Working on Puffin
 
-How to set up, and where things live: [docs/development.md](docs/development.md). This is about testing.
+How to set up, and where things live: [docs/development.md](docs/development.md). This is about what
+every new feature has to do on other devices, and about testing.
+
+## Everything new also works on other devices
+
+The user also works in Puffin from a phone, a tablet, a browser on another computer and the app on another Mac
+([docs/remote.md](docs/remote.md)). So a new feature is only done when it works there too. That goes for all of Puffin, and
+also for what plugins can do. The user decides what stays on the Mac alone: ask, and do not leave it out without a word.
+
+Ask of each new thing **where it happens**:
+
+- **The Mac does the work,** such as reading a file or asking a site. Then it is a request of the engine and mostly works from
+  afar by itself. Say in `src/engine/remote/allowed.ts` whether a device may ask it: the types want an answer. Yes is the
+  rule, and no is only for what belongs to the app on the Mac.
+- **Something happens on the screen of the user,** such as copying, a notification, a dialog, a file to choose or save.
+  Then it has to happen on the device that they use, and never on the Mac where nobody looks. Each needs a piece of its own:
+
+| You add | Do it here too |
+| --- | --- |
+| Something to `window.puffin` (`src/protocol/bridge.ts`, `src/app/preload.ts`) | `src/web/bridge.ts`. Only when it cannot be there: refuse with `only-there`, and let the interface ask `window.puffin.here` and say why |
+| A call for plugins (`src/plugin-api/core.ts`) that the app carries out in `src/app/panels/panel.ts`, as with `draft`, `copy` and `notify` | `src/web/panels.ts`, with the same checks that the user clicked. A call that the engine carries out needs nothing there |
+| Something to the `puffin` of a panel (`src/app/panels/preload.ts`) | `src/web/panel.ts` |
+| Something between the window and a panel (`src/protocol/panels.ts`) | `src/web/panels.ts` |
+| A place where a plugin shows something | Puffin draws it: show it everywhere. Code of the plugin draws it: only where `showsPanels` of `src/ui/plugins/registry.ts` says so |
+| A screen | A phone and touch: `src/ui/styles/phone.css` and `touch.css` |
+| A link to a page of localhost | On a device that is another computer. See “Servers on localhost” in docs/remote.md |
+
+- **Never trust more from afar.** Code of a plugin runs on a device only after the user switched that on for it. Keys and
+  sign-ins stay on the Mac. What a device says about itself is checked in the engine.
+- **Try it from afar:** `npm run test:app -- web`, with a case for what you added. By hand: “Other devices” in
+  docs/development.md.
+- **Write it down** in docs/remote.md when it works otherwise there. When you hand over, say how it is on other devices.
 
 ## Which tests to run
 

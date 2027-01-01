@@ -4,12 +4,14 @@ import { createHash } from 'node:crypto';
 import { globSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { build, type InlineConfig, type Plugin } from 'vite';
+import { KIT_COPIES } from './src/system/panel-kit.ts';
 
 // Changes when the engine or the protocol changes. An app that meets an engine from
 // another build knows by this that the engine has to be replaced.
 function engineBuild() {
   const hash = createHash('sha256');
-  for (const file of globSync('src/{engine,plugin-api,platform,plugins,protocol,system}/**/*.ts').sort()) hash.update(file).update(readFileSync(file));
+  // Also what the engine serves to panels on other devices.
+  for (const file of globSync(['src/{engine,plugin-api,platform,plugins,protocol,system}/**/*.ts', 'src/app/panels/kit/*', 'src/web/panel.ts']).sort()) hash.update(file).update(readFileSync(file));
   return hash.digest('hex').slice(0, 12);
 }
 
@@ -39,6 +41,17 @@ const icons: Plugin = {
     for (const [file, from] of [['icon.svg', 'puffin-icon.svg'], ['icon-180.png', 'puffin-web-180.png'], ['icon-192.png', 'puffin-web-192.png'], ['icon-512.png', 'puffin-web-512.png']] as const) {
       this.emitFile({ type: 'asset', fileName: file, source: readFileSync(resolve('design/logo', from)) });
     }
+  },
+};
+
+// The kit of panels, beside the preloads: the app and the engine read it there.
+const panelKit: Plugin = {
+  name: 'panel-kit',
+  buildStart() {
+    for (const from of Object.values(KIT_COPIES)) this.addWatchFile(resolve(from));
+  },
+  generateBundle() {
+    for (const [name, from] of Object.entries(KIT_COPIES)) this.emitFile({ type: 'asset', fileName: `kit/${name}`, source: readFileSync(resolve(from)) });
   },
 };
 
@@ -81,10 +94,11 @@ export default defineConfig(({ command }) => ({
   },
   preload: {
     define,
+    plugins: [panelKit],
     build: {
       externalizeDeps: false,
       rollupOptions: {
-        input: { preload: 'src/app/preload.ts', other: 'src/app/others/preload.ts', panel: 'src/app/panels/preload.ts', kit: 'src/app/panels/kit/kit.ts' },
+        input: { preload: 'src/app/preload.ts', other: 'src/app/others/preload.ts', panel: 'src/app/panels/preload.ts', kit: 'src/app/panels/kit/kit.ts', far: 'src/web/panel.ts' },
         // A sandboxed preload has to be one CommonJS file.
         output: { format: 'cjs', entryFileNames: '[name].cjs' },
       },

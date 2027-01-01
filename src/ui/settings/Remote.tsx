@@ -13,6 +13,7 @@ import { savedStore } from '../lib/saved.ts';
 import { useStore } from '../lib/store.ts';
 import { dayAndTime, day } from '../lib/text.ts';
 import { AddDevice } from '../remote/AddDevice.tsx';
+import { OpenPages } from '../remote/OpenPages.tsx';
 import { asked, others } from '../remote/others.ts';
 import { canAll } from '../remote/words.ts';
 import { Confirm } from '../shell/Confirm.tsx';
@@ -23,6 +24,7 @@ const MOST_DEVICES = 50;
 const SWITCH = 'Let other devices use this Puffin';
 
 export function Remote() {
+  const heading = useRef<HTMLHeadingElement>(null);
   const remote = useEngine((state) => state.remote);
   const [problem, setProblem] = useProblem();
   const [asksOff, setAsksOff] = useState(false);
@@ -32,7 +34,9 @@ export function Remote() {
   };
   return (
     <div className="remote">
-      <h2>Remote</h2>
+      <h2 ref={heading} tabIndex={-1}>
+        Remote
+      </h2>
       <p className="dim">Use this Puffin from your phone, a tablet, a browser or another Mac. It goes through Tailscale, so nothing is open to the internet.</p>
       <div className="setting">
         <div>
@@ -47,6 +51,7 @@ export function Remote() {
       {problem && <Notice problem={problem} />}
       <State />
       {remote.isOn && <Devices />}
+      <OpenPages onNoneLeft={() => heading.current?.focus()} />
       {remote.isOn && <Away />}
       {window.puffin.here.mac === null && <Others />}
       {asksOff && (

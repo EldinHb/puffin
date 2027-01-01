@@ -13,6 +13,8 @@ export const dnsOff = () => new NoWay('dns-off', 'MagicDNS is off in your Tailsc
 export const httpsOff = () => new NoWay('https-off', 'HTTPS is off in your Tailscale network', 'Puffin only goes over an encrypted address. Whoever manages the network can turn it on in the Tailscale admin console, under DNS.', `${ADMIN}/dns`);
 export const portInUse = () => new NoWay('port-in-use', 'Every address that Puffin can use is taken', 'Other programs on this Mac use all of them in Tailscale. Take one away there, and Puffin goes on.');
 export const openToAll = () => new NoWay('open-to-all', 'This address is open to the whole internet', 'Tailscale Funnel is on for it, so Puffin stays away from it. Turn Funnel off for this Mac.', 'https://tailscale.com/kb/1223/funnel');
+/** For a server on localhost: what is left is in use, or was the address of another one. */
+export const numbersUsedUp = () => new NoWay('port-in-use', 'There is no address left for this server', 'Each is in use, or was that of a server on another port, whose page the browser of your device still remembers. Open a port that you opened before.');
 /** Tailscale printed a page where the user says yes. */
 export const notAllowed = (page: string) => new NoWay('other', 'Your Tailscale network does not allow Serve yet', 'Puffin needs it to show itself to your devices. Tailscale has a page where you turn it on.', page);
 /** `said`: its own first line. */

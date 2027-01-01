@@ -41,6 +41,16 @@ Decided. **P6 is built:** the Studio, with its repository, documents, tools, pre
 | **A name lookup got out** (Chromium's own log now shows none from a panel) | `dns-prefetch` can carry data in a name, past all earlier blocks. Letting Chromium look up nothing closes it. Puffin's browser had the same fault: fixed in `aec8ee7` |
 | **A panel in a frame can take the focus** | Also with the policy meant against it, and then it could catch what you type. A view cannot: 17 ways to ask for it moved nothing. As a second lock, no key gets into a panel until you click in it or go there with a key, and that ends when you go elsewhere or it leaves the screen. Always tested in `tests/app/panels.spec.ts`, in a hidden window |
 
+**On another device** ([remote.md](remote.md)) a panel is a frame in the page there, with the same rights, limits and `puffin.call`, and only for a plugin that you switched that on for at Plugins (`outside.isDrawnAfar`, off as it begins; an update that wants or says something else turns it off again). The code of the plugin then runs in that browser, which holds it in less firmly than the view on the Mac: WebKit lets WebRTC out, and a frame can take the focus. A plugin that only uses `puffin`, the kit and its own files works there as it is. What differs:
+
+- The page cannot navigate, and one that loads itself again is ended.
+- A page cannot have a frame of its own (`iframe`, `object`, `embed`): it is removed.
+- `focus()` and `select()` do nothing while the user is outside the panel.
+- `draft`, `copy` and `ask` only work while the panel has the focus and right after the user did something in it.
+- The panel begins again after the connection was lost, so keep what must stay with the calls for data.
+
+Badges, lines, commands and themes work there for every plugin, without the switch.
+
 **It looks native** through a kit that Puffin serves: the tokens as CSS variables, live, with the fonts and icons, also those of a theme. A page takes it with two lines: `puffin/kit.css` and `puffin/kit.js`. Buttons, fields, tables and headings are ordinary HTML that the kit styles, so there is little to learn. Only what HTML lacks is an element: `<p-row>`, `<p-card>`, `<p-badge>`, `<p-notice>`, `<p-empty>`, `<p-icon>`, `<p-list>`, `<p-tabs>` and `<p-chart>` (bars or one line; with its numbers as a list or table for a screen reader). A plugin is plain JavaScript and CSS, with no build step and no `npm install`. Libraries have to be in its folder.
 
 **Code without a screen** is one module, named in `code`, in a Node process per plugin and project. The API is that of a panel (`puffin.call`, `puffin.watch`), and `puffin.on(name, work)` for what the engine or its own panel asks of it. It runs in every project on the screen when the plugin has slots, and otherwise when it is asked something. After five quiet minutes it stops. Only on macOS. Two locks, each enough by itself for what matters:
@@ -470,11 +480,11 @@ It gets a fixed instruction of Puffin, and then the text, marked as the words of
 
 - **While it is open that panel can do nothing else:** each other call gets `busy`.
 - **After a no** the plugin hears so, and cannot ask again for 5 seconds.
-- **It goes away** when the panel closes, the window is lost, or the plugin is turned off, updated or removed. A yes that comes later does nothing. The text is only in memory, never in the database.
+- **It goes away** when the panel closes, the window or the connection of the device is lost, or the plugin is turned off, updated or removed. A yes that comes later does nothing. The text is only in memory, never in the database.
 
 **You can turn that off for a plugin,** on its page. Then each question still needs a click or key of yours in that panel in the last 5 seconds, one for each, as in “Sending needs you” (section 13). All limits stay.
 
-- **Only you can,** with a request of the window. No plugin, panel, tool or agent can set it, read it or suggest it. `plugin.json` has no field for it, and the checker refuses one.
+- **Only you can,** with a request of the window or of a paired device of yours. No plugin, panel, tool or agent can set it, read it or suggest it. `plugin.json` has no field for it, and the checker refuses one.
 - **It is on again** after an update that changes the rights, hosts, accounts, keys or words of the plugin, when the same id comes from another place, and after the plugin was removed, also when it comes back with Undo.
 
 ### Limits
@@ -500,7 +510,7 @@ In the Studio `ask` only gives what `example.json` has, so a preview never reach
 | It asks again and again until you say yes | 5 seconds after a no, 20 an hour, one at a time |
 | It goes on in the panel while you read, so that you click on something else | All its calls are refused as long as the question is open |
 | It uses up your subscription | The limits above, and with the question off a click for each |
-| Its code, or an agent through a tool of it, asks | Refused in the engine: only the app knows a panel, and says which one |
+| Its code, or an agent through a tool of it, asks | Refused in the engine: only the app knows a panel, and says which one. From another device the engine knows it from when it was opened ([remote.md](remote.md)) |
 | It clicks in its own panel | A click that a page makes itself does not count |
 | An update that quietly wants more | The question is on again |
 | The answer has a key or gives orders | Keys are taken out. The answer goes to the panel only, as text |

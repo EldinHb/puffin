@@ -4,12 +4,14 @@ import type { Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { ports } from '../../platform/index.ts';
 import { FILE_NAME_HEADER, LARGEST_FILE, PROOF_HEADER, SOCKET_NAME, PairRequest, ProblemError, PROTOCOL_VERSION, REMOTE_PATHS, fileSize, toProblem, type Me, type Paired, type Problem, type SignedOff } from '../../protocol/index.ts';
+import { decodedPath } from '../../system/panel-files.ts';
 import { explained } from '../../system/problems.ts';
 import type { Files } from '../files.ts';
 import { logFault } from '../log.ts';
 import { LONGEST_REQUEST, type Afar, type Carried, type Line } from '../server.ts';
 import type { SignsWith } from '../store.ts';
-import { HEADERS, sendFile, sendPage } from './pages.ts';
+import { HEADERS, sendFile, sendPage, sendPanel } from './pages.ts';
+import type { PanelFile } from './panels.ts';
 
 // The port on which the engine hears what comes from other devices. Only this computer reaches it, but that is no wall:
 // every program here can, an agent in its sandbox too, and so can every web page that is open here, in the name of the
@@ -20,6 +22,11 @@ import { HEADERS, sendFile, sendPage } from './pages.ts';
 export const HEARTBEAT = { every: 25_000, rounds: 3 };
 /** Of all devices together, and of one, so that a broken one leaves room for the others. */
 const MOST = { connections: 32, ofOne: 8, uploads: 4 };
+/**
+ * How long the head of a request can be, in bytes. A browser sends the cookies of one port of this computer to all others, so what a page of a server
+ * on localhost keeps comes along here too, and that must not shut the user out.
+ */
+export const LONGEST_HEAD = 65_536;
 /** What a page sends when it pairs, in bytes. */
 const LONGEST_PAIR = 10_000;
 /** How long that may take, in milliseconds. */
@@ -41,6 +48,8 @@ export interface DoorOptions {
   /** With the web client. It can be missing. */
   web: string;
   files: Files;
+  /** A file of a panel that a device has open, by the token in its address. Null when there is none (any more). */
+  panelFile(token: string, path: string): PanelFile | null;
   /** Puts the name of the cookie apart from that of another Puffin on this computer: a browser sends the cookies of one port to all others. */
   cookieId: () => string;
   /** Throws when the code is not right. `before` is the device that asks, when it is paired already. */
@@ -95,7 +104,7 @@ export class Door {
   /** On the port that it had before when that is free, and otherwise on another one. */
   async listen(before: number | null): Promise<number> {
     if (this.port !== null) return this.port;
-    const server = createServer({ maxHeaderSize: 16_384, headersTimeout: 10_000, requestTimeout: 0, keepAliveTimeout: 65_000 }, (request, response) => void this.answer(request, response));
+    const server = createServer({ maxHeaderSize: LONGEST_HEAD, headersTimeout: 10_000, requestTimeout: 0, keepAliveTimeout: 65_000 }, (request, response) => void this.answer(request, response));
     server.maxConnections = 200;
     server.on('upgrade', (request, socket, head) => this.upgrade(request, socket, head));
     server.on('clientError', (_, socket) => socket.destroy());
@@ -147,12 +156,18 @@ export class Door {
 
   // ---- Who is it ----
 
-  /** Throws when the request is not for our address, or a page of somebody else makes it. */
-  private check({ headers }: IncomingMessage, isPage = false) {
+  /** Throws when the request is not for our address. */
+  private checkAddress({ headers }: IncomingMessage) {
     if (headers['tailscale-funnel-request'] !== undefined) throw new Stranger(403); // From anywhere on the internet.
     if (this.origin === null) throw new Stranger(503);
     // Another name can lead to this computer too (DNS rebinding), and then a page from there asks.
     if (headers.host?.toLowerCase() !== new URL(this.origin).host) throw new Stranger(421);
+  }
+
+  /** Throws when the request is not for our address, or a page of somebody else makes it. */
+  private check(request: IncomingMessage, isPage = false) {
+    this.checkAddress(request);
+    const { headers } = request;
     if (headers.origin !== undefined && headers.origin !== this.origin) throw new Stranger(403);
     // A browser says it here also where it sends no origin. Other computers of the same network count as the same site, so that is not enough.
     const site = headers['sec-fetch-site'];
@@ -188,6 +203,7 @@ export class Door {
     response.on('error', () => {});
     try {
       const [path = '/'] = (request.url ?? '/').split('?');
+      if (path.startsWith(`${REMOTE_PATHS.panels}/`)) return this.givePanel(request, response, path.slice(REMOTE_PATHS.panels.length + 1));
       const isFile = path.startsWith(`${REMOTE_PATHS.files}/`);
       const isPage = !isFile && !(Object.values(REMOTE_PATHS) as string[]).includes(path);
       this.check(request, isPage);
@@ -287,6 +303,24 @@ export class Door {
     }
   }
 
+  /**
+   * A file of a panel. Its frame is a page without an origin, so what it loads carries no cookie, says "null" for its origin and counts as from another
+   * site: the token in the address is what lets it in. A page of it is what the frame itself is sent to, which our page does, so that needs the
+   * cookie of the device too.
+   */
+  private givePanel(request: IncomingMessage, response: ServerResponse, rest: string) {
+    this.checkAddress(request);
+    const { origin } = request.headers;
+    if (origin !== undefined && origin !== 'null' && origin !== this.origin) throw new Stranger(403);
+    if (request.method !== 'GET' && request.method !== 'HEAD') throw new Stranger(405);
+    const [, token, name] = /^([\w-]+)\/(.+)$/.exec(rest) ?? [];
+    const path = name === undefined ? null : decodedPath(name);
+    const found = token !== undefined && path !== null ? this.options.panelFile(token, path) : null;
+    if (!found) throw new Stranger(404);
+    if (found.type.startsWith('text/html') && this.signedIn(request, 'cookie').id !== found.deviceId) throw NOT_PAIRED;
+    sendPanel(request, response, found, `${this.origin!}${REMOTE_PATHS.panels}/${token}/`, this.origin!);
+  }
+
   // ---- Connections ----
 
   private upgrade(request: IncomingMessage, socket: Duplex, head: Buffer) {
@@ -369,7 +403,7 @@ function sendJson(response: ServerResponse, status: number, value: unknown) {
 }
 
 /** The first one with this name. Only a page of our own address can set it, because of how the name begins. */
-function cookieIn(header: string | undefined, name: string): string | undefined {
+export function cookieIn(header: string | undefined, name: string): string | undefined {
   const [found] = (header ?? '').split(';').map((one) => one.trim()).filter((one) => one.startsWith(`${name}=`));
   return found?.slice(name.length + 1);
 }
@@ -391,7 +425,7 @@ function nameIn(header: string | string[] | undefined): string | null {
 }
 
 /** The bytes of a request, until they stand still for too long. */
-async function* withoutStandstill(request: IncomingMessage): AsyncGenerator<Buffer> {
+export async function* withoutStandstill(request: IncomingMessage): AsyncGenerator<Buffer> {
   const wait = () => setTimeout(() => request.destroy(), STILL);
   let timer = wait();
   try {

@@ -207,6 +207,13 @@
 .programs .ports { display: flex; flex-wrap: wrap; flex: none; gap: 0 10px; max-width: 60%; }
 .programs a { color: var(--primary); white-space: nowrap; }
 .programs a:focus-visible { outline-offset: -2px; }
+.programs .ports > span { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+/* Beside a link to localhost, on another device: opens the page itself. Small in a line of text, and large enough for a finger around it. */
+.openhere { position: relative; display: inline-grid; place-items: center; width: 24px; height: 24px; margin: -4px 0 -4px 2px; vertical-align: middle; border-radius: var(--r-full); color: var(--primary); }
+.openhere .ic, .programs .openhere .ic { width: 16px; height: 16px; color: inherit; }
+.openhere:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
+:root[data-touch] .openhere::before { content: ''; position: absolute; inset: -10px; }
+.opening { display: flex; align-items: center; gap: 12px; }
 .programs .over { color: var(--on-surface-variant); opacity: .75; }
 @container (max-width: 480px) {
   .programs li { flex-wrap: wrap; padding: 4px 0; }

@@ -8,6 +8,7 @@ import { CodexAgent } from './agents/codex.ts';
 import { FakeAgent } from './agents/fake.ts';
 import { startEngine } from './engine.ts';
 import { noDebugger, takeNodeSettings } from '../system/node-settings.ts';
+import { kitFiles } from '../system/panel-kit.ts';
 import { exitCodeFor } from '../system/problems.ts';
 import { logFault } from './log.ts';
 import { ScriptedCopies } from './scripted-copies.ts';
@@ -96,6 +97,7 @@ const engine = await startEngine({
   build: __BUILD__,
   agents: scripted ? (['fake', 'codex', 'antigravity'] as const).map((id) => new FakeAgent(undefined, id, scripted)) : [new ClaudeAgent(folder), new CodexAgent(folder), new AntigravityAgent(folder)],
   hasStage: scripted !== undefined,
+  kit: kitFiles(join(import.meta.dirname, '..')),
   plugins: scripted ? fakePlugins(undefined, (chatId, did) => scripted.didOthers(chatId, did)) : [filesPlugin, searchPlugin, terminalPlugin, gitPlugin, boardPlugin, schedulesPlugin(), browserPlugin, ledger],
   ...(scripted && { fetchPlugin: fakeFetch(), askToken: fakeTokens, clock: fakeClock }),
   // With the fake agent the real Tailscale is only touched when somebody says so, by hand.

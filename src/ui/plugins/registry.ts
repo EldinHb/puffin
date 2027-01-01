@@ -18,12 +18,14 @@ let ofOutside: (plugin: Plugin) => WindowPlugin | undefined = () => undefined;
 export const drawOutside = (make: typeof ofOutside) => (ofOutside = make);
 
 /**
- * Whether anything of this plugin is drawn here. The code and looks of one from outside stay on the computer of the
- * engine: a page from another device draws none of them, while agents go on using them.
+ * Whether a panel of this plugin may be drawn here. On the computer of the engine always. In the browser of another device its code runs there, so
+ * only when the user switched that on for it. All that Puffin draws of a plugin itself, such as badges, lines and themes, needs no such question.
  */
-export const isDrawnHere = ({ outside }: Pick<Plugin, 'outside'>) => !outside || globalThis.window?.puffin?.bare !== 'afar';
+export const showsPanels = ({ outside }: Pick<Plugin, 'outside'>) => !outside || globalThis.window?.puffin?.bare !== 'afar' || outside.isDrawnAfar;
 
-const halfOf = (plugin: Plugin) => (plugin.outside ? (isDrawnHere(plugin) ? ofOutside(plugin) : undefined) : halves.get(plugin.id));
+export const hasPanels = ({ manifest: { tabs, categories, replaces } }: Pick<Plugin, 'manifest'>) => [...tabs, ...categories, ...replaces].some((one) => one.panel);
+
+const halfOf = (plugin: Plugin) => (plugin.outside ? ofOutside(plugin) : halves.get(plugin.id));
 
 export interface PluginInUse extends Plugin {
   half: WindowPlugin;

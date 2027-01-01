@@ -51,6 +51,11 @@ export type PanelAnswer = { ok: true; value: unknown } | { ok: false; problem: P
 export const MOST_ASKED = 2_000_000;
 /** At the same time. */
 export const MOST_CALLS = 50;
+/** Topics that one panel follows at the same time. */
+export const MOST_FOLLOWED = 50;
+/** Questions that a panel can ask at once, and how many more each second. */
+export const CALL_BURST = 200;
+export const CALLS_A_SECOND = 50;
 
 export type PanelMethod = keyof typeof panelRequests;
 export type PanelParams<M extends PanelMethod> = z.input<(typeof panelRequests)[M]['params']>;
@@ -66,6 +71,8 @@ export type PanelEvent =
   | { type: 'draft'; panelId: string; pluginId: string; chatId: string | null; text: string }
   /** The plugin put something on the clipboard. Say so, with its name. */
   | { type: 'copied'; panelId: string; pluginId: string }
+  /** The browser of another device did not let the page put it on the clipboard. Offer a button that does, with the name of the plugin. */
+  | { type: 'to-copy'; panelId: string; pluginId: string; text: string }
   /** Show a notification with the name of the plugin in front. */
   | { type: 'notice'; panelId: string; pluginId: string; text: string }
   /** Puffin ended it. Say so in its place, with a way to open it again. */

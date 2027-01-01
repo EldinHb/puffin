@@ -5,9 +5,8 @@ import { addFromPlugin } from '../../chat/drafts.ts';
 import { tellOfPlugin } from '../../shell/notices.ts';
 import { showSnack } from '../../shell/state.ts';
 import { passOn, takeKeys } from '../view-keys.ts';
-import { isDrawnHere } from '../registry.ts';
 
-// The panels of plugins from outside. Like the pages of the browser they live in the app; here is what they say.
+// The panels of plugins from outside. Like the pages of the browser they live in the app, or from another device in frames of the page; here is what they say.
 
 export async function askPanel<M extends PanelMethod>(method: M, params: PanelParams<M>): Promise<PanelResult<M>> {
   const reply = await window.puffin.panel(method, params);
@@ -47,11 +46,21 @@ function putInDraft(name: string, chatId: string | null, text: string) {
   showSnack(chat ? `${name} put text in your message in “${chat.title}”` : `${name} put text in a new message`);
 }
 
+/** For a browser that only lets a click in our own page write to the clipboard. */
+function offerCopy(name: string, text: string) {
+  const copy = () =>
+    void navigator.clipboard.writeText(text).then(
+      () => showSnack(`Copied by ${name}`),
+      () => showSnack('This browser did not let Puffin copy it.'),
+    );
+  showSnack(`${name} wants to copy text`, { name: 'Copy', label: 'Copy', run: copy });
+}
+
 /** Once, before the panes are drawn. `placeOf` says where a notification of code without a screen leads. */
 export function followPanels(placeOf: (plugin: Plugin) => PanelPlace | null) {
   onPluginNotice(({ pluginId, text }) => {
     const plugin = engineState().plugins.find(({ id }) => id === pluginId);
-    if (plugin) tellOfPlugin(plugin.manifest.name, isDrawnHere(plugin) ? placeOf(plugin) : null, text);
+    if (plugin) tellOfPlugin(plugin.manifest.name, placeOf(plugin), text);
   });
   takeKeys((taken) => tellPanel('keys', { taken }));
   window.puffin.onPanel((event) => {
@@ -68,6 +77,8 @@ export function followPanels(placeOf: (plugin: Plugin) => PanelPlace | null) {
         return tellOfPlugin(nameOfPlugin(event.pluginId), one?.opens ?? null, event.text);
       case 'copied':
         return showSnack(`Copied by ${nameOfPlugin(event.pluginId)}`);
+      case 'to-copy':
+        return offerCopy(nameOfPlugin(event.pluginId), event.text);
     }
   });
 }

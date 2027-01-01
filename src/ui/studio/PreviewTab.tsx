@@ -44,7 +44,7 @@ export function PreviewTab({ tab }: { tab: Tab }) {
       {value?.manifest && window.puffin.bare === 'afar' ? (
         <div className="empty" role="status">
           <h2>This only shows on {theMac()}</h2>
-          <p className="dim">Puffin does not draw plugins that you added on other devices. The agent goes on making it from here too.</p>
+          <p className="dim">A plugin that is being made is only shown there. The agent goes on making it from here too.</p>
           <Findings chatId={chatId} findings={value.findings} />
         </div>
       ) : value?.manifest && value.hash ? (

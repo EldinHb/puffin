@@ -5,16 +5,21 @@ import { ports, processes, tailscale } from '../../platform/index.ts';
 import { findProgram } from '../agents/program.ts';
 import { logFault } from '../log.ts';
 import { shellEnv } from '../shell-env.ts';
-import { besideOthers, dnsOff, failed, httpsOff, noNameNow, notAllowed, notApproved, notInstalled, notRunning, ofOtherAccount, openToAll, portInUse, signedOut, underOtherName } from './problems.ts';
+import { besideOthers, dnsOff, failed, httpsOff, noNameNow, notAllowed, notApproved, notInstalled, notRunning, numbersUsedUp, ofOtherAccount, openToAll, portInUse, signedOut, underOtherName } from './problems.ts';
 import type { NoWay, Way } from './way.ts';
 
 // `tailscale serve` brings what the user's own devices ask of an address on their network to a port of this computer, with
 // a certificate. The list of what it serves belongs to the user. `serve` writes over what is on a port and says nothing
 // of it, so Puffin reads that list each time before it changes something, takes a port on which nothing is, and later
-// takes away only what is exactly as Puffin made it.
+// takes away only what is exactly as Puffin made it. One change at a time.
 
-/** In this order. The first one needs no number in the address. */
+/** For the address of Puffin itself, in this order. The first one needs no number in the address. */
 const PORTS = [443, 8443, 10_000, ...Array.from({ length: 20 }, (_, index) => 8444 + index)];
+/**
+ * For the addresses beside it. None is one of the above, so they can never take the place where the address of Puffin was: devices know that one. There
+ * are many, because each stays with the server that had it: a browser keeps what a page saved by its address.
+ */
+export const SIDE_PORTS = Array.from({ length: 1000 }, (_, index) => 8500 + index);
 /** In milliseconds. */
 const LONGEST = { look: 15_000, change: 30_000 };
 const MOST_SAID = 8 * 1024 * 1024;
@@ -30,6 +35,8 @@ export const Entry = z.object({
   host: z.string().nullish(),
   /** Which computer it was for Tailscale, which is another one for each account. Without it, nobody knows. */
   node: z.string().nullish(),
+  /** One beside the address of Puffin itself, which `add` made. */
+  side: z.boolean().optional(),
 });
 export type Entry = z.infer<typeof Entry>;
 
@@ -97,6 +104,10 @@ interface Here {
 }
 
 export class TailscaleWay implements Way {
+  /** What `add` made for this engine, by where it leads. What else it ever made is from before, and goes. */
+  private readonly live = new Set<string>();
+  private turn: Promise<unknown> = Promise.resolve();
+
   constructor(
     private readonly memory: Memory,
     private readonly programs: () => Promise<Program[]> = installed,
@@ -105,13 +116,39 @@ export class TailscaleWay implements Way {
 
   isLeft = () => this.memory.get().length > 0;
 
-  async open(port: number): Promise<string> {
+  leadsTo = (port: number) => this.memory.get().some((one) => one.side && one.target === targetOf(port));
+
+  open = (port: number) => this.inTurn(() => this.openNow(port));
+
+  add(port: number, like: number | null, keep: number[]) {
+    this.live.add(targetOf(port));
+    return this.inTurn(() => this.addNow(targetOf(port), like, keep));
+  }
+
+  remove(port: number) {
+    this.live.delete(targetOf(port));
+    return this.inTurn(() => this.takeAwayNow((one) => !!one.side && one.target === targetOf(port)));
+  }
+
+  close() {
+    this.live.clear();
+    return this.inTurn(() => this.takeAwayNow(() => true));
+  }
+
+  /** `tailscale serve` writes the whole list, and so does what is kept of it: two changes at once would lose one. */
+  private inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const done = this.turn.then(work);
+    this.turn = done.catch(() => {});
+    return done;
+  }
+
+  private async openNow(port: number): Promise<string> {
     const here = await this.ready();
     const { program, host, node } = here;
-    const target = `http://${ports.local}:${port}`;
+    const target = targetOf(port);
     const before = await serving(program);
     const made = this.memory.get();
-    const mine = made.filter((one) => isInList(one, here));
+    const mine = made.filter((one) => isInList(one, here) && !one.side);
     // The one that the devices know stays, as long as nobody else took it.
     const at = [...mine.map((one) => one.port), ...PORTS].find((one) => isFree(before, one, mine, host));
     if (at === undefined) throw portInUse();
@@ -123,21 +160,42 @@ export class TailscaleWay implements Way {
       const said = await run(program, ['serve', '--bg', `--https=${at}`, target], LONGEST.change);
       if (!isServed(await serving(program), name, target)) throw notServed(said);
     }
-    const others = made.filter((one) => !(isInList(one, here) && nameOf(one, host) === name));
+    const isLive = (one: Entry) => !!one.side && this.live.has(one.target);
+    const others = made.filter((one) => !isLive(one) && !(isInList(one, here) && nameOf(one, host) === name));
     // When that does not work now, the next time does it.
     const { left } = await this.takeAway(here, others).catch((error: unknown) => (logFault('taking away an earlier address', error), { left: others }));
-    this.memory.set([entry, ...left]);
-    return `https://${host}${at === 443 ? '' : `:${at}`}`;
+    this.memory.set([entry, ...left, ...made.filter(isLive)]);
+    return addressOf(host, at);
   }
 
-  async close(): Promise<void> {
+  private async addNow(target: string, like: number | null, keep: number[]): Promise<{ address: string; at: number }> {
+    const here = await this.ready();
+    const { program, host, node } = here;
+    const before = await serving(program);
     const made = this.memory.get();
-    if (!made.length) return;
+    const there = made.find((one) => one.side && one.target === target && isInList(one, here) && isServed(before, `${host}:${one.port}`, target));
+    if (there) {
+      if (before.AllowFunnel?.[`${host}:${there.port}`]) throw openToAll();
+      return { address: addressOf(host, there.port), at: there.port };
+    }
+    // Only a port on which nothing is at all, and that no entry of before is still written down for.
+    const isOpenTo = (port: number) => SIDE_PORTS.includes(port) && isFree(before, port, [], host) && !made.some((one) => one.port === port);
+    const at = [...(like === null ? [] : [like]), ...SIDE_PORTS.filter((port) => !keep.includes(port))].find(isOpenTo);
+    if (at === undefined) throw numbersUsedUp();
+    this.memory.set([...made, { port: at, target, host, node, side: true }]);
+    const said = await run(program, ['serve', '--bg', `--https=${at}`, target], LONGEST.change);
+    if (!isServed(await serving(program), `${host}:${at}`, target)) throw notServed(said);
+    return { address: addressOf(host, at), at };
+  }
+
+  private async takeAwayNow(isMeant: (one: Entry) => boolean): Promise<void> {
+    if (!this.memory.get().some(isMeant)) return;
     const { program, status } = await this.answers();
     const host = hostIn(status);
     if (!host) throw noNameNow(); // Then nobody can say which entries are Puffin's.
-    const { left, why } = await this.takeAway({ program, host, node: status.Self?.ID || null }, made);
-    this.memory.set(left);
+    const made = this.memory.get();
+    const { left, why } = await this.takeAway({ program, host, node: status.Self?.ID || null }, made.filter(isMeant));
+    this.memory.set([...made.filter((one) => !isMeant(one)), ...left]);
     if (why) throw why;
   }
 
@@ -215,6 +273,8 @@ const hostIn = (status: z.infer<typeof Status>) => status.Self?.DNSName.replace(
 
 /** Whether it is in the list that Tailscale shows now. */
 const isInList = ({ node }: Entry, here: Here) => (node ?? here.node) === here.node;
+const targetOf = (port: number) => `http://${ports.local}:${port}`;
+const addressOf = (host: string, port: number) => `https://${host}${port === 443 ? '' : `:${port}`}`;
 const nameOf = ({ host, port }: Entry, hostNow: string) => `${host ?? hostNow}:${port}`;
 
 const isTo = (handler: z.infer<typeof Handler> | undefined, target: string) => handler?.Proxy === target && Object.keys(handler).length === 1;

@@ -7,6 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
 import type { Attachment } from '../../protocol/index.ts';
+import { panelPolicy } from '../../system/panel-files.ts';
 
 // What the door gives besides JSON: the web client, and files that the user added. A file can come from anyone, so a
 // browser never shows it as a page of Puffin.
@@ -42,7 +43,7 @@ const TYPES: Record<string, string> = {
 const pagePolicy = (address: string) =>
   [
     "default-src 'none'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "font-src 'self' data:", "media-src 'self' blob:",
-    `connect-src 'self' ${address.replace(/^http/, 'ws')}`, "manifest-src 'self'", "worker-src 'self'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
+    `connect-src 'self' ${address.replace(/^http/, 'ws')}`, `frame-src ${address}/panel/`, "manifest-src 'self'", "worker-src 'self'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
   ].join('; ');
 
 const NOT_BUILT = 'The web client is not in this copy of Puffin. In a copy from the source, build it first: npm run build.\n';
@@ -95,6 +96,32 @@ function namesIn(path: string): string[] | null {
     return null;
   }
   return names.every((name) => /^[\w-][\w.-]*$/.test(name)) ? names : null;
+}
+
+/**
+ * A file of a panel of a plugin, in the frame of our page or loaded by that frame, which has no origin. `folder` is the
+ * address of all files of this panel, and `address` that of our page. Only an .html file can run anything: it gets the
+ * policy of a panel on the computer itself. "'self'" is not for sure the folder of a page without an origin, and would
+ * also be our own scripts, so the address says it. Only our page can frame it.
+ */
+export function sendPanel(request: IncomingMessage, response: ServerResponse, { body, type }: { body: Buffer; type: string }, folder: string, address: string) {
+  const policy = type.startsWith('text/html') ? `${panelPolicy(folder)}; webrtc 'block'` : "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+  const range = rangeIn(request.headers.range, body.length); // Safari plays no sound or video without this.
+  const headers = {
+    'content-type': type,
+    'content-security-policy': `${policy}; frame-ancestors ${address}`,
+    'x-content-type-options': 'nosniff',
+    'cache-control': 'no-store',
+    'referrer-policy': 'no-referrer',
+    // Modules and fonts come as if from elsewhere. Without the token nobody has the address.
+    'access-control-allow-origin': '*',
+    'cross-origin-resource-policy': 'cross-origin',
+    'accept-ranges': 'bytes',
+  };
+  if (range === 'none') return void response.writeHead(416, { ...headers, 'content-range': `bytes */${body.length}` }).end();
+  const [from, to] = range ?? [0, body.length - 1];
+  response.writeHead(range ? 206 : 200, { ...headers, 'content-length': to - from + 1, ...(range && { 'content-range': `bytes ${from}-${to}/${body.length}` }) });
+  response.end(request.method === 'HEAD' ? undefined : body.subarray(from, to + 1));
 }
 
 /** What a browser can show and what has no scripts. An SVG has them. */

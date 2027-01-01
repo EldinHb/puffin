@@ -1,7 +1,7 @@
 import { app, clipboard, WebContentsView, type Input, type Rectangle, type Session, type WebContents, type WebFrameMain } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { CORE, isPreview, MOST_ASKED, MOST_CALLS, PRODUCT, ProblemError, sendsAsUser, toProblem, type From, type PanelAnswer, type PanelLook, type Problem } from '../../protocol/index.ts';
+import { CALL_BURST, CALLS_A_SECOND, CORE, isPreview, MOST_ASKED, MOST_CALLS, MOST_FOLLOWED, PRODUCT, ProblemError, sendsAsUser, toProblem, type From, type PanelAnswer, type PanelLook, type Problem } from '../../protocol/index.ts';
 import type { EngineLink } from '../engine-link.ts';
 
 /** How often it is asked whether it is still there, in milliseconds, and how many times without an answer it gets. */
@@ -16,10 +16,6 @@ const SOON = 150;
 const STILL_QUALITY = 85;
 /** How long a click or key of the user lets it write to the clipboard, as in any browser, in milliseconds. */
 const USED = 5000;
-const MOST_FOLLOWED = 50;
-/** Questions that it can ask at once, and how many more each second. */
-const BURST = 200;
-const A_SECOND = 50;
 
 export interface AroundPanel {
   /** Whether the window takes this key, and then the panel does not see it. */
@@ -59,7 +55,7 @@ export class Panel {
   private calls = 0;
   /** It asked an agent something, which ends with it. */
   private hasAsked = false;
-  private left = BURST;
+  private left = CALL_BURST;
   /** What ends each thing that it follows, by the number that its preload gave. Null while it is starting. */
   private readonly followed = new Map<number, (() => void) | null>();
 
@@ -147,7 +143,7 @@ export class Panel {
 
   /** Counted in questions and not in time, so that a Mac that slept does not end it. */
   private ask() {
-    this.left = Math.min(BURST, this.left + A_SECOND);
+    this.left = Math.min(CALL_BURST, this.left + CALLS_A_SECOND);
     if (this.asked - this.answered >= (this.answered ? MISSES : FIRST_MISSES)) return this.end(`This panel did not answer any more, so ${PRODUCT} ended it.`);
     this.page.send('there', ++this.asked);
     const pid = this.page.getOSProcessId();
@@ -175,9 +171,13 @@ export class Panel {
   private async call(engine: EngineLink, pluginId: string, name: string, params: unknown): Promise<unknown> {
     const isReal = !isPreview(this.from.pluginId); // What the user did not agree to yet does nothing outside its box.
     const isDraft = isReal && pluginId === CORE && name === 'draft';
-    if (isDraft && !this.isOfUser) throw new ProblemError('no-access', 'A plugin can only put text in your reply box while you use its panel.');
     const isCopy = isReal && pluginId === CORE && name === 'copy';
-    if (isCopy && (!this.isOfUser || Date.now() - this.usedAt > USED)) throw new ProblemError('no-access', 'A plugin can only copy something right after you clicked or typed in its panel.');
+    // Before it is asked, and again when the answer is there: the user can have gone elsewhere meanwhile.
+    const check = () => {
+      if (isDraft && !this.isOfUser) throw new ProblemError('no-access', 'A plugin can only put text in your reply box while you use its panel.');
+      if (isCopy && (!this.isOfUser || Date.now() - this.usedAt > USED)) throw new ProblemError('no-access', 'A plugin can only copy something right after you clicked or typed in its panel.');
+    };
+    check();
     const isAsk = isReal && pluginId === CORE && name === 'ask';
     if (isAsk && !this.isOfUser) throw new ProblemError('no-access', 'A plugin can only ask an agent while you use its panel.');
     // The engine refuses what is not of the user, with the reason. Its own code cannot send for a panel, so a click counts for this request alone.
@@ -185,6 +185,9 @@ export class Panel {
     if (byUser) this.sentFor = this.usedAt;
     this.hasAsked ||= isAsk;
     const { value } = await engine.ask('callPlugin', { pluginId, name, params, from: this.from, panelId: this.id, ...(byUser && { byUser }) });
+    // One that was closed meanwhile does nothing on the screen any more.
+    if (this.hasEnded && (isDraft || isCopy || (pluginId === CORE && name === 'notify'))) throw new ProblemError('not-found', 'This panel was closed.');
+    check();
     if (isCopy) {
       await clipboard.writeText((params as { text: string }).text);
       this.around.tell({ type: 'copied' });

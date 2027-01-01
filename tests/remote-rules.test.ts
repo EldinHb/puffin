@@ -32,7 +32,7 @@ test('only these are closed from afar as a whole', () => {
   const closed = (Object.keys(requests) as Method[]).filter((method) => !['callPlugin', 'watchPlugin'].includes(method) && !mayFromAfar(method, {}));
   expect(closed.sort()).toEqual([
     'answerPluginSignIn', 'beginPluginSignIn', 'bindPluginKey', 'cancelPluginSignIn', 'closedPluginAccounts', 'closedPluginKeys', 'leaveOutPlugins',
-    'openPluginAccounts', 'openPluginKeys', 'panelClosed', 'pluginFailed', 'putPluginKey', 'serveBrowser', 'showPlugins', 'tellFar',
+    'openPluginAccounts', 'openPluginKeys', 'pluginFailed', 'putPluginKey', 'serveBrowser', 'tellFar',
   ]);
 });
 

@@ -5,6 +5,7 @@ import { Icon } from '../components/Icon.tsx';
 import { focusInside } from '../lib/focus.ts';
 import { useHeld } from '../lib/held.ts';
 import { createStore, useStore } from '../lib/store.ts';
+import { OpenHere } from '../remote/OpenHere.tsx';
 import { linkProps } from '../shell/links.ts';
 import { say, showSnack } from '../shell/state.ts';
 import { howMany, programsOf, since, type Running } from './programs.ts';
@@ -88,9 +89,12 @@ function Ports({ ports }: { ports: number[] }) {
   return (
     <span className="ports">
       {ports.map((port) => (
-        <a key={port} href={`http://localhost:${port}`} data-tip={`Open http://localhost:${port}`} draggable={false} {...linkProps(`http://localhost:${port}`)}>
-          localhost:{port}
-        </a>
+        <span key={port}>
+          <a href={`http://localhost:${port}`} data-tip={`Open http://localhost:${port}`} draggable={false} {...linkProps(`http://localhost:${port}`)}>
+            localhost:{port}
+          </a>
+          <OpenHere address={`http://localhost:${port}`} />
+        </span>
       ))}
     </span>
   );

@@ -353,6 +353,8 @@ export class OutsidePlugins {
       accounts: {},
       tools: {},
       asksFirst: true,
+      isDrawnAfar: false,
+      isAfarLapsed: false,
       asked: null,
       shown: [],
       removed,
