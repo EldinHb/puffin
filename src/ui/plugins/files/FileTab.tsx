@@ -11,12 +11,12 @@ import { findTab } from '../../panes/workspace.ts';
 import { closeTab } from '../../tabs/kinds.tsx';
 import { isTooLarge, tooLarge } from '../kept.ts';
 import { PlaceMark } from '../PlaceHead.tsx';
-import { isPlaceThere } from '../where.ts';
 import { FILE, goal, nameOf, openFile, readFile } from './files.ts';
 import { OpenFile } from './open-file.ts';
+import { openFiles } from './opened.ts';
+import { showPlace, showWords } from '../../shell/place.ts';
 
 /** The files in tabs, for the commands. */
-export const openFiles = new Map<string, OpenFile>();
 
 const TOO_MUCH: Problem = { code: 'invalid', message: 'This is too much to keep over a restart.', fix: 'Save it before you quit.' };
 
@@ -74,9 +74,9 @@ export function FileTab({ about, kept, keep }: TabProps) {
       {refusal && isUnsaved && <Notice problem={refusal} />}
       {seen === 'text' && !canWrite && !refusal && (hasTried || isUnsaved) && (
         <div className="fileask" role="alert">
-          <p>{isCopy ? 'Only the agent changes this copy.' : isUnsaved ? 'This file became read-only, so what you typed cannot be saved. It stays here. In the Finder, Get Info says who may write to it.' : 'This file is read-only. In the Finder, Get Info says who may write to it.'}</p>
+          <p>{isCopy ? 'Only the agent changes this copy.' : isUnsaved ? `This file became read-only, so what you typed cannot be saved. It stays here. ${inFinder()}, Get Info says who may write to it.` : `This file is read-only. ${inFinder()}, Get Info says who may write to it.`}</p>
           <button type="button" className="tonal" onClick={() => (isCopy ? showOwn() : showInFinder(about))}>
-            {isCopy ? 'Open it in your folder' : 'Show in Finder'}
+            {isCopy ? 'Open it in your folder' : showWords()}
           </button>
         </div>
       )}
@@ -128,7 +128,7 @@ export function FileTab({ about, kept, keep }: TabProps) {
             <Instead title={seen === 'binary' ? 'This is not text' : 'This file is too large to show here'}>
               {!isCopy && (
                 <button type="button" className="tonal" onClick={() => showInFinder(about)}>
-                  Show in Finder
+                  {showWords()}
                 </button>
               )}
             </Instead>
@@ -152,16 +152,14 @@ function Instead({ title, text, children }: { title: string; text?: string | nul
 function showInFinder(about: string) {
   const { place, path } = readFile(about)!;
   const folder = engineState().repositories.find(({ id }) => id === place.repositoryId)?.folder;
-  if (folder) void window.puffin.showInFinder(`${folder}/${path}`);
+  if (folder) showPlace(`${folder}/${path}`);
 }
+
+/** In the own window the Finder needs no name. */
+const inFinder = () => (window.puffin.here.mac ? `In the Finder on ${window.puffin.here.mac}` : 'In the Finder');
 
 function closeThis(about: string) {
   const tab = findTab(FILE, about);
   if (tab) closeTab(tab);
   focusTab();
 }
-
-export const isFileThere = (about: string) => {
-  const found = readFile(about);
-  return found !== null && isPlaceThere(found.place);
-};

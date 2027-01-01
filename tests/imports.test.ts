@@ -13,10 +13,12 @@ const RULES: Record<string, { folders: string[]; packages: string[] }> = {
   plugins: { folders: ['protocol', 'platform', 'plugin-api'], packages: ['node', 'zod'] },
   engine: { folders: ['protocol', 'platform', 'system', 'plugin-api', 'plugins'], packages: ['node', 'zod'] },
   app: { folders: ['protocol', 'platform', 'system'], packages: ['node', 'electron'] },
+  // The page for other devices: the interface, and what stands in for the app under it.
+  web: { folders: ['protocol', 'ui'], packages: ['zod'] },
   ui: {
     folders: ['protocol', 'plugin-api', 'plugins'],
     packages: [
-      'react', 'react-dom', 'react-markdown', '@material/material-color-utilities',
+      'react', 'react-dom', 'react-markdown', 'qrcode-generator', '@material/material-color-utilities',
       '@codemirror/commands', '@codemirror/language', '@codemirror/language-data', '@codemirror/merge', '@codemirror/search', '@codemirror/state', '@codemirror/view', '@lezer/highlight',
     ],
   },
@@ -26,6 +28,7 @@ const RULES: Record<string, { folders: string[]; packages: string[] }> = {
 const TERMINAL = join('src', 'plugins', 'terminal', 'engine.ts');
 const SCREEN = join('src', 'ui', 'plugins', 'terminal', 'screen.ts');
 const ONLY_IN: Record<string, string> = {
+  ws: join('src', 'engine', 'remote', 'door.ts'),
   '@anthropic-ai/claude-agent-sdk': join('src', 'engine', 'agents', 'claude.ts'),
   'node-pty': TERMINAL, '@xterm/headless': TERMINAL, '@xterm/addon-serialize': TERMINAL,
   '@xterm/xterm': SCREEN, '@xterm/addon-fit': SCREEN, '@xterm/addon-web-links': SCREEN, '@xterm/addon-webgl': SCREEN,

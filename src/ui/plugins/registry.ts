@@ -17,7 +17,13 @@ let ofOutside: (plugin: Plugin) => WindowPlugin | undefined = () => undefined;
 /** What makes the half of a plugin from outside, from its manifest. It has to give the same one for the same version. */
 export const drawOutside = (make: typeof ofOutside) => (ofOutside = make);
 
-const halfOf = (plugin: Plugin) => (plugin.outside ? ofOutside(plugin) : halves.get(plugin.id));
+/**
+ * Whether anything of this plugin is drawn here. The code and looks of one from outside stay on the computer of the
+ * engine: a page from another device draws none of them, while agents go on using them.
+ */
+export const isDrawnHere = ({ outside }: Pick<Plugin, 'outside'>) => !outside || globalThis.window?.puffin?.bare !== 'afar';
+
+const halfOf = (plugin: Plugin) => (plugin.outside ? (isDrawnHere(plugin) ? ofOutside(plugin) : undefined) : halves.get(plugin.id));
 
 export interface PluginInUse extends Plugin {
   half: WindowPlugin;

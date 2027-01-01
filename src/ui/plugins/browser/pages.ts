@@ -1,6 +1,6 @@
 import type { browser as contract } from '../../../plugins/browser/contract.ts';
-import { ProblemError, toProblem, type BrowserEvent, type BrowserMethod, type BrowserParams, type BrowserResult, type Page } from '../../../protocol/index.ts';
-import { engineState, subscribe } from '../../client.ts';
+import { ProblemError, toProblem, type Attachment, type BrowserMethod, type BrowserParams, type BrowserResult, type FarBrowserEvent, type Page, type PageField } from '../../../protocol/index.ts';
+import { engineState, request, subscribe } from '../../client.ts';
 import { isRecord } from '../../lib/check.ts';
 import { focusInside, panelElement } from '../../lib/focus.ts';
 import { createStore } from '../../lib/store.ts';
@@ -17,8 +17,14 @@ import { whereNow } from '../where.ts';
 export const link = linkTo<typeof contract>('browser');
 export const PAGE = 'browser.page';
 
-/** Null before the app told which there are. */
+/** Null before the app told which there are, and while it is closed on the computer that this window is of. */
 export const pages = createStore<ReadonlyMap<string, Page> | null>(null);
+/** False when this is another device and the app with the browser is closed there. Null before that is known. */
+export const isAppThere = createStore<boolean | null>(window.puffin.here.mac === null ? true : null);
+/** Of pages that are used from another device: the field that has the focus, the file that one asks for, and what came down. */
+export const fields = createStore<ReadonlyMap<string, PageField>>(new Map());
+export const asks = createStore<ReadonlyMap<string, { askId: string; isMany: boolean }>>(new Map());
+export const downloads = createStore<ReadonlyMap<string, Attachment[]>>(new Map());
 export const pageOf = (id: string) => pages.get()?.get(id);
 
 export async function browse<M extends BrowserMethod>(method: M, params: BrowserParams<M>): Promise<BrowserResult<M>> {
@@ -83,6 +89,42 @@ function isEmpty(id: string, projectId: string) {
   return page.projectId === projectId && page.chatId === null && !page.address && !page.isLoading && !page.problem && !page.refused;
 }
 
+/** How long it waits for the app to be open, before it forgets what the user wanted. */
+const WAITS = 5 * 60 * 1000;
+let stopWaiting = () => {};
+
+/** From another device, while the app is closed on the computer: what was asked for happens once it is open. */
+function openThere(again: () => unknown) {
+  stopWaiting();
+  // The app can be there before the answer to "openApp" is: whichever comes first uses the wait up.
+  let isOver = false;
+  const end = () => {
+    isOver = true;
+    clearTimeout(timer);
+    unsubscribe();
+  };
+  const go = () => {
+    if (isOver || isAppThere.get() !== true) return;
+    end();
+    void again();
+  };
+  const unsubscribe = isAppThere.subscribe(go);
+  const timer = setTimeout(end, WAITS);
+  stopWaiting = end;
+  // It can also be opened there by hand, so this goes on waiting when it cannot be done from here.
+  void request('openApp', {}).then(go, (error) => {
+    if (isOver) return;
+    const { message, fix } = toProblem(error);
+    showSnack([message, fix].filter(Boolean).join(' '));
+  });
+}
+
+function sayWhyNot(error: unknown, again: () => unknown) {
+  const { code, message, fix } = toProblem(error);
+  const name = 'Open Puffin there';
+  showSnack([message, fix].filter(Boolean).join(' '), code === 'app-closed' ? { name, label: name, run: () => openThere(again) } : null);
+}
+
 /** A chat has one page that the user and its agent share, so that one is shown when it is there. */
 export async function openPage(origin: Origin, { isBeside = false } = {}) {
   try {
@@ -90,14 +132,11 @@ export async function openPage(origin: Origin, { isBeside = false } = {}) {
     const empty = chatId === null ? findNearby(PAGE, (id) => isEmpty(id, projectId), { isAnywhere: isBeside }) : undefined;
     const known = chatId === null ? pageOf(empty?.about ?? '') : pageOfChat(chatId);
     const page = known ?? (await browse('open', origin)).page;
-    if (!known) {
-      put(page);
-      keepPage(page.id, page);
-    }
+    if (!known) put(page);
+    keepPage(page.id, page); // Also one that an agent or another device opened: it has a tab here now.
     focusInside(openTab(PAGE, page.id, { isBeside }).id);
   } catch (error) {
-    const { message, fix } = toProblem(error);
-    showSnack([message, fix].filter(Boolean).join(' '));
+    sayWhyNot(error, () => openPage(origin, { isBeside }));
   }
 }
 
@@ -133,8 +172,7 @@ export async function openAddress(address: string, projectId: string) {
     }
     focusInside(openTab(PAGE, id, { isBeside: true }).id);
   } catch (error) {
-    const { message, fix } = toProblem(error);
-    showSnack([message, fix].filter(Boolean).join(' '));
+    sayWhyNot(error, () => openAddress(address, projectId));
   } finally {
     opening.delete(wanted);
   }
@@ -149,7 +187,7 @@ export async function revive(tabId: string, id: string) {
   reviving.add(tabId);
   try {
     const { projectId, chatId, address } = kept;
-    const { page } = await browse('open', { projectId, chatId, ...(address && { address }) });
+    const { page } = await browse('open', { projectId, chatId, ...(address && { address }), instead: id });
     if (tabById(tabId)?.about !== id) return tell('close', { pageId: page.id }); // It was closed meanwhile.
     if (!pageOf(page.id)) put(page);
     keepPage(page.id, kept);
@@ -168,14 +206,15 @@ export function bodyOf(pageId: string) {
 
 // ---- Following ----
 
-function onEvent(event: BrowserEvent) {
+function onEvent(event: FarBrowserEvent) {
   if (event.type === 'page') {
     const { page } = event;
     put(page);
     const kept = keptPage(page.id);
     const link = landed.get(page.id);
     if (link?.at === null && page.address && !page.isLoading) link.at = page.address;
-    if (page.address && !page.isLoading && (page.address !== kept?.address || page.title !== kept.title)) keepPage(page.id, page);
+    // One without that was opened on another device, and has no tab here.
+    if (kept && page.address && !page.isLoading && (page.address !== kept.address || page.title !== kept.title)) keepPage(page.id, page);
   } else if (event.type === 'opened') {
     const { page, from } = event;
     put(page);
@@ -193,11 +232,32 @@ function onEvent(event: BrowserEvent) {
     keepFor(PAGE, event.pageId, undefined);
     landed.delete(event.pageId);
     if (tab) close(tab.id);
+  } else if (event.type === 'field') {
+    const { pageId, field } = event;
+    fields.set((now) => (field ? new Map(now).set(pageId, field) : new Map([...now].filter(([id]) => id !== pageId))));
+  } else if (event.type === 'asks-file') asks.set((now) => new Map(now).set(event.pageId, event));
+  else if (event.type === 'downloaded') downloads.set((now) => new Map(now).set(event.pageId, [...(now.get(event.pageId) ?? []), event.file]));
+  else if (event.type === 'app') {
+    isAppThere.set(event.isThere);
+    if (event.isThere) void askAgain();
+    else pages.set(null);
+  }
+}
+
+/** From afar: what was there before can be gone. Events and answers come in their order, so this answer is all there is. */
+async function askAgain() {
+  try {
+    const { pages: all } = await browse('pages', {});
+    pages.set(new Map(all.map((page) => [page.id, page])));
+  } catch (error) {
+    // After these two it is asked again.
+    if (!['offline', 'app-closed'].includes(toProblem(error).code)) pages.set((now) => now ?? new Map());
   }
 }
 
 /** Pages go with their chat, once that cannot be brought back, and all of them with the plugin. */
 function closeGone() {
+  if (window.puffin.here.mac !== null) return; // The window there does it. Only that one knows what can still be undone there.
   const { connection, plugins } = engineState();
   if (connection !== 'online' || !plugins.length) return;
   const isOn = canBrowse();
@@ -218,16 +278,18 @@ const closeSoon = () => {
 };
 
 /** Once, before the panes are drawn. */
-export function followBrowser(onOther: (event: BrowserEvent) => void) {
+export function followBrowser(onOther: (event: FarBrowserEvent) => void) {
   takeKeys((taken) => tell('keys', { taken }));
   window.puffin.onBrowser((event) => {
     onEvent(event);
     if (event.type === 'focused' || event.type === 'key') passOn(bodyOf(event.pageId), event);
     onOther(event);
   });
-  void browse('pages', {}).then(
-    ({ pages: all }) => pages.set((now) => new Map([...all.map((page) => [page.id, page] as const), ...(now ?? [])])),
-    () => pages.set((now) => now ?? new Map()),
-  );
+  // From afar the event "app" says when.
+  if (window.puffin.here.mac === null)
+    void browse('pages', {}).then(
+      ({ pages: all }) => pages.set((now) => new Map([...all.map((page) => [page.id, page] as const), ...(now ?? [])])),
+      () => pages.set((now) => now ?? new Map()),
+    );
   for (const one of [{ subscribe }, undos, pages]) one.subscribe(closeSoon);
 }

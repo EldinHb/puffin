@@ -179,7 +179,7 @@ function onKeyDown(event: KeyboardEvent) {
   }
   const key = event.key.toLowerCase();
   const hasMainKey = IS_MAC ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-  const zoomCommand = hasMainKey && !event.altKey && ZOOM_KEYS[key];
+  const zoomCommand = window.puffin.here.zoom && hasMainKey && !event.altKey && ZOOM_KEYS[key];
   if (zoomCommand) {
     take(event);
     return runById(zoomCommand);

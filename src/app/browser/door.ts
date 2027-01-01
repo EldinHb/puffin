@@ -23,7 +23,7 @@ interface Known {
 
 /** A name on this computer, as the system has it. */
 export type LookUp = (host: string) => Promise<{ address: string; /** For a test that plays the internet on this computer. */ reach?: Reach }[]>;
-const bySystem: LookUp = (host) => lookup(host, { all: true, verbatim: true });
+export const bySystem: LookUp = (host) => lookup(host, { all: true, verbatim: true });
 
 /** The proxy that the user's system has for an address, as `host:port`. Null for none. */
 export type Upstream = (url: string) => Promise<string | null>;

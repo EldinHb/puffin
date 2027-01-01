@@ -32,7 +32,7 @@ beforeEach(async () => {
 });
 
 type Shown = TopicValue<typeof contract, 'screen'>;
-const textOf = (values: Shown[]) => values.map((one) => (one.type === 'ended' ? '' : one.text)).join('');
+const textOf = (values: Shown[]) => values.map((one) => ('text' in one ? one.text : '')).join('');
 /** What a window that wrote all of this has on its screen. */
 async function screenOf(values: Shown[]) {
   const screen = new headless.Terminal({ cols: size.columns, rows: size.rows, scrollback: 5000, allowProposedApi: true });
@@ -71,6 +71,18 @@ test('it is the login shell of the user in the folder, with their environment an
   await eventually(() => expect(late.map(({ type: kind }) => kind)).toEqual(['all', 'ended']));
   await client.call(t, 'close', { terminalId: id });
   await expect(type('x')).rejects.toThrow('closed');
+});
+
+test('a second window hears that it is not alone, and each size that another typed at', async () => {
+  const { id, values, says, type } = await open();
+  await type('echo ready\r');
+  await says('ready');
+  const other = await client.watch(t, 'screen', { terminalId: id });
+  await eventually(() => expect(other[0]).toMatchObject({ type: 'all', alone: false }));
+  expect(values[0]).toMatchObject({ type: 'all', alone: true });
+  await client.call(t, 'resize', { terminalId: id, columns: 40, rows: 30, by: 'a phone' });
+  await eventually(() => expect(values).toContainEqual({ type: 'size', columns: 40, rows: 30, by: 'a phone' }));
+  await client.call(t, 'close', { terminalId: id });
 });
 
 test('who comes later sees exactly the same screen, also while more comes', async () => {
@@ -174,4 +186,39 @@ test('in the copy of a chat', async () => {
 test('a shell that is not there says so', async () => {
   vi.stubEnv('SHELL', join(home, 'no-shell'));
   await expect(client.call(t, 'open', { place: own, ...size })).rejects.toThrow('no-shell does not start');
+});
+
+test('one that goes away does not leave the terminal waiting for what it never drew', async () => {
+  const { id, values, type } = await open();
+  await client.watch(t, 'screen', { terminalId: id, by: 'a phone' });
+  const phone = client.lastWatch;
+  await type(`node -e 'process.stdout.write("w".repeat(3e6) + "the" + " end\\n")'\r`);
+  let drawn = 0;
+  const draw = async () => {
+    const now = textOf(values).length;
+    await client.call(t, 'drawn', { terminalId: id, characters: now - drawn });
+    drawn = now;
+    await new Promise((go) => setTimeout(go, 5));
+  };
+  await eventually(async () => {
+    await draw();
+    expect(textOf(values).length).toBeGreaterThanOrEqual(500_000);
+  });
+  for (let count = 0; count < 60; count++) await draw();
+  // The phone drew nothing, so it waits for the phone.
+  expect(textOf(values)).not.toContain('the end');
+  await client.ask('unwatchPlugin', { watchId: phone });
+  while (!textOf(values).includes('the end')) await draw();
+});
+
+test('when the screen that had the size goes, the one that stays takes it back', async () => {
+  const { id } = await client.call(t, 'open', { place: own, ...size });
+  const mac = await client.watch(t, 'screen', { terminalId: id, by: 'the mac' });
+  await client.watch(t, 'screen', { terminalId: id, by: 'a phone' });
+  const phone = client.lastWatch;
+  await client.call(t, 'resize', { terminalId: id, columns: 40, rows: 30, by: 'a phone' });
+  await eventually(() => expect(mac).toContainEqual({ type: 'size', columns: 40, rows: 30, by: 'a phone' }));
+  expect(mac.map(({ type }) => type)).not.toContain('holds');
+  await client.ask('unwatchPlugin', { watchId: phone });
+  await eventually(() => expect(mac.at(-1)).toEqual({ type: 'holds' }));
 });

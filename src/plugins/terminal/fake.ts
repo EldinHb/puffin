@@ -18,7 +18,7 @@ interface Running {
   waiting: number;
   /** What a program still has to say. */
   rest: string[];
-  followers: Set<(value: { type: 'more'; text: string } | { type: 'ended'; code: number }) => void>;
+  followers: Set<(value: { type: 'more'; text: string } | { type: 'ended'; code: number } | { type: 'size'; columns: number; rows: number; by: string }) => void>;
 }
 
 /** Plays a shell that says back what is typed. It knows `serve` (goes on until Control C), `flood` (3 MB) and `exit`. */
@@ -99,8 +99,10 @@ export const fakeTerminal = () => ({
           }
           return {};
         },
-        resize: ({ terminalId, columns, rows }) => {
-          Object.assign(find(terminalId), { columns, rows });
+        resize: ({ terminalId, columns, rows, by }) => {
+          const one = find(terminalId);
+          Object.assign(one, { columns, rows });
+          if (by !== undefined) for (const send of one.followers) send({ type: 'size', columns, rows, by });
           return {};
         },
         drawn: ({ terminalId, characters }) => {
@@ -122,7 +124,7 @@ export const fakeTerminal = () => ({
           const one = find(terminalId);
           // Whoever starts to look draws from here on; what an earlier window did not draw does not count any more.
           one.waiting = one.text.length > MOST ? MOST : one.text.length;
-          send({ type: 'all', text: one.text.slice(-MOST), columns: one.columns, rows: one.rows });
+          send({ type: 'all', text: one.text.slice(-MOST), columns: one.columns, rows: one.rows, alone: one.followers.size === 0 });
           if (one.about.endedWith !== null) send({ type: 'ended', code: one.about.endedWith });
           one.followers.add(send);
           return () => void one.followers.delete(send);

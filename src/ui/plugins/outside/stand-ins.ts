@@ -3,6 +3,7 @@ import { useEngine } from '../../client.ts';
 import { isRecord } from '../../lib/check.ts';
 import { savedStore } from '../../lib/saved.ts';
 import { useStore } from '../../lib/store.ts';
+import { isDrawnHere } from '../registry.ts';
 
 // Which screens of Puffin the user gave to a plugin. Only the user does that, and one click gives a screen back.
 
@@ -23,7 +24,7 @@ export interface StandIn {
 /** What is in the place of this screen now. */
 export function useStandIn(screen: Screen | undefined): StandIn | null {
   const pluginId = useStore(standIns, (all) => screen && all[screen]);
-  const plugin = useEngine(({ plugins }) => (pluginId ? plugins.find(({ id, isOn, outside }) => id === pluginId && isOn && outside) : undefined));
+  const plugin = useEngine(({ plugins }) => (pluginId ? plugins.find(({ id, isOn, outside }) => id === pluginId && isOn && outside && isDrawnHere({ outside })) : undefined));
   const file = plugin?.manifest.replaces.find((one) => one.screen === screen)?.panel;
   return plugin && file && screen ? { plugin, file, screen } : null;
 }

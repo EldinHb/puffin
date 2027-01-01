@@ -1,3 +1,4 @@
+import { LOCAL } from '../components/Waits.tsx';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { toProblem, type Prompt } from '../../protocol/index.ts';
 import { Notice } from '../chat/Notice.tsx';
@@ -171,7 +172,7 @@ function PromptForm({ prompt, onClose }: { prompt?: Prompt; onClose: () => void 
           </button>
         )}
         <span className="grow" />
-        <button type="button" className="text" onClick={onClose}>
+        <button {...LOCAL} type="button" className="text" onClick={onClose}>
           Cancel
         </button>
         <button className="filled">Save</button>

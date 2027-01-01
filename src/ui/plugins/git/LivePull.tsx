@@ -14,8 +14,10 @@ import { engineState, useEngine } from '../../client.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { WorkingMark } from '../../components/Mark.tsx';
 import { Theirs } from '../../components/Theirs.tsx';
+import { LOCAL, Waits } from '../../components/Waits.tsx';
 import { arrived } from '../../lib/arrivals.ts';
 import { drawNow, focusInside } from '../../lib/focus.ts';
+import { theComputer } from '../../lib/here.ts';
 import { cx, dayAndTime } from '../../lib/text.ts';
 import { linkProps } from '../../shell/links.ts';
 import { say } from '../../shell/state.ts';
@@ -232,7 +234,7 @@ function Ended({ ended, chatId, login }: { ended: EndedPull; chatId: string; log
     const was = were.current;
     were.current = { there: there.is, here: here.is };
     if (!group.current?.checkVisibility()) return;
-    for (const [now, before, where] of [[there.is, was.there, 'GitHub'], [here.is, was.here, 'this computer']] as const) if (now === 'removed' && before !== 'removed') say(`${visible(branch)} is deleted on ${where}`);
+    for (const [now, before, where] of [[there.is, was.there, 'GitHub'], [here.is, was.here, theComputer()]] as const) if (now === 'removed' && before !== 'removed') say(`${visible(branch)} is deleted on ${where}`);
   }, [there.is, here.is, branch]);
   const remove = async () => {
     if (isBusy) return;
@@ -286,9 +288,9 @@ function Ended({ ended, chatId, login }: { ended: EndedPull; chatId: string; log
       </div>
       {problem && <Notice problem={problem} />}
       {isUnknown && looking.problem && <Notice problem={looking.problem} />}
-      <div ref={row} className="row end" data-answers>
+      <Waits box={row} className="row end" data-answers>
         {!isMerged && (
-          <button type="button" className="text" {...linkProps(url)}>
+          <button {...LOCAL} type="button" className="text" {...linkProps(url)}>
             Open on GitHub
           </button>
         )}
@@ -298,7 +300,7 @@ function Ended({ ended, chatId, login }: { ended: EndedPull; chatId: string; log
           </button>
         )}
         {hasMore && (
-          <button type="button" className="text" aria-label={`Clean up branches, with that of pull request ${number}`} onClick={() => openBranches(chatId, branch)}>
+          <button {...LOCAL} type="button" className="text" aria-label={`Clean up branches, with that of pull request ${number}`} onClick={() => openBranches(chatId, branch)}>
             Clean up branches
           </button>
         )}
@@ -307,7 +309,7 @@ function Ended({ ended, chatId, login }: { ended: EndedPull; chatId: string; log
             {problem ? 'Try again' : button}
           </button>
         )}
-      </div>
+      </Waits>
     </div>
   );
 }

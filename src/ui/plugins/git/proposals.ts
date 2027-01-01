@@ -9,7 +9,7 @@ import { isRecord } from '../../lib/check.ts';
 import { focusCard, inbox, openNext } from '../../inbox/inbox.ts';
 import { drawNow, focusInside } from '../../lib/focus.ts';
 import { isOver } from '../../lib/problems.ts';
-import { savedStore } from '../../lib/saved.ts';
+import { sharedStore } from '../../lib/saved.ts';
 import { createStore, useStore } from '../../lib/store.ts';
 import { activeTab, close, findTab, openTab, workspace } from '../../panes/workspace.ts';
 import { say, showSnack } from '../../shell/state.ts';
@@ -80,8 +80,8 @@ export interface ReviewEdit {
 }
 
 const readAll = <T>(saved: unknown) => (isRecord(saved) && Object.values(saved).every(isRecord) ? (saved as Record<string, T>) : null);
-export const pullEdits = savedStore<Record<string, PullEdit>>('pull-edits', {}, readAll);
-export const reviewEdits = savedStore<Record<string, ReviewEdit>>('review-edits', {}, readAll);
+export const pullEdits = sharedStore<Record<string, PullEdit>>('pull-edits', {}, readAll);
+export const reviewEdits = sharedStore<Record<string, ReviewEdit>>('review-edits', {}, readAll);
 
 /** Of one repository in an item. */
 export const pullKey = (itemId: string, repositoryId: string) => `${itemId}/${repositoryId}`;

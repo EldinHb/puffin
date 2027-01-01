@@ -41,6 +41,14 @@ export const Problem = z.object({
     'engine-hangs', // the engine is there and does not answer; offer to restart it
     'data-damaged', // the database cannot be read; offer to start fresh
     'data-newer', // a newer version of Puffin wrote the database
+    'remote-off', // nobody can come from afar now
+    'not-paired', // the engine does not know this device (any more); offer to pair it
+    'wrong-code', // the pairing code is not right, was used, or is too old
+    'too-many', // too many tries or connections at once; try again in a moment
+    'page-outdated', // the page is from another build than the engine; load it again
+    'other-version', // a client that is no page speaks another version of the protocol; one of the two has to be updated
+    'only-there', // only the app on the computer of the engine can do this
+    'app-closed', // the browser is in the app on the computer of the engine, which is not open there; it goes on by itself once it is, and `openApp` can open it
     'internal',
   ]),
   message: z.string(),

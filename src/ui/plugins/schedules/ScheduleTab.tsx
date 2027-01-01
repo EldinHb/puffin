@@ -1,3 +1,4 @@
+import { useAway } from '../../components/Waits.tsx';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { TabProps } from '../../../plugin-api/index.ts';
 import { FULL_ACCESS, type Run, type Schedule } from '../../../plugins/schedules/contract.ts';
@@ -24,6 +25,7 @@ import { carefulMode, hasAgreed, isSame, readDraft, whenProblem, whyNoCopy, with
 import { link, list, removeSchedule, runs } from './schedules.ts';
 import { WhenField } from './WhenField.tsx';
 import { atMoment, meantFor, nameOf } from './words.ts';
+import { theComputer } from '../../lib/here.ts';
 
 export function ScheduleTab({ about, kept, keep }: TabProps) {
   const { value, state } = list.use({});
@@ -41,6 +43,7 @@ export function ScheduleTab({ about, kept, keep }: TabProps) {
 const NO_TEXT: Problem = { code: 'invalid', message: 'First say what to do.', fix: null };
 
 function Page({ schedule, kept, keep }: { schedule: Schedule } & Pick<TabProps, 'kept' | 'keep'>) {
+  const away = useAway();
   const { id: scheduleId, isOn } = schedule;
   const [draft, setDraft] = useState<Draft | null>(() => readDraft(kept, schedule));
   /** Of the switch, which is at the top, and of the buttons below the form. */
@@ -153,7 +156,7 @@ function Page({ schedule, kept, keep }: { schedule: Schedule } & Pick<TabProps, 
           ) : (
             now.text.trim() && (
               <>
-                <button ref={runButton} type="button" className="tonal" aria-disabled={isBusy || undefined} onClick={runNow}>
+                <button ref={runButton} type="button" className="tonal" aria-disabled={isBusy || away || undefined} onClick={() => !away && void runNow()}>
                   <Icon name="play_arrow" />
                   Run now
                 </button>
@@ -381,7 +384,7 @@ function KeepsGoing() {
   };
   return (
     <div className="keepsgoing">
-      <p className="dim">Runs while this computer is on and awake. If it was asleep, the task runs once afterwards.</p>
+      <p className="dim">Runs while {theComputer()} is on and awake. If it was asleep, the task runs once afterwards.</p>
       <p className="dim">After a restart, open Puffin first.</p>
       {opens !== null && (
         <div className="setting">

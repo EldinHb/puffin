@@ -114,7 +114,7 @@ function FileChanges({ result: { chatId, turnId, id: itemId }, repositoryId, rep
       version={version}
       load={() => request('loadDiff', { chatId, turnId, itemId, repositoryId, path })}
       canRun={canRun}
-      onLine={{ name: 'Say something about', tip: 'Say something about this line', run: talk }}
+      onLine={{ name: 'Say something about', tip: 'Say something about this line', bar: 'Say something', run: talk }}
       scroller={scroller}
     />
   );

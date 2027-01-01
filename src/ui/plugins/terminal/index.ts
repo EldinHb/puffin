@@ -1,7 +1,9 @@
 import type { WindowPlugin } from '../../../plugin-api/index.ts';
 import { OpenTerminals } from './OpenTerminals.tsx';
 import { all, end, newTerminal, newTerminalNearby, NO_PLACE, placesNearby, placeText, terminalOf } from './terminals.ts';
-import { TerminalTab } from './TerminalTab.tsx';
+import { later } from '../../lib/later.tsx';
+
+const TerminalTab = later(() => import('./TerminalTab.tsx').then((part) => part.TerminalTab));
 
 export const terminalWindow: WindowPlugin = {
   id: 'terminal',

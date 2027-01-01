@@ -3,7 +3,7 @@ import type { AutoMerge, git, Merge, WaitsFor } from '../../../plugins/git/contr
 import { ProblemError } from '../../../protocol/index.ts';
 import { engineState } from '../../client.ts';
 import { isRecord } from '../../lib/check.ts';
-import { savedStore } from '../../lib/saved.ts';
+import { sharedStore } from '../../lib/saved.ts';
 import { openTab } from '../../panes/workspace.ts';
 import { sharedTopic } from '../link.ts';
 import { act, isGoing } from './proposals.ts';
@@ -58,7 +58,7 @@ interface Reply {
 
 const isReply = (one: unknown): one is Reply => isRecord(one) && typeof one.text === 'string' && typeof one.sendId === 'string' && one.sendId !== '';
 /** What the user wrote and did not send yet, by thread. */
-export const replies = savedStore<Record<string, Reply>>('pull-replies', {}, (saved) => (isRecord(saved) ? Object.fromEntries(Object.entries(saved).filter((one): one is [string, Reply] => isReply(one[1]))) : null));
+export const replies = sharedStore<Record<string, Reply>>('pull-replies', {}, (saved) => (isRecord(saved) ? Object.fromEntries(Object.entries(saved).filter((one): one is [string, Reply] => isReply(one[1]))) : null));
 
 export const threadKey = (url: string, threadId: string) => `${url} ${threadId}`;
 
@@ -93,9 +93,9 @@ export const solve = (url: string, threadId: string, isSolved: boolean) => act(s
 
 // ---- The answers of an agent, as the user left them ----
 
-export const answerEdits = savedStore<Record<string, string>>('answer-edits', {}, (saved) => (isRecord(saved) && Object.values(saved).every((one) => typeof one === 'string') ? (saved as Record<string, string>) : null));
+export const answerEdits = sharedStore<Record<string, string>>('answer-edits', {}, (saved) => (isRecord(saved) && Object.values(saved).every((one) => typeof one === 'string') ? (saved as Record<string, string>) : null));
 /** The answers that do not go, by the same key. */
-export const answersLeft = savedStore<string[]>('answers-left', [], (saved) => (Array.isArray(saved) && saved.every((one) => typeof one === 'string') ? saved : null));
+export const answersLeft = sharedStore<string[]>('answers-left', [], (saved) => (Array.isArray(saved) && saved.every((one) => typeof one === 'string') ? saved : null));
 export const answerKey = (itemId: string, commentId: string) => `${itemId}/${commentId}`;
 
 export const leaveAnswer = (key: string, isLeft: boolean) => answersLeft.set((all) => (isLeft ? [...all, key] : all.filter((one) => one !== key)));

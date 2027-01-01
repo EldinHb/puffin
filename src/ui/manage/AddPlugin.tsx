@@ -9,6 +9,8 @@ import { close, findTab, openTab, retarget } from '../panes/workspace.ts';
 import { say } from '../shell/state.ts';
 import { Found } from './Found.tsx';
 import { PLUGIN } from './manage.ts';
+import { theComputer } from '../lib/here.ts';
+import { chooseFolder } from '../shell/folders.ts';
 
 /** From a folder or an address. Puffin only reads it until you agree. */
 export function AddPlugin({ tabId }: { tabId: string }) {
@@ -37,7 +39,7 @@ export function AddPlugin({ tabId }: { tabId: string }) {
     void look(address);
   };
   const choose = async () => {
-    const folder = await window.puffin.chooseFolder();
+    const folder = await chooseFolder('Choose the folder of the plugin');
     if (folder) await look(folder);
   };
   const done = (pluginId: string) => {
@@ -55,9 +57,9 @@ export function AddPlugin({ tabId }: { tabId: string }) {
   return (
     <>
       <h2>Add a plugin</h2>
-      <p className="dim">From a folder on this computer, or from a git address. Puffin only reads it. Nothing of it runs before you agree.</p>
+      <p className="dim">From a folder on {theComputer()}, or from a git address. Puffin only reads it. Nothing of it runs before you agree.</p>
       <form className="address" onSubmit={submit}>
-        <input className="input" data-first aria-label="Address of the plugin" placeholder="https://github.com/name/plugin" spellCheck={false} value={address} onChange={(event) => setAddress(event.target.value)} />
+        <input className="input" data-first aria-label="Address of the plugin" placeholder="https://github.com/name/plugin" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={address} onChange={(event) => setAddress(event.target.value)} />
         <button type="submit" className="filled" aria-disabled={isLooking || !address.trim() || undefined}>
           Look
         </button>

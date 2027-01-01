@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { ACCEPT_LATER, Waits } from '../components/Waits.tsx';
 import { isUnhurried, resultStatus, visible, type ChangedFile, type ChangedRepository, type Problem, type ResultItem, type StatusIcon, type TestRun } from '../../protocol/index.ts';
 import { openChanges } from '../changes/open.ts';
 import { useEngine } from '../client.ts';
@@ -31,6 +32,8 @@ import { nameOf } from './repositories.ts';
 import { accept, bringBack, dealings, lookAgain, solve, throwAway } from './results.ts';
 import { Saved } from './Saved.tsx';
 import { isAtWork } from './turns.ts';
+import { newTerminal } from '../plugins/terminal/terminals.ts';
+import { theComputer } from '../lib/here.ts';
 
 /** What the agent chose by itself while its questions are open. A yes to the work is one to that. */
 export function StillOpen({ item: { chatId } }: { item: ResultItem }) {
@@ -162,7 +165,7 @@ function PluginResult({ item, count }: { item: ResultItem; count: string }) {
       </div>
       <Notes title="Good to know" texts={texts} />
       {isLast && (
-        <div className="row end">
+        <Waits className="row end" note={canAccept ? ACCEPT_LATER : undefined}>
           {canAccept && (
             <button type="button" className="text" aria-disabled={isWaiting || undefined} onClick={() => void throwAway(item)}>
               Throw away
@@ -184,7 +187,7 @@ function PluginResult({ item, count }: { item: ResultItem; count: string }) {
               <Icon name="more_horiz" />
             </button>
           )}
-        </div>
+        </Waits>
       )}
     </Entering>
   );
@@ -286,7 +289,7 @@ function OpenResult({ item }: { item: ResultItem }) {
       )}
       <StillOpen item={item} />
       <Trouble item={item} />
-      <div data-reach={item.id}>
+      <Waits data-reach={item.id} note={isBusy ? undefined : ACCEPT_LATER}>
       {isBusy && <p className="dim">You can accept this when the {chat?.team?.state === 'working' ? 'team' : 'agent'} is done. If it changes files again, a newer result takes its place.</p>}
       {!isBusy && (isPart || needsUpdate) && (
         <div className="row end">
@@ -295,7 +298,7 @@ function OpenResult({ item }: { item: ResultItem }) {
               Throw away
             </button>
           )}
-          {copy && <ByHand key={item.id} item={item} copy={copy} isWaiting={isWaiting} />}
+          {copy && <ByHand key={item.id} item={item} copy={copy} repositoryId={clashing.repositoryId} isWaiting={isWaiting} />}
           {isPart && isBehind(dealing?.problem ?? item.problem) ? null : needsUpdate ? (
             <button type="button" className="filled" aria-disabled={isWaiting || undefined} onClick={() => void solve(item)}>
               {clashing ? 'Let the agent go on' : item.problem?.code === 'outdated' ? 'Bring it up to date' : 'Let the agent solve it'}
@@ -308,16 +311,18 @@ function OpenResult({ item }: { item: ResultItem }) {
         </div>
       )}
       {!isBusy && !isPart && !needsUpdate && <AcceptWays item={item} chat={chat} isReady={icon === 'result'} isWaiting={isWaiting} />}
-      </div>
+      </Waits>
     </Entering>
   );
 }
 
 /** Solving a clash yourself: first the folder, and after that the card has to hear that it is done. */
-function ByHand({ item, copy, isWaiting }: { item: ResultItem; copy: string; isWaiting: boolean }) {
+function ByHand({ item, copy, repositoryId, isWaiting }: { item: ResultItem; copy: string; repositoryId: string; isWaiting: boolean }) {
   const [isOpened, setOpened] = useState(false);
   const show = () => {
-    void window.puffin.showInFinder(copy);
+    // From another device there is no Finder to open, but there is a terminal in that copy.
+    if (window.puffin.here.finder) void window.puffin.showInFinder(copy);
+    else void newTerminal({ kind: 'copy', chatId: item.chatId, repositoryId }, true);
     setOpened(true);
   };
   const isDone = () => {
@@ -326,7 +331,7 @@ function ByHand({ item, copy, isWaiting }: { item: ResultItem; copy: string; isW
     void lookAgain(item);
   };
   return (
-    <button type="button" className={isOpened ? 'tonal' : 'text'} data-tip={isOpened ? undefined : `Opens ${copy}`} aria-disabled={isWaiting || undefined} onClick={isOpened ? isDone : show}>
+    <button type="button" className={isOpened ? 'tonal' : 'text'} data-tip={isOpened ? undefined : window.puffin.here.finder ? `Opens ${copy}` : `Opens a terminal in ${copy}`} aria-disabled={isWaiting || undefined} onClick={isOpened ? isDone : show}>
       {isOpened ? 'I solved it' : 'Solve it yourself'}
     </button>
   );
@@ -458,7 +463,7 @@ const IntoBranch = ({ accepted: { branch: name, commit, newer, isElsewhere, isNe
   const branch = visible(name);
   return (
     <>
-      <b>Accepted into {isNewBranch && 'the new branch '}{branch}</b> on this computer. <code>{commit.slice(0, 7)}</code>
+      <b>Accepted into {isNewBranch && 'the new branch '}{branch}</b> on {theComputer()}. <code>{commit.slice(0, 7)}</code>
       {(isElsewhere || isNewBranch || newer > 0) && '.'}
       {isNewBranch && ' Your own branch and files are as they were.'}
       {isElsewhere && !isNewBranch && ` Your folder is not on ${branch}, so the files there did not change. Switch to ${branch} to see the work.`}

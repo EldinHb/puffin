@@ -15,7 +15,7 @@ export class Starts {
   private readonly file: string;
   private timer: NodeJS.Timeout | undefined;
   /** Why this Puffin goes without plugins from outside. It stays so until it is opened again. */
-  bare: Bare | null = null;
+  bare: Exclude<Bare, 'afar'> | null = null;
 
   constructor(private readonly folder: string) {
     this.file = join(folder, 'starting');
@@ -67,14 +67,14 @@ export class Starts {
   }
 }
 
-const why = (bare: Bare): Problem => ({
+const why = (bare: Exclude<Bare, 'afar'>): Problem => ({
   code: 'plugin-off',
   message: bare === 'crashed' ? `The window of ${PRODUCT} crashed twice while it opened, so this time it goes without the plugins that you added.` : `You held Shift, so ${PRODUCT} opened without the plugins that you added.`,
   fix: `Quit ${PRODUCT} and open it again to use them.${bare === 'crashed' ? ' If it crashes again, turn off or remove the one that you added last.' : ''}`,
 });
 
 /** The same message, in which every plugin from outside is off. So nothing in the window can use one by accident. */
-export function withoutOutside(message: EngineMessage, bare: Bare): EngineMessage {
+export function withoutOutside(message: EngineMessage, bare: Exclude<Bare, 'afar'>): EngineMessage {
   const off = (plugin: Plugin): Plugin => (plugin.outside ? { ...plugin, isOn: false, running: [], outside: { ...plugin.outside, problem: plugin.outside.problem ?? why(bare) } } : plugin);
   if (message.type === 'welcome' && message.snapshot) return { ...message, snapshot: { ...message.snapshot, plugins: message.snapshot.plugins.map(off) } };
   if (message.type === 'change' && message.change.type === 'plugin') return { ...message, change: { ...message.change, plugin: off(message.change.plugin) } };

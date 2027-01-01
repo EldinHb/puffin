@@ -271,7 +271,7 @@ function Paths({ now, onChange }: { now: string[]; onChange: (change: (now: stri
   return (
     <label className="textsetting">
       <span>Never when it changes</span>
-      <input className="input codebox" spellCheck={false} placeholder="billing/**, migrations/**" value={value} onChange={write} onBlur={() => void onTake()} onKeyDown={(event) => event.key === 'Enter' && !event.nativeEvent.isComposing && void onTake()} />
+      <input className="input codebox" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="billing/**, migrations/**" value={value} onChange={write} onBlur={() => void onTake()} onKeyDown={(event) => event.key === 'Enter' && !event.nativeEvent.isComposing && void onTake()} />
       <small className="dim">Paths with a comma between them.</small>
     </label>
   );

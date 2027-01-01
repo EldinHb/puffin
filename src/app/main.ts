@@ -7,10 +7,13 @@ import { PRODUCT, ProblemError, toProblem, type BrowserEvent, type BrowserMethod
 import { Browser, type AnyBrowser } from './browser/browser.ts';
 import { FakeBrowser } from './browser/fake.ts';
 import { lookupRule } from './browser/names.ts';
+import { smaller } from './browser/smaller.ts';
 import { testNames } from './browser/test-names.ts';
+import { Viewers } from './browser/viewers.ts';
 import { EngineLink } from './engine-link.ts';
 import { Panels, registerPanels } from './panels/panels.ts';
-import { recoverPage } from './recover.ts';
+import { Others } from './others/others.ts';
+import { offerToQuit, recoverPage } from './recover.ts';
 import { Starts } from './starts.ts';
 import { fileOf, NONE as NO_STILLS, stillsOf } from './stills.ts';
 import { filesFolder } from '../system/data-folder.ts';
@@ -18,6 +21,7 @@ import { nameSafe, safe } from './safe.ts';
 import { noDebugger } from '../system/node-settings.ts';
 import { explained } from '../system/problems.ts';
 import { findHome, type Home } from './home.ts';
+import { sayItGoesOn } from './first-quit.ts';
 import icon from '../../design/logo/puffin-icon.png?asset';
 
 /** Without a data folder there is nothing to open a window for. */
@@ -53,14 +57,25 @@ const isDevelopment = devServer !== undefined;
 /** The address of our page, exactly. */
 const page = devServer ? new URL(devServer).href : pathToFileURL(join(import.meta.dirname, '../renderer/index.html')).href;
 
+/** What the window of another Mac shows when that Mac has no page for it. */
+const awayPage = devServer ? new URL('away.html', devServer).href : pathToFileURL(join(import.meta.dirname, '../renderer/away.html')).href;
+
 const starts = new Starts(home.folder);
 let window: BrowserWindow | null = null;
 let link: EngineLink | null = null;
 let browser: AnyBrowser | null = null;
+/** Who uses the browser from another device. */
+let viewers: Viewers | null = null;
+let isLocked = false;
 let panels: Panels | null = null;
 let notice: Notification | null = null;
+/** The windows of Puffins on other Macs. They have nothing to do with the one above. */
+let others: Others | null = null;
 let isFront = false;
 let isQuitting = false;
+
+/** Then only the page is needed: it starts the engine and says when something needs the user. */
+const isAtLogin = () => canOpenAtLogin && app.getLoginItemSettings().wasOpenedAtLogin;
 
 function openWindow() {
   window = new BrowserWindow({
@@ -82,9 +97,7 @@ function openWindow() {
       backgroundThrottling: !isHidden,
     },
   });
-  // At login only the page is needed: it starts the engine and says when something needs the user.
-  const isAtLogin = canOpenAtLogin && app.getLoginItemSettings().wasOpenedAtLogin;
-  if (!isHidden && !isAtLogin) window.once('ready-to-show', () => window?.show());
+  if (!isHidden && !isAtLogin()) window.once('ready-to-show', () => window?.show());
   // The page never leaves itself and opens nothing. Only the development server may load it again.
   window.webContents.on('will-navigate', (event) => {
     if (!isDevelopment || event.url !== page || !event.isMainFrame) event.preventDefault();
@@ -110,6 +123,9 @@ function openWindow() {
   // With the fake agent it is played, unless a test wants the real one.
   if (home.agent === 'fake' && process.env.PUFFIN_BROWSER !== 'real') browser = new FakeBrowser(tellBrowser);
   else browser = new Browser(window, home.folder, tellBrowser, app.isPackaged || !isHidden ? undefined : testNames(process.env.PUFFIN_TEST_NAMES));
+  browser.toFar = viewers = new Viewers(browser, smaller);
+  for (const event of ['show', 'hide', 'minimize', 'restore'] as const) window.on(event as 'show', sayInSight);
+  sayInSight();
   panels = new Panels(window, join(home.folder, 'plugins'), () => link, (event) => window?.webContents.send('panel', event));
   // A page of the window that is not there cannot say where these go.
   const left = () => {
@@ -120,8 +136,9 @@ function openWindow() {
   window.webContents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => isMainFrame && !isSameDocument && left());
   window.webContents.on('render-process-gone', left);
   window.on('closed', () => {
+    viewers?.over();
     browser?.close();
-    browser = null;
+    browser = viewers = null;
     panels?.closeAll();
     panels = null;
     link?.close();
@@ -133,7 +150,8 @@ function openWindow() {
     starts.begin();
     void window?.loadURL(page);
   };
-  recoverPage(window, load, () => app.quit());
+  const mine = window;
+  recoverPage(window, load, () => offerToQuit(mine, load, () => app.quit()));
   load();
 }
 
@@ -146,11 +164,22 @@ function setFront(now: boolean) {
   tell({ type: 'front', isFront });
 }
 
-function bringForward() {
-  if (!window || isHidden) return;
-  if (window.isMinimized()) window.restore();
-  window.show();
+/** In a test run the window is on no screen, and its pages are where the user would see them. */
+function sayInSight() {
+  if (window) browser?.inSight((isHidden || window.isVisible()) && !window.isMinimized() && !isLocked);
+}
+
+function toFront(one: BrowserWindow) {
+  if (isHidden) return;
+  if (one.isMinimized()) one.restore();
+  one.show();
   app.focus({ steal: true });
+}
+
+function bringForward() {
+  if (!window && others) openWindow(); // Not on a Mac, where it is only hidden: one of another Mac can have stayed.
+  others?.show(); // After a login they wait for the user too.
+  if (window) toFront(window);
 }
 
 /** There is one at most. The page decides when, and what it says. */
@@ -175,7 +204,7 @@ function isOurPage(event: IpcMainEvent | IpcMainInvokeEvent) {
 }
 
 ipcMain.on('bare', (event) => {
-  event.returnValue = starts.bare;
+  event.returnValue = event.sender === window?.webContents ? starts.bare : null;
 });
 
 ipcMain.on('engine:connect', (event, connection: number) => {
@@ -185,7 +214,12 @@ ipcMain.on('engine:connect', (event, connection: number) => {
     onProjects: (projectIds) => void browser?.keepOnly(projectIds),
     onWork: (work, tell) => browser?.work(work, tell),
     onLeft: () => browser?.engineLeft(),
-    onGone: (chatId) => browser?.hide(chatId),
+    onGone: (chatId) => {
+      browser?.hide(chatId);
+      if (chatId === null) viewers?.stop();
+    },
+    onFar: (ask, tell) => viewers?.asked(ask, tell),
+    onFarLeft: () => viewers?.over(),
   }, (id, hash) => panels?.keepOnly(id, hash), starts.bare, safe, (address) => shell.openExternal(address), (job, tell) => panels?.try(job, tell));
 });
 
@@ -284,6 +318,30 @@ ipcMain.handle('opens-at-login', (event, isOn: unknown) => {
   return app.getLoginItemSettings().openAtLogin;
 });
 
+ipcMain.on('others:listen', (event) => {
+  if (isOurPage(event)) tellOthers();
+});
+
+/** What the window asks about the Puffins on other Macs. */
+function onOthers(what: string, answer: (all: Others, ...given: unknown[]) => unknown) {
+  ipcMain.handle(`others:${what}`, async (event, ...given: unknown[]) => {
+    try {
+      if (!isOurPage(event) || !others) throw new Error('Not from here.');
+      return { ok: true, ...((await answer(others, ...given)) as object | undefined) };
+    } catch (error) {
+      return { ok: false, problem: toProblem(error) };
+    }
+  });
+}
+onOthers('add', async (all, link) => ({ value: await all.add(String(link)) }));
+onOthers('open', (all, id) => all.open(String(id)));
+onOthers('rename', (all, id, name) => all.rename(String(id), String(name)));
+onOthers('forget', (all, id) => all.forget(String(id)));
+
+function tellOthers() {
+  if (others) window?.webContents.send('others', others.all());
+}
+
 // Without the standard menu, whose Reload and Close Window keys would throw work away by accident.
 function setMenu() {
   // The page has a command with each of these ids. It gets the keys first, so nothing happens twice.
@@ -291,7 +349,11 @@ function setMenu() {
     id,
     label,
     ...(accelerator && { accelerator }),
-    click: () => window?.webContents.send('menu', id),
+    click: () => {
+      const other = others?.inFront();
+      if (other) other.menu(id);
+      else window?.webContents.send('menu', id);
+    },
   });
   const view = [
     command('zoom-in', 'Zoom In', 'CommandOrControl+Plus'),
@@ -318,18 +380,35 @@ function setMenu() {
     { label: 'Speech', submenu: [{ role: 'startSpeaking' }, { role: 'stopSpeaking' }] },
   ];
   const forDevelopment: MenuItemConstructorOptions[] = isDevelopment ? [{ type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' }] : [];
+  const open = (id: string) => void others?.open(id).catch((error: unknown) => console.error(error));
+  const windows: MenuItemConstructorOptions[] = [
+    { role: 'minimize' }, { role: 'zoom' }, { type: 'separator' },
+    {
+      label: `Connect to Another ${PRODUCT}…`,
+      click: () => {
+        bringForward();
+        window?.webContents.send('menu', 'connect-other'); // The dialog is in our own window.
+      },
+    },
+    ...(others?.all() ?? []).map(({ id, name }): MenuItemConstructorOptions => ({ label: name, click: () => open(id) })),
+    ...(others?.inFront() ? [{ label: 'This Mac', click: bringForward }] : []),
+    { type: 'separator' }, { role: 'front' },
+  ];
   Menu.setApplicationMenu(
-    Menu.buildFromTemplate([{ role: 'appMenu' }, { label: 'Edit', submenu: edit }, { label: 'View', submenu: [...view, ...forDevelopment] }, { role: 'windowMenu' }]),
+    Menu.buildFromTemplate([{ role: 'appMenu' }, { label: 'Edit', submenu: edit }, { label: 'View', submenu: [...view, ...forDevelopment] }, { label: 'Window', role: 'window', submenu: windows }]),
   );
 }
 
 if (app.requestSingleInstanceLock()) {
   app.on('second-instance', bringForward);
-  app.on('activate', bringForward);
+  // With a window of another Mac on the screen the system brings that forward, and the menu “Window” has the way back.
+  app.on('activate', (_, hasVisibleWindows) => (hasVisibleWindows && !window?.isVisible() ? undefined : bringForward()));
   app.on('before-quit', () => {
     isQuitting = true;
+    others?.quitting();
     starts.done();
     showNotice(null); // A click could no longer open the chat.
+    sayItGoesOn(home.folder, link?.remoteAddress != null, (title, body) => new Notification({ title, body, silent: true }).show());
   });
   app.on('window-all-closed', () => app.quit());
   void app.whenReady().then(async () => {
@@ -340,12 +419,33 @@ if (app.requestSingleInstanceLock()) {
     session.defaultSession.setPermissionRequestHandler((_, permission, allow) => allow(mayUse(permission)));
     session.defaultSession.setPermissionCheckHandler((_, permission) => mayUse(permission));
     // A locked screen can leave the window in front.
-    powerMonitor.on('lock-screen', () => setFront(false));
-    powerMonitor.on('unlock-screen', () => setFront(window?.isFocused() ?? false));
-    powerMonitor.on('resume', () => tell({ type: 'awake' }));
+    const setLocked = (now: boolean) => {
+      isLocked = now;
+      sayInSight();
+      setFront(!now && (window?.isFocused() ?? false));
+    };
+    powerMonitor.on('lock-screen', () => setLocked(true));
+    powerMonitor.on('unlock-screen', () => setLocked(false));
+    powerMonitor.on('resume', () => {
+      tell({ type: 'awake' });
+      others?.awake();
+    });
+    others = new Others({
+      folder: home.folder,
+      awayPage,
+      isHidden,
+      mayBeHere: home.agent === 'fake',
+      front: toFront,
+      ownAddress: () => link?.remoteAddress ?? null,
+      onChange: () => {
+        tellOthers();
+        setMenu();
+      },
+    });
     setMenu();
     await starts.ask(isHidden ? () => Promise.resolve(process.env.PUFFIN_TEST_SHIFT === '1') : () => desktop.isShiftHeld());
     openWindow();
+    others.restore(isAtLogin());
   });
 } else {
   app.quit();

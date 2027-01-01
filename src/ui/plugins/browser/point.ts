@@ -1,4 +1,4 @@
-import type { BrowserEvent, Page, Pointed } from '../../../protocol/index.ts';
+import type { BrowserEvent, FarBrowserEvent, Page, Pointed } from '../../../protocol/index.ts';
 import { createStore } from '../../lib/store.ts';
 import { link } from './pages.ts';
 
@@ -22,7 +22,7 @@ async function choose(event: Chosen) {
 }
 
 /** What was chosen goes with the page that it was in. */
-export function followPoint(event: BrowserEvent) {
+export function followPoint(event: FarBrowserEvent) {
   if (event.type === 'pointed') void choose(event);
   else if (event.type === 'closed') letGo(event.pageId);
   else if (event.type === 'page' && (event.page.isLoading || event.page.problem)) letGo(event.page.id);

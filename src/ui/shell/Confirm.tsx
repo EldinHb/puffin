@@ -1,9 +1,10 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject, type SyntheticEvent } from 'react';
 import { showOver } from '../lib/focus.ts';
 import { enter } from '../lib/motion.ts';
+import { cx } from '../lib/text.ts';
 
 /** Asks before something that cannot be taken back. `safe` has the focus at first: never the one that loses something. */
-export function Confirm({ title, children, safe, buttons, onClose }: { title: string; children: ReactNode; safe: RefObject<HTMLButtonElement | null>; buttons: ReactNode; onClose: () => void }) {
+export function Confirm({ title, children, safe, buttons, onClose, className }: { className?: string; title: string; children: ReactNode; safe: RefObject<HTMLElement | null>; buttons: ReactNode; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const text = useRef<HTMLDivElement>(null);
   const [scrolls, setScrolls] = useState(false);
@@ -33,7 +34,7 @@ export function Confirm({ title, children, safe, buttons, onClose }: { title: st
   return (
     <dialog
       ref={dialog}
-      className="palette confirm"
+      className={cx('palette confirm', className)}
       aria-labelledby="confirm-title"
       aria-describedby="confirm-text"
       onCancel={cancel}

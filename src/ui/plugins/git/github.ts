@@ -3,7 +3,7 @@ import type { PullRequest, Watch } from '../../../plugins/git/contract.ts';
 import { Source } from '../../../protocol/index.ts';
 export { nameOf } from '../../chat/linked.ts';
 import { isRecord } from '../../lib/check.ts';
-import { savedStore } from '../../lib/saved.ts';
+import { sharedStore } from '../../lib/saved.ts';
 import { openTab } from '../../panes/workspace.ts';
 import { sharedTopic } from '../link.ts';
 import { pluginsOn } from '../registry.ts';
@@ -21,7 +21,7 @@ export const TABS = { issue: 'git.issue', 'pull-request': 'git.pull-request' } a
 const MOST_KNOWN = 100;
 
 /** The titles of what was opened, by address, so that a tab has its name after a restart too. */
-export const known = savedStore<Record<string, Source>>('sources', {}, (saved) =>
+export const known = sharedStore<Record<string, Source>>('sources', {}, (saved) =>
   isRecord(saved) ? Object.fromEntries(Object.entries(saved).flatMap(([url, one]) => (Source.safeParse(one).success ? [[url, one as Source]] : []))) : null,
 );
 

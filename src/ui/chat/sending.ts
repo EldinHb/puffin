@@ -1,7 +1,7 @@
 import { Attachment, Pointed, Source, toProblem, type ProjectRepository, type WithSpecialists, type WorkerMode } from '../../protocol/index.ts';
 import { engineState, request, subscribe } from '../client.ts';
 import { isRecord } from '../lib/check.ts';
-import { savedStore } from '../lib/saved.ts';
+import { sharedStore } from '../lib/saved.ts';
 
 // Messages on their way to the engine. A message is always somewhere the user can see it: in the box,
 // here, or in the chat. That also holds when the engine hangs, stops, or the app quits meanwhile.
@@ -53,7 +53,7 @@ function linksIn({ start, sources }: Sending): Pick<Sending, 'start' | 'sources'
   return { start: rest, sources: all ?? (data ? [data] : []) };
 }
 
-export const sending = savedStore<Sending[]>('sending', [], (saved) =>
+export const sending = sharedStore<Sending[]>('sending', [], (saved) =>
   // One of an older version points at nothing and has no files. What it was about was one, with what the chat starts with.
   Array.isArray(saved) ? saved.filter(isSending).map((one) => ({ ...one, ...linksIn(one), pointed: Pointed.safeParse(one.pointed).data ?? null, files: Attachment.array().safeParse(one.files).data ?? [] })) : null,
   // The agent does not get the picture, so without it nothing is lost when the app quits just then.
@@ -78,7 +78,8 @@ const until = (isSo: () => boolean) =>
   });
 
 const isOnline = () => engineState().connection === 'online';
-const online = async () => void (isOnline() || (await until(isOnline)));
+/** Waits until there is a connection. */
+export const online = async () => void (isOnline() || (await until(isOnline)));
 
 /** After a request that lost its connection. The answer can be here just before the news that it is gone. */
 async function backOnline() {

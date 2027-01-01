@@ -14,6 +14,9 @@ import { InSidebar } from '../plugins/outside/half.tsx';
 import { SCREEN_OF, takeBack, useStandIn } from '../plugins/outside/stand-ins.ts';
 import { settingsPages } from '../settings/pages.ts';
 import { ChatList } from './ChatList.tsx';
+import { view } from './phone.ts';
+import { newChat } from '../chat/actions.ts';
+import { useIsPhone } from '../theme/screen.ts';
 import { remember, useCategories } from './state.ts';
 
 /** A plugin that was just turned off has none any more. */
@@ -28,7 +31,11 @@ function listOf(category: string): ComponentType {
 
 /** Lists what is in the chosen category. A click opens it in the working area. */
 export function Sidebar() {
-  const { shown, isOpen } = useCategories();
+  const { shown, isOpen: isChosenOpen } = useCategories();
+  const isPhone = useIsPhone();
+  const isListView = useStore(view, (now) => now === 'list');
+  // On a phone the list is there when it is what is shown, whatever a wider window chose.
+  const isOpen = isPhone ? isListView : isChosenOpen;
   const standIn = useStandIn(SCREEN_OF[shown.id]);
 
   useLayoutEffect(() => {
@@ -57,6 +64,11 @@ export function Sidebar() {
           createElement(listOf(shown.id))
         )}
       </Boundary>
+      {isPhone && shown.id === 'chats' && (
+        <button type="button" className="filled newchat" onClick={newChat}>
+          <Icon name="add" /> New chat
+        </button>
+      )}
     </aside>
   );
 }
@@ -102,8 +114,18 @@ function SettingsItem({ id, name, icon }: { id: string; name: string; icon: Icon
     <button type="button" className={cx('item', isShown && 'cur')} aria-current={isShown || undefined} onClick={open}>
       <Icon name={icon} />
       <span className="t">{name}</span>
+      {id === 'remote' && <RemoteSays />}
     </button>
   );
+}
+
+function RemoteSays() {
+  const says = useEngine(({ remote }) => {
+    if (remote.isOn && remote.problem) return 'Cannot be reached';
+    const count = remote.devices.filter(({ isConnected }) => isConnected).length;
+    return count ? `${count} connected` : '';
+  });
+  return says && <small>{says}</small>;
 }
 
 /** Whether this is what the focused pane shows. */

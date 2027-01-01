@@ -196,6 +196,10 @@ When there is no room for all panes at a useful size, the ones you used longest 
 
 Shift + Tab in the reply box goes to the next mode. F6 moves between rail, sidebar, panes and Undo. Command Z takes back the last removal when you are not typing. Dividers also take focus and arrow keys. A mode avoids clashes with editors, terminals and window managers. A mode that an agent only takes between two turns is grey while it works, with the reason, and Shift + Tab passes it.
 
+## From another device
+
+A phone, a tablet, another browser or the Puffin app on another Mac shows the same Puffin, through Tailscale. The design, with its texts and widths, is in [remote.md](remote.md). The window on the Mac stays as it is, with one page more: Settings, Remote.
+
 ## Look and motion
 
 One seed colour sets every colour. Focus is a lighter or darker pane, not a border. Each agent has its own shape, and **a shape that keeps changing means that agent is at work**; a text always says the same. The Ledger theme changes shape, type, spacing, motion and icons too.

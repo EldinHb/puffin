@@ -7,9 +7,12 @@ import { useEngine } from '../../client.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { useStore } from '../../lib/store.ts';
 import { findTab } from '../../panes/workspace.ts';
+import { openMenu, type MenuItem } from '../../shell/state.ts';
+import { useIsPhone } from '../../theme/screen.ts';
 import { Stage } from '../stage.ts';
 import { placeName } from '../where.ts';
-import { bodyOf, browse, keptPage, link, PAGE, pages, revive, tell } from './pages.ts';
+import { Closed, FarPage, showAsText } from './FarPage.tsx';
+import { bodyOf, browse, isAppThere, keptPage, link, PAGE, pages, revive, tell } from './pages.ts';
 import { chosen, letGo, type Chosen } from './point.ts';
 import { PointCard } from './PointCard.tsx';
 import { useSiteInView } from './useSiteInView.ts';
@@ -21,6 +24,7 @@ export function BrowserTab({ about, isInView }: TabProps) {
   const frozen = useStore(chosen, (all) => all.get(about));
   const isKnown = useStore(pages, (all) => all !== null);
   const [problem, setProblem] = useState<Problem | null>(null);
+  const isClosed = useStore(isAppThere, (is) => is === false);
 
   // After a restart, only once the user looks at it.
   useEffect(() => {
@@ -53,7 +57,7 @@ export function BrowserTab({ about, isInView }: TabProps) {
       <Bar page={page} isFrozen={frozen !== undefined} address={page?.address ?? keptPage(about)?.address ?? ''} attempt={attempt} />
       {problem && <Notice problem={problem} />}
       {page && <Notes page={page} />}
-      <Body page={page} chosen={frozen} isInView={isInView} />
+      {isClosed ? <Closed /> : window.puffin.afar && page?.address && !page.problem && !frozen ? <FarPage page={page} isInView={isInView} /> : <Body page={page} chosen={frozen} isInView={isInView} />}
     </div>
   );
 }
@@ -68,6 +72,7 @@ interface BarProps {
 }
 
 function Bar({ page, isFrozen, address, attempt }: BarProps) {
+  const isPhone = useIsPhone();
   const [typed, setTyped] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   useSiteInView(input, typed ?? address);
@@ -78,6 +83,24 @@ function Bar({ page, isFrozen, address, attempt }: BarProps) {
     if (!page) return;
     letGo(page.id);
     void attempt(browse('point', { pageId: page.id, isOn: !isPointing }));
+  };
+
+  const cannotPoint = !page?.address || !!page.problem || page.isHanging;
+  /** What the device itself can do with the page, and on a phone what has no room in the bar. */
+  const more = (): MenuItem[] => {
+    const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/.test(page!.address);
+    return [
+      ...(isPhone
+        ? [
+            { text: 'Forward', icon: 'arrow_forward' as const, cannot: page!.canGoForward ? null : 'There is nothing forward.', run: () => step('forward') },
+            page!.isLoading ? { text: 'Stop loading', icon: 'close' as const, run: () => step('stop') } : { text: 'Load again', icon: 'refresh' as const, run: () => step('reload') },
+            { text: isPointing ? 'Stop pointing' : 'Point at something to change it', icon: 'ads_click' as const, cannot: cannotPoint ? 'The page cannot be used now.' : null, run: point },
+          ]
+        : []),
+      { text: 'Show the page as text', icon: 'description', cannot: page!.problem ? 'The page did not load.' : null, run: () => void showAsText(page!.id) },
+      // An address of the other computer itself leads nowhere from here.
+      ...(local ? [] : [{ text: 'Open here', icon: 'web' as const, run: () => void window.puffin.openLink(page!.address) }]),
+    ];
   };
 
   const go = async (event: FormEvent) => {
@@ -95,6 +118,8 @@ function Bar({ page, isFrozen, address, attempt }: BarProps) {
       <button type="button" className="icon" aria-label="Back" data-tip="Back" disabled={!page?.canGoBack} onClick={() => step('back')}>
         <Icon name="arrow_back" />
       </button>
+      {!isPhone && (
+      <>
       <button type="button" className="icon" aria-label="Forward" data-tip="Forward" disabled={!page?.canGoForward} onClick={() => step('forward')}>
         <Icon name="arrow_forward" />
       </button>
@@ -107,13 +132,15 @@ function Bar({ page, isFrozen, address, attempt }: BarProps) {
           <Icon name="refresh" />
         </button>
       )}
+      </>
+      )}
       <form onSubmit={(event) => void go(event)}>
         <input
           ref={input}
           className="input"
           aria-label="Address"
           placeholder="Address, such as localhost:3000"
-          spellCheck={false}
+          autoCapitalize="none" autoCorrect="off" spellCheck={false}
           autoComplete="off"
           data-first={address ? undefined : true}
           value={typed ?? address}
@@ -128,10 +155,17 @@ function Bar({ page, isFrozen, address, attempt }: BarProps) {
           </p>
         )}
       </form>
-      <button type="button" className="toggle" aria-pressed={isPointing} data-tip="Point at something to change it" disabled={!page?.address || !!page.problem || page.isHanging} onClick={point}>
-        <Icon name="ads_click" />
-        <span>Point</span>
-      </button>
+      {!isPhone && (
+        <button type="button" className="toggle" aria-pressed={isPointing} data-tip="Point at something to change it" disabled={cannotPoint} onClick={point}>
+          <Icon name="ads_click" />
+          <span>Point</span>
+        </button>
+      )}
+      {window.puffin.afar && (
+        <button type="button" className="icon" aria-label="More for this page" aria-haspopup="menu" disabled={!page?.address} onClick={(event) => openMenu(event.currentTarget, 'More for this page', more())}>
+          <Icon name="more_horiz" />
+        </button>
+      )}
     </div>
   );
 }
@@ -287,7 +321,8 @@ function Body({ page, chosen, isInView }: { page: Page | undefined; chosen: Chos
   const isBusy = page?.agent === 'uses';
 
   useLayoutEffect(() => {
-    if (!id) return;
+    // From another device there is no view that lies over the tab, and no picture of one to keep.
+    if (!id || window.puffin.afar) return;
     const own = (stage.current = new Stage({ place: (at) => tell('place', { pageId: id, at }), still: async () => (await browse('still', { pageId: id })).picture }, element.current!, picture.current!));
     return () => {
       own.end();

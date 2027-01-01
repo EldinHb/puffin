@@ -1,13 +1,16 @@
 import type { WindowPlugin } from '../../../plugin-api/index.ts';
 import { visible } from '../../../protocol/index.ts';
 import { focusInside } from '../../lib/focus.ts';
+import { later } from '../../lib/later.tsx';
 import { activeTab } from '../../panes/workspace.ts';
 import { onKept } from '../kept.ts';
 import { whereNow } from '../where.ts';
 import { isUnsaved } from './draft.ts';
 import { FileList } from './FileList.tsx';
 import { FILE, folderOf, link, nameOf, openFile, readFile } from './files.ts';
-import { FileTab, isFileThere, openFiles } from './FileTab.tsx';
+import { isFileThere, openFiles } from './opened.ts';
+
+const FileTab = later(() => import('./FileTab.tsx').then((part) => part.FileTab));
 
 export const filesWindow: WindowPlugin = {
   id: 'files',

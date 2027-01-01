@@ -5,7 +5,7 @@ import { AgentMessage, Attachment, Chat, Checkpoint, Done, Item, Project, Reposi
 import { DAMAGED } from '../system/data-folder.ts';
 import type { Job } from './jobs.ts';
 import { OutsidePlugin, PluginVersion } from './outside-plugins.ts';
-import { DATABASE, RESCUED, Store } from './store.ts';
+import { DATABASE, RESCUED, Store, StoredDevice } from './store.ts';
 import { repositoryIn, upgradeChat, upgradeItem, upgradeProject, upgradeTurn } from './upgrade.ts';
 
 // Starts with a new database when the old one is damaged. The old file is only renamed: everything
@@ -166,6 +166,12 @@ function save(from: string, folder: string) {
         if (done) store.putDone(done);
         else onLoss();
       }
+      // Someone who is away cannot pair again.
+      for (const row of rows.device) {
+        const device = StoredDevice.safeParse(json(row.body)).data;
+        if (device && /^[0-9a-f]{64}$/.test(String(row.hash))) store.addDevice(device, String(row.hash), row.signsWith === 'cookie' ? 'cookie' : 'token');
+        else onLoss();
+      }
       // Programs of a turn that broke off. The engine ends them when it starts.
       for (const { pid, group, started, program, mark } of rows.process) {
         store.addProcess({ pid: Number(pid), group: Number(group), started: String(started), program: String(program), mark: typeof mark === 'string' ? mark : null });
@@ -196,7 +202,7 @@ interface Parser<T> {
 }
 
 /** All that the store has. */
-export const TABLES = ['project', 'repository', 'chat', 'turn', 'item', 'task', 'agentMessage', 'change', 'trust', 'session', 'prompt', 'received', 'checkpoint', 'process', 'setting', 'job', 'sessionBefore', 'picture', 'file', 'outsidePlugin', 'pluginVersion', 'done', 'instructions'] as const;
+export const TABLES = ['project', 'repository', 'chat', 'turn', 'item', 'task', 'agentMessage', 'change', 'trust', 'session', 'prompt', 'received', 'checkpoint', 'process', 'setting', 'job', 'sessionBefore', 'picture', 'file', 'outsidePlugin', 'pluginVersion', 'done', 'instructions', 'device'] as const;
 type Table = (typeof TABLES)[number];
 
 /** `onLoss` gets the table, or nothing when it is about all. */

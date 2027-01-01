@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import type { Listener, Ports } from '../types.ts';
 
 export const ports: Ports = {
+  local: '127.0.0.1',
   given: [49152, 65535],
 
   async listeners() {

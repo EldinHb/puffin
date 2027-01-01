@@ -255,7 +255,7 @@ export function Palette() {
   return (
     <dialog
       ref={dialog}
-      className="palette"
+      className="palette finder"
       aria-label="Find anything"
       onKeyDown={onKeyDown}
       onCancel={close}
@@ -282,6 +282,10 @@ export function Palette() {
             setGlides(false);
           }}
         />
+        {/* On a phone it fills the screen, so there is nothing beside it to tap. */}
+        <button type="button" className="text cancelfind" onClick={close}>
+          Cancel
+        </button>
       </div>
       <div className="pal-list" ref={list}>
         {rows.length > 0 && (

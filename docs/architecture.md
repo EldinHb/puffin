@@ -12,9 +12,9 @@ Decided 24 December 2026. "Proven" means a script in `spikes/` showed it. The re
 | **Agents**: `claude`, `codex app-server`, `agy acp` | Their own login and chat memory. Children of the engine |
 | **Plugin panel**: sandboxed view, own process | Nothing. It can only ask the app |
 
-Proven: the engine keeps working after the app quits, and its database is intact after a hard kill during writes. It stops itself when no window is open and nothing runs or is scheduled.
+Proven: the engine keeps working after the app quits, and its database is intact after a hard kill during writes. It stops itself when no window is open, nothing runs or is scheduled, and the user cannot come from other devices.
 
-**Protocol.** JSON messages over a local socket only this user can open, described once as zod schemas. A connection starts with a secret from the data folder; the first message carries the version. A client gets a snapshot, then numbered changes; after a lost connection it asks for everything since the last number. A remote client can later use the same messages over an encrypted connection with a login, so no message assumes the same computer. When a new app meets an old engine, the old one finishes its turns, then restarts.
+**Protocol.** JSON messages over a local socket only this user can open, described once as zod schemas. A connection starts with a secret from the data folder; the first message carries the version. A client gets a snapshot, then numbered changes; after a lost connection it asks for everything since the last number. A device of the user uses the same messages over a WebSocket, through Tailscale and after pairing ([remote.md](remote.md)), so no message assumes the same computer. What only the app on that computer can do is refused there. The browser is in that app, so the engine passes what a device does with it on to the app, and pictures of the page back. When a new app meets an old engine, the old one finishes its turns, then restarts.
 
 ## 2. Data
 
@@ -32,6 +32,7 @@ SQLite, from the module built into Node, behind one file so it can be swapped. T
 | Message | between agents: from, to, task, text, whether it needs an answer, when delivered |
 | File | chat, name, kind, type, size; the file itself lies beside the data folder |
 | Checkpoint | chat, git commit, agent session, time |
+| Device | name, kind, when it was paired and last seen, and a hash of what it signs in with |
 
 **A project is one or more repositories,** anywhere on the computer. Most have one, and then nothing shows of this. Trust, settings, rules and the sandbox belong to the repository, so that a yes in one never counts in another. A chat starts with the list of its project and keeps its own from then on: a repository can be added, by the user or after a question from the agent, but not taken out. A folder without git, or without a first commit, can only stand alone, and so can a chat that works in the folder itself: without a copy, Accept could not be one step for all.
 
@@ -105,6 +106,8 @@ Designed in [teams.md](teams.md), and built up to its part B. In short:
 **Puffin works like the agent does in the user's terminal,** with their logins, tools and rules. An agent that cannot use `gh` is of no use. So most of what follows helps the user to decide; it does not lock the agent up. Whoever wants a real boundary turns the sandbox on.
 
 **Trust comes first.** A folder can bring settings, hooks, filters, MCP servers and allow rules. Until the user trusts it, Puffin starts no agent in it, runs only git commands that read git's own settings, and takes from its settings only names to show. The question names the MCP servers and allow rules first. When the project's Claude or Antigravity settings or MCP servers change later, the same question comes back.
+
+**From other devices** the user can do all that the window can, once a device is paired. The engine listens for that on a port of this computer, only while it is turned on, and every program and web page here can reach it: so it trusts nothing but the token of a device, and refuses each request that is not for its own address and from its own page. The app opens the Puffin on another Mac in a window of its own, and treats the page that comes from there as a stranger. The threats and what remains are in [remote.md](remote.md).
 
 **A mode per chat** says how much the agent asks. The user can change it at any time, also during a turn, and choose the one for new chats. A project cannot set it.
 
@@ -291,6 +294,7 @@ One package; a test guards which folder may import which.
 | Electron, React, TypeScript, material-color-utilities | Settled |
 | electron-vite; electron-builder | One build setup; packaging |
 | zod | Types and checks from one definition |
+| ws | WebSockets for other devices: Node has only the side of the client. Only in `src/engine/remote/door.ts` |
 | Claude Agent SDK, ACP SDK, MCP SDK | Official clients. We leave out the 340 MB `claude` binary in the first |
 | CodeMirror 6 with merge | Editor and diff in one |
 | xterm.js, node-pty | Terminal |

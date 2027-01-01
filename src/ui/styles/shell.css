@@ -201,3 +201,13 @@ body.right.noside { grid-template-columns: var(--rail) minmax(0, 1fr) 0; }
 
 /* Before the first connection */
 .starting { position: fixed; inset: 0; }
+
+/* On a page from another device: which Mac it is, at the right of the title bar. */
+#top { position: relative; }
+.whichmac { position: absolute; inset: 3px 12px 3px auto; display: flex; align-items: center; gap: 6px; max-width: 184px; padding: 0 12px 0 10px; border-radius: var(--r-full); background: var(--secondary-container); color: var(--on-secondary-container); font-size: var(--t-small); font-weight: 600; }
+.whichmac > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.whichmac .ic { flex: none; width: 16px; height: 16px; }
+#top:has(.whichmac) .connection { max-width: max(160px, calc(100vw - 2 * 200px)); }
+.remoteoff { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; border: 0; padding: 24px; background: var(--surface); color: var(--on-surface); text-align: center; align-content: center; }
+.remoteoff p { max-width: 44ch; margin-inline: auto; }
+.remoteoff h2 { margin-bottom: 8px; }

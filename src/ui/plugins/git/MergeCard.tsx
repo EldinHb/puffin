@@ -1,3 +1,4 @@
+import { ANSWER_LATER, LOCAL, useAway, Waits } from '../../components/Waits.tsx';
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import type { AnyPull, PullPlace, Way } from '../../../plugins/git/contract.ts';
 import { PRODUCT, visible, type BranchesOf, type Source } from '../../../protocol/index.ts';
@@ -14,6 +15,7 @@ import { openResultOf } from '../../chat/stands.ts';
 import { engineState, useEngine } from '../../client.ts';
 import { FixedIcon, Icon } from '../../components/Icon.tsx';
 import { Theirs } from '../../components/Theirs.tsx';
+import { theComputer } from '../../lib/here.ts';
 import { arrived } from '../../lib/arrivals.ts';
 import { drawNow, focusInside } from '../../lib/focus.ts';
 import { createStore, useStore } from '../../lib/store.ts';
@@ -171,17 +173,17 @@ export function PullBody({ pull, place, isPaused, chatId = pull.chat?.chatId, is
       case 'update':
         return <button {...props} aria-disabled={busy} onClick={() => standing && void answer(() => updatePull(url, standing.commit), 'Getting them')}>{busy ? 'Getting them…' : 'Get them into the branch'}</button>;
       case 'solve':
-        return hasChat && <button {...props} onClick={solve}>Ask the agent to solve it</button>;
+        return hasChat && <button {...LOCAL} {...props} onClick={solve}>Ask the agent to solve it</button>;
       case 'look':
-        return <button {...props} onClick={() => focusInside(openSource(source).id)}>Look at the comments</button>;
+        return <button {...LOCAL} {...props} onClick={() => focusInside(openSource(source).id)}>Look at the comments</button>;
       case 'checks':
-        return <button {...props} {...linkProps(`${url}/checks`)}>See the checks</button>;
+        return <button {...LOCAL} {...props} {...linkProps(`${url}/checks`)}>See the checks</button>;
       case 'github':
-        return <button {...props} {...linkProps(url)}>Open on GitHub</button>;
+        return <button {...LOCAL} {...props} {...linkProps(url)}>Open on GitHub</button>;
       case 'question':
-        return hasChat && pull.chat?.itemId && <button {...props} onClick={() => goToAsk(pull.chat!.chatId, pull.chat!.itemId!)}>Go to its question</button>;
+        return hasChat && pull.chat?.itemId && <button {...LOCAL} {...props} onClick={() => goToAsk(pull.chat!.chatId, pull.chat!.itemId!)}>Go to its question</button>;
       case 'agent':
-        return pull.workId && <button {...props} onClick={() => focusInside(openChat(pull.workId!).id)}>What the agent did</button>;
+        return pull.workId && <button {...LOCAL} {...props} onClick={() => focusInside(openChat(pull.workId!).id)}>What the agent did</button>;
       default:
         return null;
     }
@@ -201,7 +203,7 @@ export function PullBody({ pull, place, isPaused, chatId = pull.chat?.chatId, is
             <div className="behind">
               <p>
                 <b>{plural(behind.toPush, 'commit')} of <bdi>{visible(branch.name)}</bdi> {behind.toPush > 1 ? 'are' : 'is'} not in it yet.</b>
-                <small className="dim">{behind.toPush > 1 ? 'They are' : 'It is'} only on this computer.</small>
+                <small className="dim">{behind.toPush > 1 ? 'They are' : 'It is'} only on {theComputer()}.</small>
               </p>
               {branch.pull && <PushOne chatId={chatId!} repositoryId={repositoryId} of={null} branch={{ ...branch, pull: branch.pull }} />}
             </div>
@@ -255,14 +257,14 @@ export function PullBody({ pull, place, isPaused, chatId = pull.chat?.chatId, is
             </p>
           )}
           {(ordered.length > 0 || (isInbox && status.is === 'to-merge')) && (
-            <div ref={row} className="row end">
+            <Waits box={row} className="row end">
               {isInbox && status.is === 'to-merge' && merge && (
                 <button type="button" className="text" aria-disabled={merging.isBusy || undefined} onClick={() => void answer(() => leaveMerge(url, merge.commit), 'Left')}>
                   Not this one
                 </button>
               )}
               {ordered.map(button)}
-            </div>
+            </Waits>
           )}
         </>
       )}
@@ -327,10 +329,11 @@ function DeleteTick({ pull: { source, after }, isHere }: { pull: AnyPull; isHere
   const { url } = source;
   const { problem } = useCall(readyKey(url));
   const hint = useId();
+  const away = useAway();
   return (
     <>
       <label className="tickline">
-        <input type="checkbox" checked={after!.removes} disabled={after!.not !== null} aria-describedby={hint} onChange={(event) => void setRemoves(url, event.target.checked)} />
+        <input type="checkbox" checked={after!.removes} disabled={after!.not !== null || away} aria-describedby={hint} onChange={(event) => void setRemoves(url, event.target.checked)} />
         <span>
           <span>Delete the branch after the merge</span>
         </span>
@@ -405,8 +408,8 @@ function MergeQuestion({ pull, login, way, removes, isHere, stops, isBusy, onCan
         <p className="why">
           It goes out as {login ?? 'you'}, {WAYS[way]}. {afterSays(pull, removes, isHere)} A merge cannot be taken back from here.
         </p>
-        <div className="answers">
-          <button ref={cancel} type="button" onClick={onCancel}>
+        <Waits className="answers" note={ANSWER_LATER}>
+          <button {...LOCAL} ref={cancel} type="button" onClick={onCancel}>
             Cancel
           </button>
           <button type="button" className="yes" aria-disabled={isBusy || undefined} onClick={() => !isBusy && onYes()}>
@@ -418,7 +421,7 @@ function MergeQuestion({ pull, login, way, removes, isHere, stops, isBusy, onCan
               </>
             )}
           </button>
-        </div>
+        </Waits>
       </Entering>
     </div>
   );

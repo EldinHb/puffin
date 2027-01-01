@@ -1,10 +1,12 @@
 import { useState, type FormEvent } from 'react';
-import { PRODUCT, type Access, type ApprovalItem, type AskItem, type LimitItem, type PlanItem, type QuestionItem, type RepositoryItem } from '../../protocol/index.ts';
+import { PRODUCT, visible, type Access, type ApprovalItem, type AskItem, type LimitItem, type PlanItem, type QuestionItem, type RepositoryItem } from '../../protocol/index.ts';
 import { FixedIcon, Icon } from '../components/Icon.tsx';
 import { AgentMark } from '../components/Mark.tsx';
+import { ANSWER_LATER, useAway, Waits } from '../components/Waits.tsx';
 import { request, useEngine } from '../client.ts';
 import { cx } from '../lib/text.ts';
-import { openMenu } from '../shell/state.ts';
+import { openMenu, type MenuItem } from '../shell/state.ts';
+import { useIsPhone } from '../theme/screen.ts';
 import type { Asker } from '../team/members.ts';
 import { useAnswering, useTicked, useTyped } from './answering.ts';
 import { Entering } from './Entering.tsx';
@@ -35,6 +37,19 @@ function OpenApproval({ item, from }: { item: ApprovalItem; from: Asker | undefi
   const inChat = !from && !isInbox ? item.forChat : undefined;
   const give = (allowed: boolean, more: { forProject?: boolean; toAuto?: boolean; forChat?: boolean } = {}) =>
     carryOut(from?.chatId ?? item.chatId, () => request('answerApproval', { ...naming(item), allowed, ...more }), !allowed ? 'Not allowed' : more.forProject ? (item.isTool ? 'Agents do not ask for this tool any more' : 'Allowed for this project') : more.forChat ? 'Allowed in this chat' : 'Allowed');
+  // A phone has one short row, so that a thumb that slips allows one thing at most. The wider answers are in a sheet.
+  const isPhone = useIsPhone();
+  const offersAlways = Boolean(item.address || (item.always && !item.isTool));
+  const toAuto = item.canGoToAuto && !from && !isInbox;
+  const chatRule = inChat && `You can also allow ${inChat} for the rest of this chat. Then ${PRODUCT} does not ask for those while the chat is in Auto with ${PRODUCT}’s safeguards, and nobody else looks at them. ${PRODUCT} keeps asking for the default branch, a push with force, deleting, merging, releases and publishing, and each time a helper agent wants to send something.`;
+  const wider: MenuItem[] = [
+    ...(item.isTool ? [{ text: 'Allow, and don’t ask again for this tool', sub: item.always!, run: () => void give(true, { forProject: true }) }] : []),
+    ...(isPhone && offersAlways
+      ? [{ text: item.address ? 'Allow for this project' : 'Always allow', sub: item.always && !item.isTool ? `Covers ${item.always.replaceAll('`', '')}.` : 'From now on, in this project.', run: () => void give(true, { forProject: true }) }]
+      : []),
+    ...(isPhone && inChat ? [{ text: `Allow ${visible(inChat)} in this chat`, sub: chatRule, run: () => void give(true, { forChat: true }) }] : []),
+    ...(isPhone && toAuto ? [{ text: 'Allow, and switch this chat to Auto', sub: `The agent judges by itself what is safe, and ${PRODUCT} adds no questions about commands or files.`, run: () => void give(true, { toAuto: true }) }] : []),
+  ];
   return (
     <Entering as="section" kind="grow" className="approval" id={item.id} label="Approval">
       <p className="by">
@@ -66,17 +81,17 @@ function OpenApproval({ item, from }: { item: ApprovalItem; from: Asker | undefi
           {from ? <Exact text={from.name} /> : 'The agent'} says: “<Exact text={item.note} />”
         </p>
       )}
-      {item.always && !item.isTool && (
+      {!isPhone && item.always && !item.isTool && (
         <p className="why">
           “Always allow” covers <Rule text={item.always} />.
         </p>
       )}
-      {inChat && (
+      {!isPhone && inChat && (
         <p className="why">
-          You can also allow <Exact text={inChat} /> for the rest of this chat. Then {PRODUCT} does not ask for those while the chat is in Auto with {PRODUCT}’s safeguards, and nobody else looks at them. {PRODUCT} keeps asking for the default branch, a push with force, deleting, merging, releases and publishing, and each time a helper agent wants to send something.
+          <Exact text={chatRule!} />
         </p>
       )}
-      <div className="answers">
+      <Waits className={cx('answers', isPhone && 'short')} note={ANSWER_LATER}>
         <button type="button" {...letter(hasKeys, 'D')} onClick={() => void give(false)}>
           Don’t allow {hasKeys && <small aria-hidden="true">D</small>}
         </button>
@@ -84,28 +99,28 @@ function OpenApproval({ item, from }: { item: ApprovalItem; from: Asker | undefi
         <button type="button" className="yes" {...letter(hasKeys, 'A')} onClick={() => void give(true)}>
           {item.address || inChat || (item.always && !item.isTool) ? 'Allow once' : 'Allow'} {hasKeys && <small aria-hidden="true">A</small>}
         </button>
-        {item.isTool && (
-          <button type="button" aria-haspopup="menu" aria-label="More answers" onClick={(event) => openMenu(event.currentTarget, 'More answers', [{ text: 'Allow, and don’t ask again for this tool', sub: item.always!, run: () => void give(true, { forProject: true }) }], undefined, true)}>
+        {wider.length > 0 && (
+          <button type="button" className="moreways" aria-haspopup="menu" aria-label="More answers" onClick={(event) => openMenu(event.currentTarget, 'More answers', wider, undefined, true)}>
             <Icon name="more_horiz" />
           </button>
         )}
-        {(item.address || (item.always && !item.isTool)) && (
+        {!isPhone && offersAlways && (
           <button type="button" onClick={() => void give(true, { forProject: true })}>
             {item.address ? 'Allow for this project' : 'Always allow'}
           </button>
         )}
-        {inChat && (
+        {!isPhone && inChat && (
           <button type="button" className="forchat" onClick={() => void give(true, { forChat: true })}>
             <Exact text={`Allow ${inChat} in this chat`} />
           </button>
         )}
         {/* At the left, and last for Tab: never the one that is hit by habit. */}
-        {item.canGoToAuto && !from && !isInbox && (
+        {!isPhone && toAuto && (
           <button type="button" className="auto" onClick={() => void give(true, { toAuto: true })}>
             Allow, and switch this chat to Auto
           </button>
         )}
-      </div>
+      </Waits>
     </Entering>
   );
 }
@@ -248,7 +263,7 @@ export function AskedRepository({ item, unanswered }: { item: RepositoryItem; un
           Also for new chats in {project.name}
         </label>
       )}
-      <div className="answers">
+      <Waits className="answers" note={ANSWER_LATER}>
         <button type="button" onClick={() => void give(null)}>
           Don’t add
         </button>
@@ -258,7 +273,7 @@ export function AskedRepository({ item, unanswered }: { item: RepositoryItem; un
         <button type="button" className="yes" onClick={() => void give(item.access)}>
           {GIVES[item.access]}
         </button>
-      </div>
+      </Waits>
     </Entering>
   );
 }
@@ -289,7 +304,7 @@ export function Limit({ item }: { item: LimitItem }) {
         Stopped at the {money(item.limit)} limit
       </h3>
       <p>This chat used about ${item.used.toFixed(2)}. The work so far is kept.</p>
-      <div className="row">
+      <Waits className="row" note={ANSWER_LATER}>
         <button type="button" className="filled" onClick={() => give(more)}>
           Allow {money(more - item.limit)} more
         </button>
@@ -299,7 +314,7 @@ export function Limit({ item }: { item: LimitItem }) {
         <button type="button" className="text" onClick={() => give(null)}>
           Stop here
         </button>
-      </div>
+      </Waits>
     </Entering>
   );
 }
@@ -341,7 +356,8 @@ export function Plan({ item, unanswered }: { item: PlanItem; unanswered: string 
       )}
       {isWaiting && (
         <>
-          <form
+          <Waits
+            as="form"
             onSubmit={(event) => {
               event.preventDefault();
               if (text.trim()) void give(null);
@@ -351,8 +367,8 @@ export function Plan({ item, unanswered }: { item: PlanItem; unanswered: string 
             <button className="text" disabled={!text.trim()}>
               Change the plan
             </button>
-          </form>
-          <div className="row">
+          </Waits>
+          <Waits className="row" note={ANSWER_LATER}>
             {proposed && (
               <button type="button" className="filled" onClick={() => void give(proposed.id)}>
                 Go on in {proposed.name}
@@ -367,7 +383,7 @@ export function Plan({ item, unanswered }: { item: PlanItem; unanswered: string 
               Another mode
               <Icon name="keyboard_arrow_down" />
             </button>
-          </div>
+          </Waits>
         </>
       )}
     </Entering>
@@ -401,6 +417,7 @@ export function Question({ item, unanswered }: { item: QuestionItem; unanswered:
     return chat !== undefined && !isAtWork(chat);
   });
   const { meanwhile } = item;
+  const away = useAway();
 
   if (item.state !== 'open') {
     const answered = [...(item.answer?.choices ?? []), item.answer?.text].filter(Boolean).join(', ');
@@ -437,7 +454,7 @@ export function Question({ item, unanswered }: { item: QuestionItem; unanswered:
           {isOver ? 'The agent went on without it' : 'The agent goes on'}: “{meanwhile}”
         </p>
       )}
-      <div className={isShort ? 'row' : 'options'}>
+      <Waits className={isShort ? 'row' : 'options'}>
         {item.options.map(({ label, description }, index) =>
           isShort ? (
             <button key={label} type="button" className="filled" {...letter(hasKeys && index < 9, `${index + 1}`)} onClick={() => choose(label)}>
@@ -462,8 +479,8 @@ export function Question({ item, unanswered }: { item: QuestionItem; unanswered:
             </button>
           ),
         )}
-      </div>
-      <form onSubmit={submit}>
+      </Waits>
+      <Waits as="form" onSubmit={submit}>
         <input
           className="input"
           {...letter(hasKeys, 'R')}
@@ -475,15 +492,16 @@ export function Question({ item, unanswered }: { item: QuestionItem; unanswered:
         <button className="filled" disabled={!chosen.length && !text.trim()}>
           Answer
         </button>
-      </form>
+      </Waits>
       {meanwhile !== undefined && (
-        <div className="row fine">
+        <Waits className="row fine">
           <button type="button" className="text" onClick={() => void carryOut(item.chatId, () => request('leaveQuestion', naming(item)), 'Left as it is')}>
             Fine as it is
           </button>
           {isOver && <small>An answer starts the agent again.</small>}
-        </div>
+        </Waits>
       )}
+      {away && <p className="dim awaynote">{ANSWER_LATER}</p>}
     </Entering>
   );
 }

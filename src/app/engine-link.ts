@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import type { Socket } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { EngineMessage, FreshStart, PageWork, PluginKey, ProblemError, readLines, STUDIO, StudioJob, toProblem, type Bare, type FreshStartReply, type ClientMessage, type Did, type Params, type Problem, type Result, type StudioDid } from '../protocol/index.ts';
+import { EngineMessage, FreshStart, PageWork, PluginKey, ProblemError, readLines, STUDIO, StudioJob, toProblem, type AppAsk, type AppSaid, type Bare, type FreshStartReply, type ClientMessage, type Did, type Params, type Problem, type Result, type StudioDid } from '../protocol/index.ts';
 import { listenFor, type Loopback } from './loopback.ts';
 import type { Safe } from './safe.ts';
 import { startProblem } from '../system/problems.ts';
@@ -16,7 +16,7 @@ import { withoutOutside } from './starts.ts';
 export type LinkEvent = EngineMessage | { type: 'open' } | { type: 'offline' | 'stuck'; problem: Problem | null };
 
 /** What the app itself asks of the engine. */
-type Asked = 'callPlugin' | 'watchPlugin' | 'unwatchPlugin' | 'pluginFailed' | 'panelClosed' | 'leaveOutPlugins' | 'bindPluginKey' | 'putPluginKey' | 'closedPluginKeys' | 'openPluginKeys' | 'beginPluginSignIn' | 'answerPluginSignIn' | 'cancelPluginSignIn' | 'closedPluginAccounts' | 'openPluginAccounts';
+type Asked = 'callPlugin' | 'watchPlugin' | 'unwatchPlugin' | 'pluginFailed' | 'panelClosed' | 'leaveOutPlugins' | 'bindPluginKey' | 'putPluginKey' | 'closedPluginKeys' | 'openPluginKeys' | 'beginPluginSignIn' | 'answerPluginSignIn' | 'cancelPluginSignIn' | 'closedPluginAccounts' | 'openPluginAccounts' | 'serveBrowser' | 'tellFar';
 
 const WORK = 'app:work';
 /** For the page that says to go back, in milliseconds. */
@@ -32,6 +32,8 @@ export class EngineLink {
   private readonly stopped = new AbortController();
   private socket: Socket | null = null;
   private isStuck = false;
+  /** Where other devices find the Puffin of this Mac. Null when they do not. */
+  remoteAddress: string | null = null;
   /** What the app itself asked and follows, such as for the panel of a plugin. */
   private readonly asked = new Map<number, { resolve: (value: never) => void; reject: (error: unknown) => void }>();
   private readonly followed = new Map<string, { send: (value: unknown) => void; ended: (problem: Problem) => void }>();
@@ -52,12 +54,16 @@ export class EngineLink {
       onProjects(projectIds: string[]): void;
       onWork(work: PageWork, tell: (id: string, did: Did) => void): void;
       onLeft(): void;
+      /** What somebody on another device asks. `tell` resolves once the engine has it. */
+      onFar(ask: AppAsk, tell: (said: AppSaid) => Promise<unknown>): void;
+      /** The connection is over, and with it nobody is there from afar. */
+      onFarLeft(): void;
       /** A chat was removed, or with null the plugin was turned off. No page of it may stay on the window. */
       onGone(chatId: string | null): void;
     },
     /** Each plugin that changed or came. `hash` is null when it is off, gone, or not from outside. */
     private readonly onPlugin: (id: string, hash: string | null) => void,
-    private readonly bare: Bare | null,
+    private readonly bare: Exclude<Bare, 'afar'> | null,
     private readonly safe: Safe,
     /** The browser of the user. */
     private readonly openOutside: (address: string) => Promise<void>,
@@ -183,6 +189,7 @@ export class EngineLink {
         this.isKnown = false;
         this.endSignIn(); // The engine ends it too.
         this.browser.onLeft();
+        this.browser.onFarLeft();
         this.forgetAsked();
         resolve();
       });
@@ -201,9 +208,12 @@ export class EngineLink {
 
   /** The app follows what agents want from the browser, on the connection of the window. */
   private isForApp(message: EngineMessage): boolean {
+    if (message.type === 'welcome' && message.snapshot) this.remoteAddress = message.snapshot.remote.address;
+    if (message.type === 'change' && message.change.type === 'remote') this.remoteAddress = message.change.remote.address;
     if (message.type === 'welcome') {
       this.isKnown = true;
       this.request('leaveOutPlugins', { isOut: this.bare !== null }); // Agents get nothing of them either.
+      void this.ask('serveBrowser', {}).catch(() => {});
       for (const open of [this.openKeys(), this.openAccounts()]) void open.catch(() => {}); // The next connection tries again.
       void this.watch({ pluginId: STUDIO, topic: 'work', params: {} }, (value) => {
         const job = StudioJob.safeParse(value).data;
@@ -235,6 +245,10 @@ export class EngineLink {
     if (message.type === 'plugin-ended' && message.watchId === WORK) {
       this.isWorking = false;
       this.browser.onLeft();
+      return true;
+    }
+    if (message.type === 'app-ask') {
+      if (!this.stopped.signal.aborted) this.browser.onFar(message, (said) => this.ask('tellFar', said));
       return true;
     }
     if (message.type !== 'reply' || message.id >= 0) return false;

@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { LOCAL, useAway, Waits } from '../../components/Waits.tsx';
 import type { GitFile, GitState, PushPlan } from '../../../plugins/git/contract.ts';
 import { toProblem, visible } from '../../../protocol/index.ts';
 import { Saved } from '../../chat/Saved.tsx';
@@ -24,6 +25,7 @@ import { Fold } from './Fold.tsx';
 import { GitHubLists } from './GitHubLists.tsx';
 import { CHANGES, FROM } from './names.ts';
 import { askPush, bringBack, branchesOf, branchName, change, commit, discard, forgetSaved, giveUp, lookForNew, messages, nextCommit, openDiff, pull, push, removeBranch, states, switchTo, tick, ticked, useDoing, write } from './repository.ts';
+import { theComputer } from '../../lib/here.ts';
 
 /** The user's own changes. What agents change is in their chats, until it is accepted. */
 export function GitList() {
@@ -108,7 +110,7 @@ async function chooseBranch(anchor: HTMLElement, repositoryId: string, now: stri
       { text: 'New branch', icon: 'add', run: () => change(repositoryId, { isNamingBranch: true }) },
       ...(old.length ? [{ text: 'Remove a branch', icon: 'delete', run: remove } as const] : []),
       { head: all.length > MOST_IN_MENU ? 'The newest. Command K finds the others' : 'Branches' },
-      ...all.slice(0, MOST_IN_MENU).map(({ name, isHere }): MenuItem => ({ text: visible(name), sub: isHere ? null : 'Not on this computer yet', checked: name === now, run: () => void (name !== now && switchTo(repositoryId, name)) })),
+      ...all.slice(0, MOST_IN_MENU).map(({ name, isHere }): MenuItem => ({ text: visible(name), sub: isHere ? null : `Not on ${theComputer()} yet`, checked: name === now, run: () => void (name !== now && switchTo(repositoryId, name)) })),
     ]);
   } catch (error) {
     showSnack(toProblem(error).message);
@@ -128,7 +130,7 @@ function Branch({ repositoryId, state }: { repositoryId: string; state: GitState
   };
   return (
     <>
-      <div className="branch">
+      <Waits className="branch">
         <button ref={button} type="button" className="place" aria-haspopup="menu" aria-label={`Branch: ${name}`} data-tip={name} data-tip-if-cut onClick={(event) => void chooseBranch(event.currentTarget, repositoryId, state.branch)}>
           <Icon name="call_split" />
           <span>{name}</span>
@@ -137,7 +139,7 @@ function Branch({ repositoryId, state }: { repositoryId: string; state: GitState
         <button type="button" className={cx('icon', work === 'fetch' && 'turning')} aria-label="Look for new commits" data-tip={`Look for new commits.${looked}`} aria-disabled={work === 'fetch' || undefined} onClick={() => void lookForNew(repositoryId)}>
           <Icon name="sync" />
         </button>
-      </div>
+      </Waits>
       {isNamingBranch && <NewBranch repositoryId={repositoryId} onClose={close} />}
     </>
   );
@@ -157,7 +159,7 @@ function NewBranch({ repositoryId, onClose }: { repositoryId: string; onClose: (
         aria-label="Name of the new branch"
         placeholder="Name of the new branch"
         autoFocus
-        spellCheck={false}
+        autoCapitalize="none" autoCorrect="off" spellCheck={false}
         autoComplete="off"
         value={name}
         onChange={(event) => setName(event.target.value)}
@@ -196,7 +198,7 @@ function Trouble({ repositoryId }: { repositoryId: string }) {
           <Words text={problem.fix} />
         </p>
       )}
-      <div className="row">
+      <Waits className="row">
         {way === 'bring-together' && (
           <>
             <button type="button" className="tonal" data-tip="Keeps both as they are, with a commit that joins them" onClick={() => void pull(repositoryId, 'merge')}>
@@ -225,7 +227,7 @@ function Trouble({ repositoryId }: { repositoryId: string }) {
         <button type="button" className="text" onClick={() => change(repositoryId, { trouble: null })}>
           {way === 'bring-together' ? 'Not now' : 'Close'}
         </button>
-      </div>
+      </Waits>
     </div>
   );
 }
@@ -237,14 +239,14 @@ function Discarded({ repositoryId, state }: { repositoryId: string; state: GitSt
   return (
     <div className="gitask" role="status">
       <p>Puffin stopped while it discarded your changes in {listed(files.length > 3 ? [...files.slice(0, 3), plural(files.length - 3, 'more file')] : files)}, and finished that later.</p>
-      <div className="row">
+      <Waits className="row">
         <button type="button" className="tonal" onClick={() => void bringBack(repositoryId, undo)}>
           Bring them back
         </button>
         <button type="button" className="text" onClick={() => void forgetSaved(repositoryId)}>
           Close
         </button>
-      </div>
+      </Waits>
     </div>
   );
 }
@@ -256,11 +258,11 @@ function NotInPlace({ repositoryId, state }: { repositoryId: string; state: GitS
   return (
     <div className="gitask">
       <Saved files={files} what={(path) => <>{path} was saved while its changes were replaced. That version is not in its place,</>} />
-      <div className="row">
+      <Waits className="row">
         <button type="button" className="text" onClick={() => void forgetSaved(repositoryId)}>
           Close
         </button>
-      </div>
+      </Waits>
     </div>
   );
 }
@@ -290,7 +292,7 @@ function Unfinished({ repositoryId, what }: { repositoryId: string; what: NonNul
           onClose={() => setAsked(false)}
           buttons={
             <>
-              <button ref={cancel} type="button" className="text" onClick={() => setAsked(false)}>
+              <button {...LOCAL} ref={cancel} type="button" className="text" onClick={() => setAsked(false)}>
                 Cancel
               </button>
               <button
@@ -404,12 +406,12 @@ function CommitBox({ repositoryId, files }: { repositoryId: string; files: GitFi
     void commit(repositoryId);
   };
   return (
-    <div className="commit">
+    <Waits className="commit" note="You can commit as soon as the connection is back.">
       <textarea className="input" data-commit={repositoryId} rows={1} aria-label="What did you change?" placeholder="What did you change?" readOnly={work === 'commit'} value={text} onChange={(event) => write(repositoryId, event.target.value)} onKeyDown={onKeyDown} />
       <button type="button" className="filled" aria-disabled={work === 'commit' || undefined} onClick={() => void commit(repositoryId)}>
         {work === 'commit' ? 'Committing…' : `Commit ${next.isAll && next.files.length > 1 ? 'all ' : ''}${plural(next.files.length, 'file')}`}
       </button>
-    </div>
+    </Waits>
   );
 }
 
@@ -431,7 +433,7 @@ function Commits({ repositoryId, state: { branch, upstream, unpushed } }: { repo
   return (
     <section aria-label="Commits">
       <h3>{ahead ? 'Not pushed yet' : behind ? 'New commits' : 'Commits'}</h3>
-      <div className="row pad">
+      <Waits className="row pad" note="You can pull and push as soon as the connection is back.">
         {behind > 0 && (
           <button type="button" className="tonal" aria-disabled={work === 'pull' || undefined} onClick={() => void pull(repositoryId)}>
             <Icon name="arrow_downward" />
@@ -444,7 +446,7 @@ function Commits({ repositoryId, state: { branch, upstream, unpushed } }: { repo
             {work === 'push' ? 'Pushing…' : upstream ? `Push ${plural(ahead, 'commit')}` : 'Push this branch'}
           </button>
         )}
-      </div>
+      </Waits>
       <ul className="log">
         {unpushed.map((one) => (
           <Commit key={one.id} commit={one} />
@@ -473,6 +475,7 @@ function Commit({ commit: { id, title, at } }: { commit: GitState['unpushed'][nu
 
 /** Says exactly what goes where. Nothing was sent yet. */
 function AskPush({ repositoryId, plan }: { repositoryId: string; plan: PushPlan }) {
+  const away = useAway();
   const cancel = useRef<HTMLButtonElement>(null);
   const id = useId();
   const { address, isNewBranch, commits, more } = plan;
@@ -486,10 +489,10 @@ function AskPush({ repositoryId, plan }: { repositoryId: string; plan: PushPlan 
       onClose={close}
       buttons={
         <>
-          <button ref={cancel} type="button" className="text" onClick={close}>
+          <button {...LOCAL} ref={cancel} type="button" className="text" onClick={close}>
             Cancel
           </button>
-          <button type="button" className="filled" onClick={() => void push(repositoryId, plan)}>
+          <button type="button" className="filled" aria-disabled={away || undefined} onClick={() => !away && void push(repositoryId, plan)}>
             Push
           </button>
         </>

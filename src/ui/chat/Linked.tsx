@@ -43,7 +43,7 @@ export function AddButton({ tabId }: { tabId: string }) {
   const hasGitHub = useEngine((state) => state.plugins.some(({ id, isOn }) => id === 'git' && isOn));
   const open = (anchor: HTMLElement) =>
     openMenu(anchor, 'Add to your message', [
-      { text: 'Files…', sub: 'Images, videos or other files', icon: 'attach_file', run: () => void chooseFiles(tabId) },
+      { ...(window.puffin.afar ? { text: 'Files from this device…', sub: 'Photos, videos or other files' } : { text: 'Files…', sub: 'Images, videos or other files' }), icon: 'attach_file', run: () => void chooseFiles(tabId) },
       { text: 'Issue or pull request…', sub: 'Your agent reads it with your message', icon: 'adjust', run: () => chooseLinks(tabId) },
     ]);
   if (!hasGitHub)

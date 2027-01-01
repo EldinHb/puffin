@@ -1,3 +1,4 @@
+import { isPhone } from '../theme/screen.ts';
 import { useEffect, type FocusEvent } from 'react';
 import type { WaitingRow } from '../../protocol/index.ts';
 import { useEngine } from '../client.ts';
@@ -102,7 +103,7 @@ function StretchRow({ stretch, count, now }: { stretch: Stretch; count: number; 
       aria-current={isShown || undefined}
       onClick={({ detail }) => {
         openStretch(stretch);
-        if (!detail || isOverCard()) enterCard();
+        if (!detail || isPhone() || isOverCard()) enterCard();
       }}
     >
       <Icon name="history" />
@@ -132,7 +133,7 @@ function Row({ row, rows, isLater = false }: { row: WaitingRow; rows: WaitingRow
       aria-current={isShown || undefined}
       onClick={({ detail }) => {
         openRow(rows, row);
-        if (!detail || isOverCard()) enterCard(); // Enter, or a click where the list would lie over the card.
+        if (!detail || isPhone() || isOverCard()) enterCard(); // Enter, or a click where the list would lie over the card.
       }}
     >
       <Icon name={iconOf(row.all[0]!)} />

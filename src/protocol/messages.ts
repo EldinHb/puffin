@@ -3,12 +3,13 @@ import { ToolChoice } from './accounts.ts';
 import { FieldValue, From, Plugin, PluginAsk, PluginKey, PluginProposal } from './plugins.ts';
 import { Problem } from './problem.ts';
 import { Access, Agent, AgentMessage, Attachment, Brought, ChangedFile, Chat, ClockTime, Done, FileDiff, Item, Kept, KeptInView, Later, LowRoom, MOST_FILES, MOST_LINKS, Pointed, Program, Project, ProjectRepository, Prompt, Repository, Source, Summary, Task, Turn, WorkerMode } from './records.ts';
+import { AppAsk, AppSaid, Choices, DeviceName, FarBrowserEvent, FarBrowserMethod, FolderName, Folders, PageInput, PageLine, PagePicture, PageSize, REMOTE_OFF, RemoteState } from './remote.ts';
 import { Safeguard, SafeguardId } from './safeguards.ts';
 import { LARGEST_PASTED, fileSize } from './sizes.ts';
 import { Specialist, SpecialistDraft, WithSpecialists } from './specialists.ts';
 
 /** Raise this when messages change in a way an older client or engine cannot follow. */
-export const PROTOCOL_VERSION = 8;
+export const PROTOCOL_VERSION = 9;
 
 // ---- What the window can ask for ----
 
@@ -623,6 +624,52 @@ export const requests = {
   unwatchPlugin: { params: z.strictObject({ watchId: id }), result: nothing },
   /** Send true each time the user comes back to the window: what follows the disk looks again at once. While it is hidden, nothing looks by itself. */
   setInView: { params: z.strictObject({ isInView: z.boolean() }), result: nothing },
+  /** Whether the user can come from other devices. How it goes comes in `remote`. Off ends all connections from afar at once; the devices stay paired. */
+  setRemote: { params: z.strictObject({ isOn: z.boolean() }), result: nothing },
+  /**
+   * A code for one new device, in place of the one before. `link` is the address with the code behind the `#`, such as for a QR code. Refused with "remote-off" when it is not "on".
+   * The code is only in this answer. When it was used the new device is in `remote.devices`, and `remote.pairingEndsAt` is null.
+   */
+  startPairing: { params: z.strictObject({}), result: z.object({ code: z.string(), link: z.string(), endsAt: z.number() }) },
+  /** Ends the code that this connection asked for, and no other. With `code` only when it is still that one, so that a dialog that closes late leaves the next code alone. */
+  cancelPairing: { params: z.strictObject({ code: z.string().max(100).optional() }), result: nothing },
+  renameDevice: { params: z.strictObject({ deviceId: id, name: DeviceName }), result: nothing },
+  /** Ends its connections at once. It has to be paired again. A device that removes itself hears "refused" with "not-paired" instead of a reply. */
+  removeDevice: { params: z.strictObject({ deviceId: id }), result: nothing },
+  /** The folders in a folder of the computer that the engine is on. Null is the home folder of the user. Refused with "no-access" or "folder-missing". */
+  listFolders: { params: z.strictObject({ path: z.string().min(1).nullable() }), result: Folders },
+  /** A new folder in this one. */
+  makeFolder: { params: z.strictObject({ path: z.string().min(1), name: FolderName }), result: z.object({ path: z.string() }) },
+
+  // The browser of the computer that the engine is on. Only for clients from afar: the window there asks the app itself, with
+  // `window.puffin.browse`. All but `openApp` and `followBrowser` are refused with "app-closed" when the app is not open there, and with "plugin-off".
+
+  /** As `window.puffin.browse`: `params` and `value` are those of `browserRequests`, for all but what is about the window there. */
+  browse: { params: z.strictObject({ method: FarBrowserMethod, params: z.unknown() }), result: z.object({ value: z.unknown() }) },
+  /** From now on the message `browser` comes, until the connection ends. */
+  followBrowser: { params: z.strictObject({}), result: z.object({ /** Whether the app is open there. The event "app" says when that changes. */ isThere: z.boolean() }) },
+  /**
+   * From now on the message `picture` comes for this page, until `leavePage` or the end of the connection. Ask it again when the size changes.
+   * Follow only what is in view. Nobody else notices it, unless nobody decided yet how large the page is: see `sizedBy`.
+   */
+  followPage: { params: z.strictObject({ pageId: id, ...PageSize.shape }), result: nothing },
+  leavePage: { params: z.strictObject({ pageId: id }), result: nothing },
+  /** That it is on the screen, so that the next one can come. */
+  drewPicture: { params: z.strictObject({ pageId: id, number: z.number().int() }), result: nothing },
+  /** Only for a page that you follow. Refused with "outdated" when the page got another size since your last picture, so that no click lands elsewhere. */
+  inputPage: { params: z.strictObject({ pageId: id, input: PageInput }), result: z.object({ /** The user has to choose first. */ choices: Choices.nullable() }) },
+  /** The text that is selected in the page, for the clipboard of the device. Nothing of a field for a password. */
+  copyInPage: { params: z.strictObject({ pageId: id, isCut: z.boolean().default(false) }), result: z.object({ text: z.string() }) },
+  /** The page as text, such as for a screen reader. Ask again when it changed. What is in a frame of another site is not in it. */
+  readPage: { params: z.strictObject({ pageId: id }), result: z.object({ lines: z.array(PageLine), /** There was more. */ isCut: z.boolean() }) },
+  /** To the event "asks-file", with ids of files that were added. None: the user gives none. */
+  givePageFiles: { params: z.strictObject({ pageId: id, askId: id, fileIds: z.array(id).max(MOST_FILES) }), result: nothing },
+  /** Opens the Puffin app on the computer that the engine is on, behind what is on the screen there. The event "app" says when it is ready. Refused with "only-there" when Puffin runs from its source. */
+  openApp: { params: z.strictObject({}), result: nothing },
+  /** Only for the app: it has the browser. Then `app-ask` comes. */
+  serveBrowser: { params: z.strictObject({}), result: nothing },
+  /** Only for the app: what it says to those from afar. */
+  tellFar: { params: AppSaid, result: nothing },
 } as const;
 
 export type Method = keyof typeof requests;
@@ -685,6 +732,7 @@ export const Snapshot = z.object({
   programs: z.array(Program).default([]),
   later: z.array(Later).default([]),
   summary: Summary.nullable().default(null),
+  remote: RemoteState.default(REMOTE_OFF),
 });
 export type Snapshot = z.infer<typeof Snapshot>;
 
@@ -734,6 +782,8 @@ export const Change = z.discriminatedUnion('type', [
   /** For who shows the list of `listDone`. It is not in the state. */
   z.object({ type: z.literal('done'), done: Done }),
   z.object({ type: z.literal('summary'), summary: Summary }),
+  /** All of it, now that something in it changed. Never a code or a token. */
+  z.object({ type: z.literal('remote'), remote: RemoteState }),
   /** All that the agent of this chat left running, now that something in it changed: one more, one less, or another port. */
   z.object({ type: z.literal('programs'), chatId: id, programs: z.array(Program) }),
   z.object({ type: z.literal('chat'), chat: Chat }),
@@ -777,6 +827,12 @@ export const EngineMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('plugin-asks'), asks: z.array(PluginAsk) }),
   /** All of them, each time that one of them changes, and when a window connects. Not numbered and not kept. */
   z.object({ type: z.literal('holdups'), holdups: z.array(Holdup) }),
+  /** For a client from afar, after `followBrowser`. Not numbered and not kept. */
+  z.object({ type: z.literal('browser'), event: FarBrowserEvent }),
+  /** For a client from afar, after `followPage`. */
+  z.object({ type: z.literal('picture'), ...PagePicture.shape }),
+  /** Only for the app, after `serveBrowser`. */
+  z.object({ type: z.literal('app-ask'), ...AppAsk.shape }),
   /** Sent after loadMessages. */
   z.object({ type: z.literal('messages'), chatId: id, messages: z.array(AgentMessage) }),
   z.object({

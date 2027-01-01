@@ -1,3 +1,4 @@
+import { ANSWER_LATER, Waits } from '../components/Waits.tsx';
 import { PRODUCT, toProblem, type Brought, type Repository } from '../../protocol/index.ts';
 import { request } from '../client.ts';
 import { FixedIcon } from '../components/Icon.tsx';
@@ -49,7 +50,7 @@ export function Trust({ repository, other, onDone }: { repository: Repository; /
           {problem.message} {problem.fix}
         </p>
       )}
-      <div className="answers">
+      <Waits className="answers" note={ANSWER_LATER}>
         {other && (
           <button type="button" onClick={other.run}>
             {other.name}
@@ -58,7 +59,7 @@ export function Trust({ repository, other, onDone }: { repository: Repository; /
         <button type="button" className="yes" onClick={() => void trust()}>
           Trust this folder
         </button>
-      </div>
+      </Waits>
     </Entering>
   );
 }

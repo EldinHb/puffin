@@ -1,0 +1,69 @@
+/* Fingers: every tablet and phone, never Puffin's own window (theme/screen.ts). The tokens are raised in theme.ts. */
+:root[data-touch] :is(.icon, .send) { width: 44px; min-height: 44px; height: auto; }
+:root[data-touch] :is(.filled, .tonal, .text, .chip, .toggle, .seg button, .seg.small button, .menu button, .pal-row, .askline, .fold, .rowbtn, .approval button, .input, .sidehead .tonal, .inbar .text, .standline > .tonal, .filebar .tonal, .dfile h4 button, .same-lines, .webbar .input, .pick, .pullbtn, .days button, .snack button, .connection button, #side section > h3 > button) { min-height: 44px; }
+:root[data-touch] button:not(.switch, .no, .icon, .send, .shot, .x, [role=switch]) { min-height: 44px; }
+:root[data-touch] .days button { width: 44px; }
+:root[data-touch] :is(.icon, .chip) .ic { width: 20px; height: 20px; }
+:root[data-touch] #rail button { width: 48px; height: 44px; }
+:root[data-touch] button { touch-action: manipulation; }
+:root[data-touch] :is(input, textarea, select, .composer textarea, .chat:not(.new) .composer textarea) { font-size: 16px; } /* Less makes Safari zoom in on it. */
+:root[data-touch] .standline > .icon { width: 44px; height: 44px; }
+:root[data-touch] a[href]:not(p a, li a, td a) { min-height: 44px; display: inline-flex; align-items: center; }
+/* A switch keeps its size and takes 44 px of touch around it. */
+:root[data-touch] .switch { position: relative; }
+:root[data-touch] .switch::before { content: ''; position: absolute; inset: -9px -4px; }
+:root[data-touch] :is(input[type=checkbox], input[type=radio]) { width: 22px; height: 22px; }
+:root[data-touch] label:has(> input:is([type=checkbox], [type=radio])) { min-height: 44px; display: flex; align-items: center; gap: 10px; }
+/* Nothing waits for a pointer. */
+:root[data-touch] :is(.chatrow .dots, .msg.user .icon, .tab[aria-selected=true] .x) { opacity: 1; }
+:root[data-touch] .chatrow .item { padding-right: 48px; }
+:root[data-touch] .chatrow small { display: inline; }
+:root[data-touch] .chatrow .icon { right: 0; }
+:root[data-touch] .tab { height: 44px; touch-action: pan-x; }
+:root[data-touch] .tab .x { width: 44px; height: 44px; }
+:root[data-touch] .tab[aria-selected=true] { min-width: 120px; padding-right: 0; }
+:root[data-touch] .tab[aria-selected=false] .x { display: none; }
+:root[data-touch] :is(.content, .content .scroll, .menu, .palette, #side, #side .scroll) { overscroll-behavior: contain; }
+:root[data-touch] body { overscroll-behavior: none; -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; }
+:root[data-touch] .split::after { opacity: 1; }
+:root[data-touch] .split::before { content: ''; position: absolute; inset: 0; margin: auto; width: 44px; height: 44px; left: 50%; translate: -50%; }
+/* A chosen line, because a number of a line is too small for a finger. */
+.ln.chosen { box-shadow: inset 4px 0 0 var(--primary); background: var(--primary-container); color: var(--on-primary-container); }
+.linebar { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; gap: 2px; margin: 6px 0; padding: 2px 4px 2px 16px; border-radius: var(--r-l); background: var(--surface-container-high); font-family: var(--font); }
+.linebar > span { flex: 1; min-width: 0; font-size: var(--t-small); }
+/* The keys that a screen keyboard does not have. */
+.termkeys { flex: none; display: flex; gap: 4px; padding: 4px 8px; overflow: auto hidden; scrollbar-width: none; background: var(--surface-container); touch-action: pan-x; }
+.termkeys button { flex: none; min-width: 44px; min-height: 44px; padding: 0 10px; display: grid; place-items: center; border-radius: var(--r-s); background: var(--surface-container-highest); font: 560 14px var(--font); }
+.termkeys button[aria-pressed=true] { background: var(--primary); color: var(--on-primary); }
+.termkeys button[aria-pressed=true]:not([data-held])::after { content: ''; width: 16px; height: 2px; margin-top: -10px; background: currentColor; }
+
+/* A tablet, 641 to 1023 px: the sidebar lies over the work. */
+:root[data-screen=tablet] :is(body, body.noside) { grid-template-columns: var(--rail) 0 minmax(0, 1fr); }
+:root[data-screen=tablet] body { --side-now: 320px; }
+:root[data-screen=tablet] body #side { position: absolute; grid-area: auto; z-index: 20; inset: var(--bar) auto 0 var(--rail); width: var(--side-now); background: var(--surface-container); border-radius: 0 var(--r-pane) 0 0; box-shadow: 12px 0 18px -12px #0004; }
+:root[data-screen=tablet] body.noside #side { box-shadow: none; visibility: hidden; }
+/* With the sidebar at the right it comes over the work from there, and the work keeps the middle. */
+:root[data-screen=tablet] :is(body.right, body.right.noside) { grid-template-columns: var(--rail) minmax(0, 1fr) 0; }
+:root[data-screen=tablet] body.right #work { margin-right: 8px; }
+:root[data-screen=tablet] body.right #side { inset: var(--bar) 0 0 auto; border-radius: var(--r-pane) 0 0 0; box-shadow: -12px 0 18px -12px #0004; }
+:root[data-screen=tablet] body.right.noside #side { box-shadow: none; }
+/* A screen keyboard that lies over the page takes none of the work with it. The phone has its own rules. */
+:root[data-keyboard]:not([data-screen=phone]) body { padding-bottom: var(--keyboard, 0px); }
+:root[data-keyboard][data-screen=tablet] body #side { bottom: var(--keyboard, 0px); }
+:root[data-keyboard]:not([data-screen=phone]) dialog.palette { bottom: var(--keyboard, 0px); max-height: calc(100dvh - var(--keyboard, 0px) - 16px); }
+
+/* A title that gets the focus by itself is no button, so it has no ring. */
+h1[tabindex='-1']:focus, h2[tabindex='-1']:focus { outline: none; }
+.approval button[aria-disabled=true] { opacity: .5; cursor: default; }
+dialog[tabindex='-1']:focus { outline: none; }
+.copytext pre { max-height: 55dvh; overflow: auto; font: var(--t-code)/1.5 var(--font-code); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+/* A terminal at the size of another screen scrolls sideways. */
+.termview .screen.foreign { overflow: auto; }
+.termline { flex: none; padding: 4px 12px; color: var(--on-surface-variant); font-size: var(--t-small); }
+/* A finger drags a divider, and it does not scroll the page under it. */
+:root[data-touch] .split { touch-action: none; }
+:root[data-touch] .tab { -webkit-touch-callout: none; user-select: none; }
+.webtext .rowbtn { width: 100%; justify-content: flex-start; text-align: left; }
+:root[data-touch] .composer .chips button { min-width: 44px; }
+/* A box that is ticked takes 44 px of touch around it. */
+:root[data-touch] label.tick:has(> input) { flex: none; justify-content: center; width: 44px; height: 44px; }

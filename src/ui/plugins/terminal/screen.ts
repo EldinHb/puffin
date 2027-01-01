@@ -2,10 +2,15 @@ import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal, type ITheme } from '@xterm/xterm';
-import '@xterm/xterm/css/xterm.css';
+import { savedStore } from '../../lib/saved.ts';
 import type { ColourToken, OtherToken } from '../../theme/tokens.ts';
 
 // The screen of a terminal, without React. The engine has the shell and all that it said.
+
+/** The size of the text as this device chose it, or null for that of the theme. */
+export const textSize = savedStore<number | null>('terminal-size', null, (saved) => (saved === null || (typeof saved === 'number' && saved >= 9 && saved <= 20) ? saved : null));
+/** How many lines can be had as plain text. */
+const COPIED = 1000;
 
 const token = (name: ColourToken | OtherToken) => document.documentElement.style.getPropertyValue(`--${name}`).trim();
 
@@ -60,7 +65,7 @@ export class Screen {
   /** Again after every change of theme. */
   look(isFocused = this.isFocused) {
     this.isFocused = isFocused;
-    this.terminal.options = { theme: coloursOf(isFocused), fontFamily: token('own-font-code'), fontSize: parseFloat(token('t-code')), lineHeight: 1.35 };
+    this.terminal.options = { theme: coloursOf(isFocused), fontFamily: token('own-font-code'), fontSize: textSize.get() ?? parseFloat(token('t-code')), lineHeight: 1.35 };
   }
 
   /** The graphics card draws only what is in view: a page can have few of these at once. */
@@ -85,6 +90,49 @@ export class Screen {
 
   fit() {
     if (this.parent.clientWidth > 0 && this.parent.clientHeight > 0) this.fitting.fit();
+  }
+
+  /** Whether what is shown has another size than there is room for, because somebody else types at that size. */
+  get isForeign() {
+    const fits = this.fitting.proposeDimensions();
+    return !!fits && Number.isFinite(fits.cols) && (fits.cols !== this.terminal.cols || fits.rows !== this.terminal.rows);
+  }
+
+  /** As somebody else sized it. */
+  take({ columns, rows }: { columns: number; rows: number }) {
+    this.terminal.resize(columns, rows);
+  }
+
+  setTextSize(size: number) {
+    textSize.set(Math.min(20, Math.max(9, size)));
+    this.look();
+  }
+
+  get textSize() {
+    return this.terminal.options.fontSize!;
+  }
+
+  /** The last lines as plain text, which a finger can select, unlike the screen itself. */
+  get text() {
+    const buffer = this.terminal.buffer.active;
+    const lines: string[] = [];
+    for (let at = Math.max(0, buffer.length - COPIED); at < buffer.length; at++) {
+      const line = buffer.getLine(at)!;
+      const text = line.translateToString(true);
+      if (line.isWrapped && lines.length) lines[lines.length - 1] += text;
+      else lines.push(text);
+    }
+    return lines.join('\n').replace(/\n+$/, '');
+  }
+
+  paste(text: string) {
+    this.terminal.paste(text);
+  }
+
+  /** What an arrow sends, which a program can ask to be another. */
+  arrow(letter: 'A' | 'B' | 'C' | 'D', control: boolean) {
+    if (control) return `\x1b[1;5${letter}`;
+    return this.terminal.modes.applicationCursorKeysMode ? `\x1bO${letter}` : `\x1b[${letter}`;
   }
 
   get size() {

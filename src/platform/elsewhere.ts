@@ -1,3 +1,4 @@
+import { hostname } from 'node:os';
 import { PRODUCT } from '../protocol/index.ts';
 import { mac } from './mac/index.ts';
 import { copiesWith } from './mac/copies.ts';
@@ -18,6 +19,7 @@ export const elsewhere: EngineHalf & WindowHalf = {
       message: what === 'commands' ? 'Puffin can run this in a sandbox only on macOS. Turn the sandbox off for this project to run it.' : `${PRODUCT} can only seal off the code of a plugin on macOS, so it does not run here.`,
     }),
   },
+  disk: { ...mac.disk, computerName: () => Promise.resolve(hostname().replace(/\..*/, '')) },
   shell: { ...mac.shell, utf8: 'C.UTF-8' },
   desktop: { ...mac.desktop, safe: { ...mac.desktop.safe, isReal: false }, proxySettings: () => '', markDownload: () => Promise.resolve(true), isShiftHeld: () => Promise.resolve(false) },
 };

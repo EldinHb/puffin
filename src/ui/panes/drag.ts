@@ -1,4 +1,6 @@
+import { openMenu, type MenuItem } from '../shell/state.ts';
 import { createStore } from '../lib/store.ts';
+import { screen } from '../theme/screen.ts';
 import { focusTab } from '../lib/focus.ts';
 import { fits, fitsBeside, moveTo, paneById, paneOfTab, panesOf, shownIn, showTab, splitAt, type Edge, type Layout, type Rect } from './tree.ts';
 import { area, currentLayout, setLayout, workspace } from './workspace.ts';
@@ -10,6 +12,8 @@ import { area, currentLayout, setLayout, workspace } from './workspace.ts';
 // The preview then follows. When the tab or the pane under it is gone, the drag ends.
 
 const START_AFTER = 6;
+/** So long a finger rests on a tab before it takes it. */
+const HOLD = 400;
 const STRIP = 42;
 const RIM = 18;
 /** How far from an edge, as a share of the pane, a drop still splits. */
@@ -40,11 +44,15 @@ let end: (() => void) | undefined;
 export const cancelDrag = () => end?.();
 
 /** Call this when the pointer goes down on a tab. A press without a drag shows the tab. */
-export function startDrag(tabId: string, from: PointerEvent) {
+export function startDrag(tabId: string, from: PointerEvent, closeThis: () => void) {
   end?.();
   const { pointerId, clientX, clientY } = from;
   const listening = new AbortController();
   const options = { signal: listening.signal };
+  // A finger that moves at once scrolls the row of tabs. One that rests first takes the tab, or lifts for its menu.
+  let isHeld = from.pointerType !== 'touch';
+  const hold = isHeld ? undefined : setTimeout(() => (isHeld = true), HOLD);
+  const tab = from.target as Element;
 
   const follow = () => {
     const now = drag.get();
@@ -58,6 +66,7 @@ export function startDrag(tabId: string, from: PointerEvent) {
   const unfollow = [workspace.subscribe(follow), area.subscribe(follow)];
   end = () => {
     listening.abort();
+    clearTimeout(hold);
     for (const stop of unfollow) stop();
     end = undefined;
     document.body.classList.remove('dragging');
@@ -68,6 +77,7 @@ export function startDrag(tabId: string, from: PointerEvent) {
     if (!event.buttons) return end?.(); // It was let go where we could not see it.
     if (!isDragging()) {
       if (Math.hypot(event.clientX - clientX, event.clientY - clientY) < START_AFTER) return;
+      if (!isHeld) return end?.();
       document.body.classList.add('dragging');
       setLayout(showTab(currentLayout(), tabId));
     }
@@ -79,13 +89,33 @@ export function startDrag(tabId: string, from: PointerEvent) {
     const drop = drag.get()?.drop;
     end?.();
     const layout = currentLayout();
-    if (!wasDragged) setLayout(showTab(layout, tabId));
+    if (!wasDragged && from.pointerType === 'touch' && isHeld) moveMenu(tabId, tab.closest<HTMLElement>('.tab')!, closeThis);
+    else if (!wasDragged) setLayout(showTab(layout, tabId));
     else if (drop) setLayout(drop.edge ? splitAt(layout, drop.target, drop.edge, tabId) : moveTo(layout, drop.target, tabId, drop.index));
     focusTab();
   };
   document.addEventListener('pointermove', move, options);
   document.addEventListener('pointerup', drop, options);
   document.addEventListener('pointercancel', () => end?.(), options);
+  // Or the browser takes the move for a scroll of its own, and the drag ends.
+  document.addEventListener('touchmove', (event) => isHeld && event.preventDefault(), { ...options, passive: false });
+}
+
+/** Where a tab can go without dragging it. */
+function moveMenu(tabId: string, anchor: HTMLElement, closeThis: () => void) {
+  const layout = currentLayout();
+  const from = paneOfTab(layout, tabId);
+  if (!from) return;
+  const other = panesOf(layout.root).find(({ id }) => id !== from.id);
+  const split = (text: string, edge: Edge): MenuItem => ({
+    text,
+    cannot: from.tabs.length === 1 ? 'There is only one tab in this pane.' : fits(shownIn(layout, area.get()).panes.get(from.id)!, edge) ? null : 'This pane is too small to split.',
+    run: () => setLayout(splitAt(currentLayout(), from.id, edge, tabId)),
+  });
+  openMenu(anchor, 'Move this tab', [
+    ...(other ? [{ text: 'To the other pane', run: () => setLayout(moveTo(currentLayout(), other.id, tabId)) }] : [split('To the right', 'right'), split('Below', 'bottom')]),
+    { text: 'Close this tab', icon: 'close', run: closeThis },
+  ]);
 }
 
 function findDrop(tabId: string, clientX: number, clientY: number): Drop | null {
@@ -110,7 +140,8 @@ function findDrop(tabId: string, clientX: number, clientY: number): Drop | null 
     const edge = x < RIM ? 'left' : x > size.w - RIM ? 'right' : y > size.h - RIM ? 'bottom' : null;
     if (edge && fitsBeside(layout, size, edge) && !(isAlone && isAlreadyThere(layout, target, edge))) return { target: 'root', edge, rect: part(whole, edge, 1 / 3) };
   }
-  if (isAlone) return null;
+  // A tablet has room for two panes at most.
+  if (isAlone || (screen.get().kind === 'tablet' && panes.size > 1)) return target === from.id ? null : { target, rect };
   const distances: [Edge, number][] = [
     ['left', (x - rect.x) / rect.w],
     ['right', (rect.x + rect.w - x) / rect.w],

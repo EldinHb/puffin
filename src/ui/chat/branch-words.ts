@@ -1,5 +1,6 @@
 import { visible, type BranchesOf, type Chat, type ChatBranch } from '../../protocol/index.ts';
 import { plural } from '../lib/text.ts';
+import { theComputer } from '../lib/here.ts';
 
 // The branches of a chat and what is said about them, the same at the message box, in the list of chats and in the panel.
 
@@ -110,7 +111,7 @@ const upper = (text: string) => text[0]!.toUpperCase() + text.slice(1);
 export function mostAbout(branch: BranchNow): string | null {
   const { isCurrent, pull, state, toPush, remote } = branch;
   if (hasMerged(branch)) return !isCurrent ? 'Merged, so nothing more goes into it' : branch.isHeld ? 'Merged. The chat stays on it while other work of it is not merged' : 'Merged. A new message starts a new branch';
-  if (state === 'gone') return 'Not on this computer any more';
+  if (state === 'gone') return `Not on ${theComputer()} any more`;
   if (pull?.state === 'closed') return isCurrent ? 'Closed. Start something separate, or open it again on GitHub' : 'Closed, so nothing more goes into it';
   if (state === 'behind') return `${upper(remote ?? 'the remote')} has newer commits`;
   if (state === 'diverged') return `Has other commits here than on ${remote ?? 'the remote'}`;
@@ -121,7 +122,7 @@ export function mostAbout(branch: BranchNow): string | null {
 /** For a card, where there is room. */
 export function saidInFull(branch: BranchNow): string | null {
   const { pull, state } = branch;
-  if (state === 'gone' && pull?.state === 'closed' && !branch.isMerged) return `Not on this computer any more. Pull request ${pull.number} is closed`;
+  if (state === 'gone' && pull?.state === 'closed' && !branch.isMerged) return `Not on ${theComputer()} any more. Pull request ${pull.number} is closed`;
   return mostAbout(branch) ?? (pull ? (pull.state === 'unknown' ? `Pull request ${pull.number}` : `Pull request ${pull.number} is ${pull.state}`) : null);
 }
 

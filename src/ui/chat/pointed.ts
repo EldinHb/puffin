@@ -1,11 +1,11 @@
 import { Pointed } from '../../protocol/index.ts';
 import { isRecord } from '../lib/check.ts';
-import { savedStore } from '../lib/saved.ts';
+import { sharedStore } from '../lib/saved.ts';
 import { showSnack } from '../shell/state.ts';
 
 // What the user pointed at in the browser, and did not send yet. It belongs to the draft with the same key.
 
-export const points = savedStore<Record<string, Pointed>>('points', {}, (saved) =>
+export const points = sharedStore<Record<string, Pointed>>('points', {}, (saved) =>
   isRecord(saved) ? Object.fromEntries(Object.entries(saved).flatMap(([key, one]) => { const { data } = Pointed.safeParse(one); return data ? [[key, data]] : []; })) : null,
 );
 

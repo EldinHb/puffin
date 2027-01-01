@@ -165,6 +165,7 @@ test('the card in the chat goes from ready to merged to a branch that is gone, a
   const { page, view } = garden;
   file(garden, 'github-approved-words');
   await watch(garden, 'Open the roof when it is warm');
+  await expect(view).toContainText('Pushed and answered 1 comment', { timeout: 30_000 }); // Until then the agent is at it.
   // Watching it opens a chat of its own, which has the card.
   const card = view.locator('.pullcard');
   const merge = view.getByRole('button', { name: 'Merge pull request 52', exact: true });
@@ -248,6 +249,7 @@ test('merged another way with the branch deleted, the card says both, that the w
   const { page, view } = garden;
   file(garden, 'github-approved-words');
   await watch(garden, 'Open the roof when it is warm');
+  await expect(view).toContainText('Pushed and answered 1 comment', { timeout: 30_000 }); // Until then the agent is at it.
   const card = view.locator('.pullcard');
   await expect(card).toContainText('Pull request 52: ready to merge', { timeout: 30_000 });
   await card.getByRole('button', { name: /How pull request 52 goes in/ }).click();

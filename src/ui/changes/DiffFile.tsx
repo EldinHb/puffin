@@ -8,6 +8,9 @@ import { useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { useProblem } from '../lib/problems.ts';
 import { canRunText } from '../lib/text.ts';
+import { drawNow } from '../lib/focus.ts';
+import { createStore, useStore } from '../lib/store.ts';
+import { screen } from '../theme/screen.ts';
 import { blocksOf, compare, linesOf, type Row } from './lines.ts';
 
 /** True from the moment an element comes near what is in view. */
@@ -30,6 +33,8 @@ export interface LineAct {
   /** Such as "Say something about". The number of the line follows. */
   name: string;
   tip: string;
+  /** What the bar under a chosen line says, on a touch screen. */
+  bar: string;
   run: (line: number, text: string, isRemoved: boolean) => void;
 }
 
@@ -132,6 +137,9 @@ interface LinesProps {
 
 const NONE: ReadonlySet<number> = new Set();
 
+/** On a touch screen, where a number of a line is too small for a finger: the line that was tapped. One at a time, over all files. */
+const chosenLine = createStore<{ of: object; row: number } | null>(null);
+
 function Lines({ diff, path, canRun, onLine, scroller }: LinesProps) {
   const [opened, setOpened] = useState(NONE);
   const text = useMemo(() => ({ before: linesOf(diff.before), after: linesOf(diff.after) }), [diff]);
@@ -140,13 +148,31 @@ function Lines({ diff, path, canRun, onLine, scroller }: LinesProps) {
   const blocks = useMemo(() => blocksOf(rows, opened), [rows, opened]);
   const firstChange = useMemo(() => rows.findIndex(({ kind }) => kind !== 'same'), [rows]);
 
+  const isTouch = useStore(screen, (now) => now.isTouch);
+  const chosen = useStore(chosenLine, (now) => (now?.of === diff ? now.row : -1));
+
   if (firstChange === -1 && canRun !== undefined) return <p className="dim">{canRunText(canRun)}. What is in it did not change.</p>;
   if (firstChange === -1) return <p className="dim">{rows.length ? 'No words changed, only something you cannot see, such as line ends.' : 'This file is empty.'}</p>;
 
+  const act = (row: Row) => onLine?.run((row.after ?? row.before!) + 1, row.after === null ? text.before[row.before!]! : text.after[row.after]!, row.kind === 'removed');
   const onClick = (event: MouseEvent) => {
+    if (isTouch && onLine) {
+      // A long press selects text, and that is all it does.
+      const at = (event.target as Element).closest<HTMLElement>('.ln')?.dataset.row;
+      if (at && getSelection()!.isCollapsed) chosenLine.set({ of: diff, row: Number(at) });
+      return;
+    }
     const at = (event.target as Element).closest<HTMLElement>('.no')?.dataset.row;
     const row = at && rows[Number(at)];
-    if (row) onLine?.run((row.after ?? row.before!) + 1, row.after === null ? text.before[row.before!]! : text.after[row.after]!, row.kind === 'removed');
+    if (row) act(row);
+  };
+  // To the line beside it, which may be out of sight.
+  const move = (step: number) => {
+    const next = chosen + step;
+    if (!rows[next]) return;
+    chosenLine.set({ of: diff, row: next });
+    drawNow();
+    document.querySelector('.ln.chosen')?.scrollIntoView({ block: 'nearest' });
   };
   // One stop for Tab; the arrows go from line to line.
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -159,7 +185,9 @@ function Lines({ diff, path, canRun, onLine, scroller }: LinesProps) {
     next?.scrollIntoView({ block: 'nearest' });
   };
 
+  const at = rows[chosen];
   return (
+    <>
     <div className="lines" onClick={onClick} onKeyDown={onKeyDown}>
       {blocks.map(({ isFold, from, to }, index) =>
         isFold ? (
@@ -167,10 +195,37 @@ function Lines({ diff, path, canRun, onLine, scroller }: LinesProps) {
             {to - from} lines the same
           </button>
         ) : (
-          <RowBlock key={from} rows={rows} from={from} to={to} pieces={pieces} firstChange={firstChange} atOnce={index < 2} name={onLine?.name} tip={onLine?.tip} scroller={scroller} />
+          <RowBlock key={from} rows={rows} from={from} to={to} chosen={chosen >= from && chosen < to ? chosen : -1} pieces={pieces} firstChange={firstChange} atOnce={index < 2} name={onLine?.name} tip={onLine?.tip} scroller={scroller} />
         ),
       )}
     </div>
+    {at && onLine && (
+      <div className="linebar" role="toolbar" aria-label="The chosen line">
+        <span role="status">
+          {at.kind === 'removed' ? 'Old line' : 'Line'} {(at.after ?? at.before!) + 1}
+        </span>
+        <button type="button" className="icon" aria-label="Line before" disabled={chosen === 0} onClick={() => move(-1)}>
+          <Icon name="arrow_upward" />
+        </button>
+        <button type="button" className="icon" aria-label="Next line" disabled={chosen === rows.length - 1} onClick={() => move(1)}>
+          <Icon name="arrow_downward" />
+        </button>
+        <button
+          type="button"
+          className="tonal"
+          onClick={() => {
+            chosenLine.set(null);
+            act(at);
+          }}
+        >
+          {onLine.bar}
+        </button>
+        <button type="button" className="icon" aria-label="Choose no line" onClick={() => chosenLine.set(null)}>
+          <Icon name="close" />
+        </button>
+      </div>
+    )}
+    </>
   );
 }
 
@@ -185,11 +240,13 @@ interface RowBlockProps {
   name: string | undefined;
   tip: string | undefined;
   scroller: RefObject<HTMLDivElement | null>;
+  /** The row of this block that is chosen, or -1. */
+  chosen: number;
 }
 
 const SIGNS = { same: '', added: '+', removed: '−' };
 
-const RowBlock = memo(function RowBlock({ rows, from, to, pieces, firstChange, atOnce, name, tip, scroller }: RowBlockProps) {
+const RowBlock = memo(function RowBlock({ rows, from, to, pieces, firstChange, atOnce, name, tip, scroller, chosen }: RowBlockProps) {
   const block = useRef<HTMLDivElement>(null);
   const isNear = useIsNear(block, scroller, atOnce);
   if (!isNear) return <div ref={block} style={{ height: `${(to - from) * LINE}em` }} />;
@@ -199,7 +256,7 @@ const RowBlock = memo(function RowBlock({ rows, from, to, pieces, firstChange, a
         const line = (after ?? before!) + 1;
         const at = from + index;
         return (
-          <div key={at} className={`ln ${kind}`}>
+          <div key={at} className={`ln ${kind}${at === chosen ? ' chosen' : ''}`} data-row={at}>
             {name ? (
               <button type="button" className="no" data-row={at} tabIndex={at === firstChange ? 0 : -1} aria-label={`${name} ${kind === 'removed' ? 'old ' : ''}line ${line}`} data-tip={tip}>
                 {line}

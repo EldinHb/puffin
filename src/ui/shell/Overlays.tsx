@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { fileSize, type LowRoom, type Problem } from '../../protocol/index.ts';
 import { useEngine } from '../client.ts';
+import { FileView } from '../chat/FileView.tsx';
+import { viewing } from '../chat/files.ts';
 import { Palette } from '../commands/Palette.tsx';
 import { paneKeysOf } from '../commands/keys.ts';
 import { Boundary } from '../components/Boundary.tsx';
@@ -12,12 +14,20 @@ import { focusInside, focusTab } from '../lib/focus.ts';
 import { enter } from '../lib/motion.ts';
 import { useStore } from '../lib/store.ts';
 import { cx, plural } from '../lib/text.ts';
+import { AwayLine, RemoteOff, WhichMac } from './Afar.tsx';
+import { OtherDialogs } from '../remote/OtherDialogs.tsx';
+import { asked as otherAsked } from '../remote/others.ts';
+import { PhoneBar } from './Phone.tsx';
+import { useTabTitle } from './Afar.tsx';
+import { useIsPhone } from '../theme/screen.ts';
+import { Folders } from './Folders.tsx';
+import { folderAsk } from './folders.ts';
 import { LinkPicker } from '../plugins/git/LinkPicker.tsx';
 import { choosing } from '../plugins/git/linking.ts';
 import { useCopy } from './copy.ts';
 import { ProjectRemoval } from './ProjectRemoval.tsx';
 import { Removal } from './Removal.tsx';
-import { closeMenu, holdSnack, kept, knowsLowRoom, leavingProject, menu, paletteOpen, paneKeys, removal, showSnack, snack, spoken, undo, type Kept } from './state.ts';
+import { closeMenu, holdSnack, kept, knowsLowRoom, leavingProject, menu, paletteOpen, paneKeys, removal, say, showSnack, snack, spoken, undo, type Kept } from './state.ts';
 
 /** Everything that floats over the window, in a tree of its own. */
 export function Overlays() {
@@ -37,6 +47,9 @@ function CloseAll({ onDone }: { onDone: () => void }) {
     removal.set(null);
     leavingProject.set(null);
     choosing.set(null);
+    viewing.set(null);
+    otherAsked.set(null);
+    folderAsk.get()?.done(null);
     snack.set(null);
     const timer = setTimeout(onDone, 500);
     return () => clearTimeout(timer);
@@ -52,6 +65,8 @@ function All() {
   const leaving = useStore(leavingProject);
   const linking = useStore(choosing);
   const text = useStore(spoken);
+  const file = useStore(viewing);
+  const folder = useStore(folderAsk);
   return (
     <>
       <Snack />
@@ -61,7 +76,11 @@ function All() {
       {asked && <Removal key={asked.chatId} {...asked} />}
       {leaving && <ProjectRemoval key={leaving.projectId} {...leaving} />}
       {linking && <LinkPicker tabId={linking.tabId} draftKey={linking.key} repositoryIds={linking.repositoryIds} />}
+      {file && <FileView key={file.id} file={file} />}
+      {folder && <Folders {...folder} />}
+      <OtherDialogs />
       <Tip />
+      {window.puffin.afar && <RemoteOff />}
       <div className="sr" aria-live="polite">
         {text}
       </div>
@@ -75,6 +94,7 @@ const NEARLY_ALL = 90;
 function Menu() {
   const element = useRef<HTMLDivElement>(null);
   const [{ anchor, at, isAnswer, label, items: given }] = useState(() => menu.get()!);
+  const isPhone = useIsPhone();
   useEngine(({ agents }) => agents);
   const items = typeof given === 'function' ? given() : given;
 
@@ -123,6 +143,8 @@ function Menu() {
   const hasChecks = items.some((item) => 'checked' in item);
   return (
     <div ref={element} className="menu" data-answers={isAnswer} role="menu" aria-label={label} onKeyDown={onKeyDown}>
+      {/* On a phone it comes from below, away from what it is about, so it says so itself. */}
+      {isPhone && <h2>{label}</h2>}
       {items.map((item, index) => {
         if ('head' in item) {
           return (
@@ -132,7 +154,7 @@ function Menu() {
           );
         }
         const isChoice = item.checked !== undefined;
-        return (
+        const button = (
           <button
             key={item.id ?? index}
             type="button"
@@ -160,9 +182,34 @@ function Menu() {
               ))}
             </span>
             {item.icon && item.checked && <Icon name="check" />}
+            {item.count !== undefined && <span className="badge">{item.count}</span>}
           </button>
         );
+        if (!item.shut) return button;
+        return (
+          <div key={item.id ?? index} className="menurow" role="none">
+            {button}
+            <button
+              type="button"
+              className="shut"
+              tabIndex={-1}
+              role="menuitem"
+              aria-label={`Close ${item.text}`}
+              onClick={() => {
+                closeMenu({ focusBack: true });
+                item.shut!();
+              }}
+            >
+              <Icon name="close" />
+            </button>
+          </div>
+        );
       })}
+      {isPhone && (
+        <button type="button" className="cancel" tabIndex={-1} role="menuitem" onClick={() => closeMenu({ focusBack: true })}>
+          Cancel
+        </button>
+      )}
     </div>
   );
 }
@@ -187,10 +234,12 @@ function Snack() {
           type="button"
           onClick={() => {
             focusTab(); // The button goes away.
-            undo(last.undo!);
+            if (!last.undo!.label) return undo(last.undo!);
+            snack.set(null);
+            last.undo!.run();
           }}
         >
-          Undo
+          {last.undo.label ?? 'Undo'}
         </button>
       )}
     </div>
@@ -307,8 +356,15 @@ function Tip() {
 const isCut = (element: HTMLElement) => [...element.querySelectorAll('span')].some((one) => one.scrollWidth > one.clientWidth);
 
 const TELL_AFTER = 800;
+/** A phone that comes out of a pocket needs a moment, and that is not worth a word. */
+const TELL_AFTER_AFAR = 2000;
 
 /** Says in the title bar that the connection is lost, or that the engine hangs. Short gaps are not worth a word. Else, what is kept there. */
+function PhoneTop() {
+  useTabTitle();
+  return <PhoneBar />;
+}
+
 export function Connection() {
   const isCovered = useStore(snack, (now) => now !== null);
   const hasPaneKeys = useStore(paneKeys);
@@ -320,15 +376,28 @@ export function Connection() {
   const isOnline = useEngine((state) => state.connection === 'online');
   const isKnown = useStore(knowsLowRoom);
   const [isShown, setShown] = useState(false);
+  const isAfar = Boolean(window.puffin.afar);
+  /** Whether a screen reader heard that the connection was gone, so that it also hears that it is back. */
+  const wasTold = useRef(false);
 
   useEffect(() => {
-    if (!isOffline) return;
-    const timer = setTimeout(() => setShown(true), TELL_AFTER);
+    if (!isOffline) {
+      if (wasTold.current) say('Connected again');
+      wasTold.current = false;
+      return;
+    }
+    const timer = setTimeout(
+      () => {
+        wasTold.current = isAfar;
+        setShown(true);
+      },
+      isAfar ? TELL_AFTER_AFAR : TELL_AFTER,
+    );
     return () => {
       clearTimeout(timer);
       setShown(false);
     };
-  }, [isOffline]);
+  }, [isOffline, isAfar]);
 
   useEffect(() => {
     if (isOnline && !lowRoom) knowsLowRoom.set(false);
@@ -336,18 +405,24 @@ export function Connection() {
 
   const text = problem ? [problem.message, problem.fix].filter(Boolean).join(' ') : 'The connection to the engine is lost. Puffin restores it by itself.';
   const look = cx('connection', (isCovered || hasPaneKeys) && 'covered');
+  const isPhone = useIsPhone();
   return (
-    <div role="status">
-      {!isShown && damaged && <KeptFile look={look} {...damaged} />}
-      {!isShown && !damaged && lowRoom && !isKnown && <LittleRoom look={look} {...lowRoom} />}
-      {isShown && (
-        <p className={look} data-tip={text}>
-          <Icon name="cloud_off" />
-          <span>{text}</span>
-          <Remedy problem={problem} look="text" />
-        </p>
-      )}
-    </div>
+    <>
+      {isPhone && <PhoneTop />}
+      <div role="status">
+        {!isShown && damaged && <KeptFile look={look} {...damaged} />}
+        {!isShown && !damaged && lowRoom && !isKnown && <LittleRoom look={look} {...lowRoom} />}
+        {isShown && isAfar && problem?.code !== 'remote-off' && <AwayLine look={look} problem={problem} />}
+        {isShown && !isAfar && (
+          <p className={look} data-tip={text}>
+            <Icon name="cloud_off" />
+            <span>{text}</span>
+            <Remedy problem={problem} look="text" />
+          </p>
+        )}
+      </div>
+      {isAfar && !isPhone && <WhichMac />}
+    </>
   );
 }
 
@@ -412,6 +487,7 @@ function KeptFile({ look, text, path }: Kept & { look: string }) {
 /** The button for the problems that only the user can end. */
 function Remedy({ problem, look }: { problem: Problem | null; look: 'text' | 'filled' }) {
   const [isBusy, setBusy] = useState(false);
+  if (!window.puffin.here.repair) return null;
   const act = (work: () => Promise<unknown>) => () => {
     setBusy(true);
     void work().finally(() => setBusy(false));
@@ -455,6 +531,14 @@ export function Starting() {
     return () => clearTimeout(timer);
   }, []);
   if (!isSlow && !problem) return null;
+  if (window.puffin.afar) {
+    return (
+      <div className="empty starting" role="status">
+        {problem?.code === 'remote-off' ? <RemoteOff /> : <AwayLine look="connection" problem={problem} />}
+        <Snack />
+      </div>
+    );
+  }
   return (
     <div className="empty starting" role="status">
       <h2>{problem?.message ?? 'Starting'}</h2>

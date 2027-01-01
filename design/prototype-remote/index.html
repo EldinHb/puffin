@@ -1,0 +1,55 @@
+<!doctype html>
+<!-- A throwaway sketch, of design/remote.md. Not production code. This page only holds the frames; app.html is the sketch itself and also opens alone, such as on a phone. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Prototype: Puffin from afar</title>
+<style>
+  body { margin: 0; height: 100vh; display: grid; grid-template-columns: 270px 1fr; font: 14px/1.45 system-ui, sans-serif; color: #1b2b2f; background: #d4dfe2; }
+  nav { overflow: auto; padding: 14px; background: #f2f7f8; }
+  h1 { font-size: 16px; margin: 0 0 8px; } h2 { font-size: 12px; margin: 14px 0 2px; color: #4d6065; }
+  nav a { display: block; padding: 5px 10px; border-radius: 8px; color: inherit; text-decoration: none; }
+  nav a:hover { background: #dde8eb; } nav a[aria-current] { background: #006877; color: #fff; }
+  main { display: grid; grid-template-rows: auto 1fr; min-width: 0; min-height: 0; }
+  #sizes { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; }
+  #sizes button { border: 1px solid #6a7a7e; border-radius: 99px; background: none; padding: 4px 12px; font: inherit; cursor: pointer; }
+  #sizes button[aria-pressed=true] { background: #1b2b2f; color: #fff; }
+  #stage { overflow: auto; display: grid; place-items: safe center; padding: 16px; }
+  iframe { border: 0; border-radius: 18px; box-shadow: 0 8px 40px #0004; background: #fff; }
+  :focus-visible { outline: 2px solid #006877; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<nav aria-label="Screens"><h1>Puffin from afar</h1><div id="screens"></div></nav>
+<main>
+  <div id="sizes" role="group" aria-label="Size"></div>
+  <div id="stage"><iframe id="frame" title="The sketch"></iframe></div>
+</main>
+<script src="data.js"></script>
+<script>
+const SIZES = [['Phone, smallest', 320, 568], ['Phone', 390, 760], ['Phone, turned', 844, 390], ['Tablet', 820, 1100], ['Tablet, turned', 1180, 800], ['Window', 1280, 800]];
+const of = new URLSearchParams(location.hash.slice(1));
+const now = { screen: Number(of.get('screen') ?? 0), size: of.has('size') ? Number(of.get('size')) : null, mode: of.get('mode') ?? 'light' };
+function draw() {
+  const [, , usual] = SCREENS[now.screen];
+  const at = now.size ?? (usual === 'phone' ? 1 : 5);
+  const [, width, height] = SIZES[at];
+  document.querySelector('#screens').innerHTML = SCREENS.map(([name, group], i) => `${group === SCREENS[i - 1]?.[1] ? '' : `<h2>${group}</h2>`}<a href="#screen=${i}" data-screen="${i}" ${i === now.screen ? 'aria-current="page"' : ''}>${name}</a>`).join('');
+  document.querySelector('#sizes').innerHTML = SIZES.map(([name, w, h], i) => `<button data-size="${i}" aria-pressed="${i === at}">${name}, ${w} × ${h}</button>`).join('') + `<button data-mode aria-pressed="${now.mode === 'dark'}">Dark</button>`;
+  const frame = document.querySelector('#frame');
+  Object.assign(frame, { width, height });
+  frame.src = `app.html?screen=${now.screen}&mode=${now.mode}${at < 5 ? '&touch=1' : ''}`;
+}
+document.addEventListener('click', (event) => {
+  const { screen, size, mode } = event.target.dataset;
+  if (screen !== undefined) { event.preventDefault(); now.screen = Number(screen); now.size = null; }
+  else if (size !== undefined) now.size = Number(size);
+  else if (mode !== undefined) now.mode = now.mode === 'dark' ? 'light' : 'dark';
+  else return;
+  draw();
+});
+draw();
+</script>
+</body>
+</html>

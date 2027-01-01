@@ -6,7 +6,7 @@ import { onBack } from '../../client.ts';
 import { isRecord } from '../../lib/check.ts';
 import { drawNow } from '../../lib/focus.ts';
 import { isOver } from '../../lib/problems.ts';
-import { savedStore } from '../../lib/saved.ts';
+import { sharedStore } from '../../lib/saved.ts';
 import { createStore, useStore } from '../../lib/store.ts';
 import { plural } from '../../lib/text.ts';
 import { openTab } from '../../panes/workspace.ts';
@@ -139,7 +139,7 @@ export function openDiff(repositoryId: string, path?: string) {
 // ---- Commit ----
 
 /** What the user wrote for the next commit, by repository. */
-export const messages = savedStore<Record<string, string>>('git-messages', {}, (saved) =>
+export const messages = sharedStore<Record<string, string>>('git-messages', {}, (saved) =>
   isRecord(saved) ? Object.fromEntries(Object.entries(saved).filter((one): one is [string, string] => typeof one[1] === 'string')) : null,
 );
 export const write = (repositoryId: string, text: string) => messages.set((all) => ({ ...all, [repositoryId]: text }));

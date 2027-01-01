@@ -1,3 +1,4 @@
+import { screen } from '../theme/screen.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent, useId } from 'react';
 import { holdupOf, repositoriesOf, sourcesOf, waitsForOwnTurn, waitsForUser, type Agent, type AgentModel, type ChatState, type Holdup, type ProjectRepository, type RoundItem, type WaitingMessage, WHEN_SPECIALISTS, WITH_SPECIALISTS, withSpecialistsOf, type WithSpecialists } from '../../protocol/index.ts';
 import { engineState, request, useEngine } from '../client.ts';
@@ -74,7 +75,10 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
       void sendDraft(key);
       onSend();
     }
-    box.current?.focus();
+    // A screen keyboard goes away once the message is sent, and does not come by itself.
+    const { isTouch, isKeyboard } = screen.get();
+    if (isKeyboard) box.current?.blur();
+    else if (!isTouch || document.activeElement === box.current) box.current?.focus();
   };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== 'Enter') typesNow();
@@ -87,6 +91,8 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
     }
     if (event.key === 'z' && event.metaKey && !event.shiftKey && undoPaste(key)) return event.preventDefault();
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+    // A screen keyboard has no Shift and Enter: there Enter is a new line, and Send sends.
+    if (screen.get().isKeyboard) return;
     event.preventDefault();
     submit();
   };

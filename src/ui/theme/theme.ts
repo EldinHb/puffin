@@ -7,7 +7,9 @@ import { arrangement, layoutNow, ownLayout } from './arrangement.ts';
 import { coloursOf as coloursIn, type LookColours } from './colour.ts';
 import { spaced } from './layout.ts';
 import { partRules } from './parts.ts';
-import { tokensOf } from './tokens.ts';
+import { screen } from './screen.ts';
+import { tokensOf, type OtherToken } from './tokens.ts';
+import { isDrawnHere } from '../plugins/registry.ts';
 
 export const MODES = ['light', 'dark', 'system'] as const;
 export type Mode = (typeof MODES)[number];
@@ -67,7 +69,10 @@ export interface ThemeChoice {
 
 export const themesOf = (plugins: Plugin[]): ThemeChoice[] => [
   { id: STANDARD, name: PRODUCT, about: 'Round, soft and springy', theme: null, layout: null },
-  ...plugins.flatMap(({ id, isOn, manifest: { name, description, theme, layout } }) => (isOn && (theme || layout) ? [{ id, name, about: description, theme: theme ?? null, layout: layout ?? null }] : [])),
+  ...plugins.flatMap((plugin) => {
+    const { id, isOn, manifest: { name, description, theme, layout } } = plugin;
+    return isOn && isDrawnHere(plugin) && (theme || layout) ? [{ id, name, about: description, theme: theme ?? null, layout: layout ?? null }] : [];
+  }),
 ];
 
 /** The theme in use. Kept for the next start, because the window is drawn before the engine says which there are. */
@@ -126,6 +131,16 @@ export function coloursNow(isDark: boolean): { colours: LookColours; moved: numb
 
 export const coloursOf = (theme: Theme | null, seed: string, isDark: boolean) => coloursIn(theme, seed, isDark, prefersContrast.matches);
 
+/** The sizes that a finger and a small screen need. A theme or a density can ask for more, never for less. */
+function forScreen<T extends Record<OtherToken, string>>(tokens: T): T {
+  const { kind, isTouch } = screen.get();
+  if (!isTouch) return tokens;
+  const least = (size: string, px: number) => `${Math.max(px, parseFloat(size))}px`;
+  const touch = { ...tokens, ctl: least(tokens.ctl, 44), row: least(tokens.row, 48) };
+  if (kind !== 'phone') return touch;
+  return { ...touch, 't-title': least(tokens['t-title'], 22), 't-head': least(tokens['t-head'], 17), 't-body': least(tokens['t-body'], 16), 't-small': least(tokens['t-small'], 14), 't-code': least(tokens['t-code'], 13), pad: '14px', 'r-pane': '0px' };
+}
+
 function apply() {
   const { mode } = appearance.get();
   const theme = themeNow.get();
@@ -133,7 +148,7 @@ function apply() {
   const { colours, moved } = coloursNow(isDark);
   const { density, sidebar } = arrangement();
   const root = document.documentElement;
-  for (const [token, value] of Object.entries({ ...spaced(tokensOf(theme), density), ...colours })) root.style.setProperty(`--${token}`, value);
+  for (const [token, value] of Object.entries({ ...forScreen(spaced(tokensOf(theme), density)), ...colours })) root.style.setProperty(`--${token}`, value);
   document.body.classList.toggle('right', sidebar === 'right');
   root.style.colorScheme = isDark ? 'dark' : 'light';
   const rules = theme ? partRules(theme) : '';
@@ -149,6 +164,7 @@ export function followAppearance() {
   if (window.puffin.bare) for (const store of [themeNow, layoutNow]) store.set(null); // The one that was kept can be what went wrong. It is chosen still.
   findTheme();
   apply();
+  screen.subscribe(apply);
   appearance.subscribe(() => {
     findTheme();
     apply();

@@ -1,13 +1,13 @@
 import { answeredBy, type ChatState } from '../../protocol/index.ts';
 import { engineState } from '../client.ts';
 import { isTextRecord } from '../lib/check.ts';
-import { savedStore } from '../lib/saved.ts';
+import { sharedStore } from '../lib/saved.ts';
 
 // Which question the words in a reply box answer. Only the one that the box asked for when the first words came in it,
 // also when those were pasted or are a prompt: what was there before the question was not about it, and waits as any other message.
 
 /** By chat, the question that the box asked for when its draft began. */
-const answers = savedStore<Record<string, string>>('answers-to', {}, (saved) => (isTextRecord(saved) ? saved : null));
+const answers = sharedStore<Record<string, string>>('answers-to', {}, (saved) => (isTextRecord(saved) ? saved : null));
 
 /** What an agent that has a turn can stand still for. */
 export const ofLastTurn = ({ turns, items }: ChatState) => {

@@ -38,6 +38,8 @@ interface Child {
 }
 
 export interface Processes {
+  /** To start a program in a group of its own, so that `end` reaches all that it started. */
+  ownGroup: { detached: boolean };
   /**
    * The same program, held back: it does nothing until it can read a line on pipe 3, and leaves when that closes before.
    * With `isWatched` the shell that began it stays until that pipe closes, or gives a second line, and says its exit code on pipe 4.
@@ -83,6 +85,8 @@ export interface Listener {
 }
 
 export interface Ports {
+  /** The address at which only this computer reaches a port. */
+  local: string;
   /** From and up to which one the system gives when nobody asks for a certain one. */
   given: [from: number, to: number];
   /** By port, what has it open now. Not what another user of this computer runs. Fails when it cannot look: that is another answer than none. */
@@ -190,6 +194,8 @@ interface Numbered {
 export type FileId = number;
 
 export interface Disk {
+  /** What the user calls this computer. */
+  computerName(): Promise<string>;
   /** For names of files that others must not have. */
   userId: number;
   isMine(stat: Owned): boolean;
@@ -218,6 +224,8 @@ export interface Disk {
   ofUser: string[];
   /** Where programs put what nobody misses. The first is as the system itself names it. */
   temporary: string[];
+  /** In the home folder: before a program may look in there, the system asks the user at the screen, and the program stands still until the answer. */
+  asksFirst: string[];
   /** Where people keep keys, from their home folder. */
   keyPlaces: string[];
   /** How a user gives themselves a right that a folder lacks. */
@@ -245,7 +253,22 @@ export interface Pictures {
   openPdf(path: string, room: string, to: { text: string; page: string; most: number; size: number }): Promise<{ pages?: number; hasText?: boolean; letters?: number }>;
 }
 
+/** The program with which the user's own devices reach each other. */
+export interface Tailscale {
+  /** Where the app has its program, beside what is on the path. */
+  places(): string[];
+  /** So that the program of the app does what a command says, and does not open its window. */
+  env: Record<string, string>;
+}
+
+/** The Puffin app on this computer, for somebody who is not there. */
+export interface Opener {
+  /** Opens the app of which this is the program, behind what the user does there, with this in its environment. Null when the program belongs to no app. */
+  open(program: string, env: Record<string, string>): Start | null;
+}
+
 export interface EngineHalf {
+  opener: Opener;
   processes: Processes;
   ports: Ports;
   copies: Copies;
@@ -253,6 +276,7 @@ export interface EngineHalf {
   shell: Shell;
   disk: Disk;
   pictures: Pictures;
+  tailscale: Tailscale;
 }
 
 // The window's half.

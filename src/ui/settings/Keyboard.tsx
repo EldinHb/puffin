@@ -30,7 +30,7 @@ export function Keyboard() {
             <th colSpan={2}>Everywhere</th>
           </tr>
           <Row does="Find anything" keys={PALETTE_KEY} />
-          {WINDOW_KEYS.map(({ does, keys }) => (
+          {WINDOW_KEYS.filter(({ does }) => window.puffin.here.zoom || !does.startsWith('Zoom in')).map(({ does, keys }) => (
             <Row key={does} does={does} keys={keys} />
           ))}
         </tbody>

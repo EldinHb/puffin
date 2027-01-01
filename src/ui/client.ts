@@ -12,8 +12,10 @@ import {
   type Item,
   type Method,
   type Params,
+  type Problem,
   type Result,
 } from '../protocol/index.ts';
+import { isSameAnswer } from './lib/same-answer.ts';
 
 declare global {
   interface Window {
@@ -95,9 +97,34 @@ export function useEngine<T>(select: (state: ClientState) => T): T {
 
 /** Asks the engine for something. Throws a ProblemError, whose problem can be shown as it is. */
 export async function request<M extends Method>(method: M, params: Params<M>): Promise<Result<M>> {
-  const reply = await window.puffin.request(method, params);
+  const wasOnline = state.connection === 'online';
+  let reply = await window.puffin.request(method, params);
+  // From another device the connection can go while an answer is on its way. It is sent again, for the same question.
+  if (!reply.ok && reply.problem.code === 'offline' && wasOnline && window.puffin.afar && isAnswer(method)) {
+    reply = await sendAgain(method, params);
+  }
   if (reply.ok) return reply.value;
   throw new ProblemError(reply.problem.code, reply.problem.message, reply.problem.fix);
+}
+
+const ANSWERS: Method[] = ['answerApproval', 'answerRepository', 'answerLimit', 'answerPlan', 'answerQuestion', 'leaveQuestion'];
+const isAnswer = (method: Method) => ANSWERS.includes(method);
+
+const ELSEWHERE: Problem = { code: 'already-answered', message: 'Your answer did not arrive in time. This was answered or ended somewhere else.', fix: 'The chat shows how.' };
+
+async function sendAgain<M extends Method>(method: M, params: Params<M>) {
+  await new Promise<void>((resolve) => {
+    const stop = onBack(() => (stop(), resolve()));
+  });
+  const reply = await window.puffin.request(method, params);
+  if (reply.ok) return reply;
+  // The engine takes no second answer. When the question is not open any more, the first one arrived, or somebody answered on another device.
+  const { chatId, itemId } = params as { chatId: string; itemId: string };
+  await window.puffin.request('loadChat', { chatId });
+  const item = chatOf(state, chatId)?.items.find(({ id }) => id === itemId);
+  if (!item || !('state' in item) || item.state === 'open') return reply;
+  if (!isSameAnswer(method, params, item)) return { ok: false as const, problem: ELSEWHERE };
+  return { ok: true, value: {} } as Awaited<ReturnType<typeof window.puffin.request<M>>>;
 }
 
 /** Shows an item in another way than the engine has it, until the engine says something new about it. */

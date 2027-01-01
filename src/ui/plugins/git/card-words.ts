@@ -1,3 +1,4 @@
+import { theComputer } from '../../lib/here.ts';
 import type { AnyPull, AutoMerge, EndedPull, MergeStop, Side, WaitsFor, Way } from '../../../plugins/git/contract.ts';
 import { visible } from '../../../protocol/index.ts';
 import type { IconName } from '../../icons/icons.ts';
@@ -286,8 +287,8 @@ export const WAY_MEANS: Record<Way, (base: string) => string> = {
 
 /** Under the tick to delete the branch. `isHere` is undefined when nothing says whether it is on this computer. */
 export function deletesWhere(after: AnyPull['after'], isHere: boolean | undefined): string {
-  if (after?.byGitHub) return 'On this computer. GitHub deletes its own by itself';
-  return isHere === undefined ? 'On GitHub, and on this computer if it is there' : isHere ? 'On GitHub and on this computer' : 'On GitHub. It is not on this computer';
+  if (after?.byGitHub) return `On ${theComputer()}. GitHub deletes its own by itself`;
+  return isHere === undefined ? `On GitHub, and on ${theComputer()} if it is there` : isHere ? `On GitHub and on ${theComputer()}` : `On GitHub. It is not on ${theComputer()}`;
 }
 
 /** What happens with the branch, in the question before a merge. */
@@ -296,14 +297,14 @@ export function afterSays({ branch, after }: AnyPull, removes: boolean, isHere: 
   // That setting of the repository works whatever the tick says.
   const byGitHub = after?.byGitHub ? `GitHub deletes ${name} there by itself.` : null;
   if (!removes) return byGitHub ? `Puffin deletes nothing, but ${byGitHub}` : 'The branch stays.';
-  if (byGitHub) return isHere === false ? byGitHub : `Then Puffin deletes ${name} on this computer${isHere ? '' : ', if it is there'}. ${byGitHub}`;
-  return `Then Puffin deletes ${name}, ${isHere === undefined ? 'on GitHub, and on this computer if it is there' : isHere ? 'on GitHub and on this computer' : 'on GitHub'}.`;
+  if (byGitHub) return isHere === false ? byGitHub : `Then Puffin deletes ${name} on ${theComputer()}${isHere ? '' : ', if it is there'}. ${byGitHub}`;
+  return `Then Puffin deletes ${name}, ${isHere === undefined ? `on GitHub, and on ${theComputer()} if it is there` : isHere ? `on GitHub and on ${theComputer()}` : 'on GitHub'}.`;
 }
 
 /** What Puffin would wait for and the user can go over, one sentence each, with what stays behind. */
 export function inTheWay(stops: MergeStop[], behind: Behind, branch: string): { why: string; about: string | null }[] {
   const left = [
-    behind.toPush ? `${plural(behind.toPush, 'commit')} of ${visible(branch)} ${behind.toPush > 1 ? 'are' : 'is'} only on this computer. ${behind.toPush > 1 ? 'They stay' : 'It stays'} behind.` : null,
+    behind.toPush ? `${plural(behind.toPush, 'commit')} of ${visible(branch)} ${behind.toPush > 1 ? 'are' : 'is'} only on ${theComputer()}. ${behind.toPush > 1 ? 'They stay' : 'It stays'} behind.` : null,
     behind.isResult ? 'A result of this chat is not in it yet.' : null,
     behind.isApart ? `${visible(branch)} has other commits here than on GitHub. They stay behind.` : null,
   ];
@@ -358,14 +359,14 @@ export interface SideSays {
   isDim?: boolean;
 }
 
-export function sideSays(side: Side | null, branch: string, where: 'GitHub' | 'this computer'): SideSays {
+export function sideSays(side: Side | null, branch: string, where: 'GitHub' | 'here'): SideSays {
   const name = visible(branch);
-  const at = `on ${where}`;
+  const at = `on ${where === 'here' ? theComputer() : where}`;
   if (!side) return { icon: 'sync', look: '', says: '', words: `Looking whether ${name} is still ${at}…` };
   const why = side.why ? ` ${side.why}` : '';
   switch (side.is) {
     case 'removed': return { icon: 'check_circle', look: 'good', says: 'Done: ', words: `${name} is deleted ${at}` };
-    case 'none': return { icon: null, look: '', says: '', words: where === 'this computer' ? `${name} was never on this computer` : `${name} is not on GitHub any more`, isDim: true };
+    case 'none': return { icon: null, look: '', says: '', words: where === 'here' ? `${name} was never ${at}` : `${name} is not on GitHub any more`, isDim: true };
     case 'going':
       return side.why ? { icon: 'schedule', look: '', says: 'Waiting: ', words: `${name} is still ${at}, and will be deleted.${why}` } : { icon: 'working', look: '', says: '', words: `Deleting ${name} ${at}…` };
     case 'stays':
@@ -378,8 +379,8 @@ export function sideSays(side: Side | null, branch: string, where: 'GitHub' | 't
 /** Both sides, as one row when Puffin deleted both. */
 export function sidesOf(ended: EndedPull): (SideSays & { key: string })[] {
   const { there, here, branch } = ended;
-  if (there.is === 'removed' && here.is === 'removed') return [{ key: 'both', icon: 'check_circle', look: 'good', says: 'Done: ', words: `${visible(branch)} is deleted, on GitHub and on this computer` }];
-  return [{ key: 'there', ...sideSays(there, branch, 'GitHub') }, { key: 'here', ...sideSays(here, branch, 'this computer') }];
+  if (there.is === 'removed' && here.is === 'removed') return [{ key: 'both', icon: 'check_circle', look: 'good', says: 'Done: ', words: `${visible(branch)} is deleted, on GitHub and on ${theComputer()}` }];
+  return [{ key: 'there', ...sideSays(there, branch, 'GitHub') }, { key: 'here', ...sideSays(here, branch, 'here') }];
 }
 
 /** Exactly the places that the button names, and that the click deletes in. */

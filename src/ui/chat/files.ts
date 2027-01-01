@@ -3,14 +3,15 @@ import { Attachment, MOST_FILES, fileSize, ProblemError, toProblem } from '../..
 import { engineState, request } from '../client.ts';
 import type { IconName } from '../icons/icons.ts';
 import { isRecord, isTextList } from '../lib/check.ts';
-import { savedStore } from '../lib/saved.ts';
+import { sharedStore } from '../lib/saved.ts';
+import { createStore } from '../lib/store.ts';
 import { listed } from '../lib/text.ts';
 import { showSnack } from '../shell/state.ts';
 
 // Files that the user gives to an agent with a message. The engine has them; here are what belongs to a draft, and how they look.
 
 /** By draft key, as the text of a draft. */
-export const files = savedStore<Record<string, Attachment[]>>('files', {}, (saved) =>
+export const files = sharedStore<Record<string, Attachment[]>>('files', {}, (saved) =>
   isRecord(saved) ? Object.fromEntries(Object.entries(saved).flatMap(([key, one]) => { const { data } = Attachment.array().safeParse(one); return data?.length ? [[key, data]] : []; })) : null,
 );
 
@@ -24,7 +25,7 @@ export const setFiles = (key: string, own: Attachment[]) =>
   });
 
 /** What went out of a draft, until the engine knows: without that the agent of the chat could still read it. */
-const out = savedStore<string[]>('files-out', [], (saved) => (isTextList(saved) ? saved : null));
+const out = sharedStore<string[]>('files-out', [], (saved) => (isTextList(saved) ? saved : null));
 
 /** The engine deletes them, unless a message still has them or an undo can bring one back that has. */
 export function letGo(ids: string[]) {
@@ -66,12 +67,12 @@ export interface Coming {
 const isComing = (one: unknown): one is Coming =>
   isRecord(one) && [one.id, one.key, one.name, one.file ?? '', one.fileId ?? ''].every((part) => typeof part === 'string');
 
-export const coming = savedStore<Coming[]>('coming', [], (saved) => (Array.isArray(saved) ? saved.filter(isComing) : null), (all) =>
+export const coming = sharedStore<Coming[]>('coming', [], (saved) => (Array.isArray(saved) ? saved.filter(isComing) : null), (all) =>
   all.map((one) => (typeof one.file === 'string' ? one : { ...one, file: null })),
 );
 
 /** By draft key: the user chose Send, and the message goes as soon as its files are in, also when its tab is closed. */
-export const leaving = savedStore<string[]>('leaving', [], (saved) => (isTextList(saved) ? saved : null));
+export const leaving = sharedStore<string[]>('leaving', [], (saved) => (isTextList(saved) ? saved : null));
 
 export const FILE_ICONS: Record<Attachment['kind'], IconName> = { image: 'image', video: 'movie', file: 'description' };
 
@@ -136,12 +137,29 @@ export function useLook({ id, kind, stills }: Attachment): Look | undefined {
 
 const cannotShow = () => showSnack(engineState().connection === 'online' ? 'This file is not there any more.' : 'There is no connection to the engine. Try again in a moment.');
 
-/** The system shows it: a page or a picture can come from others, so the window never opens the file itself. */
-export async function previewFile({ id }: Attachment) {
-  if (!(await window.puffin.previewFile(id))) cannotShow();
+/** The one that a page from another device looks at, in a dialog of its own. */
+export const viewing = createStore<Attachment | null>(null);
+
+/** Keeps it on this device. The engine gives it as a download whatever it is. */
+export function download({ id, name }: Attachment) {
+  const link = document.createElement('a');
+  link.href = window.puffin.afar!.fileAddress(id);
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
 }
 
-export async function showFileInFinder({ id }: Attachment) {
+/** The system shows it: a page or a picture can come from others, so the window never opens the file itself. */
+export async function previewFile(file: Attachment) {
+  if (window.puffin.afar) return viewing.set(file);
+  if (!(await window.puffin.previewFile(file.id))) cannotShow();
+}
+
+/** Where the Finder of that computer is not at hand, it is kept here. */
+export async function showFileInFinder(file: Attachment) {
+  const { id } = file;
+  if (!window.puffin.here.finder) return download(file);
   const { path } = await request('loadFile', { fileId: id }).catch(() => ({ path: null }));
   if (path) await window.puffin.showInFinder(path);
   else cannotShow();

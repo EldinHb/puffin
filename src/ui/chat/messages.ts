@@ -1,6 +1,6 @@
 import type { ChangedRepository, ResultItem } from '../../protocol/index.ts';
 import { isRecord } from '../lib/check.ts';
-import { savedStore } from '../lib/saved.ts';
+import { sharedStore } from '../lib/saved.ts';
 
 // The commit messages that the user changed but that Accept did not use yet. Kept over a restart.
 
@@ -15,7 +15,7 @@ interface Written {
 const isWritten = (one: unknown) => isRecord(one) && typeof one.from === 'string' && typeof one.text === 'string';
 const keyOf = (chatId: string, repositoryId: string) => `${chatId}/${repositoryId}`;
 
-export const written = savedStore<Record<string, Written>>('commit-messages', {}, (saved) =>
+export const written = sharedStore<Record<string, Written>>('commit-messages', {}, (saved) =>
   isRecord(saved) && Object.values(saved).every(isWritten) ? (saved as unknown as Record<string, Written>) : null,
 );
 

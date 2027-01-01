@@ -1,3 +1,4 @@
+import { LOCAL, Waits } from '../../components/Waits.tsx';
 import { useLayoutEffect, useRef } from 'react';
 import { NOT_WHOLE } from '../../../plugins/git/contract.ts';
 import { visible, type PullRequestItem, type ReviewItem } from '../../../protocol/index.ts';
@@ -37,11 +38,11 @@ function Buttons({ item, kind, yes, isFine = false, isTaken = false }: { item: P
   }, [commit]);
   if (!canRead()) return <p className="dim">{OFF}</p>;
   return (
-    <div ref={row} className="row end" data-answers={yes ? '' : undefined}>
+    <Waits box={row} className="row end" data-answers={yes ? '' : undefined}>
       <button type="button" className="text" aria-disabled={isBusy || undefined} onClick={() => void (isInbox ? give(item.chatId, () => putAway(item), 'Put away') : drop(item))}>
         Put away
       </button>
-      <button type="button" className={isTaken || (yes && isFine) ? 'text' : 'filled'} onClick={() => focusInside(openProposal(kind, item).id)}>
+      <button {...LOCAL} type="button" className={isTaken || (yes && isFine) ? 'text' : 'filled'} onClick={() => focusInside(openProposal(kind, item).id)}>
         Look at it
       </button>
       {yes && item.kind === 'review' && (
@@ -49,7 +50,7 @@ function Buttons({ item, kind, yes, isFine = false, isTaken = false }: { item: P
           {isBusy ? 'Approving…' : `Approve as ${yes.login}`}
         </button>
       )}
-    </div>
+    </Waits>
   );
 }
 

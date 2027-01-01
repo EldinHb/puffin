@@ -68,6 +68,10 @@ export const area = createStore<Size>({ w: 0, h: 0 });
  * new place at once, because sliding there would take it across the panes in between. Null at rest.
  */
 export const moving = createStore<ReadonlySet<string> | null>(null);
+
+/** Goes up each time that something is opened or shown on request, also what was in view already. */
+export const opened = createStore(0);
+const showed = () => opened.set((count) => count + 1);
 let movingTimer: ReturnType<typeof setTimeout> | undefined;
 
 const shapeOf = (layout: Layout) =>
@@ -113,9 +117,14 @@ export const findNearby = (kind: string, isIt: (about: string) => boolean, { isA
   return tabs.find((tab) => tab.kind === kind && tab.about !== null && (isAnywhere || here.includes(tab.id)) && isIt(tab.about));
 };
 
+/** Set where one pane at a time is shown: whether the work is in view at all. */
+let onlyNow: (() => boolean) | null = null;
+export const showOneAtATime = (isWork: (() => boolean) | null) => (onlyNow = isWork);
+
 /** The tabs that are on screen, one for each pane. */
 export function tabsInView(): Tab[] {
   const { layout, tabs } = workspace.get();
+  if (onlyNow !== null) return onlyNow() ? tabs.filter(({ id }) => id === focusedPane(layout).active) : [];
   const shown = shownIn(layout, area.get()).panes;
   const active = panesOf(layout.root).flatMap((pane) => (shown.has(pane.id) ? [pane.active] : []));
   return tabs.filter(({ id }) => active.includes(id));
@@ -127,6 +136,7 @@ export const isInView = (kind: string, about: string | null) => tabsInView().som
 /** Whether this tab can be seen now. */
 export const isTabInView = (id: string) => {
   const { layout } = workspace.get();
+  if (onlyNow !== null) return onlyNow() && focusedPane(layout).active === id;
   const pane = paneOfTab(layout, id);
   return pane?.active === id && shownIn(layout, area.get()).panes.has(pane.id);
 };
@@ -152,6 +162,7 @@ export function openTab(kind: string, about: string | null, { isIt = (tab) => ta
     const pane = paneOfTab(layout, open.id)!;
     const isHidden = layout.zoomId !== null && layout.zoomId !== pane.id;
     setLayout(showTab(isHidden ? { ...layout, zoomId: null } : layout, open.id));
+    showed();
     return open;
   }
   const tab = newTab(kind, about);
@@ -160,6 +171,7 @@ export function openTab(kind: string, about: string | null, { isIt = (tab) => ta
   const pane = panesOf(layout.root).find(({ id }) => id === paneId);
   const blank = tabs.find((one) => pane?.tabs.includes(one.id) && isBlank(one));
   update({ layout: (blank && closeTab(next, blank.id)) ?? next, tabs: [...tabs.filter((one) => one !== blank), tab] }, true);
+  showed();
   return tab;
 }
 

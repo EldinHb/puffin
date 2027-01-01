@@ -11,6 +11,9 @@ import { noDebugger, takeNodeSettings } from '../system/node-settings.ts';
 import { exitCodeFor } from '../system/problems.ts';
 import { logFault } from './log.ts';
 import { ScriptedCopies } from './scripted-copies.ts';
+import { openerOf } from './remote/open-app.ts';
+import { firstVisit, TailscaleWay } from './remote/tailscale.ts';
+import { PlayedWay } from './remote/way.ts';
 import { rescue } from './rescue.ts';
 import { fakeFetch, fakeTokens } from '../plugins/fake-outside.ts';
 import { fakePlugins } from '../plugins/fakes.ts';
@@ -82,6 +85,7 @@ if (task === 'start-fresh') {
   }
 }
 
+const openApp = openerOf(import.meta.filename, process.execPath, process.env.PUFFIN_HOME);
 const scripted = agent === 'fake' ? new ScriptedCopies() : undefined;
 rmSync(join(folder, 'trusted-settings.json'), { force: true }); // Of an earlier version.
 
@@ -94,6 +98,10 @@ const engine = await startEngine({
   hasStage: scripted !== undefined,
   plugins: scripted ? fakePlugins(undefined, (chatId, did) => scripted.didOthers(chatId, did)) : [filesPlugin, searchPlugin, terminalPlugin, gitPlugin, boardPlugin, schedulesPlugin(), browserPlugin, ledger],
   ...(scripted && { fetchPlugin: fakeFetch(), askToken: fakeTokens, clock: fakeClock }),
+  // With the fake agent the real Tailscale is only touched when somebody says so, by hand.
+  way: scripted && process.env.PUFFIN_TAILSCALE !== 'real' ? () => new PlayedWay(folder) : (memory) => new TailscaleWay(memory, undefined, firstVisit),
+  web: join(import.meta.dirname, '..', 'web'),
+  ...(openApp && { openApp }),
   copies: scripted ?? ((store, queue, kept) => new Worktrees(store, copiesFolder(folder), kept, queue)),
   onDamaged: stop,
   onDone: stop,

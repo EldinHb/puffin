@@ -2,8 +2,8 @@ import type { WebContents } from 'electron';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { visible, type BrowserJob, type Did, type May, type Page as Shown, type Reach, type Wanted } from '../../protocol/index.ts';
 import { shownAddress, typedAddress } from './addresses.ts';
-import { newIn, outlineOf, partOf, type AxNode } from './outline.ts';
-import { besideFrames, drawn, FRAMES, pictureForAgent, pictureOf, readIn, SECRET, within, type Ask } from './point.ts';
+import { newIn, outlineOf, partOf, treeOf, type AxNode } from './outline.ts';
+import { besideFrames, drawn, FRAMES, pictureForAgent, pictureOf, readIn, within, type Ask } from './point.ts';
 import { PageRecord } from './record.ts';
 import { runIn } from './script.ts';
 import { stylesOf, type Sheet } from './styles.ts';
@@ -43,6 +43,8 @@ export interface Body {
   confine(isConfined: boolean): void;
   /** Ends what goes on without a page, of these servers too. With `isNew` the page becomes a new document. */
   sweep(origins: string[], isNew: boolean): void;
+  /** Whether a question of the page for a file stays here, and opens no dialog. */
+  keepFiles(isOn: boolean): void;
   /** Forgets that the user clicked a moment ago. */
   forgetInput(): void;
   changed(): void;
@@ -114,9 +116,9 @@ export class Hand {
     return this.isMoving || Date.now() - this.movedAt < AFTER;
   }
 
-  /** A click, touch or key that Electron tells of. True when it certainly was the user, and nothing of the hand is near. */
-  isUser(): boolean {
-    if (this.isMoving && this.left > 0) {
+  /** A click, touch or key that Electron tells of. True when it certainly was the user, and nothing of the hand is near. `isKnown`: it was the user, on another device. */
+  isUser(isKnown = false): boolean {
+    if (!isKnown && this.isMoving && this.left > 0) {
       this.left--;
       return false;
     }
@@ -130,6 +132,7 @@ export class Hand {
     if (!this.holds) return;
     this.isTaken = true;
     this.script?.abort();
+    this.letFiles();
     this.body.changed();
   }
 
@@ -141,7 +144,19 @@ export class Hand {
   giveBack() {
     if (!this.isTaken) return;
     this.isTaken = false;
+    this.keepFiles();
     this.body.changed();
+  }
+
+  private keepFiles() {
+    clearTimeout(this.files);
+    this.body.keepFiles(true);
+  }
+
+  /** The user can give a file again, but not because of the last click of the agent. */
+  private letFiles() {
+    clearTimeout(this.files);
+    this.files = setTimeout(() => this.body.keepFiles(false), Math.max(0, (this.isMoving ? Date.now() : this.movedAt) + FILE_AFTER - Date.now()));
   }
 
   /** For the agent to hear with its next answer. */
@@ -188,8 +203,7 @@ export class Hand {
     this.notes = [];
     this.record.end();
     this.leads = null;
-    clearTimeout(this.files);
-    this.files = setTimeout(() => void this.quiet('Page.setInterceptFileChooserDialog', { enabled: false }), Math.max(0, this.movedAt + FILE_AFTER - Date.now()));
+    this.letFiles();
     for (const name of ['Runtime.disable', 'Log.disable']) void this.quiet(name);
     this.body.changed();
   }
@@ -200,7 +214,7 @@ export class Hand {
     const signal = AbortSignal.any([stop, hang.signal]);
     try {
       signal.throwIfAborted();
-      if (round !== this.round) this.isTaken = false; // The user wrote since then.
+      if (round !== this.round) this.giveBack(); // The user wrote since then.
       this.round = round;
       this.may = may;
       this.body.confine(may.isInSandbox && may.others !== 'act');
@@ -241,13 +255,12 @@ export class Hand {
     this.isOn = true;
     this.isTaken = false;
     this.hinted = { failed: 0, inErrors: 0, tools: false };
-    clearTimeout(this.files);
     this.body.changed();
     // Off first. A page that crashed meanwhile never heard that it had to stop, and then it does not tell what is there already.
     await this.quiet('Runtime.disable');
     for (const name of ['DOM.enable', 'Runtime.enable', 'Log.enable', 'Page.enable']) await within(this.body.ask(name));
     await this.record.begin();
-    await within(this.body.ask('Page.setInterceptFileChooserDialog', { enabled: true }));
+    this.keepFiles();
   }
 
   private check(signal: AbortSignal) {
@@ -348,17 +361,7 @@ export class Hand {
   // What the page is like.
 
   private async outline(): Promise<string[]> {
-    const { nodes } = (await within(this.body.ask('Accessibility.getFullAXTree'))) as { nodes: AxNode[] };
-    const { result } = (await within(this.body.ask('Runtime.evaluate', { expression: SECRETS, contextId: await this.world() }))) as { result: { objectId?: string } };
-    const secret = new Set<number>();
-    if (result.objectId) {
-      const { result: fields } = (await within(this.body.ask('Runtime.getProperties', { objectId: result.objectId, ownProperties: true }))) as { result: { name: string; value?: { objectId?: string } }[] };
-      for (const { name, value } of fields) {
-        if (!/^\d+$/.test(name) || !value?.objectId) continue;
-        const { node } = (await within(this.body.ask('DOM.describeNode', { objectId: value.objectId }))) as { node: { backendNodeId: number } };
-        secret.add(node.backendNodeId);
-      }
-    }
+    const { nodes, secret } = await treeOf(this.body.ask, await this.world());
     return outlineOf(nodes, (id) => this.numberOf(id), (id) => secret.has(id));
   }
 
@@ -580,26 +583,12 @@ export class Hand {
       const { header } = params as { header: Sheet };
       return void this.sheets.set(header.styleSheetId, header);
     }
-    if (name === 'Page.fileChooserOpened') return this.note('The page asked for a file from the computer of the user. Agents cannot give one: ask the user to do it.');
     this.record.hear(name, params);
   }
 
   /** For what may fail because the page is gone. */
   private quiet = (name: string, params?: object) => within(this.body.ask(name, params)).catch(() => {});
 }
-
-/** Fields whose value nobody gets. */
-const SECRETS = `(() => {
-  const found = [];
-  const look = (root) => {
-    for (const one of root.querySelectorAll('*')) {
-      if (one.matches('${SECRET}') || (one.matches('input') && getComputedStyle(one).webkitTextSecurity !== 'none')) found.push(one);
-      if (one.shadowRoot) look(one.shadowRoot);
-    }
-  };
-  look(document);
-  return found.slice(0, 200);
-})()`;
 
 const IS_FILE = `function () {
   const one = this.closest('label') || this;

@@ -113,7 +113,7 @@ test('the window is sandboxed, never shown, and never leaves its page', async ({
   });
   expect(reach).toEqual({
     node: 'undefinedundefined',
-    bridge: ['bare', 'browse', 'cancelSignIn', 'chooseFiles', 'chooseFolder', 'listen', 'notify', 'onBrowser', 'onMenu', 'onPanel', 'onSystem', 'openLink', 'opensAtLogin', 'panel', 'pathOf', 'previewFile', 'request', 'restartEngine', 'setOpensAtLogin', 'setPluginKey', 'showInFinder', 'signIn', 'signInWith', 'startFresh', 'stillsOf', 'zoom'],
+    bridge: ['addOther', 'afar', 'bare', 'browse', 'cancelSignIn', 'chooseFiles', 'chooseFolder', 'forgetOther', 'here', 'listen', 'notify', 'onBrowser', 'onMenu', 'onPanel', 'onSystem', 'openLink', 'openOther', 'opensAtLogin', 'others', 'panel', 'pathOf', 'previewFile', 'renameOther', 'request', 'restartEngine', 'setOpensAtLogin', 'setPluginKey', 'showInFinder', 'signIn', 'signInWith', 'startFresh', 'stillsOf', 'zoom'],
   });
   const window = await app.evaluate(({ app, BrowserWindow }) => ({
     visible: BrowserWindow.getAllWindows().map((one) => one.isVisible()),

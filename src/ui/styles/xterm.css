@@ -1,0 +1,2 @@
+/* The styles of the terminal's screen. Here, and not beside the screen, which comes later from another device: the order stays. */
+@import '@xterm/xterm/css/xterm.css';

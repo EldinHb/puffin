@@ -11,6 +11,7 @@ import { openMaking } from '../studio/studio.ts';
 import { needsAccount } from './AccountOf.tsx';
 import { needsKey } from './KeyOf.tsx';
 import { addPlugin, groupsOf, iconOf, PLUGIN } from './manage.ts';
+import { isDrawnHere } from '../plugins/registry.ts';
 
 export function PluginList() {
   const plugins = useEngine((state) => state.plugins);
@@ -72,7 +73,7 @@ function Studio() {
 function Row({ plugin }: { plugin: Plugin }) {
   const { id, manifest, isOn, outside } = plugin;
   const isShown = useIsShown(PLUGIN, id);
-  const says = outside?.removed ? `${plural(outside.removed.daysLeft, 'day')} left` : outside?.problem ? 'Does not run' : !isOn ? 'Off' : needsKey(plugin) ? 'Needs a key' : needsAccount(plugin) ? 'Needs a sign-in' : '';
+  const says = outside?.removed ? `${plural(outside.removed.daysLeft, 'day')} left` : outside?.problem ? 'Does not run'  : !isOn ? 'Off' : !isDrawnHere(plugin) ? 'Not drawn here' : needsKey(plugin) ? 'Needs a key' : needsAccount(plugin) ? 'Needs a sign-in' : '';
   return (
     <button type="button" className={cx('item', isShown && 'cur')} aria-current={isShown || undefined} onClick={() => openTab(PLUGIN, id)}>
       <Icon name={iconOf(manifest)} />

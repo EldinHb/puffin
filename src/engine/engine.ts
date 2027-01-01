@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import type { EnginePlugin } from '../plugin-api/index.ts';
 import { systemClock, type Clock } from '../plugins/schedules/engine.ts';
-import { isPreview, ProblemError, STUDIO, StudioDid, toProblem } from '../protocol/index.ts';
+import { isPreview, ProblemError, STUDIO, StudioDid, toProblem, type Result } from '../protocol/index.ts';
 import { filesFolder, studioFolder } from '../system/data-folder.ts';
 import { explained } from '../system/problems.ts';
 import type { AgentAdapter } from './agents/agent.ts';
@@ -23,6 +23,11 @@ import { askToken } from './plugin-net.ts';
 import { Plugins } from './plugins.ts';
 import { Previews } from './previews.ts';
 import { Queue } from './queue.ts';
+import { FarBrowser } from './remote/browser.ts';
+import { listFolders, makeFolder } from './remote/folders.ts';
+import { Remote } from './remote/remote.ts';
+import type { Memory } from './remote/tailscale.ts';
+import { PlayedWay, type Way } from './remote/way.ts';
 import { logFault } from './log.ts';
 import { EngineServer } from './server.ts';
 import { Store } from './store.ts';
@@ -61,6 +66,12 @@ export interface EngineOptions {
   clock?: Pick<Clock, 'now' | 'zone'>;
   /** Asks where the tokens of an account come from. */
   askToken?: AskToken;
+  /** How other devices come to this engine. Without it only this computer does. */
+  way?: (memory: Memory) => Way;
+  /** The web client for them, as it was built. */
+  web?: string;
+  /** Opens the app on this computer. Without it nobody from afar can. */
+  openApp?: () => Promise<void>;
   /** How long it stays when no window is open and nothing runs, in milliseconds. */
   idleTime?: number;
   /** The fake agent can put states of specialists on the screen: see `stage.ts`. */
@@ -71,7 +82,9 @@ export interface EngineOptions {
   onDone: () => void;
 }
 
-export async function startEngine({ folder, socketPath, key, build, agents, hasStage = false, plugins: builtIn = [], fetchPlugin = (source, place) => fetchWithGit(source, place), askToken: askTokens = askToken, copies, clock: wall = systemClock, idleTime = 10_000, onDamaged = () => {}, onDone }: EngineOptions) {
+const cannotOpen = () => Promise.reject(new ProblemError('only-there', 'This Puffin runs from its source, so only who sits at that computer can open it.', 'Open it there. This goes on by itself after that.'));
+
+export async function startEngine({ folder, socketPath, key, build, agents, hasStage = false, plugins: builtIn = [], fetchPlugin = (source, place) => fetchWithGit(source, place), askToken: askTokens = askToken, copies, clock: wall = systemClock, way = () => new PlayedWay(folder), web = join(folder, 'web'), openApp = cannotOpen, idleTime = 10_000, onDamaged = () => {}, onDone }: EngineOptions) {
   const store = new Store(folder);
   const queue = new Queue();
   const kept = join(folder, 'kept');
@@ -115,6 +128,8 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
   plugins.whenActed(branchRecords.acted);
   plugins.onPulls = (repositoryId, pulls) => void branchRecords.pullsSeen(repositoryId, pulls).catch((error: unknown) => logFault('keeping what became of pull requests', error));
 
+  const farBrowser = new FarBrowser(files, () => plugins.isOn('browser'));
+
   let isReplaced = false;
   let idleSince = Date.now();
   let agentsCheckedAt = Date.now();
@@ -125,7 +140,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
     socketPath,
     key,
     build,
-    snapshot: () => ({ ...store.snapshot(), summary: summaries.shown(), agents: chats.agentList(), specialists: specialists.list(), withSpecialists: specialists.withSpecialists, workersMode: specialists.workersMode, safeguards: safeguards(store), plugins: plugins.list(), lowRoom: chats.lowRoom, programs: chats.programs.list().flatMap(({ programs }) => programs) }),
+    snapshot: () => ({ ...store.snapshot(), summary: summaries.shown(), agents: chats.agentList(), specialists: specialists.list(), withSpecialists: specialists.withSpecialists, workersMode: specialists.workersMode, safeguards: safeguards(store), plugins: plugins.list(), lowRoom: chats.lowRoom, programs: chats.programs.list().flatMap(({ programs }) => programs), remote: remote.shown() }),
     lastSeq: () => store.lastSeq(),
     changesSince: (seq) => store.changesSince(seq),
     onConnected: (send) => {
@@ -541,8 +556,43 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
         watches.get(watchId)?.();
         return {};
       },
+      setRemote: async ({ isOn }) => {
+        await remote.set(isOn);
+        return {};
+      },
+      startPairing: (_, window) => remote.startPairing(window),
+      cancelPairing: ({ code }, window) => {
+        remote.cancelPairing(window, code);
+        return {};
+      },
+      renameDevice: ({ deviceId, name }) => {
+        remote.rename(deviceId, name);
+        return {};
+      },
+      removeDevice: ({ deviceId }) => {
+        remote.remove(deviceId);
+        return {};
+      },
+      listFolders: ({ path }) => listFolders(path),
+      makeFolder: ({ path, name }) => makeFolder(path, name),
+      browse: async ({ method, params }, window) => ({ value: await farBrowser.ask(window, { type: 'browse', method, params }) }),
+      followBrowser: (_, window) => farBrowser.follow(window),
+      followPage: async ({ pageId, ...size }, window) => (await farBrowser.ask(window, { type: 'follow', pageId, size }), {}),
+      leavePage: async ({ pageId }, window) => (await farBrowser.ask(window, { type: 'leave', pageId }), {}),
+      drewPicture: ({ pageId, number }, window) => (farBrowser.drew(window, pageId, number), {}),
+      inputPage: async ({ pageId, input }, window) => (await farBrowser.ask(window, { type: 'input', pageId, input })) as Result<'inputPage'>,
+      copyInPage: async ({ pageId, isCut = false }, window) => (await farBrowser.ask(window, { type: 'copy', pageId, isCut })) as Result<'copyInPage'>,
+      readPage: async ({ pageId }, window) => (await farBrowser.ask(window, { type: 'read', pageId })) as Result<'readPage'>,
+      givePageFiles: async (given, window) => (await farBrowser.giveFiles(window, given), {}),
+      openApp: async () => {
+        if (!farBrowser.isThere) await openApp();
+        return {};
+      },
+      serveBrowser: (_, window) => (farBrowser.serve(window), {}),
+      tellFar: (said, window) => farBrowser.said(window, said),
     },
   });
+  const remote: Remote = new Remote({ store, files, build, web, way, accept: (line, afar) => server.accept(line, afar), isWatched: () => server.hasWindows() });
   chats.onHoldups = (holdups) => server.tell({ type: 'holdups', holdups });
   store.onChange = (change) => {
     server.broadcast(change);
@@ -555,16 +605,19 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
   await refreshUntrusted(store);
   branchRecords.start();
   await server.listen();
+  remote.start();
 
   // A turn that waits for the user cannot finish when no window can reach this engine. It is left
   // as it is; the next engine marks it as stopped and the chat offers Continue.
   const mayLeave = () => (isReplaced ? !chats.isWorking() : Date.now() - idleSince >= idleTime);
-  const isNeeded = () => server.hasWindows() || !chats.isIdle() || plugins.isRunning();
+  // Nobody who is away can start it again, so while other devices may come it stays.
+  const isNeeded = () => server.hasWindows() || remote.isNeeded || !chats.isIdle() || plugins.isRunning();
   let isLeaving = false;
   /** The engine of the other version goes on with what agents left running. */
   async function leave() {
     isLeaving = true;
-    if (!isReplaced) await chats.endAllPrograms().catch((error: unknown) => logFault('stopping what agents left running', error));
+    if (isReplaced) await remote.end();
+    else await chats.endAllPrograms().catch((error: unknown) => logFault('stopping what agents left running', error));
     // That can take seconds, and a window can have come meanwhile.
     if (isNeeded()) idleSince = Date.now();
     isLeaving = false;
@@ -603,14 +656,15 @@ export async function startEngine({ folder, socketPath, key, build, agents, hasS
   }, 200);
 
   return {
-    /** Before `close`, when Puffin really quits: what agents left running ends too. */
+    /** Before `close`, when Puffin really quits: what agents left running ends too, and what leads other devices here goes. */
     async endPrograms() {
       clearInterval(clock);
-      await chats.endAllPrograms();
+      await Promise.all([remote.end(), chats.endAllPrograms()]);
     },
     /** What agents left running goes on, for the next engine. */
     close() {
       clearInterval(clock);
+      remote.close();
       server.close();
       branches.stop();
       branchRecords.stop();

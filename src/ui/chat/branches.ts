@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { ProblemError, toProblem, visible, type BranchesOf, type Params, type Problem } from '../../protocol/index.ts';
 import { engineState, onBack, onBranches, request, subscribe } from '../client.ts';
 import { isRecord } from '../lib/check.ts';
-import { savedStore } from '../lib/saved.ts';
+import { sharedStore } from '../lib/saved.ts';
 import { createStore, useStore } from '../lib/store.ts';
 import { listed } from '../lib/text.ts';
 import { forgetUndo, showSnack, type Undo } from '../shell/state.ts';
@@ -160,7 +160,7 @@ export const getNewer = (chatId: string, repositoryId: string, branch: string) =
 export const namingIn = createStore<string | null>(null);
 
 /** The names for a new branch that the user typed and that Accept did not use yet, by chat. A newer result can suggest another one, and this one stays. Kept over a restart. */
-export const typedBranches = savedStore<Record<string, string>>('branch-names', {}, (saved) =>
+export const typedBranches = sharedStore<Record<string, string>>('branch-names', {}, (saved) =>
   isRecord(saved) && Object.values(saved).every((name) => typeof name === 'string') ? (saved as Record<string, string>) : null,
 );
 

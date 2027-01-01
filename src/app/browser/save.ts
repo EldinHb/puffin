@@ -4,6 +4,7 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { copyFile, rename, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { desktop } from '../../platform/index.ts';
+import { ProblemError } from '../../protocol/index.ts';
 
 /** Puts it in its place in one step, and marked before that. Gives whether the mark is on it. */
 async function moveMarked(from: string, to: string): Promise<boolean> {
@@ -38,6 +39,23 @@ export class Downloads {
     // What a crash left. A later window must leave alone what still comes in.
     if (!Downloads.cleaned.has(this.folder)) rmSync(this.folder, { recursive: true, force: true });
     Downloads.cleaned.add(this.folder);
+  }
+
+  /** For a user on another device, where no dialog of this computer helps. `give` gets the whole file, which is deleted after that. */
+  async give(item: DownloadItem, name: string, give: (path: string) => Promise<void>, say: (text: string) => void) {
+    const folder = join(this.folder, randomUUID());
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    const path = join(folder, name);
+    item.setSavePath(path);
+    try {
+      if ((await new Promise((done) => item.once('done', (_, state) => done(state)))) !== 'completed') return say(`“${name}” could not be saved whole.`);
+      await desktop.markDownload(path);
+      await give(path);
+    } catch (error) {
+      say(`“${name}” did not get to your device: ${error instanceof ProblemError ? error.message : 'the connection was lost.'}`);
+    } finally {
+      await rm(folder, { recursive: true, force: true }).catch(() => {});
+    }
   }
 
   /** `say` tells the user what went wrong. */

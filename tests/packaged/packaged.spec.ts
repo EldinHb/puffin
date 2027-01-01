@@ -96,6 +96,19 @@ test('the packaged app opens, its engine answers a chat, and a terminal starts',
     expect(puffin.errors).toEqual([]);
   });
 
+  // Tailscale is played here, so this only listens on this computer.
+  await test.step('another device gets the web client out of the archive', async () => {
+    await puffin.ask('setRemote', { isOn: true });
+    await expect.poll(async () => (await puffin.ask('startPairing', {}).catch(() => null))?.link).toMatch(/^http:\/\/127\.0\.0\.1:/);
+    const { link } = await puffin.ask('startPairing', {});
+    const page = await (await fetch(new URL('/', link))).text();
+    const script = /src="([^"]*\/assets\/[^"]+\.js)"/.exec(page)![1]!;
+    const loaded = await fetch(new URL(script, link));
+    expect([loaded.status, loaded.headers.get('content-type')]).toEqual([200, 'text/javascript; charset=utf-8']);
+    expect((await loaded.text()).length).toBeGreaterThan(1000);
+    await puffin.ask('setRemote', { isOn: false });
+  });
+
   // With the fake agent the terminal of the window is played. So the packaged program, run as Node as the engine is,
   // loads node-pty from where the engine does and starts a program in a terminal.
   await test.step('a terminal starts', async () => {

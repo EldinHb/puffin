@@ -14,7 +14,10 @@ export const linksOpenIn = savedStore<LinkPlace>('links', 'puffin', (saved) => (
 const openInOwn = (address: string) => void window.puffin.openLink(address);
 
 /** The project whose browser shows it, as a page of the user alone. Null when only the user's own browser can. */
-const projectFor = (address: string) => (/^https?:/i.test(address) && canBrowse() ? (originsNearby().at(-1)?.projectId ?? null) : null);
+const projectFor = (address: string) => (/^https?:/i.test(address) && isForPuffin(address) && canBrowse() ? (originsNearby().at(-1)?.projectId ?? null) : null);
+
+/** From another device only a page that the Mac alone has: the rest opens here, where the user is signed in. */
+const isForPuffin = (address: string) => !window.puffin.afar || (URL.canParse(address) && /^(localhost|127\.0\.0\.1|\[::1\]|.*\.localhost)$/i.test(new URL(address).hostname));
 
 /** Only after a click, or a key that does the same. With `isOwn` always in the user's own browser. */
 export function openLink(address: string, { isOwn = linksOpenIn.get() === 'own' } = {}) {

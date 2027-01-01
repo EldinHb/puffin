@@ -12,6 +12,7 @@ import { useStore } from '../lib/store.ts';
 import { cx, sharedStart } from '../lib/text.ts';
 import { asksIn } from '../plugins/outside/panels.ts';
 import { pluginsOn } from '../plugins/registry.ts';
+import { useIsPhone } from '../theme/screen.ts';
 import { openMenu, type MenuItem } from '../shell/state.ts';
 import { closeTab, kindOf, titleOf, useOfTab, useTitle } from '../tabs/kinds.tsx';
 import { drag, startDrag } from './drag.ts';
@@ -65,7 +66,10 @@ function Panes() {
 
   const hidden = hiddenIn(layout, size);
   const { panes, bars } = placesOf(layout.root, size, hidden);
-  const zoomed = layout.zoomId;
+  const isPhone = useIsPhone();
+  // On a phone the focused pane is all that there is room for. The tree of panes stays as it is.
+  const zoomed = isPhone ? layout.focusId : layout.zoomId;
+  const strip = isPhone ? 0 : STRIP;
   const isAway = (paneId: string) => (zoomed ? zoomed !== paneId : hidden.has(paneId));
   const stateOf = (paneId: string) => (isAway(paneId) ? 'away' : paneId === zoomed && 'zoomed');
   // A pane without room keeps the place it had, so that nothing in it moves until it is back.
@@ -110,7 +114,7 @@ function Panes() {
                 aria-labelledby={`tab-${tab.id}`}
                 className={cx('content', moved?.has(tab.id) && 'moved', pane.active !== tab.id && 'behind', stateOf(pane.id))}
                 inert={pane.active !== tab.id || isAway(pane.id)}
-                style={placed({ ...rect, y: rect.y + STRIP, h: Math.max(0, rect.h - STRIP) })}
+                style={placed({ ...rect, y: rect.y + strip, h: Math.max(0, rect.h - strip) })}
               >
                 <div className="view">
                   <TabView tab={tab} />
@@ -275,7 +279,7 @@ function TabHandle({ tab, row, isActive }: { tab: Tab; row: Tab[]; isActive: boo
     focusTab();
   };
   const onPointerDown = (event: PointerEvent) => {
-    if (event.button === 0 && !(event.target as Element).closest('.x')) startDrag(tab.id, event.nativeEvent);
+    if (event.button === 0 && !(event.target as Element).closest('.x')) startDrag(tab.id, event.nativeEvent, closeThis);
   };
   const onKeyDown = (event: KeyboardEvent) => {
     const by = { ArrowRight: 1, ArrowLeft: -1 }[event.key] as 1 | -1 | undefined;
@@ -314,15 +318,19 @@ function TabHandle({ tab, row, isActive }: { tab: Tab; row: Tab[]; isActive: boo
   );
 }
 
+/** What can be opened that has no category. */
+export const plusChoices = () =>
+  pluginsOn().flatMap(({ half, manifest }) =>
+    manifest.tabs.flatMap(({ id, icon, isInPlus }) => (isInPlus ? (half.tabs[id]?.choices?.() ?? []).map((one): MenuItem => ({ ...one, icon: iconNamed(icon) })) : [])),
+  );
+
 /** For what has no category, such as a terminal. With one choice it does that at once. */
 function PlusButton({ paneId }: { paneId: string }) {
   const hasAny = useEngine((state) => pluginsOn(state).some(({ manifest }) => manifest.tabs.some(({ isInPlus }) => isInPlus)));
   if (!hasAny) return null;
   const choices = () => {
     focus(paneId);
-    return pluginsOn().flatMap(({ half, manifest }) =>
-      manifest.tabs.flatMap(({ id, icon, isInPlus }) => (isInPlus ? (half.tabs[id]?.choices?.() ?? []).map((one): MenuItem => ({ ...one, icon: iconNamed(icon) })) : [])),
-    );
+    return plusChoices();
   };
   const open = (anchor: HTMLElement) => {
     const all = choices();

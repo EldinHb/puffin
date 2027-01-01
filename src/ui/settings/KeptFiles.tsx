@@ -1,3 +1,4 @@
+import { LOCAL } from '../components/Waits.tsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fileSize, toProblem, visible, type Kept, type Result } from '../../protocol/index.ts';
 import { Notice } from '../chat/Notice.tsx';
@@ -6,6 +7,7 @@ import { day, listed, plural } from '../lib/text.ts';
 import { useProblem } from '../lib/problems.ts';
 import { Confirm } from '../shell/Confirm.tsx';
 import { say } from '../shell/state.ts';
+import { showPlace, showWords } from '../shell/place.ts';
 
 const FILES_NAMED = 3;
 
@@ -126,8 +128,8 @@ function KeptRow({ one, onDelete }: { one: Kept; onDelete: () => void }) {
         <small className="dim">{facts.join(' ')}</small>
       </div>
       <div className="row">
-        <button type="button" className="text" aria-describedby={`kept-${id}`} onClick={() => void window.puffin.showInFinder(place)}>
-          Show in Finder
+        <button type="button" className="text" aria-describedby={`kept-${id}`} onClick={() => showPlace(place)}>
+          {showWords()}
         </button>
         <button type="button" className="text" aria-describedby={`kept-${id}`} onClick={onDelete}>
           Delete
@@ -146,7 +148,7 @@ function Deletion({ one, onClose, onDelete }: { one: Kept; onClose: () => void; 
       onClose={onClose}
       buttons={
         <>
-          <button type="button" className="text" ref={cancel} onClick={onClose}>
+          <button {...LOCAL} type="button" className="text" ref={cancel} onClick={onClose}>
             Cancel
           </button>
           <button type="button" className="filled" onClick={onDelete}>

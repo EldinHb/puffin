@@ -1,3 +1,4 @@
+import { focusInside } from '../lib/focus.ts';
 import type { Notice, OpensTab, Summary } from '../../protocol/index.ts';
 import { goToAsk, openChat } from '../chat/actions.ts';
 import { engineState, onBack, request, subscribe } from '../client.ts';
@@ -29,6 +30,7 @@ const isCategory = (name: string) => categoriesOf(engineState()).some(({ id }) =
 function isSeen(opens: Notice['opens']) {
   if (!isFront.get()) return false;
   if ('chatId' in opens) return isInView('chat', opens.chatId);
+  if ('settings' in opens) return isInView('settings', opens.settings);
   if ('since' in opens) return isInView('inbox', null);
   const name = nameIn(opens.pluginId, opens.tabId);
   return isCategory(name) ? side.get().isOpen && side.get().category === name : isInView(name, opens.about);
@@ -123,6 +125,7 @@ function tellInView(isInView: boolean) {
 
 function goTo(opens: Notice['opens']) {
   if ('chatId' in opens) return goToNews(opens.chatId);
+  if ('settings' in opens) return void focusInside(openTab('settings', opens.settings).id);
   if ('since' in opens) {
     if (opens.since === opens.until) return openInbox();
     showSide('inbox');

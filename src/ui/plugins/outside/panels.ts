@@ -5,6 +5,7 @@ import { addFromPlugin } from '../../chat/drafts.ts';
 import { tellOfPlugin } from '../../shell/notices.ts';
 import { showSnack } from '../../shell/state.ts';
 import { passOn, takeKeys } from '../view-keys.ts';
+import { isDrawnHere } from '../registry.ts';
 
 // The panels of plugins from outside. Like the pages of the browser they live in the app; here is what they say.
 
@@ -50,7 +51,7 @@ function putInDraft(name: string, chatId: string | null, text: string) {
 export function followPanels(placeOf: (plugin: Plugin) => PanelPlace | null) {
   onPluginNotice(({ pluginId, text }) => {
     const plugin = engineState().plugins.find(({ id }) => id === pluginId);
-    if (plugin) tellOfPlugin(plugin.manifest.name, placeOf(plugin), text);
+    if (plugin) tellOfPlugin(plugin.manifest.name, isDrawnHere(plugin) ? placeOf(plugin) : null, text);
   });
   takeKeys((taken) => tellPanel('keys', { taken }));
   window.puffin.onPanel((event) => {

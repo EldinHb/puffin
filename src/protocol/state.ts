@@ -3,6 +3,7 @@ import type { Change, Holdup, Snapshot } from './messages.ts';
 import type { Problem } from './problem.ts';
 import type { Plugin, PluginAsk } from './plugins.ts';
 import type { Agent, AgentMessage, ApprovalItem, AskItem, Chat, Item, Later, LimitItem, LowRoom, Program, Project, Prompt, PullRequestItem, QuestionItem, Repository, ResultItem, ReviewItem, Summary, Task, Turn, Usage, WaitingMessage, WatchItem, WorkerMode } from './records.ts';
+import { REMOTE_OFF, type RemoteState } from './remote.ts';
 import type { Safeguard } from './safeguards.ts';
 import type { Specialist, WithSpecialists } from './specialists.ts';
 import { isSeenLater, statusOf, testsOf, waitWords, type Status } from './status.ts';
@@ -61,6 +62,8 @@ export interface ClientState {
   later: Later[];
   /** Null until the engine told it. */
   summary: Summary | null;
+  /** Using Puffin from other devices: whether it is on, and which ones are paired. */
+  remote: RemoteState;
 }
 
 export const emptyState: ClientState = {
@@ -80,6 +83,7 @@ export const emptyState: ClientState = {
   lowRoom: null,
   later: [],
   summary: null,
+  remote: REMOTE_OFF,
 };
 
 /** The next state after an event. Everything that did not change keeps its identity, so React can skip it. */
@@ -111,6 +115,9 @@ export function nextState(state: ClientState, event: BridgeEvent): ClientState {
     case 'plugin':
     case 'plugin-ended':
     case 'branches':
+    case 'browser':
+    case 'picture':
+    case 'app-ask':
       return state; // For who follows it, and not for all.
   }
 }
@@ -220,7 +227,7 @@ export function answeredBy(items: Item[]): QuestionItem | null {
 
 function fromSnapshot(snapshot: Snapshot): ClientState {
   const chats = new Map(snapshot.chats.map((chat) => [chat.id, withRecords(chat, snapshot)]));
-  return { ...emptyState, projects: snapshot.projects, repositories: snapshot.repositories, agents: snapshot.agents, plugins: snapshot.plugins, prompts: snapshot.prompts, specialists: snapshot.specialists, withSpecialists: snapshot.withSpecialists, workersMode: snapshot.workersMode, safeguards: snapshot.safeguards, chats, lowRoom: snapshot.lowRoom, later: snapshot.later, summary: snapshot.summary };
+  return { ...emptyState, projects: snapshot.projects, repositories: snapshot.repositories, agents: snapshot.agents, plugins: snapshot.plugins, prompts: snapshot.prompts, specialists: snapshot.specialists, withSpecialists: snapshot.withSpecialists, workersMode: snapshot.workersMode, safeguards: snapshot.safeguards, chats, lowRoom: snapshot.lowRoom, later: snapshot.later, summary: snapshot.summary, remote: snapshot.remote };
 }
 
 /** A chat of which only the last things are known, with its team. */
@@ -263,6 +270,8 @@ function applyChange(state: ClientState, change: Change): ClientState {
       return { ...state, later: change.later };
     case 'summary':
       return { ...state, summary: change.summary };
+    case 'remote':
+      return { ...state, remote: change.remote };
     case 'programs':
       return updateChat(state, change.chatId, (chat) => {
         const next = { ...chat, programs: change.programs };

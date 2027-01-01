@@ -3,8 +3,9 @@ import type { Attachment } from '../../protocol/index.ts';
 import { Icon } from '../components/Icon.tsx';
 import { drawNow, focusInside, panelElement } from '../lib/focus.ts';
 import { useStore } from '../lib/store.ts';
+import { fileSize } from '../../protocol/index.ts';
 import { openMenu } from '../shell/state.ts';
-import { addFiles, given, leaveOut, stopAdding } from './add-files.ts';
+import { addFiles, given, leaveOut, stopAdding, tryAgain, uploads } from './add-files.ts';
 import { clock, coming, FILE_ICONS, files, leaving, previewFile, showFileInFinder, sizeOf, useLook } from './files.ts';
 
 /** What makes an element open a file: the system shows it, never the window itself. Command and a click show where it is. */
@@ -12,7 +13,7 @@ function fileProps(file: Attachment) {
   const menu = (anchor: HTMLElement) =>
     openMenu(anchor, file.name, [
       { text: 'Look at it', icon: 'visibility', run: () => void previewFile(file) },
-      { text: 'Show in Finder', icon: 'folder_open', run: () => void showFileInFinder(file) },
+      window.puffin.here.finder ? { text: 'Show in Finder', icon: 'folder_open', run: () => void showFileInFinder(file) } : { text: 'Download', icon: 'download', run: () => void showFileInFinder(file) },
     ]);
   return {
     'aria-label': `Look at ${file.name}, ${sizeOf(file)}`,
@@ -50,6 +51,7 @@ export function DraftFiles({ tabId, draftKey }: { tabId: string; draftKey: strin
   const all = useStore(coming);
   const isLeaving = useStore(leaving, (all) => all.includes(draftKey));
   const adding = all.filter(({ key, fileId }) => key === draftKey && !fileId);
+  const sent = useStore(uploads);
   if (!own && !adding.length) return null;
   const remove = (leave: () => void, at: number) => {
     leave();
@@ -76,9 +78,14 @@ export function DraftFiles({ tabId, draftKey }: { tabId: string; draftKey: strin
             </span>
             <span className="words">
               <span className="filename">{one.name}</span>
-              <small>Adding</small>
+              <small>{howFar(sent.get(one.id))}</small>
             </span>
           </span>
+          {sent.get(one.id)?.state === 'failed' && (
+            <button type="button" className="text" aria-label={`Try to add ${one.name} again`} onClick={() => tryAgain(one)}>
+              Try again
+            </button>
+          )}
           <button type="button" className="icon" aria-label={`Leave out ${one.name}`} data-tip="Leave it out" onClick={() => remove(() => stopAdding(one), (own?.length ?? 0) + index)}>
             <Icon name="close" />
           </button>
@@ -91,6 +98,13 @@ export function DraftFiles({ tabId, draftKey }: { tabId: string; draftKey: strin
       )}
     </ul>
   );
+}
+
+function howFar(upload: { state: 'sending' | 'waiting' | 'failed'; sent: number; bytes: number } | undefined) {
+  if (!upload) return 'Adding';
+  if (upload.state === 'failed') return 'Did not arrive';
+  if (upload.state === 'waiting') return 'Waits for the connection';
+  return upload.bytes ? `${Math.min(99, Math.floor((upload.sent / upload.bytes) * 100))}% of ${fileSize(upload.bytes)}` : 'Adding';
 }
 
 const WIDEST = 280;

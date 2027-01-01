@@ -3,7 +3,7 @@ import { engineState, onBack, request, showItem, subscribe } from '../client.ts'
 import { isRecord } from '../lib/check.ts';
 import { focusInside } from '../lib/focus.ts';
 import { isOver } from '../lib/problems.ts';
-import { savedStore } from '../lib/saved.ts';
+import { sharedStore } from '../lib/saved.ts';
 import { createStore } from '../lib/store.ts';
 import { activeTab, findTab } from '../panes/workspace.ts';
 import { forgetUndo, say, showSnack, type Undo } from '../shell/state.ts';
@@ -218,7 +218,7 @@ interface Taken {
 }
 
 /** What a rewind put in the message box, by chat. An undo takes it out again, also after a restart. */
-const taken = savedStore<Record<string, Taken>>('taken', {}, (saved) =>
+const taken = sharedStore<Record<string, Taken>>('taken', {}, (saved) =>
   isRecord(saved) ? Object.fromEntries(Object.entries(saved).flatMap(([id, one]) => (isRecord(one) && typeof one.text === 'string' ? [[id, { text: one.text, files: Attachment.array().safeParse(one.files).data ?? [], sources: Source.array().safeParse(one.sources).data ?? [] }]] : []))) : null,
 );
 

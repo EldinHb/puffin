@@ -11,6 +11,7 @@ import { BranchName } from './BranchName.tsx';
 import { namingIn, typeBranch, typedBranches, useBranches } from './branches.ts';
 import { accept, moveTo, throwAway } from './results.ts';
 import { waysFor, type Ways } from './ways.ts';
+import { theComputer } from '../lib/here.ts';
 
 const IN_COPY = 'These changes are in a copy. Your project only changes when you accept them.';
 const BESIDE = 'Your own branch and files stay as they are. From there it can become a pull request.';
@@ -99,7 +100,7 @@ export function AcceptWays({ item, chat, isReady, isWaiting }: { item: ResultIte
             { text: 'Another new branch', sub: `Separate, or one that builds on ${below}.`, icon: 'call_split', run: () => askWhich(anchor) },
           ]
         : [
-            { text: into, sub: 'The changes come into your own branch, on this computer only.', icon: 'check', run: () => void accept(item) },
+            { text: into, sub: `The changes come into your own branch, on ${theComputer()} only.`, icon: 'check', run: () => void accept(item) },
             { text: 'Accept into a new branch', sub: BESIDE, icon: 'call_split', run: askName },
           ],
     );
@@ -218,7 +219,7 @@ function Name({ name, isAsked, isWaiting, onName }: { name: string; isAsked: boo
   return (
     <label>
       <span>New branch</span>
-      <input ref={input} className="input" autoFocus={isAsked} spellCheck={false} autoComplete="off" readOnly={isWaiting} value={name} onFocus={(event) => event.target.select()} onChange={(event) => onName((typed.current = event.target.value))} />
+      <input ref={input} className="input" autoFocus={isAsked} autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off" readOnly={isWaiting} value={name} onFocus={(event) => event.target.select()} onChange={(event) => onName((typed.current = event.target.value))} />
     </label>
   );
 }

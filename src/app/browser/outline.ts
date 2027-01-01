@@ -1,4 +1,5 @@
-import { visible } from '../../protocol/index.ts';
+import { visible, type PageLine } from '../../protocol/index.ts';
+import { SECRET, within, type Ask } from './point.ts';
 
 // A page as text for an agent, from what a screen reader gets. All of it is written by the page.
 
@@ -17,7 +18,7 @@ export interface AxNode {
 /** They only group others. */
 const PLAIN = new Set(['none', 'generic', 'RootWebArea', 'LineBreak', 'InlineTextBox', 'paragraph', 'Section']);
 const FIELDS = new Set(['textbox', 'searchbox', 'combobox', 'spinbutton', 'slider']);
-const STATES = ['checked', 'pressed', 'expanded', 'selected', 'disabled', 'invalid', 'required'];
+export const STATES = ['checked', 'pressed', 'expanded', 'selected', 'disabled', 'invalid', 'required'];
 const LONGEST_NAME = 300;
 
 const textOf = (given: { value?: unknown } | undefined) => {
@@ -26,10 +27,41 @@ const textOf = (given: { value?: unknown } | undefined) => {
 };
 const quoted = (text: string) => JSON.stringify(text.length > LONGEST_NAME ? `${text.slice(0, LONGEST_NAME)}…` : text);
 
-/** One line for each element. `numberOf` gives it its number, and `isSecret` says of a field that its value stays here. */
-export function outlineOf(nodes: AxNode[], numberOf: (backendNodeId: number) => number, isSecret: (backendNodeId: number) => boolean): string[] {
+/** Shows dots instead of what is in it: a password, or what the page hides in the same way. */
+export const IS_MASKED = `(one) => one.type === 'password' || getComputedStyle(one).webkitTextSecurity !== 'none'`;
+const ARE_SECRET = `function (...all) {
+  const isMasked = ${IS_MASKED};
+  return all.map((one) => one.nodeType === 1 && (one.matches('${SECRET}') || isMasked(one)));
+}`;
+
+let groups = 0;
+
+/**
+ * What is on the page, and which of it has a value that nobody gets. `contextId` is a world of our own. Each one that could show a value is asked by itself:
+ * a look through the page would not find what is in a closed shadow root, and the tree has that too.
+ */
+export async function treeOf(ask: Ask, contextId: number): Promise<{ nodes: AxNode[]; secret: Set<number> }> {
+  const { nodes } = (await within(ask('Accessibility.getFullAXTree'))) as { nodes: AxNode[] };
+  const ids = [...new Set(nodes.flatMap((one) => (one.backendDOMNodeId !== undefined && (FIELDS.has(textOf(one.role)) || textOf(one.value)) ? [one.backendDOMNodeId] : [])))];
+  const secret = new Set(ids); // Until the page says otherwise. What is gone meanwhile stays one.
+  if (!ids.length) return { nodes, secret };
+  const objectGroup = `outline-${++groups}`; // Its own, as two can read at the same time.
+  const found = await within(Promise.all(ids.map((backendNodeId) => ask('DOM.resolveNode', { backendNodeId, executionContextId: contextId, objectGroup }).then((said) => ({ backendNodeId, objectId: (said as { object: { objectId: string } }).object.objectId }), () => null))));
+  const there = found.filter((one) => one !== null);
+  const { result } = (await within(ask('Runtime.callFunctionOn', { executionContextId: contextId, functionDeclaration: ARE_SECRET, arguments: there.map(({ objectId }) => ({ objectId })), returnByValue: true }))) as { result: { value?: unknown } };
+  void ask('Runtime.releaseObjectGroup', { objectGroup }).catch(() => {});
+  const said = Array.isArray(result.value) ? (result.value as unknown[]) : [];
+  there.forEach(({ backendNodeId }, at) => said[at] === false && secret.delete(backendNodeId));
+  return { nodes, secret };
+}
+
+/** One line for each element. `numberOf` gives it its number, and `isSecret` says that its value stays here. */
+export const outlineOf = (nodes: AxNode[], numberOf: (backendNodeId: number) => number, isSecret: (backendNodeId: number) => boolean): string[] =>
+  linesOf(nodes, numberOf, isSecret).map(({ number, depth, role, name, value, states }) => `${'  '.repeat(depth)}[${number}] ${role}${name ? ` ${quoted(name)}` : ''}${value ? ` = ${quoted(value)}` : ''}${states.length ? ` (${states.join(', ')})` : ''}${role === 'Iframe' ? ' (what is in it is not shown)' : ''}`);
+
+export function linesOf(nodes: AxNode[], numberOf: (backendNodeId: number) => number, isSecret: (backendNodeId: number) => boolean, known = STATES): PageLine[] {
   const all = new Map(nodes.map((node) => [node.nodeId, node]));
-  const lines: string[] = [];
+  const lines: PageLine[] = [];
   const seen = new Set<string>();
   // Not by calling itself: a page can be as deep as it wants.
   const waiting = nodes.filter((node) => node.parentId === undefined || !all.has(node.parentId)).reverse().map((node) => ({ node, depth: 0, said: '', isInField: false }));
@@ -42,10 +74,9 @@ export function outlineOf(nodes: AxNode[], numberOf: (backendNodeId: number) => 
     const isShown = !node.ignored && node.backendDOMNodeId !== undefined && !(PLAIN.has(role) && !name) && role !== 'RootWebArea' && role !== 'InlineTextBox' && !(role === 'StaticText' && (!name || isInField || said.includes(name)));
     if (isShown) {
       const id = node.backendDOMNodeId!;
-      const isField = FIELDS.has(role);
-      const value = isField && isSecret(id) ? '(hidden)' : textOf(node.value);
-      const states = (node.properties ?? []).flatMap(({ name, value }) => (STATES.includes(name) && ![false, 'false', undefined].includes(value.value as never) ? [value.value === true || value.value === 'true' ? name : `${name}: ${textOf(value)}`] : []));
-      lines.push(`${'  '.repeat(Math.min(depth, 12))}[${numberOf(id)}] ${role === 'StaticText' ? 'text' : role}${name ? ` ${quoted(name)}` : ''}${value && value !== name ? ` = ${quoted(value)}` : ''}${states.length ? ` (${states.join(', ')})` : ''}${role === 'Iframe' ? ' (what is in it is not shown)' : ''}`);
+      const value = isSecret(id) ? '(hidden)' : textOf(node.value);
+      const states = (node.properties ?? []).flatMap(({ name, value }) => (known.includes(name) && ![false, 'false', undefined].includes(value.value as never) ? [value.value === true || value.value === 'true' ? name : `${name}: ${textOf(value)}`] : []));
+      lines.push({ number: numberOf(id), depth: Math.min(depth, 12), role: role === 'StaticText' ? 'text' : role, name, value: value === name ? '' : value, states });
     }
     const next = { depth: isShown ? depth + 1 : depth, said: isShown && role !== 'StaticText' ? name : said, isInField: isInField || FIELDS.has(role) };
     for (const id of [...(node.childIds ?? [])].reverse()) if (all.has(id)) waiting.push({ node: all.get(id)!, ...next });

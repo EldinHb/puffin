@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext } from 'react';
 import { isTextRecord } from '../lib/check.ts';
-import { savedStore } from '../lib/saved.ts';
+import { sharedStore } from '../lib/saved.ts';
 import { createStore, useStore } from '../lib/store.ts';
 import { answer } from './actions.ts';
 
@@ -19,7 +19,7 @@ export const AnsweringContext = createContext<Answering>({ isInbox: false, hasKe
 export const useAnswering = () => useContext(AnsweringContext);
 
 /** What the user typed in an answer and did not give yet, by what asks. It is the same in the chat, above its reply box and in the Inbox, and kept over a restart. */
-const typed = savedStore<Record<string, string>>('answers', {}, (saved) => (isTextRecord(saved) ? saved : null));
+const typed = sharedStore<Record<string, string>>('answers', {}, (saved) => (isTextRecord(saved) ? saved : null));
 
 /** Only what still asks something can be answered. */
 export const forgetAnswered = (open: ReadonlySet<string>) => typed.set((all) => Object.fromEntries(Object.entries(all).filter(([id, text]) => text && open.has(id))));

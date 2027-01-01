@@ -12,6 +12,7 @@ import { branchCount, canGo, chosenOf, isAllIn, keyOf, namesOf, notInMain, ownWo
 import { askToRemove, cancelRemove, cleaning, closeCleanUp, listsOf, load, loadAll, openCleanUp, remove, tickAll, toggleTick, wentTo, type Cleaning } from './cleaning.ts';
 import { Notice } from './Notice.tsx';
 import { nameOf } from './repositories.ts';
+import { macName, theComputer } from '../lib/here.ts';
 
 // Old branches go here, on this computer and on the remote.
 
@@ -173,7 +174,7 @@ function Repository({ tabId, chatId, repositoryId, state }: { tabId: string; cha
       {why && (
         <div className="cleanproblem">
           <Notice problem={why} />
-          {!!list?.branches.length && <p className="dim">You can still clean up on this computer.</p>}
+          {!!list?.branches.length && <p className="dim">You can still clean up on {theComputer()}.</p>}
           {!isLoading && (
             <button type="button" className="tonal" onClick={retry}>
               Try again
@@ -247,7 +248,7 @@ function Row({ tabId, chatId, list, branch, state, trunk }: { tabId: string; cha
         </p>
       ) : (
         // Its commit is only on the remote, so nothing about it is known here.
-        <p className="dim">Its last commit is not on this computer, so its title, date and author are not known here.</p>
+        <p className="dim">Its last commit is not on {theComputer()}, so its title, date and author are not known here.</p>
       )}
       {own && <p className="dim">{own}</p>}
       {pull &&
@@ -261,11 +262,11 @@ function Row({ tabId, chatId, list, branch, state, trunk }: { tabId: string; cha
         ))}
       <div className="wheres">
         {places.map((place) => {
-          const label = place === 'here' ? 'On this computer' : `On ${remote}`;
+          const label = place === 'here' ? `On ${theComputer()}` : `On ${remote}`;
           if (!branch[place]) {
             return (
               <span key={place} className="dim">
-                Not {place === 'here' ? 'on this computer' : `on ${remote}`}
+                Not {place === 'here' ? `on ${theComputer()}` : `on ${remote}`}
               </span>
             );
           }
@@ -288,7 +289,7 @@ function Row({ tabId, chatId, list, branch, state, trunk }: { tabId: string; cha
         (place) =>
           branch[place]?.stays != null && (
             <p key={place} id={`${reasons}-${place}`} className="dim">
-              Stays {place === 'here' ? 'here' : `on ${remote}`}: {visible(branch[place].stays)}
+              Stays {place === 'here' ? (macName() ? `on ${macName()}` : 'here') : `on ${remote}`}: {visible(branch[place].stays)}
             </p>
           ),
       )}
@@ -331,7 +332,7 @@ function Confirm({ chosen, state, onCancel, onRemove }: { chosen: Chosen[]; stat
               (place) =>
                 branches.some((one) => one[place]) && (
                   <p key={place}>
-                    {place === 'here' ? 'On this computer' : `On ${visible(remote)}`}: <bdi>{namesOf(branches, place)}</bdi>
+                    {place === 'here' ? `On ${theComputer()}` : `On ${visible(remote)}`}: <bdi>{namesOf(branches, place)}</bdi>
                   </p>
                 ),
             )}

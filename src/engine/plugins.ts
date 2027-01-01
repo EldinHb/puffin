@@ -179,6 +179,8 @@ export class Plugins {
     }
   }
 
+  isOn = (id: string) => this.halves.has(id);
+
   list(): Plugin[] {
     return this.plugins.map((one) => this.shown(one));
   }

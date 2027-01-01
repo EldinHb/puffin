@@ -27,9 +27,11 @@ export function ChatTab({ tab }: { tab: Tab }) {
   const studio = useStore(choices, (all) => (isNew ? all[tab.id]?.studio : null)) ?? null;
 
   const needsLoading = chat !== undefined && !chat.loaded;
+  const isOnline = useEngine(({ connection }) => connection === 'online');
+  // Again when the connection is back, for a chat that was opened without one.
   useEffect(() => {
     if (tab.about && needsLoading) void attempt(tab.about, () => loadChat(tab.about!));
-  }, [tab.about, needsLoading]);
+  }, [tab.about, needsLoading, isOnline]);
 
   const [toEnd] = useState(() => () => conversation.current?.toEnd());
 

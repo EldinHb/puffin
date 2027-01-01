@@ -1,7 +1,7 @@
 import { _electron, expect, test as base, type ElectronApplication, type Page as Window } from '@playwright/test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Bridge, BrowserEvent, BrowserMethod, BrowserParams, BrowserReply, BrowserResult, Page, Reach } from '../../src/protocol/index.ts';
+import type { Bridge, FarBrowserEvent, BrowserMethod, BrowserParams, BrowserReply, BrowserResult, Page, Reach } from '../../src/protocol/index.ts';
 import { serve, type Server } from '../browser-servers.ts';
 import { makeHome, removeHome } from './driver.ts';
 import { askToEnd, isRunning } from './engines.ts';
@@ -10,7 +10,7 @@ import { askToEnd, isRunning } from './engines.ts';
 
 export const pause = (time: number) => new Promise((resolve) => setTimeout(resolve, time));
 
-export type Global = typeof globalThis & { puffin: Bridge; told: BrowserEvent[] };
+export type Global = typeof globalThis & { puffin: Bridge; told: FarBrowserEvent[] };
 
 export class Browsing {
   app!: ElectronApplication;

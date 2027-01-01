@@ -71,7 +71,13 @@ export const chooseCategory = (category: string) =>
 
 export const toggleSide = () => side.set((now) => ({ ...now, isOpen: !now.isOpen }));
 
-export const showSide = (category: string) => side.set((now) => ({ ...now, category, isOpen: true }));
+/** Goes up each time a list is asked for, so that a phone, which shows one thing at a time, can show it. */
+export const listAsked = createStore(0);
+
+export const showSide = (category: string) => {
+  side.set((now) => ({ ...now, category, isOpen: true }));
+  listAsked.set((now) => now + 1);
+};
 
 export const toggleBranches = () => side.set((now) => ({ ...now, hidesBranches: !now.hidesBranches }));
 
@@ -112,7 +118,7 @@ export const renaming = createStore<string | null>(null);
 export type MenuItem =
   | { head: string }
   /** `cannot` says why it is there but cannot be chosen now. */
-  | { text: string; sub?: string | null; /** How much of something is used, each with a bar. */ uses?: { text: string; percent: number }[]; icon?: IconName; checked?: boolean; cannot?: string | null; /** For a list that can grow while it is open. */ id?: string; run: () => void };
+  | { text: string; sub?: string | null; /** How much of something is used, each with a bar. */ uses?: { text: string; percent: number }[]; icon?: IconName; checked?: boolean; cannot?: string | null; /** For a list that can grow while it is open. */ id?: string; /** Takes it away, with a button of its own beside it. */ shut?: () => void; /** How much waits there. */ count?: number; run: () => void };
 
 interface Menu {
   anchor: HTMLElement;
@@ -172,6 +178,8 @@ export interface Undo {
   /** As a command: "Bring back “Fix the date”". */
   name: string;
   run: () => void;
+  /** For a button that does something else, such as "Show": its word. It takes nothing back, so no key reaches it. */
+  label?: string;
   /** Chats that can come back this way. What belongs to them stays until then. */
   chatIds?: string[];
   /** The project that they come back with. */
@@ -207,7 +215,7 @@ const SNACK_TIME = 7000;
 
 /** A short message in the title bar, where it covers nothing. It leaves by itself; what it can undo stays possible. */
 export function showSnack(text: string, undo: Undo | null = null) {
-  if (undo) undos.set((now) => [...now, undo].slice(-UNDOS));
+  if (undo && !undo.label) undos.set((now) => [...now, undo].slice(-UNDOS));
   snack.set({ text, undo });
   holdSnack(false);
 }

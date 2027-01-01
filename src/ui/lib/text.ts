@@ -100,3 +100,16 @@ export const withNames = (text: string) => text.replace(OWN_FOLDER, '');
 
 /** Of a model. "Default (recommended)" leaves no room for what stands beside it. Its menu has the whole name. */
 export const shortName = (name: string) => name.replace(/ \(.*\)$/, '');
+
+/** Firefox has it from 125. Before that an emoji that is made of several counts as those. */
+const LETTERS = 'Segmenter' in Intl ? new Intl.Segmenter() : null;
+const lettersOf = (text: string) => (LETTERS ? Array.from(LETTERS.segment(text), ({ segment }) => segment) : [...text]);
+
+/** How to get from one text to the other with a caret at its end: so many Backspaces, then this typed. An emoji is one letter, whatever it is made of. */
+export function typedSince(before: string, now: string) {
+  const old = lettersOf(before);
+  const next = lettersOf(now);
+  let same = 0;
+  while (same < old.length && old[same] === next[same]) same++;
+  return { replaces: old.length - same, text: next.slice(same).join('') };
+}

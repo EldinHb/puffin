@@ -2,11 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, fsyncSync, openSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import type { z } from 'zod';
 import type { Job } from './jobs.ts';
 import type { DidOne } from '../plugin-api/index.ts';
 import type { AgentProcess } from './leftovers.ts';
 import { PluginVersion, type OutsidePlugin } from './outside-plugins.ts';
-import { AgentMessage, Attachment, Change, Chat, Done, Item, KEEP_DONE, KEEP_WITH_PROJECT, Later, Problem, Project, Prompt, Repository, Task, Turn, type Checkpoint, type NumberedChange, type Snapshot, isSettled, ProblemError } from '../protocol/index.ts';
+import { AgentMessage, Attachment, Change, Chat, Device, Done, Item, KEEP_DONE, KEEP_WITH_PROJECT, Later, Problem, Project, Prompt, Repository, Task, Turn, type Checkpoint, type NumberedChange, type Snapshot, isSettled, ProblemError } from '../protocol/index.ts';
 import { privateFile } from '../system/data-folder.ts';
 import { damaged, explained } from '../system/problems.ts';
 import { repositoryIn, upgradeChat, upgradeItem, upgradeProject, upgradeTurn } from './upgrade.ts';
@@ -172,6 +173,8 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   `,
   // Nothing is different in the tables. The record of what was done can tell that a draft was marked ready or that a branch was updated, and an older app does not know those words.
   '',
+  // Devices from which the user reaches this engine. Of what a device signs in with there is only a hash. The changes that are kept can tell of them.
+  'create table if not exists device (id text primary key, hash text not null unique, signsWith text not null, body text not null) strict;',
 ];
 
 /** An app with a lower one does not open the database. See "What an older version can read" in docs/development.md. */
@@ -218,6 +221,12 @@ const NOT_REWOUND = `turnId not in (select id from turn where body ->> 'removedA
 /** What waits for the user, and the last result of each chat. */
 const LAST_ITEMS = `${NOT_REWOUND} and (body ->> 'state' in ('open', 'partly-accepted') or (chatId, number) in
   (select chatId, max(number) from item where body ->> 'kind' = 'result' and ${NOT_REWOUND} group by chatId))`;
+
+/** Whether it is connected is only known while the engine works. */
+export const StoredDevice = Device.omit({ isConnected: true });
+export type StoredDevice = z.infer<typeof StoredDevice>;
+/** A page by its cookie, and any other client by a token that it sends itself. */
+export type SignsWith = 'cookie' | 'token';
 
 type StoredKind = 'project' | 'repository' | 'chat' | 'turn' | 'item' | 'task' | 'agentMessage';
 const BROKEN_TEAM = 'broken-team ';
@@ -969,7 +978,7 @@ export class Store {
     return Number(row!.next);
   }
 
-  snapshot(): Omit<Snapshot, 'specialists' | 'withSpecialists' | 'workersMode' | 'safeguards' | 'agents' | 'plugins' | 'lowRoom' | 'programs' | 'summary'> {
+  snapshot(): Omit<Snapshot, 'remote' | 'specialists' | 'withSpecialists' | 'workersMode' | 'safeguards' | 'agents' | 'plugins' | 'lowRoom' | 'programs' | 'summary'> {
     return {
       projects: this.projects(),
       repositories: this.repositories(),
@@ -995,6 +1004,29 @@ export class Store {
     const rows = this.db.prepare('select seq, body from change where seq > ? order by seq').all(seq);
     if (seq > last || rows[0]?.seq !== seq + 1) return null;
     return rows.map((row) => ({ seq: Number(row.seq), change: Change.parse(JSON.parse(String(row.body))) }));
+  }
+
+  /** In the order in which they were paired. */
+  devices(): StoredDevice[] {
+    return this.db.prepare('select body from device order by rowid').all().map(({ body }) => StoredDevice.parse(JSON.parse(String(body))));
+  }
+
+  /** Whose this is. The hash is of a long random text, so nobody can find one by how long this takes. */
+  deviceWith(hash: string): { id: string; signsWith: SignsWith } | undefined {
+    const row = this.db.prepare('select id, signsWith from device where hash = ?').get(hash);
+    return row && { id: String(row.id), signsWith: row.signsWith === 'cookie' ? 'cookie' : 'token' };
+  }
+
+  addDevice(device: StoredDevice, hash: string, signsWith: SignsWith) {
+    this.db.prepare('insert or ignore into device (id, hash, signsWith, body) values (?, ?, ?, ?)').run(device.id, hash, signsWith, JSON.stringify(device));
+  }
+
+  changeDevice(device: StoredDevice) {
+    this.db.prepare('update device set body = ? where id = ?').run(JSON.stringify(device), device.id);
+  }
+
+  removeDevice(id: string) {
+    this.db.prepare('delete from device where id = ?').run(id);
   }
 
   private put(kind: StoredKind, record: { id: string }, change: Change) {

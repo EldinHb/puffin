@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { Problem } from './problem.ts';
-import type { Pointed } from './records.ts';
+import { Pointed } from './records.ts';
 
 // The browser lives in the app and not in the engine: a page is a view on the user's screen. So the
 // window asks the app for it, with `window.puffin.browse`, in the same way as it asks the engine.
@@ -64,8 +64,11 @@ const nothing = z.object({});
 export const browserRequests = {
   /** All that are there, for a window that was loaded again. */
   pages: { params: z.strictObject({}), result: z.object({ pages: z.array(Page) }) },
-  /** A new page, which is not on the screen before `place`. Without an address it is empty. */
-  open: { params: z.strictObject({ projectId: id, chatId: id.nullable(), address: z.string().max(100_000).optional() }), result: z.object({ page: Page }) },
+  /**
+   * A new page, which is not on the screen before `place`. Without an address it is empty. `instead` is the page of before a restart that a tab was about: when
+   * another device of the user brought that one back already, this gives the same page, and not one more.
+   */
+  open: { params: z.strictObject({ projectId: id, chatId: id.nullable(), address: z.string().max(100_000).optional(), instead: id.optional() }), result: z.object({ page: Page }) },
   /** What the user typed or chose: an address, with or without `https://`. */
   go: { params: page.extend({ address: z.string().max(100_000) }), result: nothing },
   step: { params: page.extend({ to: z.enum(['back', 'forward', 'reload', 'stop']) }), result: nothing },
@@ -109,28 +112,26 @@ export type BrowserResult<M extends BrowserMethod> = z.output<(typeof browserReq
 export type BrowserReply<M extends BrowserMethod> = { ok: true; value: BrowserResult<M> } | { ok: false; problem: Problem };
 
 /** In the pixels of the page, from the top left of its view. */
-export interface Box {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
+export const Box = z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() });
+export type Box = z.infer<typeof Box>;
 
-export type BrowserEvent =
-  /** Something of it is different. */
-  | { type: 'page'; page: Page }
+export const BrowserEvent = z.discriminatedUnion('type', [
+  /** Something of it is different. It can be a page that you did not know, which was opened on another device: then it needs no tab here. */
+  z.object({ type: z.literal('page'), page: Page }),
   /** A page opened another one, after a click of the user: give it a tab beside that one. Null when the agent of its chat opened it: give it a tab beside the chat, without the focus. */
-  | { type: 'opened'; page: Page; from: string | null }
+  z.object({ type: z.literal('opened'), page: Page, from: id.nullable() }),
   /**
    * The user chose an element. `still` is the page at that moment, with everything in it: only for the screen. `pointed`
    * goes with the message, after `whereIs` of the plugin `browser` turned `file` into its `source`.
    */
-  | { type: 'pointed'; pageId: string; still: string | null; box: Box; pointed: Pointed; written: { file: string; line: number } | null }
-  /** The user clicked in it, so it has the keyboard. Not for a click of the agent. */
-  | { type: 'focused'; pageId: string }
+  z.object({ type: z.literal('pointed'), pageId: id, still: z.string().nullable(), box: Box, pointed: Pointed, written: z.object({ file: z.string(), line: z.number() }).nullable() }),
+  /** The user clicked in it, so it has the keyboard. Not for a click of the agent, or from another device. */
+  z.object({ type: z.literal('focused'), pageId: id }),
   /** The user pressed one of `keys` there. The window has the keyboard by now. */
-  | ({ type: 'key'; pageId: string; code: string } & Key)
-  | { type: 'closed'; pageId: string };
+  z.object({ type: z.literal('key'), pageId: id, ...Key.shape, code: z.string() }),
+  z.object({ type: z.literal('closed'), pageId: id }),
+]);
+export type BrowserEvent = z.infer<typeof BrowserEvent>;
 
 // What the engine and the app say to each other about the browser of an agent: the topic `work` of the plugin
 // `browser`, which the app follows, and its call `did`. The engine asks the user, and the app only does what `may` says.

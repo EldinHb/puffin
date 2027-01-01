@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron';
-import { PROTOCOL_VERSION, type Bare, type Bridge, type BridgeEvent, type BrowserEvent, type ClientMessage, type FreshStartReply, type PanelEvent, type Problem, type Reply, type Stills, type SystemEvent } from '../protocol/index.ts';
+import { PROTOCOL_VERSION, type Bare, type Bridge, type BridgeEvent, type BrowserEvent, type ClientMessage, type FreshStartReply, type Other, type PanelEvent, type Problem, type Reply, type Stills, type SystemEvent } from '../protocol/index.ts';
 import type { LinkEvent } from './engine-link.ts';
 
 declare const __BUILD__: string;
@@ -58,6 +58,8 @@ ipcRenderer.on('engine:event', (_, from: number, event: LinkEvent) => {
 
 const bridge: Bridge = {
   bare: ipcRenderer.sendSync('bare') as Bare | null, // The page needs it before it draws anything.
+  here: { mac: null, secrets: true, finder: true, repair: true, zoom: true, folderDialog: true, browser: true },
+  afar: null,
   listen(onEvent) {
     goOffline();
     listener = onEvent;
@@ -105,6 +107,14 @@ const bridge: Bridge = {
   onPanel: (onEvent) => {
     ipcRenderer.on('panel', (_, event: PanelEvent) => onEvent(event));
   },
+  others: (onEvent) => {
+    ipcRenderer.on('others', (_, others: Other[]) => onEvent(others));
+    ipcRenderer.send('others:listen');
+  },
+  addOther: (link) => ipcRenderer.invoke('others:add', link) as ReturnType<Bridge['addOther']>,
+  openOther: (id) => ipcRenderer.invoke('others:open', id) as ReturnType<Bridge['openOther']>,
+  renameOther: (id, name) => ipcRenderer.invoke('others:rename', id, name) as ReturnType<Bridge['renameOther']>,
+  forgetOther: (id) => ipcRenderer.invoke('others:forget', id) as ReturnType<Bridge['forgetOther']>,
   onMenu: (onCommand) => {
     ipcRenderer.on('menu', (_, commandId: string) => onCommand(commandId));
   },

@@ -18,6 +18,19 @@ test('a dev server and a file watcher in the project go on with the new files af
     expect([await code('/main.js'), await code('/word.js')].join()).toContain('old');
     const seen: string[] = [];
     server.watcher.on('all', (what, path) => void seen.push(`${what} ${path.slice(project.length + 1)}`));
+    // macOS begins to tell a moment after it was asked to, and what changes before that is never heard of.
+    // Each file can have a watcher of its own, so it is tried with the one that this is about.
+    const before = await code('/word.js');
+    let tries = 0;
+    await eventually(() => {
+      write('word.js', `export const word = 'trial ${tries++}';\n`);
+      expect(heard).toContain('word.js');
+      expect(seen).toContain('change word.js');
+    });
+    write('word.js', "export const word = 'old';\n");
+    await eventually(async () => expect(await code('/word.js')).toBe(before));
+    heard.clear();
+    seen.length = 0;
     const begun = await begin(`echo "export const word = 'new';" > word.js; echo "export const more = 1;" > more.js`);
     expect(await accept(begun)).toMatchObject({ ok: true });
     await eventually(async () => {

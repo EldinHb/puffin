@@ -1,0 +1,29 @@
+/* The page before anything of Puffin is there. Its parts have the classes of the interface, but its styles are its own. */
+.pairpage { position: fixed; inset: 0; overflow: auto; display: grid; place-items: safe center; padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left)); background: var(--surface-container); }
+.pairpage > :is(form, section) { width: min(420px, 100%); display: flex; flex-direction: column; gap: 16px; }
+.pairpage h1 { font-size: 26px; line-height: 1.2; overflow-wrap: anywhere; }
+.pairpage h1:focus { outline: none; }
+.pairpage img { width: 72px; height: 72px; }
+.pairpage .field { display: grid; gap: 6px; }
+.pairpage .field[hidden] { display: none; }
+.pairpage label { display: grid; gap: 6px; font-weight: 560; }
+.pairpage .input { min-height: 48px; min-width: 0; padding: 0 14px; border: 0; border-radius: var(--r-m); font-size: 17px; font-weight: 400; background: var(--surface-container-lowest); box-shadow: inset 0 0 0 1px var(--outline-variant); }
+.pairpage .digits { font: 600 24px var(--own-font-code); letter-spacing: .08em; }
+.pairpage [aria-invalid=true] { box-shadow: inset 0 0 0 2px var(--error); }
+.pairpage .problem { color: var(--error); }
+.pairpage .problem:empty { display: none; }
+.pairpage .filled { min-height: 48px; padding: 0 20px; border-radius: var(--r-full); text-align: center; font-weight: 600; background: var(--primary); color: var(--on-primary); }
+.pairpage .filled[aria-disabled=true] { opacity: .6; }
+.pairpage p, .pairpage small { overflow-wrap: anywhere; }
+.pairpage small { color: var(--on-surface-variant); }
+.pairpage :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.pairpage [hidden] { display: none; }
+.pairpage [role=status] { display: grid; gap: 16px; }
+.pairpage .plain { min-height: 48px; padding: 0 20px; border-radius: var(--r-full); text-align: center; font-weight: 600; color: var(--primary); }
+.pairpage .plain:hover { background: color-mix(in srgb, var(--primary) 8%, transparent); }
+.pairpage .problem::before { content: '!' / ''; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-right: 6px; border-radius: 50%; vertical-align: -2px; font-size: 12px; font-weight: 700; background: var(--error); color: var(--on-error); }
+.pairpage .working { display: inline-block; width: 18px; height: 18px; margin-right: 8px; vertical-align: -3px; background: currentColor; clip-path: var(--shape-a); animation: pair-melt 5.2s infinite, pair-turn 7s linear infinite; }
+@keyframes pair-melt { 0%, 100% { clip-path: var(--shape-a); } 25% { clip-path: var(--shape-b); } 50% { clip-path: var(--shape-c); } 75% { clip-path: var(--shape-d); } }
+@keyframes pair-turn { to { rotate: 360deg; } }
+@media (prefers-reduced-motion: reduce) { .pairpage .working { animation: none; } }
+@media (forced-colors: active) { .pairpage .working, .pairpage .problem::before { forced-color-adjust: none; background: CanvasText; color: Canvas; } }

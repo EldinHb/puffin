@@ -10,6 +10,7 @@ import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { AgentMark } from '../components/Mark.tsx';
 import { Switch } from '../components/Switch.tsx';
+import { ANSWER_LATER, Waits } from '../components/Waits.tsx';
 import { cx, listed, plural, withNames } from '../lib/text.ts';
 import { openMenu, say, type MenuItem } from '../shell/state.ts';
 import { askItems, MODE_ICONS } from '../chat/modes.ts';
@@ -260,7 +261,8 @@ function OpenProposal({ item }: { item: TeamItem }) {
         <NoteLine key={one} note={one} />
       ))}
       {facts.length > 0 && <p className="dim">{facts.join(' ')}</p>}
-      <form
+      <Waits
+        as="form"
         onSubmit={(event) => {
           event.preventDefault();
           if (text.trim()) give(false);
@@ -270,7 +272,7 @@ function OpenProposal({ item }: { item: TeamItem }) {
         <button className="text" disabled={!text.trim()}>
           Change the plan
         </button>
-      </form>
+      </Waits>
       {asksForFull && (
         <AskFull
           text={fullWords(named.length === 1 ? { builder: named[0]!.name } : null)}
@@ -282,7 +284,7 @@ function OpenProposal({ item }: { item: TeamItem }) {
           onNo={closeAsk}
         />
       )}
-      <div className="row end">
+      <Waits className="row end" note={ANSWER_LATER}>
         {builders.length > 0 && (
           <button ref={modeChip} type="button" className={cx('chip', mode === 'full' && 'full')} aria-haspopup="menu" aria-label={`How much they ask: ${ASKS[mode].name}`} data-tip={ASKS[mode].description} onClick={(event) => pickMode(event.currentTarget)}>
             <Icon name={MODE_ICONS[mode]} />
@@ -301,7 +303,7 @@ function OpenProposal({ item }: { item: TeamItem }) {
         <button type="button" className="filled" onClick={() => give(true)}>
           {isMore ? 'Add to the team' : 'Approve and start'}
         </button>
-      </div>
+      </Waits>
     </Entering>
   );
 }

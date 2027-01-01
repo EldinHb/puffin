@@ -1,7 +1,7 @@
 import type { ChatState } from '../../protocol/index.ts';
 import { engineState } from '../client.ts';
 import { isRecord } from '../lib/check.ts';
-import { savedStore } from '../lib/saved.ts';
+import { sharedStore } from '../lib/saved.ts';
 import { useStore } from '../lib/store.ts';
 
 // Files that the user changed in the copy of a chat, and that a way back replaced: bringing changes
@@ -23,7 +23,7 @@ const isReplaced = (one: unknown) => isRecord(one) && typeof one.at === 'number'
 type All = Record<string, Replaced>;
 
 /** By chat. */
-const replaced = savedStore<All>('replaced', {}, (saved) => (isRecord(saved) && Object.values(saved).every(isReplaced) ? (saved as unknown as All) : null));
+const replaced = sharedStore<All>('replaced', {}, (saved) => (isRecord(saved) && Object.values(saved).every(isReplaced) ? (saved as unknown as All) : null));
 
 /** What there still is to say in this chat. The next message means that the user went on. */
 const stillSaid = (all: All, { chat, turns }: ChatState) => {

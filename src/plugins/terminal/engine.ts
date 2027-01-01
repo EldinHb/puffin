@@ -28,18 +28,19 @@ type Shown = TopicValue<typeof contract, 'screen'>;
 /** One shell, with its screen as a window would have it. */
 class Shell {
   about: Terminal;
-  /** What was shown and not drawn yet. */
-  private waiting = 0;
   /** What this screen itself did not read yet. */
   private unread = 0;
   private isHeld = false;
+  /** Who decides the size: the screen that typed last, or the first. */
+  private holder: string | undefined;
   private isLooking = false;
   /** Something happened since it last looked which program runs. */
   private isUnsure = true;
   /** The user entered something, and what came of it is not quiet yet. */
   private hasEntered = false;
   private settling: NodeJS.Timeout | undefined;
-  private readonly followers = new Set<(value: Shown) => void>();
+  /** Each that looks, with what it was shown and did not draw yet. One that goes takes that with it, as nobody else can draw it. */
+  private readonly followers = new Map<(value: Shown) => void, { by: string | undefined; waiting: number }>();
   private readonly screen: headless.Terminal;
   private readonly writer = new serialize.SerializeAddon();
   private readonly gone: Promise<void>;
@@ -58,7 +59,7 @@ class Shell {
         clearTimeout(this.settling);
         this.about = { ...this.about, program: null, endedWith: signal ? 128 + signal : exitCode };
         acted();
-        for (const send of this.followers) send({ type: 'ended', code: this.about.endedWith! });
+        for (const send of this.followers.keys()) send({ type: 'ended', code: this.about.endedWith! });
         changed();
         done();
       });
@@ -80,22 +81,24 @@ class Shell {
       this.unread -= text.length;
       this.hold();
     });
-    if (this.followers.size) this.waiting += text.length;
-    for (const send of this.followers) send({ type: 'more', text });
+    for (const [send, one] of this.followers) {
+      one.waiting += text.length;
+      send({ type: 'more', text });
+    }
     this.hold();
   }
 
   /** A program that says more than can be drawn waits, as in any terminal. */
   private hold() {
-    const isTooMuch = this.waiting >= MOST || this.unread >= MOST;
+    const isTooMuch = this.unread >= MOST || [...this.followers.values()].some((one) => one.waiting >= MOST);
     if (isTooMuch === this.isHeld || !this.isRunning) return;
     this.isHeld = isTooMuch;
     if (isTooMuch) this.pty.pause();
     else this.pty.resume();
   }
 
-  drawn(characters: number) {
-    this.waiting = Math.max(0, this.waiting - characters);
+  drawn(characters: number, by?: string) {
+    for (const one of this.followers.values()) if (one.by === by) one.waiting = Math.max(0, one.waiting - characters);
     this.hold();
   }
 
@@ -113,22 +116,28 @@ class Shell {
     this.pty.write(text);
   }
 
-  resize(columns: number, rows: number) {
+  resize(columns: number, rows: number, by?: string) {
     if (this.isRunning) this.pty.resize(columns, rows);
     this.screen.resize(columns, rows);
+    if (by === undefined) return;
+    this.holder = by;
+    for (const send of this.followers.keys()) send({ type: 'size', columns, rows, by });
   }
 
-  follow(send: (value: Shown) => void): () => void {
+  follow(send: (value: Shown) => void, by?: string): () => void {
     // First everything that came before this moment has to be on the screen. What comes later waits for that.
     let later: Shown[] | null = [];
     const follower = (value: Shown) => void (later ? later.push(value) : send(value));
-    this.followers.add(follower);
+    const own = { by, waiting: 0 };
+    this.followers.set(follower, own);
+    const alone = this.followers.size === 1;
+    if (alone) this.holder = by;
     const { endedWith } = this.about;
     this.screen.write('', () => {
       if (!this.followers.has(follower)) return;
       const text = this.writer.serialize();
-      this.waiting += text.length;
-      send({ type: 'all', text, columns: this.screen.cols, rows: this.screen.rows });
+      own.waiting += text.length;
+      send({ type: 'all', text, columns: this.screen.cols, rows: this.screen.rows, alone });
       if (endedWith !== null) send({ type: 'ended', code: endedWith });
       const missed = later!;
       later = null;
@@ -137,7 +146,12 @@ class Shell {
     });
     return () => {
       this.followers.delete(follower);
-      if (!this.followers.size) this.drawn(Infinity);
+      this.hold();
+      if (by === undefined || by !== this.holder) return;
+      // It had the size, which nobody would take back by itself: the one that came last gets it.
+      const [next, one] = [...this.followers].at(-1) ?? [];
+      this.holder = one?.by;
+      next?.({ type: 'holds' });
     };
   }
 
@@ -221,12 +235,12 @@ export const terminalPlugin = {
           find(terminalId).type(text);
           return {};
         },
-        resize: ({ terminalId, columns, rows }) => {
-          find(terminalId).resize(columns, rows);
+        resize: ({ terminalId, columns, rows, by }) => {
+          find(terminalId).resize(columns, rows, by);
           return {};
         },
-        drawn: ({ terminalId, characters }) => {
-          find(terminalId).drawn(characters);
+        drawn: ({ terminalId, characters, by }) => {
+          find(terminalId).drawn(characters, by);
           return {};
         },
         close: async ({ terminalId }) => {
@@ -237,7 +251,7 @@ export const terminalPlugin = {
           return {};
         },
       },
-      topics: { all: all.topic, screen: ({ terminalId }, send) => find(terminalId).follow(send) },
+      topics: { all: all.topic, screen: ({ terminalId, by }, send) => find(terminalId).follow(send, by) },
       running: () => {
         const busy = [...open.values()].filter(({ about }) => about.program !== null).length;
         return busy ? [busy === 1 ? 'a program in a terminal' : `programs in ${busy} terminals`] : [];

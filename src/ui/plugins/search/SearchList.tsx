@@ -60,7 +60,7 @@ export function SearchList() {
       <PlaceHead title="Search" where={where} />
       <div className="searchbox" role="search">
         <div className="find">
-          <input ref={box} className="input" aria-label="Search in files" placeholder="Search in files" data-first spellCheck={false} autoComplete="off" value={now.text} onChange={(event) => set({ text: event.target.value })} onKeyDown={onKeyDown} />
+          <input ref={box} className="input" aria-label="Search in files" placeholder="Search in files" data-first autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off" value={now.text} onChange={(event) => set({ text: event.target.value })} onKeyDown={onKeyDown} />
           {WAYS.map(([way, name, icon]) => (
             <button key={way} type="button" className="icon way" aria-label={name} data-tip={name} aria-pressed={now[way]} onClick={() => set({ [way]: !now[way] })}>
               <Icon name={icon} />
@@ -68,7 +68,7 @@ export function SearchList() {
           ))}
         </div>
         {hasOnly ? (
-          <input className="input" aria-label="Only in these paths" placeholder="Only in, such as src/*.ts, !tests" autoFocus={now.only === ''} spellCheck={false} autoComplete="off" value={now.only} onChange={(event) => set({ only: event.target.value })} onBlur={() => now.only || setHasOnly(false)} onKeyDown={onKeyDown} />
+          <input className="input" aria-label="Only in these paths" placeholder="Only in, such as src/*.ts, !tests" autoFocus={now.only === ''} autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off" value={now.only} onChange={(event) => set({ only: event.target.value })} onBlur={() => now.only || setHasOnly(false)} onKeyDown={onKeyDown} />
         ) : (
           <button type="button" className="text only" onClick={() => setHasOnly(true)}>
             Only in some paths

@@ -1,6 +1,7 @@
 import { flushSync } from 'react-dom';
 import { focusedPane } from '../panes/tree.ts';
 import { currentLayout } from '../panes/workspace.ts';
+import { screen } from '../theme/screen.ts';
 
 /** Draws what just changed, so that the new elements can take the focus. Not for use while drawing. */
 export const drawNow = () => flushSync(() => {});
@@ -17,7 +18,8 @@ export function focusTab() {
 /** Focuses what you would use first in a tab: its text box, or else the tab itself. */
 export function focusInside(tabId: string) {
   drawNow();
-  const box = panelElement(tabId)?.querySelector<HTMLElement>('[data-first]');
+  // With fingers no field gets the focus by itself: the keyboard would cover what there is to read.
+  const box = screen.get().isTouch ? document.querySelector<HTMLElement>('.phonebar h1') : panelElement(tabId)?.querySelector<HTMLElement>('[data-first]');
   (box ?? tabElement(tabId))?.focus({ preventScroll: true });
 }
 
@@ -40,6 +42,11 @@ export function showOver(dialog: HTMLDialogElement): () => void {
   const range = [field?.selectionStart ?? null, field?.selectionEnd ?? null] as const;
   const { anchorNode, anchorOffset, focusNode, focusOffset } = getSelection()!;
   dialog.showModal();
+  // On a touch screen a field that gets the focus by itself brings the keyboard over what there is to read. Find is about writing.
+  if (screen.get().isTouch && !dialog.matches('.finder') && isEditingText()) {
+    dialog.tabIndex = -1;
+    dialog.focus();
+  }
   return () => {
     if (!dialog.open) return;
     dialog.close();

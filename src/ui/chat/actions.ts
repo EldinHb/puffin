@@ -5,7 +5,7 @@ import { drawNow, focusInside, panelElement } from '../lib/focus.ts';
 import { isTextList } from '../lib/check.ts';
 import { flash } from '../lib/motion.ts';
 import { isOver } from '../lib/problems.ts';
-import { savedStore } from '../lib/saved.ts';
+import { sharedStore } from '../lib/saved.ts';
 import { createStore } from '../lib/store.ts';
 import { listed } from '../lib/text.ts';
 import { activeTab, close, findTab, isTabInView, openQuietly, openTab, putBack, retarget, tabById, workspace, type Tab } from '../panes/workspace.ts';
@@ -23,6 +23,7 @@ import { programCount } from './programs.ts';
 import { answerOf, askedIn, beginDraft } from './answers.ts';
 import { carryOut, isStarting, putOnItsWay, sending, type Sending } from './sending.ts';
 import { addToDraft, choices, choose, drafts, forgetDraft, lastChoice, resolve, setDraft, type Choice, type Start } from './drafts.ts';
+import { chooseFolder } from '../shell/folders.ts';
 
 /** What went wrong with the last thing the user asked for, by draft key. Shown at the message box. */
 export const problems = createStore<Record<string, Problem | undefined>>({});
@@ -160,7 +161,7 @@ export function tellNotSent(key: string) {
 
 /** Shows the system's folder dialog and makes the folder a project. Null when the user cancels. */
 export async function openFolder(): Promise<string | null> {
-  const folder = await window.puffin.chooseFolder();
+  const folder = await chooseFolder();
   return folder && (await request('addProject', { folder })).projectId;
 }
 
@@ -171,15 +172,18 @@ function pointAtProblem(key: string) {
   if (notice) flash(notice);
 }
 
-/** Without a connection a message stays in the box, where it can still be changed. */
-function needConnection() {
+/**
+ * Without a connection a message stays in the box, where it can still be changed. On another device, where the connection comes and goes,
+ * one that `canWait` goes on its way, and is sent when it is back.
+ */
+function needConnection(canWait = false) {
   const { connection, problem } = engineState();
-  if (connection === 'online') return;
+  if (connection === 'online' || (canWait && window.puffin.afar)) return;
   throw new ProblemError('offline', problem?.message ?? 'There is no connection to the engine.', problem?.fix ?? 'Try again in a moment.');
 }
 
 /** What there is to know about an agent, until a chat with it was started. By agent, as one text. */
-export const warned = savedStore<string[]>('warned', [], (saved) => (isTextList(saved) ? saved : null));
+export const warned = sharedStore<string[]>('warned', [], (saved) => (isTextList(saved) ? saved : null));
 export const warningOf = ({ id, warnings }: Agent) => `${id}: ${warnings.join(' ')}`;
 
 function readWarnings(agent: Agent) {
@@ -273,7 +277,7 @@ async function start(tabId: string, asked?: Start) {
     return pointAtProblem(tabId);
   }
   await attempt(tabId, async () => {
-    needConnection();
+    needConnection(project !== null);
     if (!project && !choice.studio) throw new ProblemError('invalid', 'Choose a folder first.', 'The agent works in that folder.');
     if (!agent) throw LOOKING;
     if (!model) throw new ProblemError('agent-unavailable', `${agent.name} has no models to choose from.`, 'Choose another agent, or start Puffin again.');
@@ -300,10 +304,10 @@ export async function sendDraft(chatId: string): Promise<boolean> {
     return false;
   }
   const isSent = await attempt(chatId, async () => {
-    needConnection();
     const pointed = points.get()[chatId];
     // Files can take a while, and the question can be gone by then.
     const repliesTo = askedIn(engineState().chats.get(chatId))?.id === answers ? answers : undefined;
+    needConnection(!repliesTo); // What answers a question is meant for now.
     setDraft(chatId, '');
     setPoint(chatId, null);
     const sources = linksOf(chatId);
@@ -325,7 +329,7 @@ export const sendText = (chatId: string, text: string) =>
 /** Sends what the user wrote below something that they keep in view, which goes away then. */
 export const sendReply = (chatId: string, text: string, repliesTo: string) =>
   attempt(chatId, async () => {
-    needConnection();
+    needConnection(true);
     await deliver(putOnItsWay(chatId, text, null, { repliesTo }));
   });
 
@@ -340,11 +344,11 @@ export async function keepInView(chatId: string, itemId: string, text: string | 
 /** Sends what the user said about something in a page, apart from what they typed in the chat. False when it is back in the box. */
 export const sendPointed = (chatId: string, text: string, pointed: Pointed) =>
   attempt(chatId, async () => {
-    if (engineState().connection !== 'online') {
+    if (engineState().connection !== 'online' && !window.puffin.afar) {
       addToDraft(chatId, text);
       addPoint(chatId, pointed);
     }
-    needConnection();
+    needConnection(true);
     await deliver(putOnItsWay(chatId, text, null, { pointed }));
   });
 

@@ -19,6 +19,7 @@ import { chosenByItself, loginOf, ownWay, withoutAsking } from './pull-list.ts';
 import { openRules, trials } from './rules.ts';
 import { SayYes, SayYesFor, settingWith, type Asks } from './SayYes.tsx';
 import { WentBackNote } from './WentBackNote.tsx';
+import { theComputer } from '../../lib/here.ts';
 
 /** What agents may do with pull requests: first what goes out without asking, then the choices of one project, then those of all. */
 export function PullSettings() {
@@ -51,7 +52,7 @@ export function PullSettings() {
         <p className="dim">None of your projects is on GitHub.</p>
       )}
       <OfAll forAll={forAll} />
-      <p className="dim">Agents work while Puffin runs on this computer, also with its window closed. What came in while it was off or asleep is picked up afterwards.</p>
+      <p className="dim">Agents work while Puffin runs on {theComputer()}, also with its window closed. What came in while it was off or asleep is picked up afterwards.</p>
     </>
   );
 }
@@ -67,7 +68,8 @@ function WithoutAsking({ places, pulls, isPaused }: { places: PullPlace[]; pulls
     all.push({ icon: 'arrow_upward', does: 'Push and answer', what: `on pull request ${listed(numbers.map(String))} in ${nameOfPlace(repositoryId)}, as you chose there` });
   }
   const watched = watches.use({}).value?.watches.filter((one) => isOnWatch(one) && !one.asksFirst) ?? [];
-  for (const [repository, some] of Map.groupBy(watched, ({ source }) => source.repository)) {
+  for (const repository of new Set(watched.map(({ source }) => source.repository))) {
+    const some = watched.filter(({ source }) => source.repository === repository);
     all.push({ icon: 'visibility', does: 'Push and answer', what: `on pull request ${listed(some.map(({ source }) => String(source.number)))} in ${repository}, which Puffin watches` });
   }
   const login = loginOf(places);

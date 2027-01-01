@@ -56,12 +56,14 @@ export const EVERYWHERE = ['app', 'hostile-look', 'look', 'still', 'window'];
  * only for a folder that nothing outside of it uses in a way that other specs see.
  */
 export const APP_MAP: [folder: RegExp, specs: string[]][] = [
-  [/^src\/app\/browser\/|^src\/(ui\/)?plugins\/browser\//, [...BROWSER, 'chat', 'room', 'tools']],
+  [/^src\/app\/browser\/|^src\/(ui\/)?plugins\/browser\//, [...BROWSER, 'chat', 'room', 'small', 'tools']],
   [/^src\/app\/panels\/|^src\/ui\/plugins\/outside\//, PANELS],
-  [/^src\/(ui\/)?plugins\/terminal\//, ['modes', 'panels', 'pulls', 'tools', 'watching']],
+  [/^src\/(ui\/)?plugins\/terminal\//, ['modes', 'panels', 'pulls', 'small', 'tools', 'watching']],
   [/^src\/(ui\/)?plugins\/search\//, ['approval', 'github', 'outside', 'plugin-accounts', 'tools']],
   [/^src\/(ui\/)?plugins\/schedules\//, ['schedules', 'summaries', 'tools']],
   [/^src\/ui\/studio\//, ['links', 'studio', 'studio-window']],
+  [/^src\/web\//, ['remote', 'small', 'web']],
+  [/^src\/ui\/remote\//, ['others', 'remote', 'small', 'web']],
 ];
 
 export function forApp(changed: Change[]): Choice {

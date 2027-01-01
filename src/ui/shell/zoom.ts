@@ -16,6 +16,7 @@ function apply() {
 }
 
 export function followZoom() {
+  if (!window.puffin.here.zoom) return; // The browser does that itself.
   apply();
   zoom.subscribe(apply);
 }

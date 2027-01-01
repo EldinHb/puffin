@@ -7,6 +7,8 @@ import { useProblem } from '../lib/problems.ts';
 import { day, listed } from '../lib/text.ts';
 import { useCopy } from '../shell/copy.ts';
 import { say } from '../shell/state.ts';
+import { theMac } from '../lib/here.ts';
+import { OnlyThere } from './OnlyThere.tsx';
 
 const textOf = (typed: FormDataEntryValue | null) => (typeof typed === 'string' ? typed.trim() : '');
 
@@ -41,6 +43,7 @@ export function AccountOf({ plugin: { id: pluginId, manifest, outside }, account
     }
     setBusy(false);
   };
+  const signOut = () => void act(() => request('signOutPlugin', which), `Signed out of ${account.name}`);
   const signIn = () => fine(window.puffin.signIn({ ...which, hash }));
   const fill = (values: Record<string, string>, plain: boolean) => request('setPluginAccount', { ...which, hash, filled: values, isPlain: plain });
   const choosePlain = (plain: boolean) => void act(() => fill(filled, plain));
@@ -49,69 +52,85 @@ export function AccountOf({ plugin: { id: pluginId, manifest, outside }, account
     <section ref={part} className="servicekey account" onFocus={onFocus} onBlur={onBlur} aria-label={`Account ${account.name}`}>
       <h3>{account.name}</h3>
       <State account={account} given={given} />
-      {state === 'fill' || isChanging ? (
-        <Fields
-          account={account}
-          filled={filled}
-          busy={busy}
-          onCancel={isChanging ? () => setChanging(false) : null}
-          onSave={(values) => void act(async () => {
-            await fill(values, isPlain);
-            setChanging(false);
-          })}
-        />
+      {!window.puffin.here.secrets ? (
+        <>
+          <OnlyThere>{state === 'signing-in' ? `A sign-in goes on, on ${theMac()}.` : `You can only sign in on ${theMac()} itself, because the sign-in ends in a browser there.`}</OnlyThere>
+          {problem && <Notice problem={problem} />}
+          {(isIn || state === 'again' || state === 'lost') && (
+            <div className="row">
+              <button type="button" className="text" aria-disabled={busy || undefined} onClick={signOut}>
+                Sign out
+              </button>
+            </div>
+          )}
+        </>
       ) : (
-        hasFields && state !== 'signing-in' && (
+        <>
+          {state === 'fill' || isChanging ? (
+            <Fields
+              account={account}
+              filled={filled}
+              busy={busy}
+              onCancel={isChanging ? () => setChanging(false) : null}
+              onSave={(values) => void act(async () => {
+                await fill(values, isPlain);
+                setChanging(false);
+              })}
+            />
+          ) : (
+            hasFields && state !== 'signing-in' && (
+              <p className="dim">
+                {[...(account.client === undefined ? [['ID of your app', filled.client]] : []), ...account.fill.map(({ id, name }) => [name, filled[id]])].map(([name, value]) => (
+                  <span key={name} className="filledin">
+                    {name}: <code>{value}</code>{' '}
+                  </span>
+                ))}
+                <button type="button" className="text" data-change onClick={() => setChanging(true)}>
+                  Change
+                </button>
+              </p>
+            )
+          )}
+          {!isIn && state !== 'signing-in' && !isChanging && (
+            <Register account={account} isPlain={isPlain} busy={busy} onPlain={choosePlain} />
+          )}
+          {state === 'signing-in' && (
+            <Waiting
+              isMicrosoft={site === MICROSOFT}
+              canBePlain={mayBePlain(account) && !isPlain}
+              busy={busy}
+              onPaste={(address) => void act(() => fine(window.puffin.signInWith(address)))}
+              onPlain={() => void act(async () => {
+                await fine(window.puffin.cancelSignIn());
+                await fill(filled, true);
+                await signIn();
+              })}
+            />
+          )}
+          {problem && <Notice problem={problem} />}
+          <div className="row" data-ways>
+            {state === 'signing-in' ? (
+              <button type="button" className="tonal" onClick={() => void window.puffin.cancelSignIn()}>
+                Cancel
+              </button>
+            ) : (
+              state !== 'fill' && !isIn && !isChanging && (
+                <button type="button" className="tonal" aria-disabled={busy || undefined} onClick={() => void act(signIn)}>
+                  {state === 'out' ? 'Sign in' : 'Sign in again'}
+                </button>
+              )
+            )}
+            {(isIn || state === 'again' || state === 'lost') && (
+              <button type="button" className="text" aria-disabled={busy || undefined} onClick={signOut}>
+                Sign out
+              </button>
+            )}
+          </div>
           <p className="dim">
-            {[...(account.client === undefined ? [['ID of your app', filled.client]] : []), ...account.fill.map(({ id, name }) => [name, filled[id]])].map(([name, value]) => (
-              <span key={name} className="filledin">
-                {name}: <code>{value}</code>{' '}
-              </span>
-            ))}
-            <button type="button" className="text" data-change onClick={() => setChanging(true)}>
-              Change
-            </button>
+            You sign in in your own browser. {manifest.name} and your agents never see your password or the sign-in: Puffin adds it to requests to {listed(account.hosts)}, and to no other site. Signing out deletes it here. It does not take away what you allowed at {site}.
           </p>
-        )
+        </>
       )}
-      {!isIn && state !== 'signing-in' && !isChanging && (
-        <Register account={account} isPlain={isPlain} busy={busy} onPlain={choosePlain} />
-      )}
-      {state === 'signing-in' && (
-        <Waiting
-          isMicrosoft={site === MICROSOFT}
-          canBePlain={mayBePlain(account) && !isPlain}
-          busy={busy}
-          onPaste={(address) => void act(() => fine(window.puffin.signInWith(address)))}
-          onPlain={() => void act(async () => {
-            await fine(window.puffin.cancelSignIn());
-            await fill(filled, true);
-            await signIn();
-          })}
-        />
-      )}
-      {problem && <Notice problem={problem} />}
-      <div className="row" data-ways>
-        {state === 'signing-in' ? (
-          <button type="button" className="tonal" onClick={() => void window.puffin.cancelSignIn()}>
-            Cancel
-          </button>
-        ) : (
-          state !== 'fill' && !isIn && !isChanging && (
-            <button type="button" className="tonal" aria-disabled={busy || undefined} onClick={() => void act(signIn)}>
-              {state === 'out' ? 'Sign in' : 'Sign in again'}
-            </button>
-          )
-        )}
-        {(isIn || state === 'again' || state === 'lost') && (
-          <button type="button" className="text" aria-disabled={busy || undefined} onClick={() => void act(() => request('signOutPlugin', which), `Signed out of ${account.name}`)}>
-            Sign out
-          </button>
-        )}
-      </div>
-      <p className="dim">
-        You sign in in your own browser. {manifest.name} and your agents never see your password or the sign-in: Puffin adds it to requests to {listed(account.hosts)}, and to no other site. Signing out deletes it here. It does not take away what you allowed at {site}.
-      </p>
     </section>
   );
 }
@@ -145,7 +164,7 @@ function State({ account, given: { state, problem, as, since, more } }: { accoun
   return (
     <>
       {state === 'again' && notice(`${account.name} did not renew your sign-in.${code}`, 'Sign in again.')}
-      {state === 'lost' && notice('The keychain of this Mac did not open, so Puffin cannot use this account.', 'Unlock it and open Puffin again, or sign in again.')}
+      {state === 'lost' && notice(`The keychain of ${theMac()} did not open, so Puffin cannot use this account.`, 'Unlock it and open Puffin again, or sign in again.')}
       {state !== 'again' && problem?.kind === 'admin' && notice(`An admin of your organisation has to approve this first.${code}`, 'Ask them, then sign in again.')}
       {state !== 'again' && problem?.kind === 'refused' && notice(`The sign-in was refused.${code}`, 'Look at what you filled in, or try it again.')}
       {state !== 'again' && problem?.kind === 'failed' && notice(`The sign-in did not work.${code}`, 'Look whether you are online, then try it again.')}
@@ -176,7 +195,7 @@ function Fields({ account, filled, busy, onSave, onCancel }: { account: Account;
       {fields.map(({ id, name, hint }) => (
         <label key={id}>
           {name}
-          <input className="input" name={id} defaultValue={filled[id] ?? ''} placeholder={hint} autoComplete="off" spellCheck={false} />
+          <input className="input" name={id} defaultValue={filled[id] ?? ''} placeholder={hint} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
         </label>
       ))}
       {account.client === undefined && <p className="dim">Only use the ID of an app of your own or of your organisation, and never one that a plugin tells you to use.</p>}
@@ -269,7 +288,7 @@ function Waiting({ isMicrosoft, canBePlain, busy, onPaste, onPlain }: { isMicros
       <details>
         <summary>The browser cannot open the last page</summary>
         <form className="row" onSubmit={paste}>
-          <input className="input" name="address" autoComplete="off" spellCheck={false} aria-label="The address where the browser ended" placeholder="Paste the whole address where it ended" />
+          <input className="input" name="address" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} aria-label="The address where the browser ended" placeholder="Paste the whole address where it ended" />
           <button type="submit" className="tonal" aria-disabled={busy || undefined}>
             Go on
           </button>

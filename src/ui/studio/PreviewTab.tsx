@@ -20,6 +20,7 @@ import { LivePanel } from './LivePanel.tsx';
 import { acceptAndInstall } from './review.ts';
 import { previews, screensOf, studioOf, titles } from './studio.ts';
 import { renamed, ThemeSample, usePreviewFonts } from './ThemeSample.tsx';
+import { theMac } from '../lib/here.ts';
 
 /** What the user sees by themselves. The rest of what a plugin adds is said in words. */
 const SEEN = ['name', 'theme', 'tab', 'category', 'replaces'];
@@ -40,7 +41,13 @@ export function PreviewTab({ tab }: { tab: Tab }) {
 
   return (
     <div className="preview">
-      {value?.manifest && value.hash ? (
+      {value?.manifest && window.puffin.bare === 'afar' ? (
+        <div className="empty" role="status">
+          <h2>This only shows on {theMac()}</h2>
+          <p className="dim">Puffin does not draw plugins that you added on other devices. The agent goes on making it from here too.</p>
+          <Findings chatId={chatId} findings={value.findings} />
+        </div>
+      ) : value?.manifest && value.hash ? (
         <Shown key={value.pluginId} tab={tab} value={value} manifest={value.manifest} hash={value.hash} />
       ) : (
         <div className="empty" role="status">

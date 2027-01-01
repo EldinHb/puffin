@@ -41,6 +41,10 @@ svg = lambda inside, box='0 0 1024 1024': f'<svg xmlns="http://www.w3.org/2000/s
 png = lambda name, size, to: subprocess.run(['rsvg-convert', '-w', str(size), '-h', str(size), HERE / f'{name}.svg', '-o', to], check=True)
 for name in ('puffin-icon', 'puffin'):
     png(name, 1024, HERE / f'{name}.png')
+# For a home screen: the whole square is filled, because a phone cuts its own shape out of it and paints what is clear black.
+(HERE / 'puffin-web.svg').write_text(svg('<rect width="1024" height="1024" fill="#8ED3E6"/>' + BIRD))
+for size in (180, 192, 512):
+    png('puffin-web', size, HERE / f'puffin-web-{size}.png')
 if sys.platform == 'darwin':
     with tempfile.TemporaryDirectory(suffix='.iconset') as folder:
         for size in (16, 32, 128, 256, 512):

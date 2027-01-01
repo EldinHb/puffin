@@ -135,7 +135,7 @@ test('Terminal: a window that comes back gets the whole screen, and a program wa
   const client = await online();
   const screen = await client.watch(terminal, 'screen', { terminalId });
   expect(screen).toMatchObject([{ type: 'all', text: expect.stringContaining('You typed: hello') as string, columns: 80 }]);
-  const length = () => screen.reduce((sum, one) => sum + (one.type === 'ended' ? 0 : one.text.length), 0);
+  const length = () => screen.reduce((sum, one) => sum + ('text' in one ? one.text.length : 0), 0);
   await client.call(terminal, 'write', { terminalId, text: 'flood\r' });
   const stoppedAt = length();
   expect(stoppedAt).toBeLessThan(520_000);

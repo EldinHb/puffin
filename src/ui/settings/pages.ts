@@ -11,6 +11,7 @@ export const SETTINGS = [
   { id: 'projects', name: 'Projects', icon: 'folder', also: 'repositories tests test command setup copy files sandbox allowed network addresses permissions' },
   { id: 'browser', name: 'Browser', icon: 'web', also: 'links open web own default safari chrome' },
   { id: 'notices', name: 'Notifications', icon: 'notifications', also: 'notify alert message system banner' },
+  { id: 'remote', name: 'Remote', icon: 'devices', also: 'phone tablet iphone ipad android tailscale pair device connect another mac qr access' },
   { id: 'kept', name: 'Kept files', icon: 'history', also: 'disk room space full deleted removed replaced restore recover storage trash bin' },
   { id: 'keys', name: 'Keyboard', icon: 'keyboard', also: 'shortcuts keys' },
 ] as const satisfies { id: string; name: string; icon: IconName; also: string }[];
@@ -36,6 +37,7 @@ export const pluginOf = (page: string) => (page.startsWith(OF_PLUGIN) ? page.sli
 
 /** With one for each plugin from outside that has something to choose. */
 export const settingsPages = (plugins: Plugin[]): Page[] => [
-  ...SETTINGS.flatMap((page): Page[] => (page.id === 'projects' && plugins.some(({ id, isOn }) => id === 'git' && isOn) ? [page, PULLS] : [page])),
+  // From another device links open in the browser of that device, so there is nothing to choose about them.
+  ...SETTINGS.filter(({ id }) => id !== 'browser' || !globalThis.window?.puffin?.afar).flatMap((page): Page[] => (page.id === 'projects' && plugins.some(({ id, isOn }) => id === 'git' && isOn) ? [page, PULLS] : [page])),
   ...plugins.flatMap(({ id, isOn, outside, manifest }) => (isOn && outside && manifest.settings.length ? [{ id: pageOf(id), name: manifest.name, icon: iconOf(manifest), also: 'plugin settings' }] : [])),
 ];

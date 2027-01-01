@@ -25,10 +25,34 @@ export function Notifications() {
         <Switch isOn={isOn} label="For chats that you started" onChange={(next) => notices.set({ isOn: next })} />
       </div>
       {summary && <Summaries summary={summary} />}
-      {(isOn || summary?.isOn) && isRefused && <p role="status">The system did not show the last one. Allow notifications for Puffin in System Settings, under Notifications.</p>}
+      {window.puffin.afar ? <Here isWanted={isOn || !!summary?.isOn} isRefused={isRefused} /> : (isOn || summary?.isOn) && isRefused && <p role="status">The system did not show the last one. Allow notifications for Puffin in System Settings, under Notifications.</p>}
       <p className="dim">Pull requests, scheduled runs and teams send no message of their own. They count in the number at the Inbox at once.</p>
     </>
   );
+}
+
+/** A page shows them only while it is open, and only after the user allowed it there. */
+function Here({ isWanted, isRefused }: { isWanted: boolean; isRefused: boolean }) {
+  const notifications = window.puffin.afar!.notifications;
+  const [state, setState] = useState(() => notifications?.state() ?? null);
+  if (!notifications) return <p role="status">This browser gets no notifications from Puffin. The Puffin app on another Mac does.</p>;
+  if (!isWanted) return null;
+  if (window.puffin.afar!.isInApp) return <p className={isRefused ? undefined : 'dim'} role="status">{isRefused ? 'The system did not show the last one. Allow notifications for Puffin in System Settings of this Mac, under Notifications.' : 'They come on this Mac while this window is open.'}</p>;
+  if (state === 'refused') return <p role="status">This browser does not let Puffin notify you. Allow it in the settings of the browser for this page.</p>;
+  if (state === 'ask') {
+    return (
+      <div className="setting">
+        <div>
+          <span>Notifications on this device</span>
+          <small className="dim">Only while this page is open.</small>
+        </div>
+        <button type="button" className="tonal" onClick={() => void notifications.ask().then(setState)}>
+          Allow
+        </button>
+      </div>
+    );
+  }
+  return <p className="dim" role="status">{isRefused ? 'This browser did not show the last one.' : 'They come while this page is open.'}</p>;
 }
 
 function Summaries({ summary: { isOn, times } }: { summary: Summary }) {

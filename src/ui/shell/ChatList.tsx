@@ -31,7 +31,7 @@ export function ChatList() {
     <>
       <div className="sidehead">
         <h2>Chats</h2>
-        <button type="button" className="tonal" aria-label="New chat" onClick={newChat}>
+        <button type="button" className="tonal newhere" aria-label="New chat" onClick={newChat}>
           <Icon name="add" />
           New
         </button>

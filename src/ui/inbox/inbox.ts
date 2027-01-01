@@ -1,3 +1,4 @@
+import { isPhone } from '../theme/screen.ts';
 import { inboxOf, toProblem, type Inbox, type Problem, type Waiting, type WaitingRow } from '../../protocol/index.ts';
 import { engineState, loadChat, request, subscribe } from '../client.ts';
 import { forgetAnswered } from '../chat/answering.ts';
@@ -179,7 +180,9 @@ export const isOverCard = () => matchMedia('(max-width: 580px)').matches;
 
 /** From the list into the card. To its main button when that only opens something, and never to one that answers or sends. */
 export function enterCard() {
-  if (isOverCard()) side.set((now) => ({ ...now, isOpen: false }));
+  // A phone shows the card in its tab, which may not be open yet.
+  if (isPhone()) openTab('inbox', null);
+  else if (isOverCard()) side.set((now) => ({ ...now, isOpen: false }));
   focusPlace('card');
   const entered = document.activeElement;
   const toMain = () => {
@@ -274,7 +277,10 @@ export async function deal(work: () => Promise<unknown>, said: string, place: Pl
     setDealing(id, undefined);
     if (!isDone) return false;
   } catch (error) {
-    setDealing(id, { isBusy: false, problem: toProblem(error) });
+    const problem = toProblem(error);
+    setDealing(id, { isBusy: false, problem });
+    // Its card goes, and what would stand below it with it.
+    if (problem.code === 'already-answered') showSnack([problem.message, problem.fix].filter(Boolean).join(' '));
     return false;
   }
   for (const one of was.one ? [was.one] : was.row.all) done.add(keyOf(one));

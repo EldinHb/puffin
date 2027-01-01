@@ -1,5 +1,6 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { delimiter, join } from 'node:path';
 import type { Disk } from '../types.ts';
 
@@ -8,6 +9,7 @@ const userId = process.getuid!();
 
 export const disk: Disk = {
   userId,
+  computerName: () => new Promise((done) => execFile('/usr/sbin/scutil', ['--get', 'ComputerName'], { timeout: 5000 }, (_, name) => done(name.trim() || hostname().replace(/\..*/, '')))),
   isMine: (stat) => stat.uid === userId,
   // Here a number is not given again. On other systems it is, and then this needs the time of birth too.
   idOf: (stat) => stat.ino,
@@ -25,6 +27,7 @@ export const disk: Disk = {
   systemPlaces: () => ['/Applications', '/Library', '/System', '/bin', '/dev', '/nix', '/opt', '/private/etc', '/private/var/db', '/private/var/select', '/sbin', '/usr'].filter((path) => existsSync(path)),
   ofUser: ['/Users', '/Volumes', '/private/tmp', '/private/var/tmp', '/private/var/folders', '/opt/homebrew/var', '/usr/local/var'],
   temporary: ['/private/tmp', '/tmp'],
+  asksFirst: ['Desktop', 'Documents', 'Downloads', 'Library', 'Movies', 'Music', 'Pictures'],
   keyPlaces: [
     '.ssh', '.aws', '.azure', '.gnupg', '.kube', '.config/gcloud', '.config/gh', '.config/git/credentials', '.docker/config.json', '.netrc',
     '.git-credentials', '.npmrc', '.pypirc', '.claude/.credentials.json', '.claude.json', 'Library/Keychains', 'Library/Application Support',

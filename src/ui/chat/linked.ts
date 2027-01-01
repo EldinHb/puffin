@@ -1,6 +1,6 @@
 import { MOST_LINKS, Source } from '../../protocol/index.ts';
 import { isRecord } from '../lib/check.ts';
-import { loadSaved, savedStore } from '../lib/saved.ts';
+import { loadSaved, sharedStore } from '../lib/saved.ts';
 import { listed } from '../lib/text.ts';
 import { showSnack } from '../shell/state.ts';
 
@@ -15,7 +15,7 @@ const fromBefore = (): Record<string, Source[]> => {
 const isFirst = loadSaved('links') === undefined;
 
 /** By draft key, as the text of a draft. */
-export const links = savedStore<Record<string, Source[]>>('links', isFirst ? fromBefore() : {}, (saved) =>
+export const links = sharedStore<Record<string, Source[]>>('links', isFirst ? fromBefore() : {}, (saved) =>
   isRecord(saved) ? Object.fromEntries(Object.entries(saved).flatMap(([key, one]) => { const { data } = Source.array().max(MOST_LINKS).safeParse(one); return data?.length ? [[key, data]] : []; })) : null,
 );
 if (isFirst) links.set((now) => ({ ...now })); // Saved, because what a new chat starts with is saved without them from now on.

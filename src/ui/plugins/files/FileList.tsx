@@ -198,7 +198,7 @@ function NameBox({ now, depth }: { now: Naming; depth: number }) {
         className="input rename"
         aria-label={now.what === 'rename' ? `New name of ${visible(old)}` : `Name of the new ${now.what}`}
         placeholder={now.what === 'rename' ? undefined : `Name of the ${now.what}`}
-        spellCheck={false}
+        autoCapitalize="none" autoCorrect="off" spellCheck={false}
         autoComplete="off"
         autoFocus
         value={name}

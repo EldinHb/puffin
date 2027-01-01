@@ -3,6 +3,7 @@ import { defineConfig } from 'electron-vite';
 import { createHash } from 'node:crypto';
 import { globSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { build, type InlineConfig, type Plugin } from 'vite';
 
 // Changes when the engine or the protocol changes. An app that meets an engine from
 // another build knows by this that the engine has to be replaced.
@@ -31,9 +32,47 @@ const contentPolicy = {
   ],
 };
 
-export default defineConfig({
+// The icons of a home screen, from the logo.
+const icons: Plugin = {
+  name: 'web-icons',
+  generateBundle() {
+    for (const [file, from] of [['icon.svg', 'puffin-icon.svg'], ['icon-180.png', 'puffin-web-180.png'], ['icon-192.png', 'puffin-web-192.png'], ['icon-512.png', 'puffin-web-512.png']] as const) {
+      this.emitFile({ type: 'asset', fileName: file, source: readFileSync(resolve('design/logo', from)) });
+    }
+  },
+};
+
+// The page for other devices, into out/web, which the engine serves. Its policy about scripts comes with it as a header, so it has no inline ones.
+const webClient = (isWatching: boolean): Plugin => {
+  let isBegun = false;
+  const config: InlineConfig = {
+    configFile: false,
+    logLevel: 'warn',
+    root: resolve('src/web'),
+    define,
+    plugins: [react(), icons],
+    build: {
+      outDir: resolve('out/web'),
+      emptyOutDir: true,
+      modulePreload: { polyfill: false },
+      // With `npm run dev` it is made again after each change. Load the page again to see it.
+      watch: isWatching ? {} : null,
+    },
+  };
+  return {
+    name: 'web-client',
+    async closeBundle() {
+      if (isBegun) return;
+      isBegun = true;
+      await build(config);
+    },
+  };
+};
+
+export default defineConfig(({ command }) => ({
   main: {
     define,
+    plugins: [webClient(command === 'serve')],
     build: {
       // Its files import each other in a way that only a bundler understands.
       externalizeDeps: { exclude: ['@material/material-color-utilities'] },
@@ -45,7 +84,7 @@ export default defineConfig({
     build: {
       externalizeDeps: false,
       rollupOptions: {
-        input: { preload: 'src/app/preload.ts', panel: 'src/app/panels/preload.ts', kit: 'src/app/panels/kit/kit.ts' },
+        input: { preload: 'src/app/preload.ts', other: 'src/app/others/preload.ts', panel: 'src/app/panels/preload.ts', kit: 'src/app/panels/kit/kit.ts' },
         // A sandboxed preload has to be one CommonJS file.
         output: { format: 'cjs', entryFileNames: '[name].cjs' },
       },
@@ -54,6 +93,6 @@ export default defineConfig({
   renderer: {
     root: 'src/ui',
     plugins: [react(), contentPolicy],
-    build: { rollupOptions: { input: resolve('src/ui/index.html') } },
+    build: { rollupOptions: { input: { index: resolve('src/ui/index.html'), away: resolve('src/ui/away.html') } } },
   },
-});
+}));

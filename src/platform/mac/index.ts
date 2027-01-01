@@ -8,5 +8,7 @@ import { ports } from './ports.ts';
 import { processes } from './processes.ts';
 import { sandbox } from './sandbox.ts';
 import { shell } from './shell.ts';
+import { opener } from './opener.ts';
+import { tailscale } from './tailscale.ts';
 
-export const mac: EngineHalf & WindowHalf = { processes, ports, copies, sandbox, shell, disk, pictures, desktop, host };
+export const mac: EngineHalf & WindowHalf = { processes, ports, copies, sandbox, shell, disk, pictures, tailscale, opener, desktop, host };

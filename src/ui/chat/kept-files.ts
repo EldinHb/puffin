@@ -1,6 +1,6 @@
 import { engineState, onBack, request } from '../client.ts';
 import { isRecord } from '../lib/check.ts';
-import { savedId, savedStore } from '../lib/saved.ts';
+import { savedId, sharedStore } from '../lib/saved.ts';
 import { tabById } from '../panes/workspace.ts';
 import { undos } from '../shell/state.ts';
 import { choices } from './drafts.ts';
@@ -11,7 +11,7 @@ const DAY = 24 * 3600_000;
 const LOOK_EVERY = 3600_000;
 
 /** Chats that went with their project, and until when they can come back with it: also after a restart, and by opening the folder again. */
-export const awayUntil = savedStore<Record<string, number>>('away-until', {}, (saved) =>
+export const awayUntil = sharedStore<Record<string, number>>('away-until', {}, (saved) =>
   isRecord(saved) ? Object.fromEntries(Object.entries(saved).filter((one): one is [string, number] => typeof one[1] === 'number' && one[1] > Date.now())) : null,
 );
 

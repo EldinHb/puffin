@@ -92,3 +92,12 @@ test('it plays the agent of a chat too: what it asks, what it sees, and a user w
   expect(await agent()).toBeNull();
   fake.close();
 });
+
+test('a page of before a restart comes back once, for everybody who had it', async () => {
+  const fake = new FakeBrowser(() => {});
+  const again = async () => (await fake.ask('open', { projectId: 'p', chatId: null, address: 'localhost:3000/garden', instead: 'old' })).page.id;
+  const id = await again();
+  expect(await again()).toBe(id);
+  await fake.ask('close', { pageId: id });
+  expect(await again()).not.toBe(id);
+});

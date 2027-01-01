@@ -1,13 +1,15 @@
 import { WebContentsView, type AuthInfo, type DownloadItem, type Event, type Input, type Rectangle, type WebContents, type WebPreferences } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { visible, type BrowserEvent, type Page as Shown, type Reach, type Refused } from '../../protocol/index.ts';
+import { ProblemError, visible, type BrowserEvent, type Page as Shown, type PageField, type Reach, type Refused } from '../../protocol/index.ts';
 import { hostOf, shownAddress } from './addresses.ts';
+import { FarHand } from './far-hand.ts';
 import { fileName } from './file-name.ts';
 import { Hand } from './hand.ts';
-import { drawn, lookAt, within, type Ask } from './point.ts';
+import { drawn, lookAt, within } from './point.ts';
 import { ASKED, NO_PASSKEYS, noPasskeys, WITHOUT } from './passkeys.ts';
 import type { Owner, Profile } from './profile.ts';
+import type { Frame } from './viewers.ts';
 
 /** How long after a click or key of the user a page may open or save something, in milliseconds. */
 const FRESH = 2000;
@@ -26,18 +28,23 @@ const READY = 1000;
 /** So many alerts of a page that is being left, and it does not let go. */
 const MOST_KEPT = 5;
 
+/** The profile refuses a camera and a microphone too. But on macOS 27 Chromium does not even ask it, and the page waits for ever (measured). */
+const NO_CAMERA = `if (window.MediaDevices) MediaDevices.prototype.getUserMedia = { getUserMedia() { return Promise.reject(new DOMException('Permission denied', 'NotAllowedError')); } }.getUserMedia;`;
+
 /** With which the user does what was refused after all. `goes`: the page becomes another document with it. */
 interface Allow {
   text: string;
   goes: boolean;
   act: () => void;
+  /** It opens there, in the browser of the user on this computer. */
+  outside?: string;
 }
 
 export interface Around {
   /** Something of this page is different. */
   changed(): void;
   pointed(found: Pick<Extract<BrowserEvent, { type: 'pointed' }>, 'still' | 'box' | 'pointed' | 'written'>): void;
-  /** Asks the user where to, and says what went wrong. */
+  /** Asks the user where to, or gives it to the device where they clicked, and says what went wrong. */
   saves(item: DownloadItem, name: string, say: (text: string) => void): void;
   /** The user lets it open another page. */
   opens(address: string, from: Reach): void;
@@ -48,8 +55,17 @@ export interface Around {
   /** In the browser of the user. */
   opensOutside(address: string): void;
   closed(): void;
-  /** The user clicked in it, and not the agent. */
+  /** The user clicked in it on this computer. */
   focused(): void;
+  /** Whether the window is on the screen. */
+  isInSight(): boolean;
+  /** For who follows it from afar. */
+  frame(frame: Frame): void;
+  /** The pictures of before have another size than it has now. */
+  resized(): void;
+  field(field: PageField | null): void;
+  /** It asks the one who did something last, from afar, for a file. */
+  asksFile(viewer: string, askId: string, isMany: boolean): void;
   /** Whether the window takes this key, and then the page does not see it. */
   takes(input: Input): boolean;
   /** The user clicked or typed on this host. */
@@ -72,6 +88,14 @@ export class Page implements Owner {
   private isPointing = false;
   private hand: Hand | null = null;
   private inputAt = 0;
+  private farHand: FarHand | null = null;
+  /** Of the clicks and keys that Electron tells of next, so many were done from afar. */
+  private known = 0;
+  private isPlaced = false;
+  /** Who wants to answer when the page asks for a file, in place of a dialog. */
+  private readonly keepsFiles = new Set<'agent' | 'far'>();
+  /** Frames that are in another process, by their id. */
+  private readonly sessions = new Map<string, string>();
   private onAnswer: ((isYes: boolean) => void) | null = null;
   /** The navigation of now once more, for when the page first asks whether the user wants to leave. */
   private again: (() => void) | null = null;
@@ -121,6 +145,9 @@ export class Page implements Owner {
     navigateOnDragDrop: false, disableHtmlFullscreenWindowResize: true, autoplayPolicy: 'document-user-activation-required', backgroundThrottling: false, enableWebSQL: false, disableBlinkFeatures: WITHOUT,
   });
 
+  /** Where the user did the last thing in it: the connection from afar, or null for this computer. */
+  by: string | null = null;
+
   /** The document that it has now, or that comes, was sent for with a form. */
   isForm = false;
 
@@ -135,9 +162,13 @@ export class Page implements Owner {
     const { page } = this;
     if (!this.from) await page.loadURL('about:blank');
     page.debugger.attach('1.3');
-    page.debugger.on('message', (_, name, { sessionId }: { sessionId?: string }) => {
-      if (name === 'Target.attachedToTarget' && sessionId) void this.trim(sessionId).catch(() => {}); // The frame can be gone.
+    page.debugger.on('message', (_, name, { sessionId, targetInfo }: { sessionId?: string; targetInfo?: { targetId: string } }) => {
+      if (name === 'Target.detachedFromTarget') for (const [frame, session] of this.sessions) if (session === sessionId) this.sessions.delete(frame);
+      if (name !== 'Target.attachedToTarget' || !sessionId) return;
+      if (targetInfo) this.sessions.set(targetInfo.targetId, sessionId); // Of a frame it is the id of that.
+      void this.trim(sessionId).catch(() => {}); // The frame can be gone.
     });
+    page.debugger.on('message', (_, name, about: { backendNodeId?: number; mode: string }, session?: string) => name === 'Page.fileChooserOpened' && this.askedFile(about, session || undefined));
     page.debugger.on('message', (_, name, { backendNodeId }: { backendNodeId: number }) => {
       if (name === 'Overlay.inspectNodeRequested') void this.chosen(backendNodeId);
       if (name === 'Overlay.inspectModeCanceled') void this.point(false);
@@ -265,12 +296,68 @@ export class Page implements Owner {
   }
 
   place(at: (Rectangle & { radius: number }) | null) {
+    const { width, height } = this.view.getBounds();
     if (at) {
       const { radius, ...bounds } = at;
       this.view.setBounds(bounds);
       this.view.setBorderRadius(radius);
     }
-    this.view.setVisible(at !== null);
+    this.isPlaced = at !== null;
+    if (this.farHand) this.farHand.here(at !== null && (Math.round(at.width) !== width || Math.round(at.height) !== height));
+    else this.show();
+  }
+
+  /** The window came on the screen or went from it. */
+  seen() {
+    this.farHand?.here(false);
+  }
+
+  /** Nobody here sees it with the size of another device. */
+  private show() {
+    this.view.setVisible(this.isPlaced && !this.farHand?.isAway);
+  }
+
+  /** For the user on another device. */
+  get far(): FarHand {
+    return (this.farHand ??= new FarHand({
+      contents: this.page,
+      ask: this.ask,
+      sessions: this.sessions,
+      isHere: () => this.isPlaced && this.around.isInSight(),
+      show: () => this.isClosed || this.show(),
+      isDeaf: () => this.isClosed || this.isGone || this.isHanging || (this.shown.dialog !== null && this.shown.dialog.kind !== 'leave'),
+      isPointing: () => this.isPointing,
+      expect: (inputs) => (this.known = inputs),
+      acted: (viewer) => {
+        this.by = viewer;
+        if (!this.isPointing && (this.hand?.isUser(true) ?? true)) this.touched();
+      },
+      keepFiles: (isOn) => this.keepFiles('far', isOn),
+      frame: (frame) => this.around.frame(frame),
+      resized: () => this.around.resized(),
+      field: (field) => this.around.field(field),
+    }));
+  }
+
+  /** The user clicked or typed, for certain. */
+  private touched() {
+    this.inputAt = Date.now();
+    if (URL.canParse(this.page.getURL())) this.around.used(hostOf(new URL(this.page.getURL())));
+  }
+
+  private keepFiles(who: 'agent' | 'far', isOn: boolean) {
+    if (isOn === this.keepsFiles.has(who)) return;
+    if (isOn) this.keepsFiles.add(who);
+    else this.keepsFiles.delete(who);
+    for (const session of [undefined, ...this.sessions.values()]) void this.ask('Page.setInterceptFileChooserDialog', { enabled: this.keepsFiles.size > 0 }, session).catch(() => {});
+  }
+
+  /** It asks for a file, and no dialog opened for that. */
+  private askedFile({ backendNodeId, mode }: { backendNodeId?: number; mode: string }, session?: string) {
+    if (this.hand?.holds) return this.hand.note('The page asked for a file from the computer of the user. Agents cannot give one: ask the user to do it.');
+    if (this.by === null) return this.refuse('This page asked for a file, just after an agent or another device used it, so Puffin opened nothing. Click there again in a few seconds.');
+    if (backendNodeId === undefined) return this.refuse('This page asked for a file in a way that only works on the computer that Puffin is on.');
+    this.around.asksFile(this.by, this.far.asksFile(backendNodeId, session), mode !== 'selectSingle');
   }
 
   focus() {
@@ -292,6 +379,7 @@ export class Page implements Owner {
 
   allow(refusedId: string) {
     const one = this.refusals.find(({ refused }) => refused.id === refusedId);
+    if (one?.allow?.outside && this.by !== null) throw new ProblemError('only-there', 'This opens in another browser on the computer that Puffin is on.', `Open ${shownAddress(one.allow.outside)} in the browser of this device yourself, or do it there.`);
     this.dismiss(refusedId);
     if (one?.allow?.goes) this.take(true);
     one?.allow?.act();
@@ -325,6 +413,7 @@ export class Page implements Owner {
         if (isConfined) for (const { origin } of this.page.mainFrame.framesInSubtree) this.profile.touch(origin);
       },
       sweep: (origins, isNew) => void this.sweep(origins, isNew),
+      keepFiles: (isOn) => this.keepFiles('agent', isOn),
       forgetInput: () => (this.inputAt = 0),
       changed: () => this.isClosed || this.around.changed(),
     }));
@@ -475,7 +564,7 @@ export class Page implements Owner {
     if (this.saidPasskey && !this.isFresh()) return;
     this.saidPasskey = true;
     const address = this.page.getURL();
-    const outside = /^https?:/.test(address) ? { text: 'Open in your own browser', goes: false, act: () => this.around.opensOutside(address) } : undefined;
+    const outside = /^https?:/.test(address) ? { text: 'Open in your own browser', goes: false, act: () => this.around.opensOutside(address), outside: address } : undefined;
     this.refuse(noPasskeys(outside ? new URL(address) : null), outside, 'The page asked for a passkey. They do not work in this browser. Use another way to sign in, or ask the user to sign in on the page.');
   }
 
@@ -605,13 +694,16 @@ export class Page implements Owner {
     });
     page.on('before-input-event', (event, input) => this.around.takes(input) && event.preventDefault());
     page.on('input-event', (_, { type }) => {
-      if (this.isPointing) return; // Chromium keeps that click from the page.
       if (type !== 'mouseDown' && type !== 'rawKeyDown' && type !== 'keyDown' && type !== 'touchStart' && type !== 'gestureTap') return;
+      if (this.known > 0) return void this.known--;
+      if (this.isPointing) return; // Chromium keeps that click from the page.
       const isCertain = this.hand?.isUser() ?? true;
+      if (this.hand?.state !== 'uses') {
+        this.by = null;
+        this.farHand?.keepFiles(false);
+      }
       if (type === 'mouseDown' && this.hand?.state !== 'uses') this.around.focused();
-      if (!isCertain) return;
-      this.inputAt = Date.now();
-      if (URL.canParse(page.getURL())) this.around.used(hostOf(new URL(page.getURL())));
+      if (isCertain) this.touched();
     });
     page.on('render-process-gone', () => {
       if (this.isClosed) return;
@@ -625,6 +717,7 @@ export class Page implements Owner {
     page.on('destroyed', () => {
       this.isClosed = true;
       clearInterval(this.beat);
+      this.farHand?.close();
       this.around.closed();
     });
 
@@ -665,7 +758,7 @@ export class Page implements Owner {
   }
 
   /** Async, so that a page that is gone is an answer too. Electron throws, and from a timer that would be a crash. */
-  private readonly ask: Ask = async (name, params = {}) => (await this.page.debugger.sendCommand(name, params)) as unknown;
+  private readonly ask = async (name: string, params: object = {}, session?: string) => (await this.page.debugger.sendCommand(name, params, session)) as unknown;
 
   /** Chromium draws the outline and takes the click, so the page notices nothing of it. */
   async point(isOn: boolean) {
@@ -708,10 +801,11 @@ export class Page implements Owner {
 
   /** What a page would get from Chromium and not from Puffin, also in a frame. `print` opens a dialog of the system without asking anybody. */
   private async trim(sessionId?: string) {
-    const ask = (name: string, params: object) => this.page.debugger.sendCommand(name, params, sessionId);
+    const ask = (name: string, params: object) => this.ask(name, params, sessionId);
     await ask('Page.enable', {});
-    await ask('Page.addScriptToEvaluateOnNewDocument', { source: `window.print = () => {};\n${NO_PASSKEYS}`, runImmediately: true });
+    await ask('Page.addScriptToEvaluateOnNewDocument', { source: `window.print = () => {};\n${NO_CAMERA}\n${NO_PASSKEYS}`, runImmediately: true });
     await ask('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: 'iframe' }, { exclude: true }] });
+    if (sessionId && this.keepsFiles.size) await ask('Page.setInterceptFileChooserDialog', { enabled: true });
     if (sessionId) await ask('Runtime.runIfWaitingForDebugger', {});
   }
 }

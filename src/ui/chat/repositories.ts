@@ -7,6 +7,7 @@ import { openRepositorySettings } from '../settings/open.ts';
 import { openMenu, showSnack, type MenuItem } from '../shell/state.ts';
 import { attempt, openChat } from './actions.ts';
 import { choices, choose, lastChoice, resolve } from './drafts.ts';
+import { chooseFolder } from '../shell/folders.ts';
 
 // The repositories of a new chat, a running one, or a project. With one, nothing shows but a way to add another.
 
@@ -65,7 +66,7 @@ export function pickRepository(anchor: HTMLElement, have: ProjectRepository[], p
   const all = engineState().repositories;
   const others = all.filter(({ id }) => !have.some(({ repositoryId }) => repositoryId === id));
   const chooseOther = async () => {
-    const folder = await window.puffin.chooseFolder();
+    const folder = await chooseFolder();
     if (folder) await pick((await request('openRepository', { folder })).repositoryId);
   };
   if (!others.length) return void chooseOther();

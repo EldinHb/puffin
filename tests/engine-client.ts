@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, vi } from 'vitest';
 import type { AgentAdapter } from '../src/engine/agents/agent.ts';
 import { FakeAgent } from '../src/engine/agents/fake.ts';
-import { startEngine } from '../src/engine/engine.ts';
+import { startEngine, type EngineOptions } from '../src/engine/engine.ts';
 import type { Copies } from '../src/engine/copies.ts';
 import { ScriptedCopies } from '../src/engine/scripted-copies.ts';
 import type { FetchPlugin } from '../src/engine/plugin-git.ts';
@@ -132,14 +132,17 @@ export class TestClient {
   }
 }
 
-export async function start(pace = 0, agent?: AgentAdapter | AgentAdapter[], idleTime?: number, real?: (store: Store, queue: Queue) => Copies, plugins: EnginePlugin[] = agent ? [] : fakePlugins(pace), fetchPlugin: FetchPlugin = fakeFetch(pace)) {
+export async function start(pace = 0, agent?: AgentAdapter | AgentAdapter[], idleTime?: number, real?: (store: Store, queue: Queue) => Copies, plugins: EnginePlugin[] = agent ? [] : fakePlugins(pace), fetchPlugin: FetchPlugin = fakeFetch(pace), more: Partial<EngineOptions> = {}) {
   const copies = new ScriptedCopies(pace);
   const agents = agent ? [agent].flat() : (['fake', 'codex', 'antigravity'] as const).map((id) => new FakeAgent(pace, id, copies));
-  engine = await startEngine({ folder, socketPath: join(folder, 'engine.sock'), key: KEY, build: 'test', agents, hasStage: !agent, plugins, fetchPlugin, copies: real ?? copies, idleTime, onDone: replaced });
+  engine = await startEngine({ folder, socketPath: join(folder, 'engine.sock'), key: KEY, build: 'test', agents, hasStage: !agent, plugins, fetchPlugin, copies: real ?? copies, idleTime, onDone: replaced, ...more });
   isOn = true;
 }
 /** Whether one runs that nobody stopped. */
 export let isOn = false;
+
+/** As when the user quits Puffin. */
+export const quit = () => engine.endPrograms();
 
 export const stop = () => {
   isOn = false;

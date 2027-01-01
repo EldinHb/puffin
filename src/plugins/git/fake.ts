@@ -373,7 +373,7 @@ export const fakeGit = (pace = 15, onOthers: OnOthers = () => {}) => ({
       host.chats.changeItem(itemId, { state: 'done', askedAgain, answers: answers.map((one) => ({ ...one, text: watch.asksFirst ? signed(one.text, watch.signature ?? '') : one.text, url: `${watch.source.url}#answer-${one.commentId}`, isResolved: true })) });
       if (isOver()) return;
       setWatch(watch, { state: 'watching', lookedAt: Date.now() });
-      if (watch.workId) return; // Now it is for the others.
+      if (watch.workId || watch.source.number === 52) return; // Now it is for the others, and number 52 is for the user to merge.
       await wait(200);
       if (isOver()) return;
       setWatch(watch, { state: 'ended', isMerged: true });

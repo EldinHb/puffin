@@ -1,6 +1,6 @@
 import { Access, WorkerMode, type Agent, type AgentModel, type ClientState, type Project, type ProjectRepository, WithSpecialists } from '../../protocol/index.ts';
 import { isRecord, isTextList, isTextRecord } from '../lib/check.ts';
-import { savedStore } from '../lib/saved.ts';
+import { savedStore, sharedStore } from '../lib/saved.ts';
 import { ownProjects } from '../lib/places.ts';
 import { beginDraft } from './answers.ts';
 import { setFiles } from './files.ts';
@@ -11,13 +11,13 @@ import { setPoint } from './pointed.ts';
 // What the user typed but did not send, and what a new chat will start with. Kept over a restart.
 
 /** By chat, or by tab for a chat that has not started. */
-export const drafts = savedStore<Record<string, string>>('drafts', {}, (saved) => (isTextRecord(saved) ? saved : null));
+export const drafts = sharedStore<Record<string, string>>('drafts', {}, (saved) => (isTextRecord(saved) ? saved : null));
 
 const without = <T>(all: Record<string, T>, key: string): Record<string, T> =>
   Object.fromEntries(Object.entries(all).filter(([one]) => one !== key));
 
 /** The names of the plugins that put text in a draft, until it is sent or emptied. */
-export const draftFrom = savedStore<Record<string, string[]>>('draft-from', {}, (saved) => (isRecord(saved) && Object.values(saved).every(isTextList) ? (saved as Record<string, string[]>) : null));
+export const draftFrom = sharedStore<Record<string, string[]>>('draft-from', {}, (saved) => (isRecord(saved) && Object.values(saved).every(isTextList) ? (saved as Record<string, string[]>) : null));
 
 /** Text of a plugin comes after what the user typed, and is marked as such. */
 export function addFromPlugin(key: string, text: string, name: string) {
@@ -85,7 +85,7 @@ const readChoice = (saved: unknown): Choice | null => {
 export const lastChoice = savedStore<Choice>('last-choice', NO_CHOICE, readChoice);
 
 /** By tab. */
-export const choices = savedStore<Record<string, Choice>>('choices', {}, (saved) => {
+export const choices = sharedStore<Record<string, Choice>>('choices', {}, (saved) => {
   if (!isRecord(saved)) return null;
   return Object.fromEntries(Object.entries(saved).map(([tabId, choice]) => [tabId, readChoice(choice) ?? NO_CHOICE]));
 });

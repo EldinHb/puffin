@@ -1,3 +1,4 @@
+import { LOCAL } from '../components/Waits.tsx';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { ANOTHER, insteadOf, LIKE_CHAT, onlineWords, SPECIALIST_SIZES, specialistProblem, Strength, toProblem, uniqueName, WHEN_SPECIALISTS, WITH_SPECIALISTS, type Method, type Params, type Specialist, type SpecialistDraft } from '../../protocol/index.ts';
 import { Chip } from '../chat/Composer.tsx';
@@ -360,7 +361,7 @@ function Form({ form, all, onClose, onCopy, onReset, onRemove }: { form: Open; a
           </button>
         )}
         <span className="grow" />
-        <button type="button" className="text" onClick={onClose}>
+        <button {...LOCAL} type="button" className="text" onClick={onClose}>
           Cancel
         </button>
         <button className="filled">Save</button>

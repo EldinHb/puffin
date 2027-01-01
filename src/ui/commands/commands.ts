@@ -1,3 +1,5 @@
+import { isPhone } from '../theme/screen.ts';
+import { asked, others } from '../remote/others.ts';
 import { toProblem, WITH_SPECIALISTS } from '../../protocol/index.ts';
 import { engineState } from '../client.ts';
 import { openChanges } from '../changes/open.ts';
@@ -110,7 +112,7 @@ export function projectCommands(projectId: string, leave?: () => void): Command[
 }
 
 /** For the chat in view. Accepting and throwing away stay in the chat, next to the reason. */
-function changesCommand({ kind, about }: Tab): Command[] {
+export function changesCommand({ kind, about }: Tab): Command[] {
   const result = kind === 'chat' && about ? engineState().chats.get(about)?.items.findLast((item) => item.kind === 'result') : undefined;
   if (!result || result.state === 'shown' || result.state === 'thrown-away') return [];
   return [{ id: 'changes', name: 'Show the changes', also: 'diff files review', icon: 'difference', leaves: true, run: () => openChanges(result) }];
@@ -227,6 +229,9 @@ const ONE_TAB = 'There is only one tab in this pane.';
 /** The commands that work right now. One that cannot do anything is not in the list. */
 export const commands = () => allCommands().filter(({ cannot }) => !cannot);
 
+/** A phone shows one thing at a time, so it has no panes and no sidebar to speak of. */
+const OF_PANES = new Set(['right', 'down', 'zoom', 'even', 'next', 'previous', 'side']);
+
 /** Also the ones that cannot do anything now, with the reason. */
 export function allCommands(): Command[] {
   const layout = currentLayout();
@@ -234,7 +239,7 @@ export function allCommands(): Command[] {
   const look = appearance.get();
   const isOnlyTab = focusedPane(layout).tabs.length === 1;
   const last = undos.get().at(-1);
-  return [
+  const all: Command[] = [
     ...(last ? [{ id: 'undo', name: last.name, also: 'undo restore', icon: 'undo', leaves: true, run: () => undo(last) } satisfies Command] : []),
     { id: 'inbox', name: 'Inbox', also: 'needs you waiting questions approvals', icon: 'inbox', key: 'I', leaves: true, run: openInbox },
     asksCommand(tab),
@@ -242,6 +247,12 @@ export function allCommands(): Command[] {
     branchCommand(tab),
     { id: 'chat', name: 'New chat', icon: 'add', key: 'C', leaves: true, run: newChat },
     { id: 'folder', name: 'Open a folder', also: 'project add', icon: 'folder_open', leaves: true, run: () => void openFolderInNewChat() },
+    ...(window.puffin.here.mac === null
+      ? [
+        { id: 'connect-other', name: 'Connect to another Puffin', also: 'remote mac open device', icon: 'laptop_mac', leaves: true, run: () => asked.set('connect') } satisfies Command,
+        ...others.get().map((one): Command => ({ id: `open-other:${one.id}`, name: `Open ${one.name}`, also: 'remote mac puffin', icon: 'laptop_mac', leaves: true, run: () => void window.puffin.openOther(one.id) })),
+        ]
+      : []),
     { id: 'add-plugin', name: 'Add a plugin', also: 'install extension theme', icon: 'extension', leaves: true, run: addPlugin },
     { id: 'make-plugin', name: 'Make a plugin', also: 'plugin studio new create extension theme panel tool', icon: 'extension', leaves: true, run: () => openPluginStart() },
     { id: 'right', cannot: !canSplit('right') && TOO_SMALL, name: 'Split right', also: 'pane vertical', icon: 'splitscreen_right', key: '|', run: () => splitFocused('right') },
@@ -270,9 +281,13 @@ export function allCommands(): Command[] {
     ...specialistCommands(tab),
     ...pluginCommands(),
     ...engineState().projects.flatMap(({ id }) => projectCommands(id)),
-    { id: 'zoom-in', cannot: !canZoom(1) && 'This is as large as it goes.', name: 'Zoom in', also: 'larger bigger text size', icon: 'search', run: () => zoomBy(1) },
-    { id: 'zoom-out', cannot: !canZoom(-1) && 'This is as small as it goes.', name: 'Zoom out', also: 'smaller text size', icon: 'search', run: () => zoomBy(-1) },
-    { id: 'actual-size', cannot: zoom.get() === 1 && 'This is the actual size.', name: 'Actual size', also: 'zoom reset 100%', icon: 'search', run: () => zoom.set(1) },
+    ...(window.puffin.here.zoom
+      ? ([
+        { id: 'zoom-in', cannot: !canZoom(1) && 'This is as large as it goes.', name: 'Zoom in', also: 'larger bigger text size', icon: 'search', run: () => zoomBy(1) },
+        { id: 'zoom-out', cannot: !canZoom(-1) && 'This is as small as it goes.', name: 'Zoom out', also: 'smaller text size', icon: 'search', run: () => zoomBy(-1) },
+        { id: 'actual-size', cannot: zoom.get() === 1 && 'This is the actual size.', name: 'Actual size', also: 'zoom reset 100%', icon: 'search', run: () => zoom.set(1) },
+        ] satisfies Command[])
+      : []),
     ...MODES.filter((mode) => mode !== look.mode).map(
       (mode): Command => ({ id: `mode-${mode}`, ...MODE_COMMANDS[mode], also: 'change theme appearance night day', run: () => setMode(mode) }),
     ),
@@ -283,6 +298,7 @@ export function allCommands(): Command[] {
       ({ name, seed }): Command => ({ id: `colour-${name}`, name: `Use the colour ${name}`, also: 'change theme color appearance', icon: 'palette', run: () => chooseSeed(seed) }),
     ),
   ];
+  return isPhone() ? all.filter(({ id }) => !OF_PANES.has(id)) : all;
 }
 
 /** Runs a command and leaves the focus where it was useful. */

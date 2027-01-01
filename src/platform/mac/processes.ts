@@ -28,6 +28,7 @@ function readList(output: string, read = (started: string) => startOf(`${started
 }
 
 export const processes: Processes = {
+  ownGroup: { detached: true },
   heldBack: (command, args, isWatched = false) => ['/bin/sh', ['-c', isWatched ? WATCHED : HELD, command, ...args]],
 
   list: async () => readList((await promisify(execFile)('ps', ['-ax', ...COLUMNS], PS)).stdout),

@@ -76,6 +76,12 @@ export class Files {
   /** All of a chat, for its agent to read. */
   ofChat = (chatId: string) => join(this.folder, chatId);
 
+  /** The file itself, for who may have it. */
+  given(id: string): { file: Attachment; path: string } | null {
+    const path = this.pathOf(id);
+    return path === null ? null : { file: this.store.file(id)!.file, path };
+  }
+
   /** Where the file itself is, or null when it is gone. */
   pathOf(id: string): string | null {
     const known = this.store.file(id);
@@ -84,20 +90,38 @@ export class Files {
     return existsSync(path) ? path : null;
   }
 
-  async add({ file: given }: Params<'addFile'>): Promise<{ file: Attachment; video: string | null }> {
+  add({ file: given }: Params<'addFile'>): Promise<{ file: Attachment; video: string | null }> {
+    if ('from' in given) return this.addWith(basename(given.from), (path, name) => copyIn(given.from, path, name));
+    return this.addWith(given.name, async (path) => {
+      const data = Buffer.from(given.data, 'base64');
+      if (data.length > LARGEST_PASTED) throw new ProblemError('invalid', `This is more than ${fileSize(LARGEST_PASTED)}.`, 'Save it as a file first, then add that.');
+      await writeFile(path, data, { mode: 0o600 });
+    });
+  }
+
+  /** One whose bytes come from afar, piece by piece. When they stop halfway, or are too many, nothing of it stays. */
+  receive(name: string, bytes: AsyncIterable<Buffer>): Promise<{ file: Attachment; video: string | null }> {
+    return this.addWith(name, async (path, clean) => {
+      let size = 0;
+      await pipeline(bytes, async function* (pieces: AsyncIterable<Buffer>) {
+        for await (const piece of pieces) {
+          size += piece.length;
+          if (size > LARGEST_FILE) throw new ProblemError('invalid', `“${clean}” is more than ${fileSize(LARGEST_FILE)}.`, 'Make it smaller, then add it again.');
+          yield piece;
+        }
+      }, createWriteStream(path, { mode: 0o600, flags: 'wx' }));
+    });
+  }
+
+  private async addWith(given: string, write: (path: string, name: string) => Promise<void>): Promise<{ file: Attachment; video: string | null }> {
     const id = randomUUID();
     const place = join(this.folder, 'new', id);
-    const name = cleanName('from' in given ? basename(given.from) : given.name);
+    const name = cleanName(given);
     const path = join(place, name);
     this.making.add(id);
     try {
       await mkdir(join(place, 'made'), { recursive: true, mode: 0o700 });
-      if ('from' in given) await copyIn(given.from, path, name);
-      else {
-        const data = Buffer.from(given.data, 'base64');
-        if (data.length > LARGEST_PASTED) throw new ProblemError('invalid', `This is more than ${fileSize(LARGEST_PASTED)}.`, 'Save it as a file first, then add that.');
-        await writeFile(path, data, { mode: 0o600 });
-      }
+      await write(path, name);
       const { size: bytes } = await stat(path);
       const type = await typeOf(path);
       // What cannot be shown is only a file, whatever it says it is.

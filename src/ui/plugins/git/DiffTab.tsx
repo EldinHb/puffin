@@ -54,7 +54,7 @@ const ROOM = 8; // Lines, until it is known.
 function FileParts({ repositoryId, head, file, scroller }: { repositoryId: string; head: string | null; file: GitFile; scroller: RefObject<HTMLDivElement | null> }) {
   const { path, from, change, staged, version } = file;
   const parts = staged === 'part' ? (['commit', 'rest'] as const) : [staged === 'yes' ? ('commit' as const) : ('rest' as const)];
-  const open: LineAct = { name: 'Open the file at', tip: 'Open the file here', run: (line) => focusInside(openFile({ kind: 'own', repositoryId }, path, { line, matches: [] }).id) };
+  const open: LineAct = { name: 'Open the file at', tip: 'Open the file here', bar: 'Open the file', run: (line) => focusInside(openFile({ kind: 'own', repositoryId }, path, { line, matches: [] }).id) };
   return parts.map((part) => (
     <DiffFile
       // Ticking it shows the same lines, so it is the same part.

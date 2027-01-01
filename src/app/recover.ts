@@ -7,9 +7,9 @@ const WITHIN = 60_000;
 
 /**
  * When the process of the page is gone, the window would stay blank. This loads the page again; the
- * layout and drafts are saved, and the engine and its agents go on meanwhile.
+ * layout and drafts are saved, and the engine and its agents go on meanwhile. `failing` is for when that does not help.
  */
-export function recoverPage(window: BrowserWindow, load: () => void, quit: () => void) {
+export function recoverPage(window: BrowserWindow, load: () => void, failing: () => void) {
   let losses: number[] = [];
   window.webContents.on('render-process-gone', (_, { reason }) => {
     if (reason === 'clean-exit' || window.isDestroyed()) return;
@@ -17,18 +17,23 @@ export function recoverPage(window: BrowserWindow, load: () => void, quit: () =>
     const now = Date.now();
     losses = [...losses.filter((at) => now - at < WITHIN), now];
     if (losses.length <= MOST) return load();
-    void dialog
-      .showMessageBox(window, {
-        type: 'error',
-        message: `The window of ${PRODUCT} keeps failing.`,
-        detail: 'Your chats are safe, and agents go on with what they were doing. Quit and start it again. If that does not help, restart the computer.',
-        buttons: ['Quit', 'Try once more'],
-        defaultId: 0,
-        cancelId: 0,
-      })
-      .then(({ response }) => {
-        if (response !== 1) return quit();
-        if (!window.isDestroyed()) load();
-      });
+    failing();
   });
+}
+
+/** For our own window. */
+export function offerToQuit(window: BrowserWindow, load: () => void, quit: () => void) {
+  void dialog
+    .showMessageBox(window, {
+      type: 'error',
+      message: `The window of ${PRODUCT} keeps failing.`,
+      detail: 'Your chats are safe, and agents go on with what they were doing. Quit and start it again. If that does not help, restart the computer.',
+      buttons: ['Quit', 'Try once more'],
+      defaultId: 0,
+      cancelId: 0,
+    })
+    .then(({ response }) => {
+      if (response !== 1) return quit();
+      if (!window.isDestroyed()) load();
+    });
 }

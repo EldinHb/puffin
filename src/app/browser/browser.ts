@@ -3,17 +3,26 @@ import { DAMAGED } from '../../system/data-folder.ts';
 import { readdir } from 'node:fs/promises';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { browserRequests, ProblemError, type BrowserEvent, type BrowserMethod, type BrowserParams, type BrowserResult, type Did, type Key, type PageWork, type Reach } from '../../protocol/index.ts';
+import { ProblemError, type BrowserEvent, type BrowserMethod, type BrowserParams, type BrowserResult, type Did, type Key, type Page as Shown, type PageWork, type Reach } from '../../protocol/index.ts';
 import { hostOf, typedAddress } from './addresses.ts';
+import { checkedAsk } from './checked-ask.ts';
 import { isTaken, keyOf } from '../taken-keys.ts';
 import type { LookUp } from './door.ts';
 import { Page } from './page.ts';
 import { deleteProfile, keptProfiles, Profile } from './profile.ts';
 import { Downloads } from './save.ts';
+import type { FarPage, ToFar } from './viewers.ts';
 
 /** What the window asks of a browser, real or played. */
 export interface AnyBrowser {
-  ask<M extends BrowserMethod>(method: M, params: BrowserParams<M>): Promise<BrowserResult<M>>;
+  /** `by` is the connection of another device where the user asks it, or null for the window. */
+  ask<M extends BrowserMethod>(method: M, params: BrowserParams<M>, by?: string | null): Promise<BrowserResult<M>>;
+  /** The page for who follows it from afar. */
+  far(pageId: string): FarPage;
+  /** Those who do hear of it here. */
+  toFar: ToFar | null;
+  /** Whether the window is on the screen. Nobody sees a page here while it is not. */
+  inSight(isInSight: boolean): void;
   /** These are all projects that there are. What the browser kept of any other goes. */
   keepOnly(projectIds: string[]): Promise<void>;
   /** What the engine sends for an agent. `tell` gives the answer to a job. */
@@ -27,7 +36,10 @@ export interface AnyBrowser {
   close(): void;
 }
 
-type Handlers = { [M in BrowserMethod]: (params: BrowserParams<M>) => BrowserResult<M> | Promise<BrowserResult<M>> };
+type Handlers = { [M in BrowserMethod]: (params: BrowserParams<M>, by: string | null) => BrowserResult<M> | Promise<BrowserResult<M>> };
+
+/** What the page does next comes from this, so it goes to who did it. */
+const DOES: BrowserMethod[] = ['go', 'step', 'point', 'answer', 'allow'];
 
 const MOST_PAGES = 50;
 
@@ -51,11 +63,41 @@ export class Browser implements AnyBrowser {
     this.downloads = new Downloads(window, folder);
   }
 
-  ask<M extends BrowserMethod>(method: M, params: BrowserParams<M>): Promise<BrowserResult<M>> {
-    if (!Object.hasOwn(browserRequests, method)) throw new ProblemError('invalid', `The browser does not know “${method}”.`);
-    const checked = browserRequests[method].params.safeParse(params);
-    if (!checked.success) throw new ProblemError('invalid', checked.error.issues[0]!.message);
-    return Promise.resolve((this.handlers[method] as (params: unknown) => BrowserResult<M> | Promise<BrowserResult<M>>)(checked.data));
+  toFar: ToFar | null = null;
+
+  ask<M extends BrowserMethod>(method: M, params: BrowserParams<M>, by: string | null = null): Promise<BrowserResult<M>> {
+    const checked = checkedAsk(method, params, by);
+    if (DOES.includes(method)) this.page((checked as { pageId: string }).pageId).by = by;
+    return Promise.resolve((this.handlers[method] as (params: unknown, by: string | null) => BrowserResult<M> | Promise<BrowserResult<M>>)(checked, by));
+  }
+
+  far = (pageId: string): FarPage => this.page(pageId).far;
+
+  private isInSight = false;
+
+  inSight(isInSight: boolean) {
+    this.isInSight = isInSight;
+    for (const page of this.pages.values()) page.seen();
+  }
+
+  /** To the window, and to everybody from afar. */
+  private tellAll(event: BrowserEvent) {
+    this.tell(event);
+    this.toFar?.event(event, null);
+  }
+
+  /** Only where it was done. */
+  private tellWho(event: BrowserEvent, by: string | null) {
+    if (by === null) this.tell(event);
+    else this.toFar?.event(event, by);
+  }
+
+  /** Who did it gives it a tab. The others only have to know it. */
+  private opened(page: Shown, from: Page) {
+    const { by } = from;
+    this.tellWho({ type: 'opened', page, from: from.id }, by);
+    if (by !== null) this.tell({ type: 'page', page });
+    this.toFar?.event({ type: 'page', page }, null, by);
   }
 
   hideAll() {
@@ -106,11 +148,17 @@ export class Browser implements AnyBrowser {
 
   private readonly handlers: Handlers = {
     pages: async () => ({ pages: await Promise.all([...this.pages.values()].map((page) => page.state())) }),
-    open: async ({ projectId, chatId, address }) => {
+    open: async ({ projectId, chatId, address, instead }, by) => {
       const wanted = address === undefined ? null : typedAddress(address);
-      const page = await this.add(projectId, chatId);
-      await this.sweep(page);
-      if (wanted) page.go(wanted);
+      const open = async () => {
+        const page = await this.add(projectId, chatId);
+        await this.sweep(page);
+        page.by = by;
+        if (wanted) page.go(wanted);
+        void this.changed(page); // For the others.
+        return page;
+      };
+      const page = await (instead === undefined ? open() : this.broughtBack(instead, open));
       return { page: await page.state() };
     },
     go: async ({ pageId, address }) => {
@@ -142,6 +190,19 @@ export class Browser implements AnyBrowser {
       return {};
     },
   };
+
+  /** By the id of before the restart. */
+  private readonly back = new Map<string, { opening: Promise<Page>; id?: string }>();
+
+  /** The window here and every device have that tab, and can ask at the same moment. */
+  private broughtBack(before: string, open: () => Promise<Page>): Promise<Page> {
+    const known = this.back.get(before);
+    if (known && (known.id === undefined || this.pages.has(known.id))) return known.opening;
+    const one: { opening: Promise<Page>; id?: string } = { opening: open() };
+    this.back.set(before, one);
+    one.opening.then(({ id }) => (one.id = id), () => this.back.delete(before));
+    return one.opening;
+  }
 
   /** What the user opens comes from the server, and not from a worker that an agent left there. */
   private async sweep(page: Page) {
@@ -182,7 +243,7 @@ export class Browser implements AnyBrowser {
     const mine = this.ofAgents.get(chatId);
     let page = mine && this.pages.has(mine.id) ? mine : ([...this.pages.values()].filter((one) => one.chatId === chatId && one.projectId === projectId).at(-1) ?? null);
     if (!page && isWanted) {
-      const opening = this.opening.get(chatId) ?? this.add(projectId, chatId).then(async (added) => (this.tell({ type: 'opened', page: await added.state(), from: null }), added)).finally(() => this.opening.delete(chatId));
+      const opening = this.opening.get(chatId) ?? this.add(projectId, chatId).then(async (added) => (this.tellAll({ type: 'opened', page: await added.state(), from: null }), added)).finally(() => this.opening.delete(chatId));
       this.opening.set(chatId, opening);
       page = await opening;
     }
@@ -203,8 +264,17 @@ export class Browser implements AnyBrowser {
   private make(projectId: string, chatId: string | null, profile: Profile, from?: { opener: Page; contents: WebContents }): Page {
     const page: Page = new Page(projectId, chatId, profile, {
       changed: () => void this.changed(page),
-      pointed: (found) => this.tell({ type: 'pointed', pageId: page.id, ...found }),
-      saves: (item, name, say) => void this.downloads.save(item, name, say),
+      pointed: (found) => this.tellWho({ type: 'pointed', pageId: page.id, ...found }, page.by),
+      saves: (item, name, say) => {
+        const { by } = page;
+        if (by === null) void this.downloads.save(item, name, say);
+        else void this.downloads.give(item, name, (path) => this.toFar?.download(page.id, path, by) ?? Promise.resolve(), say);
+      },
+      isInSight: () => this.isInSight,
+      frame: (frame) => this.toFar?.frame(page.id, frame),
+      resized: () => this.toFar?.resized(page.id),
+      field: (field) => this.toFar?.field(page.id, field),
+      asksFile: (viewer, askId, isMany) => this.toFar?.event({ type: 'asks-file', pageId: page.id, askId, isMany }, viewer),
       opens: (address, from) => void this.openFrom(page, address, from),
       popped: (contents) => void this.adopt(this.make(projectId, chatId, profile, { opener: page, contents }), page),
       hasRoom: this.hasRoom,
@@ -215,7 +285,7 @@ export class Browser implements AnyBrowser {
         this.pages.delete(page.id);
         if (chatId && this.ofAgents.get(chatId) === page) this.ofAgents.delete(chatId);
         if (!this.window.isDestroyed()) this.window.contentView.removeChildView(page.view);
-        this.tell({ type: 'closed', pageId: page.id });
+        this.tellAll({ type: 'closed', pageId: page.id });
         void profile.sweep();
       },
       used: (host) => this.use(projectId, host),
@@ -231,14 +301,16 @@ export class Browser implements AnyBrowser {
     void page.prepare().catch(() => {}); // It can be closed again already.
     const state = await page.state();
     if (!this.pages.has(page.id)) return;
-    this.tell({ type: 'opened', page: state, from: opener.id });
+    page.by = opener.by;
+    this.opened(state, opener);
     void this.changed(page);
   }
 
   private async openFrom(page: Page, address: string, from: Reach) {
     try {
       const added = await this.add(page.projectId, page.chatId);
-      this.tell({ type: 'opened', page: await added.state(), from: page.id });
+      added.by = page.by;
+      this.opened(await added.state(), page);
       added.go(address, from);
     } catch {
       // Too many pages. The one that asked stays as it is.
@@ -255,7 +327,7 @@ export class Browser implements AnyBrowser {
     this.telling.delete(page);
     if (!this.pages.has(page.id)) return;
     const state = await page.state();
-    if (this.pages.has(page.id)) this.tell({ type: 'page', page: state });
+    if (this.pages.has(page.id)) this.tellAll({ type: 'page', page: state });
   }
 
   private page(pageId: string): Page {

@@ -69,10 +69,10 @@ test('a spec that changed, and the specs of a known folder, run also when other 
 
 test('the map names only specs and folders that are there', () => {
   const specs = readdirSync('tests/app').flatMap((name) => (name.endsWith('.spec.ts') ? [name.slice(0, -'.spec.ts'.length)] : []));
-  const named = forApp(edited(...['app/browser', 'app/panels', 'plugins/terminal', 'plugins/search', 'plugins/schedules', 'ui/studio'].map((folder) => `src/${folder}/x.ts`)));
+  const named = forApp(edited(...['app/browser', 'app/panels', 'plugins/terminal', 'plugins/search', 'plugins/schedules', 'ui/studio', 'web', 'ui/remote'].map((folder) => `src/${folder}/x.ts`)));
   expect('only' in named && named.only.filter((name) => !specs.includes(name))).toEqual([]);
-  expect(APP_MAP).toHaveLength(6);
-  for (const folder of ['app/browser', 'app/panels', 'plugins/terminal', 'plugins/search', 'plugins/schedules', 'ui/studio', 'ui/plugins/outside', 'plugins/browser']) expect(existsSync(`src/${folder}`), folder).toBe(true);
+  expect(APP_MAP).toHaveLength(8);
+  for (const folder of ['app/browser', 'app/panels', 'plugins/terminal', 'plugins/search', 'plugins/schedules', 'ui/studio', 'ui/plugins/outside', 'plugins/browser', 'web', 'ui/remote']) expect(existsSync(`src/${folder}`), folder).toBe(true);
 });
 
 test('each spec that is named runs in the project that has it', () => {
