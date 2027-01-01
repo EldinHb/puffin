@@ -1,25 +1,24 @@
 import { useRef, useState } from 'react';
 import { YES, type AnyPull, type Own, type PullPlace, type Stop } from '../../../plugins/git/contract.ts';
-import type { ChatState, RoundItem } from '../../../protocol/index.ts';
+import type { RoundItem } from '../../../protocol/index.ts';
 import { AnsweringContext } from '../../chat/answering.ts';
 import { openChat } from '../../chat/actions.ts';
 import { Chip } from '../../chat/Composer.tsx';
 import { Notice } from '../../chat/Notice.tsx';
 import { useEngine } from '../../client.ts';
-import { Icon } from '../../components/Icon.tsx';
 import { Theirs } from '../../components/Theirs.tsx';
 import { Words } from '../../components/Words.tsx';
 import { drawNow, focusInside } from '../../lib/focus.ts';
 import { openMenu } from '../../shell/state.ts';
 import { AgentChips } from './AgentChips.tsx';
-import { allPulls, FOR_ALL, pause, reviewPull, setOwn } from './all-pulls.ts';
+import { FOR_ALL, pause, reviewPull, setOwn } from './all-pulls.ts';
 import { ReviewCard } from './Cards.tsx';
-import { canRead, openSource } from './github.ts';
-import { MergeAbove, MergeInChat } from './MergeCard.tsx';
+import { canRead } from './github.ts';
+import { MergeAbove } from './MergeCard.tsx';
 import { useItem } from './ProposalTabs.tsx';
 import { useCall } from './proposals.ts';
 import { WatchCard } from './WatchCards.tsx';
-import { isOnIn, isSaidByMerge, saysOf } from './pull-list.ts';
+import { isSaidByMerge, saysOf } from './pull-list.ts';
 import { openRules } from './rules.ts';
 import { SayYes } from './SayYes.tsx';
 
@@ -185,34 +184,5 @@ export function WhyItWaits({ round: { isPaused, problem } }: { round: RoundItem 
         </button>
       )}
     </li>
-  );
-}
-
-/** Above the reply box of a chat whose pull request an agent works on. The agent of the chat never gets the words of others. */
-export function PullLine({ chat: state }: { chat: ChatState }) {
-  const { chat, items } = state;
-  const isAbout = items.some((item) => (item.kind === 'pull-request' && item.drafts.some(({ opened }) => opened)) || item.kind === 'round' || item.kind === 'watch');
-  return (
-    isAbout &&
-    canRead() && (
-      <>
-        <MergeInChat chat={state} />
-        <LineOf chatId={chat.id} />
-      </>
-    )
-  );
-}
-
-function LineOf({ chatId }: { chatId: string }) {
-  const { value } = allPulls.use({});
-  const pull = value?.pulls.find(({ chat, state, own }) => chat?.chatId === chatId && state === 'open' && own && own.does !== 'nothing');
-  if (!pull || !isOnIn(value!.places, pull.repositoryId)) return null;
-  return (
-    <p className="dim from pullline">
-      <Icon name="visibility" />
-      <span>
-        Watches <button type="button" className="link" onClick={() => focusInside(openSource(pull.source).id)}>pull request {pull.source.number}</button>. The agent of this chat knows what was done there, not what others wrote.
-      </span>
-    </p>
   );
 }

@@ -55,7 +55,7 @@ import {
   type Worktree,
   waitsForOwnTurn,
 } from '../protocol/index.ts';
-import type { AgentTool, RoundFacts, ToolTurn } from '../plugin-api/index.ts';
+import type { AgentTool, MergedBranch, RoundFacts, ToolTurn } from '../plugin-api/index.ts';
 import { teamTools } from './agents/puffin-tools.ts';
 import { branchTools, type BranchCalls } from './branch-tools.ts';
 import { aboutAsks, aboutReply, answeredSince, askTools, forgetUndone, inOneLine, openAsks, redo, reopen, replyTo, settle, undoSince } from './asks.ts';
@@ -1741,6 +1741,11 @@ export class Chats {
 
   async removeBranches(params: Params<'removeBranches'>) {
     return this.cleaningIn(params.repositoryId).removeBranches(params);
+  }
+
+  /** For the branch of a merged pull request, which a plugin looks after. Windows look at the branches again. */
+  async mergedBranch(repositoryId: string, branch: MergedBranch) {
+    return this.cleaningIn(repositoryId).mergedBranch(repositoryId, branch);
   }
 
   private cleaningIn(repositoryId: string) {

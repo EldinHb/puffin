@@ -2,7 +2,7 @@ import type { KnownNames } from './branch-names.ts';
 import type { BranchPlace } from './chat-branches.ts';
 import type { Left } from './from-before.ts';
 import type { Closed, Ran } from './run-command.ts';
-import type { BranchPulls } from '../plugin-api/engine.ts';
+import type { BranchPulls, Host, MergedBranch } from '../plugin-api/engine.ts';
 import { ProblemError, type BranchesOf, type ChangedFile, type ChangedRepository, type Chat, type ChatRepository, type FileDiff, type Kept, type OldBranches, type Params, type Problem, type Repository, type ResultItem, type Result, type Task, type Turn, type Worktree } from '../protocol/index.ts';
 
 /** An Accept that is half done is only finished as it was asked for. */
@@ -110,6 +110,8 @@ export interface Copies {
   oldBranches(repositoryId: string): Promise<OldBranches>;
   /** Removes what the user saw. A branch that moved since is left alone, with why, and the others go on. With `asked` an agent did it in that chat: after a yes of the user, or by itself in Full access. */
   removeBranches(params: Params<'removeBranches'>, asked?: Asked): Promise<Result<'removeBranches'>>;
+  /** The branch of a merged pull request: see `mergedBranch` of `Host`. */
+  mergedBranch(repositoryId: string, branch: MergedBranch): ReturnType<Host['mergedBranch']>;
   /**
    * Puts the copies, with their work, on other branches, of which `decide` gets the names. Returns the branches without which the work
    * cannot be there: then nothing changed. The chat comes from `withBranches`.

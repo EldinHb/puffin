@@ -1,3 +1,5 @@
+import type { IconName } from '../icons/icons.ts';
+import { lineOfPulls, type CardNow, type Done, type IconLook } from '../plugins/git/card-words.ts';
 import { progressOf, resultStatus, unfinishedTurn, visible, type ChatState, type Item, type ResultItem, type StatusIcon } from '../../protocol/index.ts';
 import { isTextList } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
@@ -122,7 +124,10 @@ function stopIn(state: ChatState): Work['stop'] {
 }
 
 export interface Line {
-  icon: 'working' | 'ready' | 'bad' | 'stopped' | 'waits' | 'groups';
+  icon: 'working' | 'ready' | 'bad' | 'stopped' | 'waits' | 'groups' | IconName;
+  look?: IconLook;
+  /** At the right, small, such as how many pull requests there are. */
+  aside?: string;
   /** In bold, and then the rest. */
   title: string;
   words: string;
@@ -153,6 +158,17 @@ export function lineOf({ team: atWork, result, stop }: Work, isOff: (place: stri
   if (about) return { icon, title: `${head}. ${about.title}:`, words: about.words, place: off.result!.place, goOn };
   const rest = team ? `${team.done} of ${plural(team.all, 'task')} done` : words;
   return { icon, title: rest ? `${head}:` : head, words: rest, place, goOn };
+}
+
+/**
+ * About the pull requests, for when nothing else of the work needs the line: that work is not in them yet, so it goes
+ * first. `placeOf` is the card of one, and `doneAt` the message that the work is done.
+ */
+export function pullLineOf(cards: CardNow[], done: Done | null, isOff: (place: string) => boolean, placeOf: (url: string) => string, doneAt: string): Line | null {
+  const first = lineOfPulls(cards.filter(({ url }) => isOff(placeOf(url))));
+  const aside = cards.length > 1 ? `${cards.length} pull requests` : undefined;
+  if (first) return { icon: first.icon, look: first.look, title: first.title, words: first.words, place: placeOf(first.url), goOn: null, ...(aside && { aside }) };
+  return done?.isDone && isOff(doneAt) ? { icon: 'check_circle', look: 'good', title: 'The work of this chat is done.', words: done.next, place: doneAt, goOn: null } : null;
 }
 
 /** What of the work is on screen, to hold on to when the focus comes into the line. */

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mayBeGitHub } from '../plugins/git/address.ts';
-import { backCommands, MOST_OLD_BRANCHES, ProblemError, toProblem, visible, type OldBranches, type Params, type Problem, type Result } from '../protocol/index.ts';
+import type { BranchSide, MergedBranch } from '../plugin-api/index.ts';
+import { backCommands, MOST_OLD_BRANCHES, ProblemError, toProblem, visible, type Done, type OldBranches, type Params, type Problem, type Result } from '../protocol/index.ts';
 import { branchesIn } from './branch-state.ts';
 import { isSharedName } from './chat-branches.ts';
 import { commitAt, isAncestor, mergeCommits, treeOf } from './commits.ts';
@@ -93,9 +94,103 @@ export async function removeBranches(around: CleanUp, params: Params<'removeBran
     } catch (error) {
       return none(cannotLook(around, params.repositoryId, error));
     }
-    await remove(around, look, params, outcomes, asked);
+    await remove(around, look, params, outcomes, {
+      by: asked?.by ?? 'user', chatId: asked?.chatId ?? null,
+      why: !asked ? 'You removed it in Puffin.' : asked.by === 'yes' ? 'You allowed it in the chat.' : 'The chat works in Full access.',
+    });
     return answer();
   });
+}
+
+/** Why and for whom something is removed, for the record of what was done. */
+interface Said {
+  by: Done['by'];
+  chatId: string | null;
+  why: string;
+  /** For what is there once, however often it is written. */
+  id?: string;
+}
+
+type Sides = { here: BranchSide; there: BranchSide };
+const side = (is: BranchSide['is'], why: string | null = null, canRemove = false): BranchSide => ({ is, why, canRemove });
+
+/** The branch of a merged pull request: see `mergedBranch` of `Host`. */
+export async function mergedBranch(around: CleanUp, repositoryId: string, wanted: MergedBranch): Promise<Sides> {
+  const unknown = (why: string): Sides => ({ here: side('unknown', why, true), there: side('unknown', why, true) });
+  let repository: string;
+  try {
+    repository = await repositoryOf(repositoryWith(around.store, repositoryId).folder);
+  } catch (error) {
+    return unknown(cannotLook(around, repositoryId, error).message);
+  }
+  return around.queue.run([repository], async () => {
+    try {
+      if (wanted.remove && (await around.isHalfDone(repositoryId, repository))) return unknown('An Accept in this repository is half done, so nothing was removed.');
+      return await lookAndRemove(around, repositoryId, wanted);
+    } catch (error) {
+      return unknown(cannotLook(around, repositoryId, error).message);
+    }
+  });
+}
+
+async function lookAndRemove(around: CleanUp, repositoryId: string, wanted: MergedBranch): Promise<Sides> {
+  const { branch } = wanted;
+  // Only exactly what was merged. A branch that is behind it can be one that the user moved there.
+  const look = await lookAt(around, repositoryId, new Set([branch]), (_, commit) => Promise.resolve(commit === wanted.head));
+  const { remote } = look;
+  const row = look.rows.find(({ name }) => name === branch);
+  const isShared = look.trunks.has(branch) || isSharedName(branch);
+  /** Null when this side can go. */
+  const stays = (where: Where, commit: string): BranchSide | null => {
+    const problem = whyNot(look, branch, where, { commit, isIn: false }, remote?.address ?? null);
+    if (!problem) return null;
+    if (where === 'there' && look.blind) return side('unknown', look.blind.message, true);
+    return side('stays', problem.message, !isShared);
+  };
+  const lookThere = async (): Promise<BranchSide> => {
+    // Not "none": nobody looked.
+    if (!remote) return side('unknown', 'Puffin cannot tell which remote of this folder has the branch, so it did not look there. Name it with `git config remote.pushDefault <name>`.', true);
+    const elsewhere = await wanted.notThere(remote.name, remote.url);
+    if (elsewhere !== null) return side('stays', elsewhere);
+    if (!remote.tips) return side('unknown', look.problem?.message ?? null, true);
+    const now = remote.tips.get(branch);
+    // The pull request had it there, so somebody removed it.
+    if (now === undefined) return side('removed');
+    if (now !== wanted.head) return { ...side('stays', `${visible(branch)} has other commits on ${remote.name} than those that were merged, so it stays there.`), hasMore: true };
+    return stays('there', now) ?? side('stays', null, true);
+  };
+  const lookHere = async (): Promise<BranchSide> => {
+    const now = row?.here?.commit;
+    if (now === undefined) return side('none');
+    if (!isShared && now !== wanted.head) return { ...side('stays', `${visible(branch)} on this computer is not at what was merged, so it stays.`), hasMore: !(await isAncestor(look.folder, now, wanted.head).catch(() => false)) };
+    return stays('here', now) ?? side('stays', null, true);
+  };
+  const sides: Sides = { here: await lookHere(), there: await lookThere() };
+  const said: Said = {
+    by: wanted.by, chatId: wanted.chatId,
+    why: wanted.by === 'user' ? 'You removed it after its pull request was merged.' : 'Its pull request was merged, and you chose that its branch is removed then.',
+  };
+  const recordId = `push:merged:${repositoryId}:${branch}:${wanted.head}`;
+  // Removed before a break, and not written down.
+  if (wanted.isBegun && remote && sides.there.is === 'removed') tell(around, repositoryId, { name: branch, commit: wanted.head, ref: undefined }, remote.address, { ...said, id: recordId });
+  const canGo = (where: Where) => wanted.remove.includes(where) && sides[where].is === 'stays' && sides[where].why === null && sides[where].canRemove;
+  const asked = {
+    name: branch,
+    here: canGo('here') ? { commit: row!.here!.commit, isIn: false } : null,
+    there: canGo('there') ? { commit: wanted.head, isIn: false } : null,
+  };
+  if (!asked.here && !asked.there) return sides;
+  const outcome: Outcome = { name: branch, here: asked.here && 'stays', there: asked.there && 'stays', kept: [], problem: null };
+  const why = new Map<Where, Problem>();
+  await remove(around, look, { repositoryId, address: remote?.address ?? null, branches: [asked] }, new Map([[branch, outcome]]), { ...said, id: recordId }, (where, problem) => why.set(where, why.get(where) ?? problem));
+  for (const where of ['here', 'there'] as const) {
+    if (!asked[where]) continue;
+    const problem = why.get(where);
+    // Removed, also when something is left to say, such as that it was opened meanwhile.
+    if (outcome[where] === 'removed') sides[where] = side('removed', problem?.message ?? null);
+    else sides[where] = side(problem?.code === 'github-unavailable' ? 'unknown' : 'stays', problem?.message ?? 'Puffin could not remove it.', true);
+  }
+  return sides;
 }
 
 interface Going {
@@ -108,10 +203,11 @@ interface Going {
   isStill?: boolean;
 }
 
-async function remove(around: CleanUp, look: Look, { repositoryId, address, branches }: Params<'removeBranches'>, outcomes: Map<string, Outcome>, asked: Asked | undefined) {
+async function remove(around: CleanUp, look: Look, { repositoryId, address, branches }: Params<'removeBranches'>, outcomes: Map<string, Outcome>, said: Said, onRefused?: (where: Where, problem: Problem) => void) {
   const { folder, remote } = look;
-  const refuse = (name: string, problem: Problem) => {
+  const refuse = (name: string, where: Where, problem: Problem) => {
     outcomes.get(name)!.problem ??= problem;
+    onRefused?.(where, problem);
   };
   const going: Going[] = [];
   for (const branch of branches) {
@@ -120,7 +216,7 @@ async function remove(around: CleanUp, look: Look, { repositoryId, address, bran
       if (!shown) continue;
       const problem = whyNot(look, branch.name, where, shown, address);
       if (problem) {
-        refuse(branch.name, problem);
+        refuse(branch.name, where, problem);
         continue;
       }
       const { commit } = shown;
@@ -129,7 +225,7 @@ async function remove(around: CleanUp, look: Look, { repositoryId, address, bran
         const other = going.find((one) => one.name === branch.name && one.commit === commit);
         going.push({ name: branch.name, where, commit, ref: other ? other.ref : await keep(look, branch.name, commit, where) });
       } catch (error) {
-        refuse(branch.name, problemOf(error));
+        refuse(branch.name, where, problemOf(error));
       }
     }
   }
@@ -140,16 +236,16 @@ async function remove(around: CleanUp, look: Look, { repositoryId, address, bran
     for (const one of there) {
       const failure = failed.get(one.name);
       if (failure) {
-        refuse(one.name, failure.error.problem);
+        refuse(one.name, 'there', failure.error.problem);
         one.isStill = !failure.mayBeGone;
         continue;
       }
       outcomes.get(one.name)!.there = 'removed';
-      tell(around, repositoryId, one, remote!.address, asked);
+      tell(around, repositoryId, one, remote!.address, said);
     }
   }
 
-  await removeHere(look, going.filter(({ where }) => where === 'here'), outcomes, refuse);
+  await removeHere(look, going.filter(({ where }) => where === 'here'), outcomes, (name, problem) => refuse(name, 'here', problem));
 
   for (const outcome of outcomes.values()) outcome.kept = [...new Set(going.flatMap(({ name, ref, isStill }) => (name === outcome.name && ref && !isStill ? [ref] : [])))];
   // A ref for what stays after all. One that cannot be deleted only stays behind.
@@ -273,24 +369,20 @@ async function forgetTracking(look: Look, gone: Going[], outcomes: Map<string, O
   }
 }
 
-/** Written down as what went out under the name of the user. */
-function tell({ store }: CleanUp, repositoryId: string, { name, commit, ref }: Going, address: string, asked: Asked | undefined) {
+/** Written down as what went out under the name of the user. Without `ref` at all, nobody knows whether one was made. */
+function tell({ store }: CleanUp, repositoryId: string, { name, commit, ref }: Pick<Going, 'name' | 'commit'> & { ref: string | null | undefined }, address: string, { by, chatId, why, id }: Said) {
   const projects = store.projects().filter(({ repositories }) => repositories.some((one) => one.repositoryId === repositoryId));
-  const project = (asked && store.chat(asked.chatId)?.projectId) ?? (projects.find(({ repositories }) => repositories.length === 1) ?? projects[0])?.id ?? null;
+  const project = (chatId === null ? null : store.chat(chatId)?.projectId) ?? (projects.find(({ repositories }) => repositories.length === 1) ?? projects[0])?.id ?? null;
   store.did({
-    id: `push:${randomUUID()}`, what: 'push', by: asked?.by ?? 'user', projectId: project, chatId: asked?.chatId ?? null, about: visible(name), commit,
-    facts: [
-      !asked ? 'You removed it in Puffin.' : asked.by === 'yes' ? 'You allowed it in the chat.' : 'The chat works in Full access.',
-      `The branch was removed from ${address}.`,
-      ref ? `Its commits stay in your repository as ${visible(ref)}.` : 'The default branch has all of it.',
-    ],
+    id: id ?? `push:${randomUUID()}`, what: 'push', by, projectId: project, chatId, about: visible(name), commit,
+    facts: [why, `The branch was removed from ${address}.`, ...(ref === undefined ? [] : [ref ? `Its commits stay in your repository as ${visible(ref)}.` : 'The default branch has all of it.'])],
   });
 }
 
 // ---- How the branches are now ----
 
-/** With `only` it looks at those names, all of them, for a removal. */
-async function lookAt(around: CleanUp, repositoryId: string, only?: Set<string>): Promise<Look> {
+/** With `only` it looks at those names, all of them, for a removal. What `isMergedToo` says counts as in the default branch, so no chat holds it. */
+async function lookAt(around: CleanUp, repositoryId: string, only?: Set<string>, isMergedToo?: (folder: string, commit: string) => Promise<boolean>): Promise<Look> {
   const folder = await repositoryOf(repositoryWith(around.store, repositoryId).folder);
   const all = await branchesIn(folder);
   const name = await remoteOf(folder, all.remotes);
@@ -392,7 +484,7 @@ async function lookAt(around: CleanUp, repositoryId: string, only?: Set<string>)
   };
   const sideOf = async (one: string, commit: string, bases: string[], counts: Map<string, number>): Promise<Omit<Side, 'stays'>> => {
     const own = counts.get(commit) ?? null;
-    return { commit, own, isIn: own === 0 || (await isMergedPull(one, commit, bases)) || (present.has(commit) && (await isSquashedInto(bases, commit))) };
+    return { commit, own, isIn: own === 0 || (await isMergedPull(one, commit, bases)) || (present.has(commit) && (await isSquashedInto(bases, commit))) || (isMergedToo !== undefined && (await isMergedToo(folder, commit))) };
   };
 
   const rows: Row[] = [];

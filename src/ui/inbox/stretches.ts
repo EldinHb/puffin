@@ -81,6 +81,8 @@ const GROUPS: { what: What; icon: IconName; text: (count: number) => string }[] 
   { what: 'merge', icon: 'merge', text: (count) => `Merged ${pulls(count)}` },
   { what: 'auto-merge', icon: 'merge', text: (count) => `Turned on auto merge for ${pulls(count)}` },
   { what: 'no-auto-merge', icon: 'merge', text: (count) => `Turned off auto merge for ${pulls(count)}` },
+  { what: 'ready', icon: 'visibility', text: (count) => `Marked ${pulls(count)} as ready for review` },
+  { what: 'update-branch', icon: 'arrow_upward', text: (count) => `Updated the branch of ${pulls(count)}` },
   { what: 'push', icon: 'arrow_upward', text: (count) => `Pushed ${count === 1 ? 'once' : `${count} times`}` },
   { what: 'answer', icon: 'forum', text: (count) => `Answered ${plural(count, 'comment')}` },
   { what: 'reply', icon: 'forum', text: (count) => `You answered ${plural(count, 'comment')}` },

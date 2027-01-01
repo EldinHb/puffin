@@ -55,6 +55,14 @@ const mergeAsk = async (garden: Puffin) => {
   await expect(choice(garden, 'Merge your own').getByRole('button', { name: 'Ask me when it is ready' })).toHaveAttribute('aria-pressed', 'true');
 };
 const card = ({ view }: Puffin) => view.getByRole('region', { name: 'Approval' });
+/** The card or the tab of it offers the merge, and asks only after this click. */
+const offer = ({ view }: Puffin) => view.getByRole('button', { name: /^Merge pull request 36( anyway)?$/ });
+async function askMerge(garden: Puffin) {
+  await garden.asked(offer(garden)); // A button that only just came takes no click yet.
+  await offer(garden).click();
+  await garden.asked(card(garden));
+}
+const facts = ({ view }: Puffin) => view.getByRole('list', { name: 'What it needs before it can go in' });
 
 test('approving by itself is off until a yes that says as whom, by which rules, how many and what the trial did', async ({ garden }) => {
   const { page, view } = garden;
@@ -252,16 +260,16 @@ test('merging one of your own is there whatever Puffin does by itself, also with
   const { view } = garden;
   const chat = view.getByRole('button', { name: 'Start a chat about this' });
   await garden.openPull(OURS);
-  await expect(card(garden).getByRole('button', { name: 'Merge 36 into main as one commit' })).toBeVisible();
+  await expect(offer(garden)).toHaveClass('filled');
   await expect(chat).toHaveClass('tonal');
   await start(garden);
   await openSettings(garden);
   await choice(garden, 'Merge your own').getByRole('button', { name: 'Say nothing' }).click();
   await garden.openPull(OURS);
-  await expect(card(garden)).toBeVisible();
+  await expect(offer(garden)).toBeVisible();
   // It stands above what the agent does, and above every other button.
   const top = async (one: Locator) => (await one.boundingBox())!.y;
-  expect(await top(card(garden))).toBeLessThan(await top(view.getByRole('region', { name: 'What the agent does here' })));
+  expect(await top(offer(garden))).toBeLessThan(await top(view.getByRole('region', { name: 'What the agent does here' })));
   // While Puffin would do it by itself, one click is enough to be asked.
   await openAll(garden);
   await view.getByRole('button', { name: 'Pause pull requests' }).click();
@@ -269,11 +277,10 @@ test('merging one of your own is there whatever Puffin does by itself, also with
   await choice(garden, 'Merge your own').getByRole('button', { name: 'Merge by itself' }).click();
   await yes(garden, 'Merge without asking?', 'Merge by itself');
   await garden.openPull(OURS);
-  await expect(card(garden)).toBeVisible();
+  await expect(offer(garden)).toBeVisible();
   // One that GitHub does not allow yet says why, and its chat is the first thing to do.
   await garden.openPull('A colour for each bed');
-  await expect(view).toContainText('It cannot be merged yetChecks run now.');
-  await expect(view.getByText('Checks run now.')).toHaveCount(1);
+  await expect(facts(garden)).toContainText('4 of 12 checks still run');
   await expect(view.getByRole('button', { name: /^Merge/ })).toHaveCount(0);
   await expect(chat).toHaveClass('filled');
 });
@@ -282,17 +289,14 @@ test('what only Puffin would wait for can be gone over, after a second question 
   const { page, view } = garden;
   writeFileSync(file(garden, 'github-open-comment'), '');
   await garden.openPull(OURS);
-  const before = view.getByRole('region', { name: 'Before you merge pull request 36' });
-  await expect(before).toContainText('GitHub allows it. But:A comment is still open.');
+  await expect(facts(garden)).toContainText('A comment is still open');
   await expect(card(garden)).toHaveCount(0);
-  const anyway = before.getByRole('button', { name: 'Merge anyway' });
-  // It is approved, so merging comes first.
-  await expect(anyway).toHaveClass('filled');
-  await expect(view.getByRole('button', { name: 'Start a chat about this' })).toHaveClass('tonal');
+  const anyway = view.getByRole('button', { name: 'Merge pull request 36 anyway' });
+  await expect(view.getByRole('button', { name: 'Merge pull request 36', exact: true })).toHaveCount(0);
   await both(garden, 'in the way');
 
   // The first click asks. The second of a double one, and an Enter, say no yes to what came.
-  await garden.asked(before);
+  await garden.settled();
   await anyway.click();
   const merge = card(garden).getByRole('button', { name: 'Merge 36 into main anyway' });
   await merge.evaluate((button: HTMLElement) => button.click());
@@ -307,20 +311,21 @@ test('what only Puffin would wait for can be gone over, after a second question 
   await expect(view.locator('.facts')).not.toContainText('Merged');
 
   // Something else is in the way by the time of the yes: nothing goes.
-  await garden.asked(before);
+  await garden.settled();
   await anyway.click();
   await garden.asked(card(garden));
   await merge.evaluate((button: HTMLElement) => ((window as unknown as { merge: HTMLElement }).merge = button));
   writeFileSync(file(garden, 'github-protected'), '');
   await page.evaluate(() => (window as unknown as { merge: HTMLElement }).merge.click());
-  await expect(view.getByRole('region', { name: 'Pull request 36 cannot be merged yet' })).toContainText('The rules of the repository do not allow it yet.');
-  // Nothing merges it now. Merging by itself, once the rules allow it, stays on offer.
-  await expect(view.getByRole('button', { name: /^Merge(?! by itself)/ })).toHaveCount(0);
+  await expect(facts(garden)).toContainText('Another rule of the repository holds it up');
+  // Nothing merges it now. Auto merge, once the rules allow it, stays on offer.
+  await expect(view.getByRole('button', { name: /^Merge/ })).toHaveCount(0);
   rmSync(file(garden, 'github-protected'));
 
-  await garden.asked(before);
-  await anyway.click();
-  await garden.asked(card(garden));
+  await expect(anyway).toBeVisible();
+  // It is not asked again by itself.
+  await expect(card(garden)).toHaveCount(0);
+  await askMerge(garden);
   await merge.click();
   await expect(view.locator('.facts')).toContainText('Merged');
 });
@@ -344,19 +349,23 @@ test('a merge is asked with the look of approvals, names what it does, and takes
   await garden.palette('inbox');
   const one = garden.waiting.locator('.inrow').filter({ hasText: OURS });
   await one.press('Enter');
-  await expect(card(garden)).toBeVisible();
+  await expect(offer(garden)).toBeVisible();
   await page.keyboard.press('Enter'); // On the card this decides nothing.
+  await expect(card(garden)).toHaveCount(0);
+  await askMerge(garden);
   await expect(card(garden).getByRole('heading')).toHaveText('Merge pull request 36 into main?');
   await expect(card(garden)).toContainText(`“${OURS}”, commit 36c0ffe`);
   await expect(card(garden).getByRole('listitem')).toHaveText(['noor, who can write there, approved exactly this commit', 'All checks passed on this commit', 'No comment is open']);
-  await expect(card(garden)).toContainText('It goes out as sam, as one commit, the way this repository does it. The branch stays. It cannot be taken back from here.');
+  await expect(card(garden)).toContainText('It goes out as sam, as one commit. The branch stays. A merge cannot be taken back from here.');
   const merge = card(garden).getByRole('button', { name: 'Merge 36 into main as one commit' });
   await both(garden, 'merge');
   await expect(merge).toBeVisible();
 
   // A click that came too early was meant for what stood there before.
-  await garden.waiting.locator('.inrow').first().click();
+  await garden.waiting.locator('.inrow').nth(1).click();
   await one.click();
+  await garden.asked(offer(garden));
+  await offer(garden).click();
   await merge.evaluate((button: HTMLElement) => button.click());
   await garden.settled();
   await expect(one).toBeVisible();
@@ -378,28 +387,25 @@ test('when GitHub does not allow the merge any more nothing goes, the reason is 
   await start(garden);
   await mergeAsk(garden);
   await garden.openPull(OURS);
-  await garden.asked(card(garden));
+  await askMerge(garden);
   // Between what is shown and the click something changed.
   await card(garden).getByRole('button', { name: /^Merge 36/ }).evaluate((button: HTMLElement) => {
     (window as unknown as { merge: HTMLElement }).merge = button;
   });
   writeFileSync(file(garden, 'github-protected'), '');
   await garden.page.evaluate(() => (window as unknown as { merge: HTMLElement }).merge.click());
-  const blocked = view.getByRole('region', { name: 'Pull request 36 cannot be merged yet' });
-  await expect(blocked).toContainText('The rules of the repository do not allow it yet.');
-  await expect(blocked).toContainText('Puffin does not go around the rules of a repository.');
-  await expect(blocked.getByRole('button')).toHaveText(['Not this one']);
+  await expect(facts(garden)).toContainText('Another rule of the repository holds it up');
+  await expect(view.getByRole('button', { name: /^Merge/ })).toHaveCount(0);
   await expect(view.locator('.facts')).not.toContainText('Merged');
-  await expect(view.getByRole('region', { name: 'What the agent does here' }).getByRole('status')).toHaveCount(0);
   await both(garden, 'blocked');
   await garden.palette('inbox');
   await expect(garden.waiting.locator('.inrow').filter({ hasText: OURS })).toContainText('Cannot be merged yet');
   await garden.waiting.locator('.inrow').filter({ hasText: OURS }).click();
-  await expect(blocked).toContainText('The rules of the repository do not allow it yet.');
-  await expect(blocked.getByRole('button')).toHaveText(['Not this one']);
+  await expect(facts(garden)).toContainText('Another rule of the repository holds it up');
+  await expect(view.getByRole('button', { name: /^Merge/ })).toHaveCount(0);
   await garden.openPull(OURS);
   rmSync(file(garden, 'github-protected'));
-  await expect(card(garden)).toBeVisible();
+  await expect(offer(garden)).toBeVisible();
 });
 
 test('the yes to a merge is for the commit, the branch and the way that are shown, and for nothing that came after', async ({ garden }) => {
@@ -407,12 +413,12 @@ test('the yes to a merge is for the commit, the branch and the way that are show
   await start(garden);
   await mergeAsk(garden);
   await garden.openPull(OURS);
+  await askMerge(garden);
   const yes = card(garden).getByRole('button', { name: /^Merge/ });
-  await garden.asked(card(garden));
   const steps: [change: object, card: string, button: string][] = [
     [{ commit: '37c0ffee' }, 'commit 37c0ffe', 'Merge 36 into main as one commit'],
     [{ base: 'release' }, 'Merge pull request 36 into release?', 'Merge 36 into release as one commit'],
-    [{ way: 'rebase' }, 'commit by commit', 'Merge 36 into release commit by commit'],
+    [{ way: 'rebase', ways: ['rebase'] }, 'commit by commit', 'Merge 36 into release commit by commit'],
   ];
   let now = {};
   for (const [change, says, button] of steps) {
@@ -446,21 +452,19 @@ test('the yes to a merge is for the commit, the branch and the way that are show
   await expect((await done(garden)).getByRole('listitem')).toHaveText(/garden-planner 36.*37c0ffe/);
 });
 
-test('"Not this one" makes it quiet, and it can be merged after all', async ({ garden }) => {
+test('"Not this one" in the Inbox makes it quiet, and it can be merged after all', async ({ garden }) => {
   const { view } = garden;
   await start(garden);
   await mergeAsk(garden);
-  await garden.openPull(OURS);
-  await garden.asked(card(garden));
-  await card(garden).getByRole('button', { name: 'Not this one' }).press('Enter');
-  await expect(view).toContainText('You left this one. It is quiet until something changes in it.');
-  await expect(view.getByRole('region', { name: 'Pull request 36' })).toBeFocused();
   await garden.palette('inbox');
-  await expect(garden.waiting.locator('.inrow').filter({ hasText: OURS })).toHaveCount(0);
+  const one = garden.waiting.locator('.inrow').filter({ hasText: OURS });
+  await one.click();
+  await garden.asked(facts(garden));
+  await view.getByRole('button', { name: 'Not this one' }).press('Enter');
+  await expect(one).toHaveCount(0);
   await garden.openPull(OURS);
-  await view.getByRole('button', { name: 'Merge it after all' }).press('Enter');
-  await expect(card(garden).getByRole('button', { name: 'Not this one' })).toHaveCount(0);
-  await garden.asked(card(garden));
+  await expect(view.getByRole('button', { name: 'Not this one' })).toHaveCount(0);
+  await askMerge(garden);
   await card(garden).getByRole('button', { name: /^Merge 36/ }).click();
   await expect(view.locator('.facts')).toContainText('Merged');
 });

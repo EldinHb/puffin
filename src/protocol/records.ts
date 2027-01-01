@@ -1316,10 +1316,10 @@ export const Done = z.object({
   at: time,
   /**
    * Others see all of these but the last three, under the name of the user: see `isForOthers`. "link": added to the text of a pull request which others belong to it. "review": posted
-   * comments. "command": a command of an agent that sends something, as far as Puffin can read it, and that did not fail. The list cannot be complete: say so where it is shown (`NOT_ALL`). "send": a plugin sent something to a service with an account or key of the user; `about` says which plugin and where. "auto-merge" and "no-auto-merge": turned on or off at GitHub, which then merges by itself. "reply": the user answered in a thread. "answer": an agent did. "run": a schedule ran. "read": an agent reviewed a
+   * comments. "command": a command of an agent that sends something, as far as Puffin can read it, and that did not fail. The list cannot be complete: say so where it is shown (`NOT_ALL`). "send": a plugin sent something to a service with an account or key of the user; `about` says which plugin and where. "auto-merge" and "no-auto-merge": turned on or off at GitHub, which then merges by itself. "ready": the user marked a draft as ready for review. "update-branch": the user let GitHub bring the newest of the base branch into the branch of a pull request. "reply": the user answered in a thread. "answer": an agent did. "run": a schedule ran. "read": an agent reviewed a
    * pull request, and nothing was posted. "ask": the panel of a plugin asked an agent something; `about` says which plugin and agent, and never what.
    */
-  what: z.enum(['push', 'open', 'link', 'reply', 'answer', 'solve', 'reopen', 'ask-review', 'review', 'approve', 'merge', 'auto-merge', 'no-auto-merge', 'command', 'send', 'run', 'read', 'ask']),
+  what: z.enum(['push', 'open', 'link', 'reply', 'answer', 'solve', 'reopen', 'ask-review', 'review', 'approve', 'merge', 'auto-merge', 'no-auto-merge', 'ready', 'update-branch', 'command', 'send', 'run', 'read', 'ask']),
   /** "itself": nobody was asked about this one. "yes": after a yes to exactly this. "user": the user did it themselves. Only the first counts as done without them. */
   by: z.enum(['itself', 'yes', 'user']),
   /** With its name at that time, because it can be removed since. */

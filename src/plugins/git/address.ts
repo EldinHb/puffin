@@ -26,12 +26,7 @@ export async function placesOf(host: Host, top: string): Promise<Places> {
   const setting = (name: string) => ask(git, 'config', '--get', name);
   const remotes = new Map<string, { own: Address | null; from: Address | null; resolved: string | null }>();
   for (const name of names) {
-    const addressOf = async (kind: 'url' | 'pushurl') => {
-      // Another address can stand for it, or it is itself a short one.
-      const spoken = (await ask(git, 'remote', 'get-url', ...(kind === 'pushurl' ? ['--push'] : []), name))?.split('\n')[0];
-      return (await addressIn(host, spoken)) ?? (await addressIn(host, (kind === 'pushurl' && (await setting(`remote.${name}.pushurl`))) || (await setting(`remote.${name}.url`))));
-    };
-    remotes.set(name, { own: await addressOf('pushurl'), from: await addressOf('url'), resolved: await setting(`remote.${name}.gh-resolved`) });
+    remotes.set(name, { own: await addressOf(host, git, name, 'pushurl'), from: await addressOf(host, git, name, 'url'), resolved: await setting(`remote.${name}.gh-resolved`) });
   }
   const wanted = [await setting('remote.pushDefault'), 'origin', ...names].find((name) => name && remotes.get(name)?.own);
   if (!wanted) throw new ProblemError('github-unavailable', names.length ? 'No remote of this repository is on GitHub.' : 'This repository has no remote yet.', 'Add one in a terminal with `git remote add origin <address>`.');
@@ -46,6 +41,16 @@ export async function placesOf(host: Host, top: string): Promise<Places> {
   const upstream = remotes.get('upstream')?.from;
   return { own, base: upstream ? { remote: 'upstream', address: upstream } : { remote: wanted, address: remotes.get(wanted)!.from ?? own.address } };
 }
+
+async function addressOf(host: Host, git: Git, name: string, kind: 'url' | 'pushurl'): Promise<Address | null> {
+  // Another address can stand for it, or it is itself a short one.
+  const spoken = (await ask(git, 'remote', 'get-url', ...(kind === 'pushurl' ? ['--push'] : []), name))?.split('\n')[0];
+  const setting = (key: string) => ask(git, 'config', '--get', `remote.${name}.${key}`);
+  return (await addressIn(host, spoken)) ?? (await addressIn(host, (kind === 'pushurl' && (await setting('pushurl'))) || (await setting('url'))));
+}
+
+/** The repository that a push to this remote is for, also when a setting of git sends it on to somewhere else. Null when its own address names none. */
+export const pushAddressOf = (host: Host, top: string, name: string): Promise<Address | null> => addressOf(host, (...args) => host.git(top, args), name, 'pushurl');
 
 /** By its name, as only `gh` knows of a GitHub of a company under another one. */
 export const isOfGitHub = ({ host }: Address) => /(^|\.)github\.|\.ghe\.com$/.test(host);

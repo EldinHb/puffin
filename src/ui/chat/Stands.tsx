@@ -1,19 +1,21 @@
 import { useLayoutEffect, useRef, type FocusEvent } from 'react';
 import { useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
+import type { IconName } from '../icons/icons.ts';
 import { WorkingMark } from '../components/Mark.tsx';
 import { arrived } from '../lib/arrivals.ts';
 import { drawNow, focusInside, panelElement } from '../lib/focus.ts';
 import { enter } from '../lib/motion.ts';
 import { useStore } from '../lib/store.ts';
 import { cx } from '../lib/text.ts';
+import { cardId, useChatPulls } from '../plugins/git/LivePull.tsx';
 import { studioOf } from '../studio/studio.ts';
 import { Tasks } from '../team/AtWork.tsx';
 import { useMade } from '../team/follow.ts';
 import { goingOn, goOn, goToAsk, leaveStopped } from './actions.ts';
 import { askRows, outOfView, type Out } from './asks.ts';
 import { dealings } from './results.ts';
-import { heldLine, inStands, lineOf, NO_WORK, openResultOf, seenOf, teamOpen, unfoldTeam, workOf, type Line, type Unfolded } from './stands.ts';
+import { heldLine, inStands, lineOf, NO_WORK, openResultOf, pullLineOf, seenOf, teamOpen, unfoldTeam, workOf, type Line, type Unfolded } from './stands.ts';
 
 const NOWHERE: Out = {};
 
@@ -29,7 +31,11 @@ export function Stands({ tabId, chatId, toEnd }: { tabId: string; chatId: string
   const held = useStore(inStands, (now) => (now?.chatId === chatId ? now : undefined));
   const isOff = (place: string) => place in out;
   const doing = dealing?.name ?? null;
-  const line = held ? heldLine(work, held.seen, doing) : lineOf(work, isOff, doing);
+  const chat = useEngine((state) => state.chats.get(chatId));
+  const { cards, done } = useChatPulls(chat);
+  const ofPulls = (off: (place: string) => boolean) => pullLineOf(cards, done, off, cardId, `${chatId}-work-done`);
+  // The line about the other work goes first, so there is never more than one.
+  const line = held ? (heldLine(work, held.seen, doing) ?? ofPulls((place) => !held.seen.includes(place)) ?? ofPulls(() => true)) : (lineOf(work, isOff, doing) ?? ofPulls(isOff));
   const hold = () => {
     if (inStands.get()?.chatId !== chatId) inStands.set({ chatId, seen: seenOf(work, isOff) });
   };
@@ -37,7 +43,7 @@ export function Stands({ tabId, chatId, toEnd }: { tabId: string; chatId: string
 }
 
 function Strip({ tabId, chatId, line, isBelow, onHold, toEnd }: { tabId: string; chatId: string; line: Line; isBelow: boolean; onHold: () => void; toEnd: () => void }) {
-  const { icon, title, words, place, goOn: way, team } = line;
+  const { icon, look, aside, title, words, place, goOn: way, team } = line;
   const isOpen = useStore(teamOpen, (all) => all.includes(chatId)) && team !== undefined;
   const isOnItsWay = useStore(goingOn, (all) => all.includes(chatId)) || undefined;
   const strip = useRef<HTMLElement>(null);
@@ -128,10 +134,11 @@ function Strip({ tabId, chatId, line, isBelow, onHold, toEnd }: { tabId: string;
     >
       <div ref={row} className="standline">
         <button type="button" className="askline" aria-expanded={team ? isOpen : undefined} onClick={team ? toggle : show}>
-          <LineIcon icon={icon} />
+          <LineIcon icon={icon} look={look} />
           <span className="t">
             <b>{title}</b> <bdi>{words}</bdi>
           </span>
+          {aside && <small className="dim">{aside}</small>}
           {team ? (
             <Icon name="keyboard_arrow_down" className={isOpen ? undefined : 'up'} />
           ) : (
@@ -174,12 +181,13 @@ function TeamList({ chatId, team: { rows, done, toCome }, onShow }: { chatId: st
   );
 }
 
-function LineIcon({ icon }: { icon: Line['icon'] }) {
+function LineIcon({ icon, look }: { icon: Line['icon']; look: Line['look'] }) {
+  if (look !== undefined && icon !== 'working') return <Icon name={icon as IconName} filled={look === 'good'} className={look} />;
   if (icon === 'working') return <WorkingMark />;
   if (icon === 'ready') return <Icon name="check_circle" filled className="good" />;
   if (icon === 'bad') return <Icon name="error" className="bad" />;
   if (icon === 'groups') return <Icon name="groups" />;
-  return <Icon name={icon === 'stopped' ? 'pause_circle' : 'difference'} />;
+  return <Icon name={icon === 'stopped' ? 'pause_circle' : icon === 'waits' ? 'difference' : icon} />;
 }
 
 /** From the pane keys: the line, or what it stands for when that is on screen. Neither accepts nor continues anything. */

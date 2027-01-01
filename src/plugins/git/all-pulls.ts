@@ -1,7 +1,7 @@
 import type { TopicValue } from '../../plugin-api/index.ts';
 import { ProblemError, toProblem, type PluginWait } from '../../protocol/index.ts';
 import { isOfGitHub, placesOf } from './address.ts';
-import { asKept, NOT_WITH, settingsIn, PullsForAll, type PullSettings, type AnyPull, type Chosen, type git as contract, type Merge, type Own, type PullPlace, type Stop, type WentBack } from './contract.ts';
+import { asKept, NOT_WITH, settingsIn, PullsForAll, type After, type PullSettings, type AnyPull, type Chosen, type git as contract, type Merge, type Own, type PullPlace, type Standing, type Stop, type WentBack } from './contract.ts';
 import { named, NotDone, SignInNeeded, type Address } from './github.ts';
 import { askOpen, type Facts } from './pull-facts.ts';
 import { backOf, waitOf, WORKED_ON, type PullStatus } from './pull-status.ts';
@@ -78,6 +78,8 @@ export interface ByRules {
   stopsOf(facts: Facts, repositoryId: string): Stop[] | null;
   /** Of one of the user's own. `asks` is whether they want to hear of it when it is ready. */
   mergeOf(facts: Facts): { merge?: Merge; asks: boolean; /** "Not this one". */ isLeft: boolean; /** Puffin does it now, so it does not wait for the user. */ isGoing: boolean; problem: AnyPull['problem'] } | null;
+  /** Of one of the user's own. Null when GitHub was not asked about it as it is now. */
+  standingOf(facts: Facts): Standing | null;
   /** Why one that is ready cannot be merged now. Null when nothing is known, and undefined while GitHub is asked for the first time. */
   blockedOf(facts: Facts): string | null | undefined;
   /** Of one of the user's own. Null when nothing is known. */
@@ -86,6 +88,10 @@ export interface ByRules {
   hasAuto(repositoryId: string): boolean;
   /** When Puffin merged it by itself. */
   mergedAt(url: string): number | null;
+  /** Of one of the user's own: what becomes of its branch after a merge. */
+  afterOf(facts: Facts, repositoryId: string): After;
+  /** A removal of a branch there waits for a merge, or did not happen yet. */
+  isAwaited(repositoryId: string): boolean;
 }
 
 export class AllPulls {
@@ -271,7 +277,13 @@ export class AllPulls {
     return Math.max(10, Math.min(this.paces.on, ...next));
   }
 
-  private isWanted = ({ repositoryId }: Pick<Place, 'repositoryId'>) => this.followers.size > 0 || this.isLookedAfter(repositoryId);
+  private isWanted = ({ repositoryId }: Pick<Place, 'repositoryId'>) => this.followers.size > 0 || this.isLookedAfter(repositoryId) || this.byRules.isAwaited(repositoryId);
+
+  /** Those that are open there, as far as Puffin knows. */
+  openOf = (repositoryId: string): Facts[] => this.facts.get(repositoryId) ?? [];
+
+  /** Looks at what is due, without asking everything again. */
+  wake = () => this.later(0);
 
   private async addressOf(repositoryId: string): Promise<Address | null> {
     const known = this.addresses.get(repositoryId);
@@ -350,7 +362,7 @@ export class AllPulls {
       if (state !== 'MERGED' && state !== 'CLOSED') continue;
       const is = state === 'MERGED' ? 'merged' : 'closed';
       const at = is === 'merged' ? this.byRules.mergedAt(one.url) : null;
-      this.finish({ ...this.shown(place, one), status: at === null ? { is } : { is: 'merged', at }, state: is, merge: undefined, autoMerge: undefined, problem: null, since: Date.now() });
+      this.finish({ ...this.shown(place, one), status: at === null ? { is } : { is: 'merged', at }, state: is, merge: undefined, autoMerge: undefined, after: undefined, standing: undefined, checkCounts: undefined, problem: null, since: Date.now() });
       for (const worker of this.workers) worker.gone?.(place, one, is);
     }
     return gone.filter((_, index) => now[index]?.state === 'OPEN').map(asOf);
@@ -424,7 +436,7 @@ export class AllPulls {
   alsoFrom = (repositoryId: string) => (this.tools.host.store.get(`pulls-from:${repositoryId}`) ?? []) as string[];
 
   private shown({ repositoryId }: Place, facts: Facts): AnyPull {
-    const { url, repository, number, title, author, isMine, isDraft, updatedAt, branch, base, head, lines, files, review, checks, openThreads, asksYou, asOf } = facts;
+    const { url, repository, number, title, author, isMine, isDraft, updatedAt, branch, base, head, lines, files, review, checks, checkCounts, hasRun, openThreads, asksYou, asOf } = facts;
     const settings = this.settingsOf(repositoryId);
     const work = this.workers.map((worker) => worker.doing(facts, settings)).find((one) => one !== null) ?? { status: byGitHub(facts), problem: null, chat: null, workId: null };
     const isReady = work.status.is === 'to-merge';
@@ -435,7 +447,9 @@ export class AllPulls {
     const before = isMine && this.workers.map((worker) => worker.beforeOf?.(url)).find((one) => one);
     const blocked = isMine && work.status.is === 'to-merge' && !ready?.isLeft ? this.byRules.blockedOf(facts) : null;
     const autoMerge = this.byRules.autoOf(facts);
-    const doing = ready ? { ...work, status: ready.isLeft ? { is: 'left-ready' as const } : work.status, problem: ready.problem ?? work.problem } : work;
+    const standing = isMine ? this.byRules.standingOf(facts) : null;
+    // What a merge by itself ran into is said also while the list calls it something else than ready.
+    const doing = { ...work, ...(ready?.isLeft && { status: { is: 'left-ready' as const } }), problem: ready?.problem ?? known?.problem ?? work.problem };
     const home = doing.chat ? null : this.homeOf(url);
     const chat = doing.chat ?? (home ? { chatId: home, turnId: null, itemId: null } : null);
     const last = this.changedAt.get(url);
@@ -443,8 +457,8 @@ export class AllPulls {
     const since = last?.is === doing.status.is ? last.at : last ? Date.now() : updatedAt;
     this.changedAt.set(url, { is: doing.status.is, at: since });
     return {
-      source: { kind: 'pull-request', url, repository, number, title }, repositoryId, author, isMine, isDraft, state: 'open', branch, base, updatedAt, head, lines, files, review, checks, openComments: openThreads, asksYou,
-      ...doing, chat, since, own: isMine ? this.ownOf(url, settings) : null, ...(asOf && { asOf }), ...(stops && { stops }), ...(merge && { merge }), ...(autoMerge && { autoMerge }), ...(before && { before }), ...(blocked && { blocked }),
+      source: { kind: 'pull-request', url, repository, number, title }, repositoryId, author, isMine, isDraft, state: 'open', branch, base, updatedAt, head, lines, files, review, checks, checkCounts, hasRun, openComments: openThreads, asksYou,
+      ...doing, chat, since, own: isMine ? this.ownOf(url, settings) : null, ...(asOf && { asOf }), ...(stops && { stops }), ...(merge && { merge }), ...(autoMerge && { autoMerge }), ...(isMine && { after: this.byRules.afterOf(facts, repositoryId) }), ...(standing && { standing }), ...(before && { before }), ...(blocked && { blocked }),
     };
   }
 }

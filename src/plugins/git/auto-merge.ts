@@ -1,6 +1,6 @@
 import { ProblemError } from '../../protocol/index.ts';
 import type { CallParams } from '../../plugin-api/index.ts';
-import type { AnyPull, AutoMerge, git as contract, Merge, Way } from './contract.ts';
+import type { AnyPull, AutoMerge, git as contract, Merge, WaitsFor, Way } from './contract.ts';
 import { NotDone, type Address } from './github.ts';
 import { notSure, sourceOf, type Errand } from './outward.ts';
 import type { Place } from './all-pulls.ts';
@@ -23,6 +23,8 @@ interface Kept {
   way: Way;
   /** As it was then: after it was closed and opened again, the yes does not count any more. */
   reopened: string | null;
+  /** Not there on one from before the user could choose: it waits for both. */
+  waitsFor?: WaitsFor;
   ended?: string;
 }
 export interface Looked {
@@ -35,6 +37,22 @@ interface Lists {
   changed(): void;
   lookNow(): void;
 }
+
+/** The choice that the branch goes after the merge. */
+export interface Removals {
+  /** When it was opened again last, as a look at GitHub said. A choice from before that is not one any more. */
+  reopened(url: string, at: number | null): void;
+  /** As the list shows it. */
+  of(url: string): boolean;
+  /** Throws when the branch of this one cannot be removed. */
+  check(url: string): void;
+  /** How often the user chose it apart. Ask it at the click, before anything that takes time. */
+  clicks(url: string): number;
+  /** Refused when the user chose otherwise after `clicks`. Returns what takes it back after a refusal: only what nobody chose again meanwhile. */
+  set(url: string, removes: boolean, clicks: number): () => void;
+}
+
+const BOTH: WaitsFor = { approval: true, checks: true };
 
 export const AUTO_CHANGES = {
   on: 'mutation AutoMerge($id: ID!, $way: PullRequestMergeMethod!, $head: GitObjectID!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: $way, expectedHeadOid: $head }) { pullRequest { url } } }',
@@ -55,6 +73,7 @@ export class AutoMerging {
     private readonly look: (url: string) => Promise<Looked | null>,
     /** Puffin merges it by itself because the user chose that for the whole project. */
     private readonly isByProject: (url: string) => boolean,
+    private readonly removals: Removals,
   ) {}
 
   private get = (url: string) => this.tools.host.store.get(KEY + url) as Kept | undefined;
@@ -65,6 +84,10 @@ export class AutoMerging {
     const kept = this.get(url);
     return kept !== undefined && kept.ended === undefined;
   }
+  /** What the user chose that it waits for. */
+  waitsFor = (url: string): WaitsFor => (this.isOn(url) ? this.get(url)!.waitsFor : null) ?? BOTH;
+  /** How the user chose that Puffin merges it, or null for how the repository does. */
+  wayOf = (url: string): Way | null => (this.isOn(url) ? this.get(url)!.way : null);
   /** Puffin has to look at this repository for it, also when agents are off there. */
   isIn = (repositoryId: string) => this.all().some((one) => one.repositoryId === repositoryId && one.ended === undefined);
   /** Those of this repository, by the start of their address. */
@@ -81,30 +104,38 @@ export class AutoMerging {
   }
 
   /** Turns it off, with the reason, and keeps the project's choice away from it, when it is no longer what the user said yes to. What the list does not say is left out. */
-  check(url: string, { base, way, reopened }: { base: string; way?: Way; reopened?: string | null }): void {
+  check(url: string, { base, ways, reopened }: { base: string; ways?: Way[]; reopened?: string | null }): void {
     const kept = this.get(url);
     if (!kept || kept.ended !== undefined) return;
     const ended = reopened !== undefined && reopened !== (kept.reopened ?? null) ? 'It was closed and opened again, so Puffin turned auto merge off.'
       : base !== kept.base ? 'It goes into another branch now, so Puffin turned auto merge off.'
-        : way !== undefined && way !== kept.way ? 'The repository merges in another way now, so Puffin turned auto merge off.' : null;
+        : ways !== undefined && !ways.includes(kept.way) ? 'The repository merges in another way now, so Puffin turned auto merge off.' : null;
     if (ended) this.tools.host.store.write({ [KEY + url]: { ...kept, ended } satisfies Kept, [OFF + url]: true });
   }
 
   /** For the list. Null as long as GitHub did not say enough. */
   valueOf({ url, isMine, head: commit, base, auto }: Facts, known: Looked | null): AnyPull['autoMerge'] | null {
     if (!isMine) return null;
-    if (auto) return { commit, base, way: auto.way, isOn: true, by: 'github', who: auto.who, not: null };
+    const about = { commit, base, removes: this.removals.of(url), who: null, not: null };
+    if (auto) return { ...about, way: auto.way, ways: [auto.way], isOn: true, by: 'github', can: ['github'], waitsFor: BOTH, who: auto.who };
     const kept = this.get(url);
-    if (kept && kept.ended === undefined) return { commit, base, way: kept.way, isOn: true, by: 'puffin', who: null, not: null };
+    const can: AutoMerge['can'] = known ? canOf(known.now) : ['puffin'];
+    if (kept && kept.ended === undefined) return { ...about, way: kept.way, ways: known?.merge.ways ?? [kept.way], isOn: true, by: 'puffin', can, waitsFor: kept.waitsFor ?? BOTH };
     if (!known) return null;
-    if (this.isByProject(url)) return { commit, base, way: known.merge.way, isOn: true, by: 'puffin', who: null, not: null };
-    return { commit, base, way: known.merge.way, isOn: false, by: doerOf(known.now), who: null, not: whyNot(known), ...(kept?.ended !== undefined && { ended: kept.ended }) };
+    const { way, ways } = known.merge;
+    if (this.isByProject(url)) return { ...about, way, ways, isOn: true, by: 'puffin', can, waitsFor: BOTH };
+    // One that went off by itself is offered again as it was.
+    const before = kept?.ended === undefined ? undefined : kept;
+    return { ...about, way: before && ways.includes(before.way) ? before.way : way, ways, isOn: false, by: can[0]!, can, waitsFor: before?.waitsFor ?? BOTH, not: whyNot(known), ...(before && { ended: before.ended }) };
   }
 
   /** After a click of the user. One after the other, so that the last one counts. */
-  set = (given: Params): Promise<void> => this.inTurn.run(given.url, () => (given.isOn ? this.turnOn(given) : this.turnOff(given)));
+  set = (given: Params): Promise<void> => {
+    const clicks = this.removals.clicks(given.url);
+    return this.inTurn.run(given.url, () => (given.isOn ? this.turnOn(given, clicks) : this.turnOff(given)));
+  };
 
-  private async turnOn({ url, commit, base, way, by }: Params) {
+  private async turnOn({ url, commit, base, way, by, waitsFor = BOTH, removes }: Params, clicks: number) {
     if (!this.list().find(url)?.facts.isMine) throw lookAgain();
     const it = await this.look(url);
     const found = this.list().find(url); // It can be removed while GitHub was asked.
@@ -112,16 +143,20 @@ export class AutoMerging {
     const { now, merge } = it;
     const { auto } = now.facts;
     if (now.state !== 'OPEN' || !now.facts.isMine || merge.commit !== commit || merge.base !== base) throw lookAgain(); // Another account can be signed in by now.
+    if (removes) this.removals.check(url);
     if (auto) {
       if (by !== 'github' || auto.way !== way) throw lookAgain();
+      if (removes !== undefined) this.removals.set(url, removes, clicks);
       this.tools.host.store.write({ [KEY + url]: undefined, [OFF + url]: undefined });
       return this.settled(url, 'on');
     }
     const not = whyNot(it);
     if (not) throw new ProblemError('invalid', not);
-    if (merge.way !== way || doerOf(now) !== by) throw lookAgain();
+    if (!merge.ways.includes(way) || !canOf(now).includes(by)) throw lookAgain();
+    // Before anything goes out: GitHub can merge it at once, and the choice has to be there then.
+    const undo = removes === undefined ? () => {} : this.removals.set(url, removes, clicks);
     if (by === 'puffin') {
-      this.tools.host.store.write({ [KEY + url]: { repositoryId: found.place.repositoryId, base, way, reopened: now.reopened } satisfies Kept, [OFF + url]: undefined, [`left-merge:${url}`]: undefined });
+      this.tools.host.store.write({ [KEY + url]: { repositoryId: found.place.repositoryId, base, way, reopened: now.reopened, waitsFor } satisfies Kept, [OFF + url]: undefined, [`left-merge:${url}`]: undefined });
       return this.list().lookNow();
     }
     // The user's "not this one" stays until GitHub took it: else a refusal would let the project's choice merge it.
@@ -133,6 +168,9 @@ export class AutoMerging {
         return (facts.auto ? isMe(facts.auto.who) : state === 'MERGED' && facts.head === commit && isMe(mergedBy)) || null;
       },
       variables: { id: now.id, way: way.toUpperCase(), head: commit },
+    }).catch((error: unknown) => {
+      if (error instanceof ProblemError && error.problem.code !== 'github-unavailable') undo(); // It did not go.
+      throw error;
     });
     this.tools.host.store.write({ [KEY + url]: undefined, [OFF + url]: undefined });
   }
@@ -228,8 +266,11 @@ export class AutoMerging {
   }
 }
 
-/** GitHub takes it only while its own rules hold the merge up. Else they are met already, and only Puffin still waits for something. */
-const doerOf = ({ allowsAuto, mergeState }: Now): AutoMerge['by'] => (allowsAuto && (mergeState === 'BLOCKED' || mergeState === 'BEHIND') ? 'github' : 'puffin');
+/**
+ * Who can do it, the best first. GitHub takes it only while its own rules hold the merge up. Else they are met already,
+ * and only Puffin still waits for something.
+ */
+const canOf = ({ allowsAuto, mergeState }: Now): AutoMerge['can'] => (allowsAuto && (mergeState === 'BLOCKED' || mergeState === 'BEHIND') ? ['github', 'puffin'] : ['puffin']);
 
 /** A sentence for the user, or null when it can be turned on. */
 function whyNot({ now: { facts, canWrite, way, hasQueue, mergeState }, merge }: Looked): string | null {

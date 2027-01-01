@@ -193,6 +193,13 @@ test('a message that is sent while the chat goes to another branch goes after th
   await expect(box).toHaveValue('Only for fix/one');
   await expect(garden.view.locator('.bubble')).toHaveCount(2);
   await expect(chip(garden)).toContainText('try/map');
+  // It is only in the box now, so what the user does with it there counts, also after a restart.
+  await box.fill('');
+  await garden.page.reload();
+  await expect(chip(garden)).toContainText('try/map');
+  await garden.settled();
+  await expect(garden.view.locator('.bubble')).toHaveCount(2);
+  await expect(box).toHaveValue('');
 });
 
 test('what changed on a branch shows all of it, and a refusal in words', async ({ garden }) => {
@@ -430,7 +437,7 @@ test('a branch that nothing more can go into warns where the next message goes, 
   await garden.say('A job');
   await accept(garden, 'fix/one');
   await openPull(garden);
-  for (const [title, says] of [['A closed pull', 'Closed. Start something separate, or open it again on GitHub'], ['A merged pull', 'Merged. Start something separate for new work']] as const) {
+  for (const [title, says] of [['A closed pull', 'Closed. Start something separate, or open it again on GitHub'], ['A merged pull', 'Merged. A new message starts a new branch']] as const) {
     await retitle(garden, title);
     await garden.palette('Branches of this chat');
     await chip(garden).click(); // It looks again.
@@ -607,19 +614,19 @@ test('a branch that the user merged without a pull request takes nothing more, a
   await garden.palette('Branches of this chat');
   await retitle(garden, 'A job merged locally');
   await chip(garden).click(); // It looks again.
-  await expect(pick(garden, 'fix/one')).toContainText('Goes on here · Merged. Start something separate for new work');
+  await expect(pick(garden, 'fix/one')).toContainText('Goes on here · Merged. A new message starts a new branch');
   await garden.page.keyboard.press('Escape');
   await expect(chip(garden).locator('.trouble')).toBeVisible();
-  await expect(card(garden, 'fix/one')).toContainText('Merged. Start something separate for new work');
+  await expect(card(garden, 'fix/one')).toContainText('Merged. A new message starts a new branch');
   await expect(card(garden, 'fix/one').getByRole('button', { name: 'Make a pull request' })).toHaveCount(0);
   await expect(card(garden, 'fix/one').getByRole('button', { name: 'What changed' })).toBeVisible();
   await expect(side(garden).locator('.trouble')).toHaveCount(0);
   await expect(side(garden).locator('.line .pl')).toHaveText(/merged$/);
   await goHome(garden);
   await expect(garden.view.getByRole('button', { name: 'Make a pull request' })).toHaveCount(0);
+  // The message starts a new branch by itself, before the agent gets it.
   await garden.say('More');
-  await expect(garden.view.locator('.result')).toContainText('fix/one is merged into the default branch already, so this work needs a new branch.');
-  await expect(garden.view.getByRole('button', { name: 'Go on from main' })).toBeVisible();
+  await expect(garden.view.getByRole('button', { name: /^Accept into a new branch/ })).toBeVisible();
   await expect(garden.view.getByRole('button', { name: 'Accept into fix/one' })).toHaveCount(0);
   await shoot(garden, 'merged locally');
   await garden.settled();

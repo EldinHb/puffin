@@ -5,7 +5,6 @@ import { useAnswering } from '../../chat/answering.ts';
 import { Entering } from '../../chat/Entering.tsx';
 import { Notice } from '../../chat/Notice.tsx';
 import { Markdown } from '../../chat/markdown/Markdown.tsx';
-import { SourceLink } from '../../chat/SourceLink.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { Theirs } from '../../components/Theirs.tsx';
 import { arrived } from '../../lib/arrivals.ts';
@@ -15,6 +14,7 @@ import { listed, plural } from '../../lib/text.ts';
 import { linkProps } from '../../shell/links.ts';
 import { allPulls } from './all-pulls.ts';
 import { canRead, nameOf } from './github.ts';
+import { LivePull } from './LivePull.tsx';
 import { Looked } from './Looked.tsx';
 import { PushInstead, useTaken } from './PushToPull.tsx';
 import { approve, DRAFT, drop, isOutdated, openProposal, putAway, REVIEW, reviewEdits, useCall, waitingDrafts } from './proposals.ts';
@@ -59,34 +59,34 @@ export function PullRequestCard({ item }: { item: PullRequestItem }) {
   const opened = drafts.flatMap(({ opened }) => opened ?? []);
   const waiting = waitingDrafts(item);
   const wrong = own ?? problem;
+  const { isInbox } = useAnswering();
   const { taken } = useTaken(item.chatId, waiting, wrong, state === 'open' && canRead() && !isBusy);
+  const live = opened.map((source) => <LivePull key={source.url} source={source} chatId={item.chatId} />);
   if (state !== 'open') {
+    const dropped = state === 'dropped' && (
+      <p className="dim">
+        <Icon name="close" /> You put {opened.length ? 'the rest' : drafts.length === 1 ? 'the pull request' : 'the pull requests'} away. The work is still on {listed([...new Set(drafts.map(({ branch }) => visible(branch)))])}.
+      </p>
+    );
     return (
-      <Entering as="div" kind="rise" className="msg" id={`${item.id}-answer`}>
-        {opened.length > 0 && (
-          <p>
-            <Icon name="check_circle" filled className="good" /> {opened.length === 1 ? 'The pull request is open.' : `${opened.length} pull requests are open.`}
-          </p>
+      <>
+        {live}
+        {(dropped || (state === 'done' && problem)) && (
+          <Entering as="div" kind="rise" className="msg" id={`${item.id}-answer`}>
+            {state === 'done' && problem && <Notice problem={problem} />}
+            {dropped}
+          </Entering>
         )}
-        {opened.map((source) => (
-          <SourceLink key={source.url} source={source} />
-        ))}
-        {state === 'done' && problem && <Notice problem={problem} />}
-        {state === 'dropped' && (
-          <p className="dim">
-            <Icon name="close" /> You put {opened.length ? 'the rest' : drafts.length === 1 ? 'the pull request' : 'the pull requests'} away. The work is still on {listed([...new Set(drafts.map(({ branch }) => visible(branch)))])}.
-          </p>
-        )}
-      </Entering>
+      </>
     );
   }
-  return (
+  const toOpen = (
     <Entering as="section" kind="grow" className="card proposal" id={item.id} label="Pull request to open">
       <h3>
         <Icon name="merge" />
         {waiting.length === 1 ? 'Pull request to open' : `${waiting.length} pull requests to open`}
       </h3>
-      {drafts.map(({ repositoryId, repository, branch, base, title, opened }) => (
+      {(isInbox ? drafts : waiting).map(({ repositoryId, repository, branch, base, title, opened }) => (
         <div key={repositoryId}>
           <b>{title}</b>
           <small className="dim">
@@ -100,6 +100,8 @@ export function PullRequestCard({ item }: { item: PullRequestItem }) {
       <Buttons item={item} kind={DRAFT} isTaken={taken.length === waiting.length} />
     </Entering>
   );
+  // In the Inbox only what waits for the user. In the chat those that are open have their own card already.
+  return isInbox ? toOpen : <>{live}{toOpen}</>;
 }
 
 /** More than these are in its tab. */

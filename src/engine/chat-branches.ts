@@ -1,6 +1,7 @@
 import type { Accepted, Stands } from './copies.ts';
 import type { Store } from './store.ts';
 import type { Chat, ChatBranch, ChatRepository } from '../protocol/index.ts';
+export { isSharedName } from '../protocol/branch-names.ts';
 
 // Which branches a chat made, and on which one it stands. How they are now is for `Copies.branches`.
 
@@ -10,10 +11,6 @@ export interface BranchPlace {
   branch: string | null;
 }
 export type Targets = { repositoryId: string; branch: string | null }[];
-
-const SHARED = /^(main|master|develop|development|dev|trunk|staging|production|releases?\/.+|release-.+)$/i;
-/** Whether people share a branch with this name. */
-export const isSharedName = (name: string) => SHARED.test(name);
 
 /** Others could push what the copy began on, and which commit that was does not matter any more. */
 const UNKNOWN = 'a pull request';

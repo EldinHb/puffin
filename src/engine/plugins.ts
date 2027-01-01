@@ -673,6 +673,11 @@ export class Plugins {
         push: (id, at, commit, base) => this.moves.inTurn(id, async () => pushCommit(await topOf(id), at, commit, base, new AbortController().signal)),
       },
       pullsSeen: (repositoryId, pulls) => this.onPulls(repositoryId, pulls),
+      mergedBranch: async (repositoryId, branch) => {
+        const sides = await this.chats.mergedBranch(repositoryId, branch);
+        if (branch.remove) this.acted();
+        return sides;
+      },
       env: shellEnv,
       fault: logFault,
       acted: this.acted,

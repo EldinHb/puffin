@@ -1,143 +1,370 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { ballOf, inWords, type AnyPull, type Merge, type PullPlace, type Way } from '../../../plugins/git/contract.ts';
-import { PRODUCT, type ChatState, type Problem, type Source } from '../../../protocol/index.ts';
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import type { AnyPull, PullPlace, Way } from '../../../plugins/git/contract.ts';
+import { PRODUCT, visible, type BranchesOf, type Source } from '../../../protocol/index.ts';
+import { goToAsk, openChat } from '../../chat/actions.ts';
 import { useAnswering } from '../../chat/answering.ts';
+import { useBranches } from '../../chat/branches.ts';
+import { Chip } from '../../chat/Composer.tsx';
+import { drafts, setDraft } from '../../chat/drafts.ts';
 import { Entering } from '../../chat/Entering.tsx';
 import { Exact } from '../../chat/Exact.tsx';
 import { Notice } from '../../chat/Notice.tsx';
+import { openBranches } from '../../chat/open-branches.ts';
+import { openResultOf } from '../../chat/stands.ts';
+import { engineState, useEngine } from '../../client.ts';
 import { FixedIcon, Icon } from '../../components/Icon.tsx';
 import { Theirs } from '../../components/Theirs.tsx';
-import { drawNow, holdFocus } from '../../lib/focus.ts';
-import { listed } from '../../lib/text.ts';
-import { say } from '../../shell/state.ts';
-import { canRead } from './github.ts';
-import { AutoMergeRow } from './AutoMerge.tsx';
-import { Slow } from '../Refused.tsx';
-import { allPulls, leaveMerge, mergeKey, mergePull } from './all-pulls.ts';
-import { useCall } from './proposals.ts';
+import { arrived } from '../../lib/arrivals.ts';
+import { drawNow, focusInside } from '../../lib/focus.ts';
+import { createStore, useStore } from '../../lib/store.ts';
+import { plural } from '../../lib/text.ts';
+import { linkProps } from '../../shell/links.ts';
+import { openMenu, say } from '../../shell/state.ts';
+import { allPulls, autoKey, leaveMerge, mergeKey, mergePull, readyKey, readyPull, setRemoves, updatePull } from './all-pulls.ts';
+import { AutoOn, AutoQuestion } from './AutoMerge.tsx';
+import { afterSays, approvers, behindOf, canMergeNow, isUnsureOf, deletesWhere, factsOf, FACT_ICONS, headOf, inTheWay, LINKS, WAY_MEANS, WAY_NAMES, WAYS, type Behind, type ButtonKey, type Fact, type Head } from './card-words.ts';
+import { canRead, openSource } from './github.ts';
+import { trouble } from './pull-list.ts';
+import { PushOne } from './PushToPull.tsx';
+import { forgetCall, useCall } from './proposals.ts';
 import { Reason } from './PullPart.tsx';
 
-// Merging one of the user's own. The question has the fixed look of approvals, and its yes names what stands in it.
+// What one of the user's own needs before it can go in, and merging it: the same in its card in the chat, in its tab and
+// in the Inbox. A question for a yes has the fixed look of approvals, and names what stands in it.
 
-export const WAYS: Record<Way, string> = { squash: 'as one commit', merge: 'with a merge commit', rebase: 'commit by commit' };
+export const OFF = 'The plugin Git is off. Turn it on under Plugins to go on with this.';
 
-/** Another commit, branch or way is another question, so nobody says yes to it by habit. */
-const keyOf = (url: string, { commit, base, way, stops }: Merge) => JSON.stringify([url, commit, base, way, stops]);
+/** How the user chose that one goes in, by its address, for as long as the window is open. GitHub's default until then. */
+const chosenWays = createStore<Record<string, Way>>({});
 
-interface CardProps {
-  pull: AnyPull;
-  merge: Merge;
-  login: string | null;
-  /** Of an earlier try, where nothing beside the card says it. */
-  problem?: Problem | null;
-  /** Why it is not asked yet, although it can be merged. */
-  waits?: string | null;
+type Branch = BranchesOf['branches'][number];
+
+/** The branch of this pull request in its chat, and what would stay behind of it. */
+export function useBehind(chatId: string | undefined, url: string): { behind: Behind; branch: Branch | undefined; repositoryId: string | undefined } {
+  const places = useBranches(chatId ?? '', Boolean(chatId) && canRead());
+  const hasResult = useEngine((state) => openResultOf(state.chats.get(chatId ?? '')) !== undefined);
+  for (const place of places ?? []) {
+    const branch = place.branches.find(({ pull }) => pull?.url === url);
+    if (branch) return { behind: behindOf(branch, hasResult), branch, repositoryId: place.repositoryId };
+  }
+  return { behind: behindOf(undefined, hasResult), branch: undefined, repositoryId: undefined };
 }
 
-/** The question itself where nothing is in the way, and else what is. The user can go over what only Puffin would wait for, after a second question that names it. */
-function MergeCard({ pull, merge, login, problem = null, waits = null }: CardProps) {
-  const { source, status } = pull;
+/** The heading of the card, or else the part itself: where the focus goes when what had it is gone. */
+export const focusHead = (part: Element | null) => (part?.closest('.pullcard')?.querySelector<HTMLElement>('h3[tabindex]') ?? (part as HTMLElement | null))?.focus();
+
+/** The state of one, as its heading and its buttons have it. */
+export function useHead(pull: AnyPull, place: PullPlace | undefined, isPaused: boolean, chatId: string | undefined, of: string | null = null) {
+  const { url, number } = pull.source;
+  const { behind, branch, repositoryId } = useBehind(chatId, url);
+  const { isBusy, problem } = useCall(mergeKey(url));
+  const head = headOf({ pull, ended: undefined, number, of, isMerging: isBusy, isUnsure: isUnsureOf(problem), isPaused, behind, isLost: false });
+  return { head, behind, branch, repositoryId, isWrong: Boolean(place?.wrong) };
+}
+
+interface BodyProps {
+  pull: AnyPull;
+  place: PullPlace | undefined;
+  isPaused: boolean;
+  /** Where its work is, for what would stay behind. */
+  chatId?: string | undefined;
+  /** Beside the card of the agent, which has its question already. */
+  isBeside?: boolean;
+  /** Below the card of an agent the answer comes first, and merging second. */
+  head?: Head;
+}
+
+export function PullBody({ pull, place, isPaused, chatId = pull.chat?.chatId, isBeside = false }: BodyProps) {
+  const { source, status, merge, autoMerge, after, standing } = pull;
   const { url, number } = source;
+  const login = place?.login ?? null;
   const { isInbox, give } = useAnswering();
-  const { isBusy, problem: own } = useCall(mergeKey(url));
-  const [isAsked, setAsked] = useState(false);
-  const [isDone, setDone] = useState(false);
+  const { head, behind, branch, repositoryId, isWrong } = useHead(pull, place, isPaused, chatId);
+  const hasChat = useEngine((state) => chatId !== undefined && state.chats.has(chatId));
+  const merging = useCall(mergeKey(url));
+  const auto = useCall(autoKey(url));
+  const other = useCall(readyKey(url));
+  const wrong = merging.problem ?? auto.problem ?? other.problem ?? pull.problem;
+  const picked = useStore(chosenWays, (all) => all[url]);
+  const [isAsked, setAsked] = useState<'merge' | 'auto' | null>(null);
   const part = useRef<HTMLDivElement>(null);
-  const { stops } = merge;
-  const wrong = own ?? problem;
-  const answer = async (button: HTMLElement, call: () => Promise<boolean>, said: string) => {
-    if (isInbox) return give('', call, said); // What went wrong stands in the card.
-    const keep = holdFocus(button);
-    if (!(await call())) return;
-    keep();
-    setDone(true);
+  // A chat can know nothing of the branch, such as for one that was opened outside Puffin.
+  const isHere = branch && branch.state !== 'gone';
+  const removes = after?.removes ?? false;
+  const wayOf = (ways: Way[], else_: Way) => (picked && ways.includes(picked) ? picked : else_);
+  const way = merge ? wayOf(merge.ways, merge.way) : autoMerge?.way;
+  const ways = merge?.ways ?? autoMerge?.ways ?? [];
+
+  // Gone while something is wrong: what is shown is from before.
+  const keys = [head.main, ...head.others].filter((key): key is ButtonKey => key !== null && !(isWrong && ['merge', 'anyway', 'auto', 'ready', 'update'].includes(key)) && !(isBeside && key === 'question') && !['push', 'result', 'branch'].includes(key));
+  const mayChoose = keys.some((key) => key === 'merge' || key === 'anyway' || key === 'auto') && !autoMerge?.isOn;
+  const stops = merge ? inTheWay(merge.stops, behind, pull.branch) : [];
+  const asked = isAsked === 'merge' && merge && canMergeNow(pull) && !isWrong ? 'merge' : isAsked === 'auto' && keys.includes('auto') ? 'auto' : null;
+
+  // Asked anew when something changes while it is open, and never again by itself after it went.
+  const question = asked === 'merge' ? JSON.stringify([merge!.commit, merge!.base, way, removes, stops]) : null;
+  const was = useRef<string | null>(null);
+  useEffect(() => {
+    if (was.current && question && was.current !== question) say('Something changed. Read it again.');
+    was.current = question;
+  }, [question]);
+  useEffect(() => {
+    if (isAsked && !asked) setAsked(null);
+  }, [isAsked, asked]);
+  // Whether it took the merge was not known. A look at GitHub from after that shows it still open, so it can be tried again.
+  const isSettled = isUnsureOf(merging.problem) && !place?.wrong && (place?.lookedAt ?? 0) > (merging.at ?? Infinity);
+  useEffect(() => {
+    if (isSettled) forgetCall(mergeKey(url));
+  }, [isSettled, url]);
+  const answer = async (call: () => Promise<boolean>, said: string) => {
+    if (isInbox) return give('', call, said); // What went wrong stands here.
+    const hadFocus = part.current?.contains(document.activeElement);
+    if (!(await call())) return false;
+    setAsked(null);
+    drawNow();
+    if (hadFocus && (document.activeElement === document.body || part.current?.contains(document.activeElement))) focusHead(part.current);
     say(said);
+    return true;
   };
   const cancel = () => {
-    setAsked(false);
+    const was = isAsked;
+    setAsked(null);
     drawNow();
-    part.current?.querySelector<HTMLElement>('[data-asks]')?.focus();
+    const back = part.current?.querySelector<HTMLElement>(was === 'auto' ? '[data-key="auto"]' : '[data-key="merge"], [data-key="anyway"]');
+    if (back) back.focus();
+    else focusHead(part.current);
   };
-  const leave = status.is === 'to-merge' && (
-    <button type="button" className={stops.length || waits ? 'text' : undefined} aria-disabled={isBusy || undefined} onClick={({ currentTarget }) => void answer(currentTarget, () => leaveMerge(url, merge.commit), 'Left')}>
-      Not this one
-    </button>
-  );
-  if (isDone) return null;
-  const canGoOver = stops.every(({ isForUser }) => isForUser);
+  const solve = () => {
+    const text = `Bring the newest commits of ${visible(pull.base)} into ${visible(pull.branch)} and solve the clashes. Keep what both sides meant.`;
+    const tab = openChat(chatId!);
+    const now = drafts.get()[chatId!]?.trimEnd();
+    setDraft(chatId!, now ? `${now}\n${text}` : text);
+    focusInside(tab.id);
+  };
+
+  // A click that was meant for what stood there before does nothing to a button that comes in its place.
+  const row = useRef<HTMLDivElement>(null);
+  const before = useRef(keys.join());
+  useLayoutEffect(() => {
+    if (before.current === keys.join()) return;
+    before.current = keys.join();
+    if (!row.current) return;
+    row.current.dataset.answers = '';
+    arrived(row.current);
+  });
+
+  const button = (key: ButtonKey) => {
+    const isMain = key === head.main;
+    const look = isMain ? (key === 'merge' ? 'filled' : 'tonal') : 'text';
+    const props = { key, type: 'button' as const, className: look, 'data-key': key };
+    const busy = other.isBusy || undefined;
+    const ask = (what: 'merge' | 'auto') => () => setAsked(what);
+    switch (key) {
+      case 'merge':
+        return <button {...props} aria-label={`Merge pull request ${number}`} onClick={ask('merge')}>Merge</button>;
+      case 'anyway':
+        return <button {...props} aria-label={`Merge pull request ${number} anyway`} onClick={ask('merge')}>Merge anyway</button>;
+      case 'auto':
+        return <button {...props} aria-label={`Turn on auto merge for pull request ${number}`} onClick={ask('auto')}>Turn on auto merge</button>;
+      case 'ready':
+        return <button {...props} aria-disabled={busy} onClick={() => standing && void answer(() => readyPull(url, standing.commit), `Pull request ${number} is ready for review`)}>{busy ? 'Marking it…' : 'Ready for review'}</button>;
+      case 'update':
+        return <button {...props} aria-disabled={busy} onClick={() => standing && void answer(() => updatePull(url, standing.commit), 'Getting them')}>{busy ? 'Getting them…' : 'Get them into the branch'}</button>;
+      case 'solve':
+        return hasChat && <button {...props} onClick={solve}>Ask the agent to solve it</button>;
+      case 'look':
+        return <button {...props} onClick={() => focusInside(openSource(source).id)}>Look at the comments</button>;
+      case 'checks':
+        return <button {...props} {...linkProps(`${url}/checks`)}>See the checks</button>;
+      case 'github':
+        return <button {...props} {...linkProps(url)}>Open on GitHub</button>;
+      case 'question':
+        return hasChat && pull.chat?.itemId && <button {...props} onClick={() => goToAsk(pull.chat!.chatId, pull.chat!.itemId!)}>Go to its question</button>;
+      case 'agent':
+        return pull.workId && <button {...props} onClick={() => focusInside(openChat(pull.workId!).id)}>What the agent did</button>;
+      default:
+        return null;
+    }
+  };
+  // The main one is last, at the right.
+  const ordered = [...keys.filter((key) => key !== head.main), ...keys.filter((key) => key === head.main)];
+  const bad = place && trouble(place);
+
   return (
-    <div ref={part} className="mergepart">
-      {isAsked || !(stops.length || waits) ? (
-        <MergeQuestion pull={pull} merge={merge} login={login} isBusy={isBusy} leave={!isAsked && leave} onCancel={isAsked ? cancel : null} onYes={(button) => void answer(button, () => mergePull(url, merge), 'Merged')} />
-      ) : stops.length ? (
-        <Entering as="section" kind="grow" className="card ask" id={keyOf(url, merge)} label={canGoOver ? `Before you merge pull request ${number}` : `Pull request ${number} cannot be merged yet`}>
-          <h3>
-            <Icon name="front_hand" />
-            {canGoOver ? `Before you merge pull request ${number}` : `Pull request ${number} cannot be merged yet`}
-          </h3>
-          {canGoOver && <p>{merge.approvedBy.length > 0 && <><bdi>{listed(merge.approvedBy)}</bdi> approved it. </>}GitHub allows it. But:</p>}
-          <Stops stops={stops} />
-          {canGoOver && <LeftBehind stops={stops} />}
-          {!canGoOver && <p>{PRODUCT} does not go around the rules of a repository. It looks again by itself.</p>}
-          {(canGoOver || leave) && (
-            <div className="row">
-              {canGoOver && (
-                <button type="button" className={merge.approvedBy.length ? 'filled' : 'tonal'} data-asks aria-disabled={isBusy || undefined} onClick={() => setAsked(true)}>
-                  Merge anyway
-                </button>
-              )}
-              {leave}
+    <div ref={part} className="pullbody" tabIndex={-1}>
+      {bad && <Notice problem={{ code: 'github-unavailable', message: bad, fix: null }} />}
+      {wrong && !bad && <Notice problem={wrong} />}
+      <Facts pull={pull} chatId={chatId} main={head.main} />
+      {(behind.toPush > 0 || behind.isResult || behind.isApart) && branch && repositoryId && (
+        <>
+          {behind.toPush > 0 && (
+            <div className="behind">
+              <p>
+                <b>{plural(behind.toPush, 'commit')} of <bdi>{visible(branch.name)}</bdi> {behind.toPush > 1 ? 'are' : 'is'} not in it yet.</b>
+                <small className="dim">{behind.toPush > 1 ? 'They are' : 'It is'} only on this computer.</small>
+              </p>
+              {branch.pull && <PushOne chatId={chatId!} repositoryId={repositoryId} of={null} branch={{ ...branch, pull: branch.pull }} />}
             </div>
           )}
-        </Entering>
-      ) : (
-        <div className="setting">
-          <span>{waits}</span>
-          <button type="button" className="filled" data-asks onClick={() => setAsked(true)}>
-            {status.is === 'left-ready' ? 'Merge it after all' : 'Merge it now'}
-          </button>
-        </div>
+          {behind.isResult && (
+            <div className="setting">
+              <span>
+                <b>A result of this chat is not in it yet.</b>
+                <small className="dim">You have not accepted it.</small>
+              </span>
+              <button type="button" className="text" onClick={() => goToResult(chatId!)}>
+                Go to the result
+              </button>
+            </div>
+          )}
+          {behind.isApart && (
+            <div className="setting">
+              <span>
+                <b><bdi>{visible(branch.name)}</bdi> has other commits here than on GitHub.</b>
+              </span>
+              <button type="button" className="text" onClick={() => openBranches(chatId!, branch.name)}>
+                Look at the branch
+              </button>
+            </div>
+          )}
+        </>
       )}
-      {wrong && <Notice problem={wrong} />}
+      {autoMerge && <AutoOn pull={pull} login={login} isPaused={isPaused} />}
+      {asked === 'merge' ? (
+        <MergeQuestion
+          key={question}
+          pull={pull}
+          login={login}
+          way={way!}
+          removes={removes}
+          isHere={isHere}
+          stops={stops}
+          isBusy={merging.isBusy}
+          onCancel={cancel}
+          onYes={() => void answer(() => mergePull(url, { ...merge!, way: way! }, removes), 'Merged')}
+        />
+      ) : asked === 'auto' ? (
+        <AutoQuestion pull={pull} login={login} way={wayOf(autoMerge!.ways, autoMerge!.way)} removes={removes} isHere={isHere} onCancel={cancel} onDone={() => setAsked(null)} />
+      ) : (
+        <>
+          {mayChoose && way && <HowItGoesIn url={url} number={number} base={pull.base} ways={ways} way={way} />}
+          {after && (mayChoose || autoMerge?.isOn) && <DeleteTick pull={pull} isHere={isHere} />}
+          {keys.includes('update') && standing && (
+            <p className="dim">
+              This adds a commit to <bdi>{visible(pull.branch)}</bdi> on GitHub.{approvers(pull).length > 0 && ' An approval can end by that.'}
+            </p>
+          )}
+          {(ordered.length > 0 || (isInbox && status.is === 'to-merge')) && (
+            <div ref={row} className="row end">
+              {isInbox && status.is === 'to-merge' && merge && (
+                <button type="button" className="text" aria-disabled={merging.isBusy || undefined} onClick={() => void answer(() => leaveMerge(url, merge.commit), 'Left')}>
+                  Not this one
+                </button>
+              )}
+              {ordered.map(button)}
+            </div>
+          )}
+        </>
+      )}
+      {pull.own && pull.own.does !== 'nothing' && place?.settings.isOn && <p className="dim">An agent watches it. The agent of this chat hears what was done there, not what others wrote.</p>}
     </div>
   );
 }
 
-/** An answer or a change of an agent that waits for a yes does not go along. */
-const LeftBehind = ({ stops }: Pick<Merge, 'stops'>) => stops.some(({ rule }) => rule === 'agent') && <p>Merging does not send it. Once it is merged, the card of the agent ends, and nothing of it is sent.</p>;
-
-const Stops = ({ stops }: Pick<Merge, 'stops'>) => (
-  <ul>
-    {stops.map((stop) => (
-      <li key={`${stop.rule} ${stop.why}`}>
-        <Reason stop={stop} />
-      </li>
-    ))}
-  </ul>
-);
-
-interface QuestionProps extends Pick<CardProps, 'pull' | 'merge' | 'login'> {
-  isBusy: boolean;
-  leave: ReactNode;
-  /** For who asked for it with a click. */
-  onCancel: (() => void) | null;
-  onYes: (button: HTMLElement) => void;
+function goToResult(chatId: string) {
+  const result = openResultOf(engineState().chats.get(chatId));
+  if (result) goToAsk(chatId, result.id);
 }
 
-function MergeQuestion({ pull: { source }, merge, login, isBusy, leave, onCancel, onYes }: QuestionProps) {
-  const { commit, base, way, approvedBy, stops } = merge;
-  const { number, url } = source;
-  const cancel = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => cancel.current?.focus(), []); // The button that asked for it is gone.
-  const onKey = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape' || !onCancel) return;
-    event.preventDefault();
-    event.stopPropagation();
-    onCancel();
-  };
+function Facts({ pull, chatId, main }: { pull: AnyPull; chatId: string | undefined; main: ButtonKey | null }) {
+  const { url, number } = pull.source;
+  const go = (link: NonNullable<Fact['link']>) =>
+    link === 'look' ? { onClick: () => focusInside(openSource(pull.source).id) } : link === 'answer' ? { onClick: () => chatId && pull.chat?.itemId && goToAsk(pull.chat.chatId, pull.chat.itemId) } : linkProps(link === 'checks' ? `${url}/checks` : url);
   return (
-    <div className="mergepart" onKeyDown={onKey}>
-      <Entering as="section" kind="grow" className="approval merging" id={`${keyOf(url, merge)} asked`} label="Approval">
+    <ul className="pullfacts" aria-label="What it needs before it can go in">
+      {factsOf(pull).map(({ is, words, link }, at) => (
+        <li key={at} className={is}>
+          <Icon name={FACT_ICONS[is].icon} filled={is === 'done'} />
+          <span>
+            <span className="sr">{FACT_ICONS[is].says}</span>
+            <bdi>{words}</bdi>
+          </span>
+          {link && link !== main && (
+            <button type="button" className="link" aria-label={LINKS[link].name(number)} {...go(link)}>
+              {LINKS[link].words}
+            </button>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function HowItGoesIn({ url, number, base, ways, way }: { url: string; number: number; base: string; ways: Way[]; way: Way }) {
+  return (
+    <div className="setting">
+      <span>
+        How it goes in
+        {ways.length < 2 && <small className="dim">The only way that this repository allows.</small>}
+      </span>
+      {ways.length < 2 ? (
+        <span>{WAY_NAMES[way]}</span>
+      ) : (
+        <Chip
+          label={`How pull request ${number} goes in: ${WAYS[way]}`}
+          onOpen={(anchor) =>
+            openMenu(anchor, 'How it goes in', ways.map((one) => ({ text: WAY_NAMES[one], small: WAY_MEANS[one](visible(base)), checked: one === way, run: () => chosenWays.set((all) => ({ ...all, [url]: one })) })))
+          }
+        >
+          {WAY_NAMES[way]}
+        </Chip>
+      )}
+    </div>
+  );
+}
+
+function DeleteTick({ pull: { source, after }, isHere }: { pull: AnyPull; isHere: boolean | undefined }) {
+  const { url } = source;
+  const { problem } = useCall(readyKey(url));
+  const hint = useId();
+  return (
+    <>
+      <label className="tickline">
+        <input type="checkbox" checked={after!.removes} disabled={after!.not !== null} aria-describedby={hint} onChange={(event) => void setRemoves(url, event.target.checked)} />
+        <span>
+          <span>Delete the branch after the merge</span>
+        </span>
+      </label>
+      <small id={hint} className="dim under">
+        {after!.not ?? problem?.message ?? deletesWhere(after, isHere)}
+      </small>
+    </>
+  );
+}
+
+interface QuestionProps {
+  pull: AnyPull;
+  login: string | null;
+  way: Way;
+  removes: boolean;
+  isHere: boolean | undefined;
+  stops: { why: string; about: string | null }[];
+  isBusy: boolean;
+  onCancel: () => void;
+  onYes: () => void;
+}
+
+/** Mounted anew for another commit, branch, way or thing in the way, so nobody says yes to it by habit. */
+function MergeQuestion({ pull, login, way, removes, isHere, stops, isBusy, onCancel, onYes }: QuestionProps) {
+  const { source, merge } = pull;
+  const { number, url } = source;
+  const { commit, base } = merge!;
+  const cancel = useRef<HTMLButtonElement>(null);
+  const id = `${url} ${commit} ${base} ${way} ${removes} ${JSON.stringify(stops)} asked`;
+  useLayoutEffect(() => cancel.current?.focus(), []); // The button that asked for it is gone.
+  return (
+    <div onKeyDown={onEscape(onCancel)}>
+      <Entering as="section" kind="grow" className="approval merging" id={id} label="Approval">
         <p className="by">
           <FixedIcon name="shield" /> {PRODUCT} asks for your approval
         </p>
@@ -156,28 +383,33 @@ function MergeQuestion({ pull: { source }, merge, login, isBusy, leave, onCancel
           <Theirs text={source.title} />, commit <code>{commit.slice(0, 7)}</code>
         </p>
         {stops.length ? (
-          (stops.length > 1 || stops[0]!.about) && <Stops stops={stops} />
+          (stops.length > 1 || stops[0]!.about) && (
+            <ul>
+              {stops.map((stop) => (
+                <li key={stop.why}>
+                  <Reason stop={stop} />
+                </li>
+              ))}
+            </ul>
+          )
         ) : (
           <ul className="held">
             <Holds>
-              <bdi>{listed(approvedBy)}</bdi>, who can write there, approved exactly this commit
+              <bdi>{approvers(pull).join(', ')}</bdi>, who can write there, approved exactly this commit
             </Holds>
             <Holds>All checks passed on this commit</Holds>
             <Holds>No comment is open</Holds>
           </ul>
         )}
-        <LeftBehind stops={stops} />
+        {merge!.stops.some(({ rule }) => rule === 'agent') && <p>Merging does not send it. Once it is merged, the card of the agent ends, and nothing of it is sent.</p>}
         <p className="why">
-          It goes out as {login ?? 'you'}, {WAYS[way]}, the way this repository does it. The branch stays. It cannot be taken back from here.
+          It goes out as {login ?? 'you'}, {WAYS[way]}. {afterSays(pull, removes, isHere)} A merge cannot be taken back from here.
         </p>
         <div className="answers">
-          {onCancel && (
-            <button ref={cancel} type="button" onClick={onCancel}>
-              Cancel
-            </button>
-          )}
-          {leave}
-          <button type="button" className="yes" aria-disabled={isBusy || undefined} onClick={({ currentTarget }) => onYes(currentTarget)}>
+          <button ref={cancel} type="button" onClick={onCancel}>
+            Cancel
+          </button>
+          <button type="button" className="yes" aria-disabled={isBusy || undefined} onClick={() => !isBusy && onYes()}>
             {isBusy ? (
               'Merging…'
             ) : (
@@ -192,6 +424,13 @@ function MergeQuestion({ pull: { source }, merge, login, isBusy, leave, onCancel
   );
 }
 
+export const onEscape = (run: () => void) => (event: KeyboardEvent | MouseEvent) => {
+  if (!('key' in event) || event.key !== 'Escape') return;
+  event.preventDefault();
+  event.stopPropagation();
+  run();
+};
+
 const Holds = ({ children }: { children: ReactNode }) => (
   <li>
     <FixedIcon name="check" />
@@ -200,100 +439,53 @@ const Holds = ({ children }: { children: ReactNode }) => (
 );
 
 /** Whether merging is what the user would do next, so that no other button is as strong. */
-export const isFreeToMerge = ({ isMine, state, merge }: AnyPull) => isMine && state === 'open' && merge?.stops.every(({ isForUser }) => isForUser) === true;
+export const isFreeToMerge = (pull: AnyPull) => pull.isMine && pull.state === 'open' && canMergeNow(pull);
 
-/** In the tab of one of the user's own: the merge as soon as GitHub allows it, and else why not. Below it what merges by itself. */
-export function MergePart({ pull, place: { settings, login }, isPaused }: { pull: AnyPull; place: PullPlace; isPaused: boolean }) {
+/** In the tab of one of the user's own. */
+export function MergePart({ pull, place, isPaused }: { pull: AnyPull; place: PullPlace; isPaused: boolean }) {
   if (!pull.isMine) return null;
   return (
-    <>
-      <MergeNow pull={pull} login={login} isByProject={settings.isOn && settings.merge === 'by-itself' && pull.own?.does !== 'nothing'} isOn={settings.isOn} isPaused={isPaused} />
-      <AutoMergeRow pull={pull} login={login} isPaused={isPaused} />
-    </>
+    <section className="card pullcard" aria-label={`Merging pull request ${pull.source.number}`}>
+      <PullBody pull={pull} place={place} isPaused={isPaused} />
+    </section>
   );
-}
-
-function MergeNow({ pull, login, isByProject, isOn, isPaused }: { pull: AnyPull; login: string | null; isByProject: boolean; isOn: boolean; isPaused: boolean }) {
-  const { merge, status, problem, source, blocked, autoMerge } = pull;
-  const isLeft = status.is === 'left-ready';
-  const isReady = isLeft || status.is === 'to-merge';
-  if (!merge) {
-    if (isReady && !blocked) return problem ? !isOn && <Notice problem={problem} /> : <Slow text="Asking GitHub whether it can be merged…" />;
-    return (
-      <div className="setting">
-        <span role="status">
-          It cannot be merged yet
-          <small className="dim">{blocked ?? (ballOf(status) === 'agent' ? 'An agent is not done with it.' : `${inWords(status)}.`)}</small>
-        </span>
-      </div>
-    );
-  }
-  // Where Puffin does it, a pause holds it. GitHub goes on.
-  const goesByItself = status.is === 'to-merge' && !problem && (autoMerge?.isOn ? autoMerge.by === 'github' || !isPaused : isByProject && !isPaused);
-  const waits = isLeft ? 'You left this one. It is quiet until something changes in it.' : goesByItself ? (isByProject ? `${PRODUCT} merges this by itself, as you chose for this project.` : `${autoMerge?.by === 'github' ? 'GitHub' : PRODUCT} merges this by itself. You can also do it now.`) : null;
-  return <MergeCard key={`${keyOf(source.url, merge)} ${status.is}`} pull={pull} merge={merge} login={login} waits={waits} />;
 }
 
 /** One of the user's own as the list of all knows it, with who it goes out as. */
 function useOwn(url: string) {
   const { value, state } = allPulls.use({}, canRead());
   const pull = value?.pulls.find((one) => one.source.url === url && one.isMine && one.state === 'open');
-  const login = value?.places.find(({ repositoryId }) => repositoryId === pull?.repositoryId)?.login ?? null;
-  return { pull, login, isPaused: value?.isPaused ?? false, isKnown: value !== undefined || state?.is === 'refused' };
+  const place = value?.places.find(({ repositoryId }) => repositoryId === pull?.repositoryId);
+  return { pull, place, isPaused: value?.isPaused ?? false, isKnown: value !== undefined || state?.is === 'refused' };
 }
 
 /** In the row of the Inbox of a card of the agent, which is about the answer only. */
 export function useMergeTitle(url: string | null, otherwise: string): string {
   const { pull } = useOwn(url ?? '');
-  return pull?.merge?.stops.every(({ isForUser }) => isForUser) ? 'Approved, you can merge it' : otherwise;
+  return pull && canMergeNow(pull) ? 'Approved, you can merge it' : otherwise;
 }
 
 /** For the Inbox. `otherwise` is for as long as nobody knows what a merge would bring. */
 export function MergeOf({ url, otherwise }: { url: string; otherwise: ReactNode }) {
-  const { pull, login, isPaused, isKnown } = useOwn(url);
+  const { pull, place, isPaused, isKnown } = useOwn(url);
   if (!isKnown) return null; // In a moment.
-  return (
-    <>
-      {pull?.merge ? <MergeCard key={keyOf(url, pull.merge)} pull={pull} merge={pull.merge} login={login} problem={pull.problem} /> : otherwise}
-      {pull && <AutoMergeRow pull={pull} login={login} isPaused={isPaused} />}
-    </>
-  );
+  return pull && place ? <MergePart pull={pull} place={place} isPaused={isPaused} /> : otherwise;
 }
 
-/** Where the merge stands above already, such as in the tab of the pull request. */
+/** Where the merge stands above already, such as in the tab of the pull request and in its chat, which has the card. */
 export const MergeAbove = createContext(false);
 
 /** Beside a card of the agent: merging is offered first, and answering is up to the user. `isOffered` so that the card steps back. */
 export function useMergeBeside(source: Source): { isOffered: boolean; part: ReactNode } {
-  const { pull, login, isPaused } = useOwn(source.url);
+  const { pull, place, isPaused } = useOwn(source.url);
   const isAbove = useContext(MergeAbove);
-  const merge = pull?.merge?.stops.every(({ isForUser }) => isForUser) ? pull.merge : undefined;
+  const isOffered = pull !== undefined && canMergeNow(pull);
   return {
-    isOffered: merge !== undefined,
-    part: pull && !isAbove && (
-      <>
-        {merge && <MergeCard key={keyOf(source.url, merge)} pull={pull} merge={merge} login={login} />}
-        <AutoMergeRow pull={pull} login={login} isPaused={isPaused} />
-      </>
+    isOffered,
+    part: pull && place && !isAbove && (isOffered || pull.autoMerge?.isOn) && (
+      <section className="card pullcard" aria-label={`Merging pull request ${source.number}`}>
+        <PullBody pull={pull} place={place} isPaused={isPaused} isBeside />
+      </section>
     ),
   };
-}
-
-/** Above the reply box of the chat of one of the user's own, in short. Not beside a card that waits there, which has it. */
-export function MergeInChat({ chat: { chat, items } }: { chat: ChatState }) {
-  const { value } = allPulls.use({}, canRead());
-  const beside = new Set(items.flatMap((item) => (item.kind === 'watch' && item.state === 'open' && item.why === 'ready' ? [item.source.url] : [])));
-  return value?.pulls
-    .filter((pull) => pull.chat?.chatId === chat.id && pull.isMine && pull.state === 'open' && !beside.has(pull.source.url) && (isFreeToMerge(pull) || pull.autoMerge?.isOn))
-    .map((pull) => {
-      const login = value.places.find(({ repositoryId }) => repositoryId === pull.repositoryId)?.login ?? null;
-      const { merge, source } = pull;
-      const approved = merge?.approvedBy.length ? `, approved by ${listed(merge.approvedBy)}` : '';
-      return (
-        <div key={source.url} className="mergeline">
-          {merge && isFreeToMerge(pull) && <MergeCard key={keyOf(source.url, merge)} pull={pull} merge={merge} login={login} waits={`Pull request ${source.number} can be merged${approved}.`} />}
-          <AutoMergeRow pull={pull} login={login} isPaused={value.isPaused} isShort />
-        </div>
-      );
-    });
 }

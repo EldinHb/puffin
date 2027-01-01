@@ -8,6 +8,8 @@ import { withoutFix } from '../lib/problems.ts';
 import { useStore } from '../lib/store.ts';
 import { studioOf } from '../studio/studio.ts';
 import { PullRequestCard, ReviewCard } from '../plugins/git/Cards.tsx';
+import { cardId, LivePull, useChatPulls, WorkDone, type ChatPull } from '../plugins/git/LivePull.tsx';
+import { MergeAbove } from '../plugins/git/MergeCard.tsx';
 import { CameIn, Round, WatchCard } from '../plugins/git/WatchCards.tsx';
 import { FromTeam, TeamStopped } from '../team/AtWork.tsx';
 import { Look } from '../team/Look.tsx';
@@ -66,17 +68,26 @@ export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNe
     return Math.max(0, views.length - TURNS_AT_ONCE);
   });
 
+  const pulls = useChatPulls(chat);
   // What the user goes to can be further back than what is drawn.
   const target = useStore(wanted, (one) => (one?.chatId === chat.chat.id ? one.itemId : null));
-  const targetAt = target ? views.findIndex(({ turn, items }) => target === `${turn.id}-end` || items.some(({ id }) => target === id || target.startsWith(`${id}-`))) : -1;
+  // The card of a pull request stands below a turn, or in the one that opened it.
+  const pullAt = pulls.cards.find(({ url }) => target === cardId(url));
+  const targetAt = target
+    ? views.findIndex(({ turn, items }) => target === `${turn.id}-end` || turn.id === pullAt?.turnId || items.some((item) => target === item.id || target.startsWith(`${item.id}-`) || (item.kind === 'pull-request' && item.drafts.some(({ opened }) => opened && opened.url === pullAt?.url))))
+    : -1;
   if (targetAt >= 0 && targetAt < hidden) setHidden(targetAt);
   // What can be accepted, and where Continue stands. The line above the reply box says the same while it is off screen.
   const resultId = openResultOf(chat)?.id;
   const isRefused = useStore(dealings, (all) => Boolean(resultId && all[resultId]?.problem));
   const isPlugin = useEngine((state) => studioOf(chat.chat.id, state) !== undefined);
   const { team: working, result, stop } = workOf(chat, isPlugin, isRefused);
-  const reach = [working?.place, result?.place, stop?.place].filter((id) => id !== undefined);
-  useOnScreen(chat.chat.id, isAlone ? [] : [...askRows(chat).map(({ id }) => id), ...reach], hidden, scroller);
+  // Those that no card of the chat opened stand where their work was accepted, and else at the end.
+  const elsewhere = pulls.cards.filter(({ isOpened }) => !isOpened);
+  const turnIds = new Set(views.map(({ turn }) => turn.id));
+  const atEnd = elsewhere.filter(({ turnId }) => turnId === null || !turnIds.has(turnId));
+  const reach = [working?.place, result?.place, stop?.place, ...pulls.cards.map(({ url }) => cardId(url)), pulls.done && `${chat.chat.id}-work-done`].filter((id): id is string => Boolean(id));
+  useOnScreen(chat.chat.id, [...(isAlone ? [] : askRows(chat).map(({ id }) => id)), ...reach], hidden, scroller);
 
   // What a way back did, and how to undo it, stands at the end.
   const { rewoundAt } = chat.chat;
@@ -110,17 +121,22 @@ export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNe
   }, [hidden]);
 
   return (
-    <>
+    // The card of the chat has the merge, so the card of an agent does not have it a second time.
+    <MergeAbove value>
       <div className="scroll" ref={scroller} tabIndex={0} role="region" aria-label="Chat">
         <div className="col" ref={content}>
           <div ref={top} />
           {views.slice(hidden).map((view, index, shown) => (
-            <TurnBlock key={view.turn.id} view={view} isLast={!isAlone && index === shown.length - 1} canContinue={stop?.turnId === view.turn.id} goesOnWith={goesOnWith(chat, view.turn, views[hidden + index - 1]?.turn)} canRewind={canRewind && (lastBefore === undefined || view.turn.number <= lastBefore)} kept={kept} toEnd={stableToEnd} />
+            <TurnBlock key={view.turn.id} view={view} isLast={!isAlone && index === shown.length - 1} canContinue={stop?.turnId === view.turn.id} goesOnWith={goesOnWith(chat, view.turn, views[hidden + index - 1]?.turn)} canRewind={canRewind && (lastBefore === undefined || view.turn.number <= lastBefore)} kept={kept} toEnd={stableToEnd} pulls={JSON.stringify(elsewhere.filter(({ turnId }) => turnId === view.turn.id).map(({ source }) => source))} />
           ))}
           {asked.map((item) => (
             <Approval key={item.id} item={item} unanswered="" from={askerOf(chat, item)} />
           ))}
           {stop && stop.turnId === null && <TeamStopped chatId={chat.chat.id} toEnd={stableToEnd} />}
+          {atEnd.map(({ source }) => (
+            <LivePull key={source.url} source={source} chatId={chat.chat.id} />
+          ))}
+          {pulls.done && <WorkDone chatId={chat.chat.id} done={pulls.done} />}
           {rewoundAt !== null && <Rewound key={rewoundAt} chatId={chat.chat.id} at={rewoundAt} />}
           {replaced && (
             <div className="msg">
@@ -145,7 +161,7 @@ export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNe
           </button>
         </div>
       )}
-    </>
+    </MergeAbove>
   );
 }
 
@@ -162,7 +178,7 @@ function goesOnWith({ items }: ChatState, { continues }: Turn, before: Turn | un
   return words ? `Goes on with “${words.length > 80 ? `${words.slice(0, 80).trimEnd()}…` : words}”.` : 'Goes on with what was stopped.';
 }
 
-const TurnBlock = memo(function TurnBlock({ view: { turn, items }, isLast, canContinue, goesOnWith, canRewind, kept, toEnd }: { view: TurnView; isLast: boolean; canContinue: boolean; goesOnWith: string | null; canRewind: boolean; kept: string | null; toEnd: () => void }) {
+const TurnBlock = memo(function TurnBlock({ view: { turn, items }, isLast, canContinue, goesOnWith, canRewind, kept, toEnd, pulls }: { /** The pull requests whose cards stand below it, as JSON, so that it is not drawn again for nothing. */ pulls: string; view: TurnView; isLast: boolean; canContinue: boolean; goesOnWith: string | null; canRewind: boolean; kept: string | null; toEnd: () => void }) {
   const all = items.filter((item): item is StepItem => item.kind === 'step');
   const doings = all.filter((step) => isTold(step) && (isLast || step.title !== NOT_SENT));
   const steps = all.filter((step) => !isTold(step));
@@ -196,6 +212,9 @@ const TurnBlock = memo(function TurnBlock({ view: { turn, items }, isLast, canCo
       </Entering>
       {round && <Round item={round} result={items.find((item) => item.kind === 'result')} />}
       {items.map((item) => isAfter(item) && !(round && item.kind === 'result') && <Said key={item.id} item={item} isStreaming={false} unanswered="" canRewind={false} isKept={null} />)}
+      {(JSON.parse(pulls) as ChatPull['source'][]).map((source) => (
+        <LivePull key={source.url} source={source} chatId={turn.chatId} />
+      ))}
       {doings.map((step) => (
         <Told key={step.id} step={step} />
       ))}

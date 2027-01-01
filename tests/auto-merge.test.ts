@@ -1,6 +1,8 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test } from 'vitest';
+import { AutoMerging } from '../src/plugins/git/auto-merge.ts';
 import type { AnyPull, AutoMerge } from '../src/plugins/git/contract.ts';
+import type { Tools } from '../src/plugins/git/shared.ts';
 import { eventually, online, stop, type TestClient } from './engine-client.ts';
 import { AT, last, opened, refusal } from './github-client.ts';
 import { github, held, plugin, pull, pushByOther, repo, run, tip } from './watch-client.ts';
@@ -52,7 +54,8 @@ const again = async () => {
 
 test('it is off until the user turns it on, and Puffin does it where GitHub does not', async () => {
   const on = await shown();
-  expect(on.one()!.autoMerge).toEqual({ commit: tip(), base: 'main', way: 'squash', isOn: false, by: 'puffin', who: null, not: null });
+  expect(on.one()!.autoMerge).toEqual({ commit: tip(), base: 'main', way: 'squash', ways: ['squash'], isOn: false, by: 'puffin', can: ['puffin'], waitsFor: { approval: true, checks: true }, removes: false, who: null, not: null });
+  expect(await set(on, true, { by: 'github' })).toBe('Look at it again, it changed.'); // Nothing of GitHub's own rules holds it.
   expect(await set(on, true)).toBe('It was done.');
   await auto(on, { isOn: true, by: 'puffin' });
   // Nobody approved it yet, and then not the last commit, and then no check ran.
@@ -192,8 +195,7 @@ test.each<[string, () => unknown]>([
 test('GitHub does it where it can: exactly this commit, once, and in the record', async () => {
   byGitHub();
   const on = await shown();
-  await auto(on, { isOn: false, by: 'github', not: null });
-  expect(await set(on, true, { by: 'puffin' })).toBe('Look at it again, it changed.');
+  await auto(on, { isOn: false, by: 'github', can: ['github', 'puffin'], not: null });
   expect(await set(on, true, { commit: 'a'.repeat(40) })).toBe('Look at it again, it changed.');
   expect(await Promise.all([set(on, true), set(on, true)])).toEqual(['It was done.', 'It was done.']);
   await auto(on, { isOn: true, by: 'github', who: 'sam', way: 'squash' });
@@ -427,4 +429,51 @@ test('turned off and on again where the project merges by itself: Puffin merges 
   pull.checks = 'SUCCESS';
   approves();
   await eventually(() => expect(pull.state).toBe('MERGED'));
+});
+
+const sameRepo = () => {
+  repo.ways = ['SQUASH', 'MERGE'];
+};
+
+test('without waiting for an approval it merges once the checks passed, the way that was chosen, and a request for changes still holds it', async () => {
+  sameRepo();
+  const on = await shown();
+  await auto(on, { ways: ['squash', 'merge'], can: ['puffin'] });
+  expect(await set(on, true, { way: 'rebase' })).toBe('Look at it again, it changed.'); // The repository does not allow it.
+  expect(await set(on, true, { waitsFor: { approval: false, checks: false } })).toContain('It has to wait for an approval, for the checks, or for both.');
+  approves('noor', tip());
+  pull.reviews[0]!.event = 'REQUEST_CHANGES';
+  expect(await set(on, true, { way: 'merge', waitsFor: { approval: false, checks: true } })).toBe('It was done.');
+  await auto(on, { isOn: true, way: 'merge', waitsFor: { approval: false, checks: true } });
+  pull.checks = 'SUCCESS';
+  await looked();
+  expect([puts(), pull.state]).toEqual([0, 'OPEN']);
+  pull.reviews.length = 0;
+  await eventually(() => expect(pull.state).toBe('MERGED'));
+  expect(pull.merged!.way).toBe('merge');
+  await eventually(async () => expect((await doneOf(on.client))[0]!.facts).toContain('You did not make it wait for this: Nobody else who can write there approved exactly the last commit. Your own approval and that of a bot do not count.'));
+  expect((await doneOf(on.client))[0]!.facts).not.toContain('All checks passed on it, and no comment was open.');
+});
+
+test('without waiting for the checks it merges once it is approved, also while one failed, and ticking them again holds it', async () => {
+  Object.assign(pull, { checks: 'FAILURE', mergeState: 'BLOCKED' }); // A rule of the repository holds it, which nothing goes over.
+  const on = await shown();
+  expect(await set(on, true)).toBe('It was done.');
+  approves();
+  await looked();
+  expect(puts()).toBe(0);
+  expect(await set(on, true, { waitsFor: { approval: true, checks: false } })).toBe('It was done.');
+  await looked();
+  expect(puts()).toBe(0);
+  pull.mergeState = 'UNSTABLE';
+  await on.client.call(plugin, 'refreshPull', { url: URL });
+  await eventually(() => expect(pull.state).toBe('MERGED'));
+  expect(puts()).toBe(1);
+});
+
+test('a yes from before the user could choose what it waits for means both', () => {
+  const kept = { repositoryId: 'r', base: 'main', way: 'squash', reopened: null };
+  const store = { get: (key: string) => (key === `auto-merge:${URL}` ? kept : undefined) };
+  const merging = new AutoMerging({ host: { store } } as unknown as Tools, () => ({}) as never, () => Promise.resolve(null), () => false, {} as never);
+  expect([merging.isOn(URL), merging.waitsFor(URL), merging.wayOf(URL)]).toEqual([true, { approval: true, checks: true }, 'squash']);
 });

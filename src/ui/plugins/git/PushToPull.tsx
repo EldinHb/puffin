@@ -99,11 +99,11 @@ export function PushInstead({ chatId, taken, problem, isWritten = false }: { cha
     <>
       <Notice problem={{ ...wrong, fix }} />
       {taken.map(({ repositoryId, branch, of, now }) => (
-        <One key={`${repositoryId}/${branch}`} chatId={chatId} repositoryId={repositoryId} of={of} branch={now} onPushed={() => setPushed((all) => [...all, repositoryId])}>
+        <PushOne key={`${repositoryId}/${branch}`} chatId={chatId} repositoryId={repositoryId} of={of} branch={now} onPushed={() => setPushed((all) => [...all, repositoryId])}>
           <button type="button" className="text" onClick={() => focusInside(openPull(now.pull).id)}>
             Pull request {now.pull.number}
           </button>
-        </One>
+        </PushOne>
       ))}
     </>
   );
@@ -116,7 +116,7 @@ export function PushToPull({ item }: { item: ResultItem }) {
   return item.repositories.map(({ repositoryId, accepted }) => {
     const branch = places?.find((one) => one.repositoryId === repositoryId)?.branches.find(({ name }) => name === accepted?.branch);
     if (!accepted || branch?.pull?.state !== 'open') return null;
-    return <One key={repositoryId} chatId={item.chatId} repositoryId={repositoryId} of={item.repositories.length > 1 ? nameOf(repositoryId) : null} commit={accepted.commit} branch={{ ...branch, pull: branch.pull }} />;
+    return <PushOne key={repositoryId} chatId={item.chatId} repositoryId={repositoryId} of={item.repositories.length > 1 ? nameOf(repositoryId) : null} commit={accepted.commit} branch={{ ...branch, pull: branch.pull }} />;
   });
 }
 
@@ -132,7 +132,7 @@ interface OneProps {
   children?: ReactNode;
 }
 
-function One({ chatId, repositoryId, of, commit, branch: { name: branch, state, pull, toPush }, onPushed, children }: OneProps) {
+export function PushOne({ chatId, repositoryId, of, commit, branch: { name: branch, state, pull, toPush }, onPushed, children }: OneProps) {
   const name = `pull request ${pull.number}${of ? ` of ${of}` : ''}`;
   /** Once somebody else pushed too there is nothing to push, and why it was refused stays. */
   const [tried, setTried] = useState<string>();

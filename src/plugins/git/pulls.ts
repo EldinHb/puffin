@@ -115,11 +115,20 @@ export class Pulls {
 
   /** The chat with the work of this pull request. Null when it was made elsewhere, or the chat is gone. */
   madeBy(url: string): string | null {
-    const { chats } = this.tools.host;
-    return this.jobs().find(({ chatId, itemId }) => {
-      const item = chats.item(itemId);
-      return item?.kind === 'pull-request' && item.drafts.some(({ opened }) => opened?.url === url) && chats.get(chatId)?.removedAt === null;
-    })?.chatId ?? null;
+    return this.openedAt(url).find(({ chatId }) => this.tools.host.chats.get(chatId)?.removedAt === null)?.chatId ?? null;
+  }
+
+  /** The folder of the user that it was opened from, also when its chat is gone. Null when it was made elsewhere. */
+  madeIn(url: string): string | null {
+    return this.openedAt(url)[0]?.repositoryId ?? null;
+  }
+
+  private openedAt(url: string) {
+    return this.jobs().flatMap(({ chatId, itemId }) => {
+      const item = this.tools.host.chats.item(itemId);
+      const draft = item?.kind === 'pull-request' ? item.drafts.find(({ opened }) => opened?.url === url) : undefined;
+      return draft ? [{ chatId, repositoryId: draft.repositoryId }] : [];
+    });
   }
 
   /** While the agent has to write one. */

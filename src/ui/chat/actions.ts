@@ -13,7 +13,7 @@ import { ASKS, startsIn, type TeamMode } from '../team/plan.ts';
 import { remember, removal, say, side, showSnack } from '../shell/state.ts';
 import { nameFrom, PREVIEW } from '../studio/names.ts';
 import { addRest } from './add-files.ts';
-import { whenMoved } from './branches.ts';
+import { leaveMerged, whenMoved } from './branches.ts';
 import { coming, filesOf, leaving, returnFiles, setFiles, whyGone } from './files.ts';
 import { linksOf, returnLinks, setLinks } from './linked.ts';
 import { modesFor, type ModeChoice } from './modes.ts';
@@ -364,10 +364,16 @@ async function deliver(message: Sending) {
   const { key, text, start, pointed, files, sources, repliesTo } = message;
   const isFirst = engineState().chats.size === 0;
   try {
-    if (!start) await whenMoved(key);
+    if (!start) {
+      // Not awaited before: the box is emptied by now, so nothing typed meanwhile is lost, and a second Enter finds nothing.
+      leaveMerged(key);
+      await whenMoved(key);
+    }
     const chatId = await carryOut(message);
     if (start) began(key, chatId, message, isFirst);
   } catch (error) {
+    // It goes back to the user below, also when it never got as far as the engine, so it must not go again after a restart.
+    sending.set((now) => now.filter(({ id }) => id !== message.id));
     const isMissing = toProblem(error).code === 'not-found'; // The chat, or a file.
     // The text of a new chat is still in its box. When its tab or its chat is gone, it gets a new one.
     if (start && !tabById(key)) {

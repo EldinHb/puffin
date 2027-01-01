@@ -258,12 +258,16 @@ export const MergeStop = z.object({
   about: z.string().nullable(),
   /** GitHub allows the merge all the same, so only Puffin itself stops for it. The user can go over it: `over` of `mergePull` names it. */
   isForUser: z.boolean().optional(),
+  /** Only that: it is not there yet. Puffin's auto merge goes over it when the user unticked waiting for it, see `waitsFor`. A request for changes is never this. */
+  waits: z.enum(['approval', 'checks']).optional(),
 });
 export type MergeStop = z.infer<typeof MergeStop>;
 /** What a merge would bring where, for one of the user's own that is ready. */
 export const Merge = z.object({
-  /** These three are what the user says yes to: `mergePull` names them. */
+  /** These three are what the user says yes to: `mergePull` names them. `way` is the one that is chosen without the user, and the first of `ways`. */
   commit: z.string(), base: z.string(), way: Way,
+  /** Those that the repository allows, its default first. `mergePull` takes each of them. None when it allows none, and `stops` says so. */
+  ways: z.array(Way),
   /** Who approved exactly this commit, and counts: a person who can write there, and not the user. */
   approvedBy: z.array(z.string()),
   /** What is in the way, the most telling first. Empty: it can be merged. */
@@ -272,12 +276,20 @@ export const Merge = z.object({
 export type Merge = z.infer<typeof Merge>;
 /** Merging one of the user's own as soon as it can be, without another click. Off until the user turns it on. */
 export const AutoMerge = z.object({
-  /** With `by`, what the user says yes to: `setAutoMerge` names them. */
+  /** With `by`, what the user says yes to: `setAutoMerge` names them. While it is off, `way` is the first of `ways`. */
   commit: z.string(), base: z.string(), way: Way,
+  /** Those that `setAutoMerge` takes, as `ways` of `merge`. */
+  ways: z.array(Way),
   /** Also when the choice of the project merges by itself. Turning it off takes this one out of that. */
   isOn: z.boolean(),
-  /** Who does it, or would. They differ: say `AUTO_MERGE` before the user turns it on. */
+  /** Who does it, or would when the user chooses nothing. */
   by: z.enum(['github', 'puffin']),
+  /** Who can be chosen, `by` first. GitHub only where only its own rules hold the merge up now. */
+  can: z.array(z.enum(['puffin', 'github'])),
+  /** What Puffin waits for before it merges, at least one of them. Does not count for GitHub's own, which goes by the rules of the repository alone. */
+  waitsFor: z.object({ approval: z.boolean(), checks: z.boolean() }),
+  /** The branch is removed after the merge: the same choice as `removes` of `after`. */
+  removes: z.boolean(),
   /** Who turned it on at GitHub, which can be on the website or by somebody else. Null when it is off, or Puffin does it. */
   who: z.string().nullable(),
   /** Why it cannot be turned on now, a sentence of Puffin. Null when it can, and while it is on. Turning it off always works. */
@@ -286,6 +298,73 @@ export const AutoMerge = z.object({
   ended: z.string().optional(),
 });
 export type AutoMerge = z.infer<typeof AutoMerge>;
+export type WaitsFor = AutoMerge['waitsFor'];
+
+/** How one of the user's own stands for a merge, as GitHub said last. Also while it allows none, and `merge` is not there. */
+export const Standing = z.object({
+  /** For `readyPull` and `updatePull`, which name it. */
+  commit: z.string(), base: z.string(),
+  /** Why GitHub allows no merge now, or null when it does. "rules": a rule of the repository holds it. "unknown": GitHub does not say yet. */
+  not: z.enum(['draft', 'clash', 'behind', 'rules', 'needs-queue', 'in-queue', 'no-right', 'no-way', 'unknown']).nullable(),
+  /** Who approved exactly this commit, and counts, as `approvedBy` of `merge`. */
+  approvedBy: z.array(z.string()),
+  /** People who can write there and approved an earlier commit, and not this one. */
+  earlierBy: z.array(z.string()),
+  /** The repository asks for a review before a merge. */
+  needsReview: z.boolean(),
+  /** This commit has an approval, and only of bots, which do not count. */
+  onlyBot: z.boolean(),
+});
+export type Standing = z.infer<typeof Standing>;
+
+/** What happens with the branch once one of the user's own is merged, whoever merges it. */
+export const After = z.object({
+  /** The user chose that it is removed then, here and on the remote: `setRemoves`. When it is closed and opened again, this is off. */
+  removes: z.boolean(),
+  /** The repository removes the branch on GitHub by itself after a merge. Then `removes` is about the one on this computer. */
+  byGitHub: z.boolean(),
+  /** Why the branch cannot be removed, a sentence of Puffin. Then `removes` cannot be turned on. Null when it can. */
+  not: z.string().nullable(),
+});
+export type After = z.infer<typeof After>;
+
+/** One side of a branch after its pull request is over. */
+export const Side = z.object({
+  /**
+   * "removed": it is gone. "stays": it is there, and `why` says why when Puffin was to remove it. "going": Puffin removes it, now or when `why` is over.
+   * "none": there is no such branch there. "unknown": nobody knows now.
+   */
+  is: z.enum(['removed', 'stays', 'going', 'none', 'unknown']),
+  /** A sentence of Puffin. */
+  why: z.string().nullable(),
+  /** `removeMerged` can do something for it. Offer that button when one of both sides says so. */
+  canRemove: z.boolean(),
+  /** It stays, and has commits that were not merged. */
+  hasMore: z.boolean().optional(),
+});
+export type Side = z.infer<typeof Side>;
+
+/** A pull request of the user from a branch of a chat that is merged or closed. It stays, also beyond the day. */
+export const EndedPull = z.object({
+  source: Source,
+  repositoryId: z.string(),
+  state: z.enum(['merged', 'closed']),
+  /** When, as GitHub says it, or else when Puffin saw it. */
+  at: z.number().nullable(),
+  /** Who merged it, an account. Null when it is closed, or not known. */
+  by: z.string().nullable(),
+  /** Puffin merged it, by a click or by itself. */
+  byPuffin: z.boolean(),
+  /** The commit that it became in `base`. Null when it is closed, or not known. */
+  commit: z.string().nullable(),
+  /** The branch that it went into, or was to go into. Empty when not known. */
+  base: z.string(),
+  /** Its own branch. */
+  branch: z.string(),
+  there: Side,
+  here: Side,
+});
+export type EndedPull = z.infer<typeof EndedPull>;
 
 /** All that a pull request of someone else brings, whole or not at all. Words of others: only for the eyes of the user, in the window. */
 export const WholeChange = z.object({
@@ -342,6 +421,14 @@ export const AnyPull = PullRequest.omit({ cannotWatch: true }).extend({
   merge: Merge.optional(),
   /** Of the user's own, also where agents are off. Absent until GitHub said enough, and once it is merged or closed. */
   autoMerge: AutoMerge.optional(),
+  /** Of the user's own that is open. */
+  after: After.optional(),
+  /** Of the user's own that is open, once GitHub was asked about it. */
+  standing: Standing.optional(),
+  /** Of an open one: how many checks of the newest commit passed, run and failed. Skipped ones are in none of them. */
+  checkCounts: z.object({ passed: z.number().int(), running: z.number().int(), failed: z.number().int() }).optional(),
+  /** False when no check ran, also where `checks` says "passed" because all were skipped. */
+  hasRun: z.boolean().optional(),
   /** What was there before agents were on for it and can still ask for something. It is a question beside the status. */
   before: Before.optional(),
   /** For "to-merge": why GitHub does not allow it now, a sentence of Puffin. Absent when nothing is known to be in the way. */
@@ -432,12 +519,6 @@ export const NOT_TRIED: { approve: string | null; merge: string | null; autoMerg
   approve: 'Not tried on the real GitHub yet, only on a played one.',
   merge: 'Not tried on the real GitHub yet, only on a played one.',
   autoMerge: 'Not tried on the real GitHub yet, only on a played one.',
-};
-
-/** What the user says yes to when they turn auto merge on, by who does it, in the place of `{number}`, `{base}` and `{login}`. */
-export const AUTO_MERGE: Record<AutoMerge['by'], { title: string; text: string }> = {
-  github: { title: 'Let GitHub merge {number} by itself?', text: 'GitHub then merges it into {base} as {login} as soon as the rules of the repository allow it, also while Puffin is closed. Only those rules count: when they ask for no approval, it goes in without one, a request for changes or an open comment stops it only when they say so, and work of an agent that waits for your yes stays behind. Commits that come later go along when the rules allow it. Puffin asks you before it pushes the work of an agent on comments to it. Agents in your own chats push as their mode says. A merge can start a release, and cannot be taken back from here.' },
-  puffin: { title: 'Let Puffin merge {number} by itself?', text: 'Puffin then merges it into {base} as {login} when somebody else who can write there approved exactly the last commit, all checks passed on it, no comment is open and nothing of an agent waits for you. When an approval has words that can ask for something, it waits for you. It needs Puffin to run. A commit that comes later has to be approved too. A merge can start a release, and cannot be taken back from here.' },
 };
 
 /** What the user says yes to when they choose "by-itself" or "post", in the place of `{project}` and `{login}`. */
@@ -576,14 +657,29 @@ export const git = contract({
     /** One of someone else, now, whatever the settings say. The user's own: `startReview`. */
     reviewPull: { permission: null, params: z.strictObject({ url: z.string() }), result: nothing },
     /** The click of the user. It names what `merge` of the pull request shows, with `over` its `stops` when there are any; anything else is refused with "outdated", and so is what GitHub does not allow. Also while everything is paused, and whatever the setting says. */
-    mergePull: { permission: null, params: z.strictObject({ url: z.string(), commit: z.string(), base: z.string(), way: Way, over: z.array(MergeStop).optional() }), result: nothing },
+    mergePull: { permission: null, params: z.strictObject({ url: z.string(), commit: z.string(), base: z.string(), way: Way, over: z.array(MergeStop).optional(), /** As `setRemoves`, stored before the merge is sent. Absent: what was chosen stays. */ removes: z.boolean().optional() }), result: nothing },
     /**
      * Auto merge for this one of the user's own, after a click on that. To turn it on it names what `autoMerge` of the pull request shows, and
      * "outdated" when that is something else by now. To turn it off only `url` counts, and Puffin's is off at once, whatever GitHub says. The
      * call still fails, with a sentence for the user, when GitHub has auto merge on as well or cannot be asked: then it claims no more than
      * that Puffin stopped. Puffin does it also where the project says "ask" or "never", or has agents off.
+     * `by` is one of `can` and `way` one of `ways`. Without `waitsFor` it waits for both, and `removes` is as with `mergePull`.
+     * On one that is on by Puffin, calling it again changes the way and what it waits for.
      */
-    setAutoMerge: { permission: null, params: z.strictObject({ url: z.string(), commit: z.string(), base: z.string(), way: Way, by: AutoMerge.shape.by, isOn: z.boolean() }), result: nothing },
+    setAutoMerge: { permission: null, params: z.strictObject({ url: z.string(), commit: z.string(), base: z.string(), way: Way, by: AutoMerge.shape.by, isOn: z.boolean(), waitsFor: AutoMerge.shape.waitsFor.refine(({ approval, checks }) => approval || checks, 'It has to wait for an approval, for the checks, or for both.').optional(), removes: z.boolean().optional() }), result: nothing },
+    /** Whether the branch of this open pull request of the user is removed after it is merged, whoever merges it. Refused with `not` of `after`. */
+    setRemoves: { permission: null, params: z.strictObject({ url: z.string(), removes: z.boolean() }), result: nothing },
+    /**
+     * The click "delete the branch", for one of the user's own that is merged: removes the `sides` that the button named, as far as that is safe. What stays, and why, is in `endedPulls`.
+     * Also while everything is paused. Commits that the default branch does not have are kept under a ref of Puffin.
+     */
+    removeMerged: { permission: null, params: z.strictObject({ url: z.string(), sides: z.array(z.enum(['here', 'there'])).min(1) }), result: nothing },
+    /** The click "ready for review" on a draft of the user. `commit` is the one that they saw. */
+    readyPull: { permission: null, params: z.strictObject({ url: z.string(), commit: z.string() }), result: nothing },
+    /** The click "update branch": GitHub merges the newest of the base branch into it. Refused when `commit` is not its newest one any more. */
+    updatePull: { permission: null, params: z.strictObject({ url: z.string(), commit: z.string() }), result: nothing },
+    /** The click "look again": GitHub is asked now about all pull requests, and anew about how this one stands. */
+    refreshPull: { permission: null, params: z.strictObject({ url: z.string() }), result: nothing },
     /** "Not this one". It is quiet until something changes in it, and auto merge by Puffin goes off. */
     leaveMerge: { permission: null, params: z.strictObject({ url: z.string(), commit: z.string() }), result: nothing },
     /** In the user's own words and name. `sendId` is one of the window, the same when it is tried again: then Puffin first looks whether it is there. The agent leaves this thread alone after it. */
@@ -598,6 +694,8 @@ export const git = contract({
       params: z.strictObject({}),
       value: z.object({ isPaused: z.boolean(), forAll: PullsForAll, places: z.array(PullPlace), /** Newest first in each group. */ pulls: z.array(AnyPull) }),
     },
+    /** The pull requests of the user from this chat that are merged or closed, the newest first. */
+    endedPulls: { permission: 'github:read', params: z.strictObject({ chatId: id }), value: z.object({ pulls: z.array(EndedPull) }) },
     /** What Puffin would have approved there by the rules, and what the user did with it on GitHub. It approves nothing. */
     trial: { permission: null, params: z.strictObject(one), value: TrialValue },
     /** Again at every change, also one from a terminal. */

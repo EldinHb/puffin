@@ -25,16 +25,23 @@ export const REVIEW = 'git.review';
 interface Call {
   isBusy: boolean;
   problem: Problem | null;
+  /** When it went wrong. */
+  at?: number;
 }
 const IDLE: Call = { isBusy: false, problem: null };
 const calls = createStore<Record<string, Call>>({});
 onBack(() => calls.set((all) => Object.fromEntries(Object.entries(all).filter(([, { problem }]) => !isOver(problem)))));
 
+/** For more than one at once. */
+export const useCalls = () => useStore(calls, (all) => all);
 /** What goes on about an item or an address, or went wrong with it. */
 export const useCall = (key: string) => useStore(calls, (all) => all[key] ?? IDLE);
 
 /** Also between a click and the next time that this is drawn. */
 export const isGoing = (key: string) => calls.get()[key]?.isBusy ?? false;
+
+/** What went wrong is known to be over. */
+export const forgetCall = (key: string) => calls.set((all) => ({ ...all, [key]: IDLE }));
 
 /** One at a time for each. False when it did not work, or goes on already. */
 export async function act(key: string, work: () => Promise<unknown>): Promise<boolean> {
@@ -46,7 +53,7 @@ export async function act(key: string, work: () => Promise<unknown>): Promise<bo
     set(IDLE);
     return true;
   } catch (error) {
-    set({ isBusy: false, problem: toProblem(error) });
+    set({ isBusy: false, problem: toProblem(error), at: Date.now() });
     return false;
   }
 }

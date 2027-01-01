@@ -29,6 +29,8 @@ export interface BranchNow {
   toPush?: BranchesOf['branches'][number]['toPush'];
   /** In words, or null when there is none. */
   remote: 'GitHub' | 'the remote' | null;
+  /** Current and merged, while another current one is not: a message then stays where it is. */
+  isHeld?: boolean;
 }
 
 /** Accept gives a new branch the same name in every repository. */
@@ -76,6 +78,9 @@ export function branchesNow({ repositories }: Of, places: BranchesOf[] | null | 
       };
     });
   });
+  // A new branch starts only once every branch that the chat goes on with is merged.
+  const isHeld = all.some((one) => one.isCurrent && !hasMerged(one));
+  for (const one of all) if (isHeld && one.isCurrent && hasMerged(one)) one.isHeld = true;
   const names = [...new Set(all.map(({ name }) => name))];
   const rows = names.map((name): BranchRow => {
     const own = all.filter((one) => one.name === name);
@@ -104,7 +109,7 @@ const upper = (text: string) => text[0]!.toUpperCase() + text.slice(1);
 /** The one thing that is most worth knowing about it. Null when that is only its open pull request, or nothing. */
 export function mostAbout(branch: BranchNow): string | null {
   const { isCurrent, pull, state, toPush, remote } = branch;
-  if (hasMerged(branch)) return isCurrent ? 'Merged. Start something separate for new work' : 'Merged, so nothing more goes into it';
+  if (hasMerged(branch)) return !isCurrent ? 'Merged, so nothing more goes into it' : branch.isHeld ? 'Merged. The chat stays on it while other work of it is not merged' : 'Merged. A new message starts a new branch';
   if (state === 'gone') return 'Not on this computer any more';
   if (pull?.state === 'closed') return isCurrent ? 'Closed. Start something separate, or open it again on GitHub' : 'Closed, so nothing more goes into it';
   if (state === 'behind') return `${upper(remote ?? 'the remote')} has newer commits`;

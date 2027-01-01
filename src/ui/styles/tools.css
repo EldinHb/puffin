@@ -351,7 +351,6 @@ button.place.copy:hover { box-shadow: inset 0 0 0 1px currentColor; }
 .sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 8px; }
 .sides > div, .watchcard .answer { display: grid; gap: 6px; align-content: start; min-width: 0; padding: 12px 14px; border-radius: var(--r-m); background: color-mix(in srgb, var(--on-tertiary-container) 8%, var(--tertiary-container)); }
 .sides .link { justify-self: start; color: inherit; }
-.mergepart { display: contents; }
 .looked { display: flex; flex-direction: column; gap: 8px; }
 .looked .notice { padding: 0; font-size: inherit; }
 /* Large enough to click, also with the smallest text. */
@@ -420,7 +419,54 @@ button.place.copy:hover { box-shadow: inset 0 0 0 1px currentColor; }
 .linkable:is(:hover, :has(.icon:focus-visible)) > .item { padding-right: 40px; }
 
 /* Merging by itself stands below the merge, quietly. */
-.automerge { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
-.automerge > :is(.setting, .approval, div) { align-self: stretch; }
-.automerge .setting { max-width: none; flex-wrap: wrap; }
-.mergeline { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+
+/* The card of a pull request, and the same part in its tab and in the Inbox. */
+/* As wide as the chat: by its content alone it would have no width, as a container. */
+.pullcard { container-type: inline-size; overflow-wrap: anywhere; align-self: stretch; width: 100%; min-width: 0; }
+.pullhead { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.pullhead h3 { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.pullhead h3:focus { outline: none; }
+.pullhead h3 .ic { flex: none; }
+.pullhead h3 .ic.good { color: var(--good); }
+.pullhead h3 .ic.bad { color: var(--error); }
+.pullhead h3 .mark { width: 20px; height: 20px; flex: none; }
+.pullhead .icon { flex: none; margin: -6px -6px 0 0; }
+.proposal .pullcard .link, .pullcard > div > .link { text-align: start; }
+.pullbody { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.pullbody:focus { outline: none; }
+.pullbody > .notice { padding: 0; }
+.pullbody .row { flex-wrap: wrap; }
+.pullbody .row.end { justify-content: flex-end; }
+.pullbody .row.end > button { max-width: 100%; white-space: normal; }
+.pullbody .setting { max-width: none; flex-wrap: wrap; }
+.pullbody .setting > span:first-child { min-width: 0; }
+.pullbody .setting b, .pullbody .setting small { display: block; }
+.pullbody .behind { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.pullbody .behind b, .pullbody .behind small { display: block; }
+.pullbody small.under { display: block; margin: -8px 0 0 26px; }
+.autoon > span:first-child > .ic { float: left; width: 18px; height: 18px; margin: 1px 6px 0 0; }
+.autooff { display: flex; align-items: flex-start; gap: 10px; }
+.autooff .ic { flex: none; width: 18px; height: 18px; }
+.pullfacts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.pullfacts:focus-visible { outline: 2px solid var(--primary); outline-offset: 4px; }
+.pullfacts :is(li, p) { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 10px; align-items: start; margin: 0; font-size: var(--t-body); color: var(--on-surface); }
+.pullfacts :is(li, p) > .ic { width: 18px; height: 18px; margin-top: 1px; color: var(--on-surface-variant); }
+.pullfacts .mark { width: 18px; height: 18px; }
+.pullfacts :is(.done, .good) > .ic { color: var(--good); }
+.pullfacts :is(.way, .bad) > .ic { color: var(--error); }
+.pullfacts p.dim { color: var(--on-surface-variant); }
+.approval fieldset { border: 0; margin: 8px 0 0; padding: 0; min-width: 0; }
+.approval legend { padding: 0; font-weight: 650; }
+.approval fieldset small { display: block; margin-left: 24px; color: var(--soft); }
+.approval fieldset:disabled { opacity: .6; }
+.approval .why p + p { margin-top: 6px; }
+.msg.workdone { display: flex; flex-direction: row; flex-wrap: wrap; align-items: flex-start; gap: 10px; }
+.workdone > .ic { flex: none; margin-top: 2px; }
+.workdone > .ic.good { color: var(--good); }
+.workdone p { flex: 1; min-width: 200px; margin: 0; overflow-wrap: anywhere; }
+.stands .askline small { flex: none; }
+@container (max-width: 480px) {
+  .pullbody .setting { flex-direction: column; align-items: flex-start; }
+  .pullfacts li { grid-template-columns: 18px minmax(0, 1fr); }
+  .pullfacts li > .link { grid-column: 2; justify-self: start; }
+}

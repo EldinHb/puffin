@@ -5,6 +5,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { disk, ports } from '../platform/index.ts';
+import type { Host, MergedBranch } from '../plugin-api/engine.ts';
 import { ProblemError, toProblem, visible, type BranchesOf, type ChangedFile, type Chat, type ChatBranch, type ChatRepository, type FileDiff, type Item, type Kept, type OldBranches, type Params, type Problem, type Repository, type Result, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
 import { GIT_WORDS, knownFrom, plainOf, type KnownNames } from './branch-names.ts';
 import { branchOf, commitAsUser, commitAt, hiddenCommit, isAncestor, mergeFrom, nullIfNone, parentsOf, pathsBetween, treeOf, type Merged } from './commits.ts';
@@ -12,7 +13,7 @@ import { cloneFiles, cloneFolder } from './clone.ts';
 import { clashesIn, clashesOf, inNewCopy, isOpen, namesOf, stillClashing, stillOpen, toAdd, unfinishedIn, withClashes, withSolved, type Clash } from './clashes.ts';
 import { alsoHas, hasOther, refusalOf } from './branch-refusals.ts';
 import { beganAt, tipIn } from './branch-changes.ts';
-import { oldBranches, removeBranches, type CleanUp } from './clean-up.ts';
+import { mergedBranch, oldBranches, removeBranches, type CleanUp } from './clean-up.ts';
 import { branchesIn, hasWorkOf, isPulledByUser, placeOf, trackingOf, type Branches } from './branch-state.ts';
 import { BranchLooks } from './branch-looks.ts';
 import { afterNewBranch, type BranchPlace } from './chat-branches.ts';
@@ -116,7 +117,7 @@ export class Worktrees implements Copies {
   ) {
     this.looks = new BranchLooks(store);
     // Each of these is one operation (`asOneOperation`), so that what stays the same is asked of git once in it.
-    for (const name of ['create', 'refill', 'begin', 'afterSetup', 'finish', 'stand', 'getNewer', 'oldBranches', 'removeBranches', 'accept', 'finishAccepts', 'startTask', 'withoutTask', 'bringUp', 'beforeTests', 'takeIn', 'update', 'throwAway', 'bringBack', 'rewind', 'undoRewind'] as const) {
+    for (const name of ['create', 'refill', 'begin', 'afterSetup', 'finish', 'stand', 'getNewer', 'oldBranches', 'removeBranches', 'mergedBranch', 'accept', 'finishAccepts', 'startTask', 'withoutTask', 'bringUp', 'beforeTests', 'takeIn', 'update', 'throwAway', 'bringBack', 'rewind', 'undoRewind'] as const) {
       const work = (this[name] as (...given: never[]) => Promise<unknown>).bind(this);
       Object.assign(this, { [name]: (...given: never[]) => asOneOperation(() => work(...given)) });
     }
@@ -1068,6 +1069,10 @@ export class Worktrees implements Copies {
 
   removeBranches(params: Params<'removeBranches'>, asked?: Asked): Promise<Result<'removeBranches'>> {
     return removeBranches(this.cleaning(), params, asked);
+  }
+
+  mergedBranch(repositoryId: string, branch: MergedBranch): ReturnType<Host['mergedBranch']> {
+    return mergedBranch(this.cleaning(), repositoryId, branch);
   }
 
   private cleaning(): CleanUp {

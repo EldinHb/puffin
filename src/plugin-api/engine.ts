@@ -47,6 +47,32 @@ export interface EngineHalf<C extends Contract> {
   stop(): void | Promise<void>;
 }
 
+export interface MergedBranch {
+  branch: string;
+  /** The commit that was merged. Each side goes only while it is exactly at it. */
+  head: string;
+  /** The sides to remove. With none it only looks how the branch is now. */
+  remove: ('here' | 'there')[];
+  /** Why the remote `name`, of which git pushes to `url`, is not where the branch of the pull request is, or null when it is. */
+  notThere(name: string, url: string): Promise<string | null>;
+  /** An earlier removal began and nobody heard how it ended, so a branch that is gone from the remote was removed by it. */
+  isBegun: boolean;
+  /** For the record of what was done. `by` "user" is their click, and "yes" what they chose before the merge. */
+  by: 'user' | 'yes';
+  chatId: string | null;
+}
+
+export interface BranchSide {
+  /** "none": there is no such branch. "unknown": nobody can tell now, so it can be tried again. */
+  is: 'removed' | 'stays' | 'none' | 'unknown';
+  /** A sentence for the user. Null for one that stays only because nothing asked to remove it. */
+  why: string | null;
+  /** Removing it can work, now or after the user did what `why` says. */
+  canRemove: boolean;
+  /** It stays, and has commits that were not merged. */
+  hasMore?: boolean;
+}
+
 export interface BranchPulls {
   branch: string;
   /** From this branch of the user's own repository, the newest last. `head` is its newest commit, `base` the branch that it goes into, and `merge` the commit that its merge made there. */
@@ -153,6 +179,12 @@ export interface Host {
    * the chats that those branches belong to. `head` is the commit that it has there.
    */
   pullsSeen(repositoryId: string, pulls: { branch: string; number: number; url: string; state: 'open' | 'merged' | 'closed'; head: string }[]): void;
+  /**
+   * The branch of a pull request of the user that is merged, in their repository and on the remote to which they push. With `remove` it goes, by the
+   * rules of removing old branches: only at exactly the commit that was seen, never a default or shared branch, nothing that is open in a folder, and
+   * commits that the default branch lacks stay under a ref. Each side that cannot go stays, and the other one still goes. It never rejects for what git or the remote says.
+   */
+  mergedBranch(repositoryId: string, branch: MergedBranch): Promise<{ here: BranchSide; there: BranchSide }>;
   /** The environment of the user's terminal. */
   env(): Promise<Record<string, string | undefined>>;
   /** Its own data, in the database of the engine. All of `write` is stored, or nothing. */

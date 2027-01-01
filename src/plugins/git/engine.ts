@@ -16,6 +16,7 @@ import { AllPulls, LIST_PACES, type ListPaces, type Worker } from './all-pulls.t
 import type { Facts } from './pull-facts.ts';
 import { Approvals } from './approvals.ts';
 import { ByHand } from './by-hand.ts';
+import { Ended } from './ended.ts';
 import { Merges } from './merges.ts';
 import { Others } from './others.ts';
 import { Outward } from './outward.ts';
@@ -97,7 +98,9 @@ export const gitWith = (paces: Paces) => ({
     const trial: Trial = new Trial(tools, (repositoryId) => pulls.settingsOf(repositoryId), () => pulls.changed());
     const others: Others = new Others(tools, reviews, () => pulls, atOnce, trial, paces.again, (url) => approvals.look(url));
     const approvals: Approvals = new Approvals(tools, reviews, () => others, trial, () => pulls);
-    const merges: Merges = new Merges(tools, () => pulls, watching);
+    const ended: Ended = new Ended(tools, () => pulls, (url) => placeOfLink(url), { madeIn: (url) => pullRequests.madeIn(url), foldersOf: (at) => oursAt(at).then((all) => all, () => []) });
+    const removals = { of: (url: string) => pulls.find(url) !== undefined && ended.afterOf(pulls.find(url)!.facts, pulls.find(url)!.place.repositoryId).removes, check: (url: string) => ended.checkRemovable(url), clicks: ended.clicksOf, set: ended.setWith, reopened: (url: string, at: number | null) => ended.reopened(url, at) };
+    const merges: Merges = new Merges(tools, () => pulls, watching, removals);
 
     const seenOf = ({ branch, number, url, head }: Facts, state: 'open' | 'merged' | 'closed') => ({ branch, number, url, state, head });
     /** The chats that made these pull requests say how they are. */
@@ -106,13 +109,14 @@ export const gitWith = (paces: Paces) => ({
       seen: ({ repositoryId }, all) => host.pullsSeen(repositoryId, all.filter(({ isMine }) => isMine).map((one) => seenOf(one, 'open'))),
       gone: ({ repositoryId }, facts, state) => host.pullsSeen(repositoryId, [seenOf(facts, state)]),
     };
-    const pulls: AllPulls = new AllPulls(tools, paces.list ?? LIST_PACES, [watching, others, trial, approvals, merges, forChats], (url) => pullRequests.madeBy(url), { stopsOf: trial.stopsOf, mergeOf: merges.mergeOf, blockedOf: merges.blockedOf, autoOf: merges.autoOf, hasAuto: merges.auto.isIn, mergedAt: merges.mergedAt });
-    const byHand = new ByHand(tools, async (url) => {
+    const pulls: AllPulls = new AllPulls(tools, paces.list ?? LIST_PACES, [watching, others, trial, approvals, merges, ended, forChats], (url) => pullRequests.madeBy(url), { stopsOf: trial.stopsOf, mergeOf: merges.mergeOf, standingOf: merges.standingOf, blockedOf: merges.blockedOf, autoOf: merges.autoOf, hasAuto: merges.auto.isIn, mergedAt: merges.mergedAt, afterOf: ended.afterOf, isAwaited: ended.isAwaited });
+    async function placeOfLink(url: string) {
       const known = pulls.find(url);
       if (known) return { at: known.place.at, number: known.facts.number, repositoryId: known.place.repositoryId };
       const wanted = readLink(url, null);
       return { ...wanted, repositoryId: (await oursAt(wanted.at))[0] };
-    });
+    }
+    const byHand = new ByHand(tools, placeOfLink);
 
     const baseOf = async (repositoryId: string) => (await placesOf(host, await topOf(repositoryId))).base.address;
     /**
@@ -448,6 +452,18 @@ export const gitWith = (paces: Paces) => ({
         },
         mergePull: (given) => merges.merge(given).then(() => ({})),
         setAutoMerge: (given) => merges.auto.set(given).then(() => ({})),
+        setRemoves: ({ url, removes }) => {
+          ended.setRemoves(url, removes);
+          return {};
+        },
+        removeMerged: ({ url, sides }) => ended.removeMerged(url, sides).then(() => ({})),
+        readyPull: (given) => merges.ready(given).then(() => ({})),
+        updatePull: (given) => merges.update(given).then(() => ({})),
+        refreshPull: async ({ url }) => {
+          merges.refresh(url);
+          await ended.refresh(url);
+          return {};
+        },
         leaveMerge: ({ url, commit }) => {
           merges.leave(url, commit);
           return {};
@@ -478,6 +494,7 @@ export const gitWith = (paces: Paces) => ({
         pulls: ({ repositoryId }, send, refuse) => repeated<TopicValue<typeof contract, 'pulls'>>({ pulls: [], problem: null }, async () => ({ pulls: await askPulls(github, await baseOf(repositoryId), repositoryId) }))(send, refuse),
         watches: (_, send) => watching.follow(send),
         allPulls: (_, send) => pulls.follow(send),
+        endedPulls: ({ chatId }, send) => ended.follow(chatId, send),
         trial: ({ repositoryId }, send) => trial.follow(repositoryId, send),
       },
       running: () => [...new Set([...busy].map(({ what }) => what)), ...watching.running(), ...pulls.running()],
@@ -501,6 +518,7 @@ export const gitWith = (paces: Paces) => ({
         others.stop();
         approvals.stop();
         merges.stop();
+        ended.stop();
         pulls.stop();
         github.stop();
         own.stop();

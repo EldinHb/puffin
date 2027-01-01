@@ -345,7 +345,7 @@ test('accepted commits go to the pull request, also those that the user made, an
     git(garden.other, 'push', '-q', 'origin', 'main');
     pull.state = 'MERGED';
     await garden.page.reload();
-    await expect(card).toContainText('Merged. Start something separate for new work', { timeout: 20_000 });
+    await expect(card).toContainText('Merged. A new message starts a new branch', { timeout: 20_000 });
     await garden.look('merged');
     const changed = garden.page.getByRole('region', { name: 'What changed in fix/heat' });
     await garden.press('What changed', card);
@@ -429,7 +429,7 @@ test('a pull request that somebody opened by hand gets the work, and what the us
     await garden.accepted('try/map');
     garden.mine(() => git(project, 'merge', '-q', '--ff-only', 'try/map'));
     await garden.openPanel();
-    await expect(garden.card('try/map')).toContainText('Merged. Start something separate for new work', { timeout: 20_000 });
+    await expect(garden.card('try/map')).toContainText('Merged. A new message starts a new branch', { timeout: 20_000 });
     await expect(garden.card('try/map').getByRole('button', { name: 'Make a pull request' })).toHaveCount(0);
     await garden.look('merged by the user');
     await garden.toChat();

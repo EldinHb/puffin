@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import type { CallParams, Host } from '../../plugin-api/index.ts';
 import { ProblemError, type Problem, type ReviewItem, type WatchItem } from '../../protocol/index.ts';
 import { Followers } from '../followers.ts';
-import { asKept, type AutoMerge, Merge, MOST_ROUNDS, settingsIn, type PullSettings, WentBack, PullsForAll, type AnyPull, type Chosen, type git as contract, type Own, type PullPlace, type Watch } from './contract.ts';
+import { asKept, type AutoMerge, type EndedPull, Merge, MOST_ROUNDS, settingsIn, type PullSettings, type Side, type Standing, type WaitsFor, type Way, WentBack, PullsForAll, type AnyPull, type Chosen, type git as contract, type Own, type PullPlace, type Watch } from './contract.ts';
 import { fakeTrial } from './fake-trial.ts';
 import { Otherwise } from './outward.ts';
 import { asReviewed, backOf, waitOf, type PullStatus } from './pull-status.ts';
@@ -33,6 +33,27 @@ const MOVED = 'github-moved';
 export const WORDS = 'github-approved-words';
 /** While a file with this name is in the data folder, somebody turned on auto merge for number 37 on the website. */
 const AUTO = 'github-auto-merge';
+/** While a file with this name is in the data folder, the repository removes the branch on GitHub by itself after a merge. */
+const DELETES = 'github-deletes-branch';
+/** While a file with this name is in the data folder, GitHub allows no merge of number 36, for the reason in it: a `not` of `Standing`, such as "behind" or "draft". */
+const NOT = 'github-merge-not';
+const WHY_NOT: Record<NonNullable<Standing['not']>, string> = {
+  draft: 'It is still a draft.', clash: 'It clashes with the branch that it goes into.', behind: 'Its branch has to have the newest commits first.', rules: 'The rules of the repository do not allow it yet.',
+  'needs-queue': 'This branch has a merge queue. Add it to that on GitHub.', 'in-queue': 'GitHub merges it by itself.', 'no-right': 'The repository does not allow you to merge it.', 'no-way': 'The repository does not allow you to merge it.', unknown: 'GitHub does not say yet that it can be merged.',
+};
+const WAYS: Way[] = ['squash', 'merge', 'rebase'];
+const BOTH: WaitsFor = { approval: true, checks: true };
+const CLOSED: Side = { is: 'stays', why: 'It was closed without being merged, so Puffin left its branches as they are.', canRemove: false };
+const GONE: Side = { is: 'removed', why: null, canRemove: false };
+const stays = (why: string | null, canRemove: boolean): Side => ({ is: 'stays', why, canRemove });
+/** In a chat with "ended pulls" in its title: each way in which a side of one that ended can be. */
+const ENDED: [number: number, state: 'merged' | 'closed', there: Side, here: Side][] = [
+  [61, 'merged', GONE, stays('It is open in your folder. Switch to another branch first.', true)],
+  [62, 'merged', { is: 'going', why: 'Waits while pull requests are paused.', canRemove: true }, { is: 'going', why: null, canRemove: false }],
+  [63, 'merged', { is: 'unknown', why: 'GitHub did not answer.', canRemove: true }, { is: 'none', why: null, canRemove: false }],
+  [64, 'merged', stays('work-64 has other commits on origin than those that were merged, so it stays there.', false), stays(null, true)],
+  [65, 'closed', CLOSED, CLOSED],
+];
 const HOUR = 60 * 60 * 1000;
 
 type Given = Pick<AnyPull, 'source' | 'author' | 'isMine' | 'isDraft'> & { status: PullStatus; checks?: AnyPull['checks']; review?: AnyPull['review']; before?: AnyPull['before']; asOf?: number };
@@ -58,7 +79,14 @@ export function fakePulls({ host, me, list, problem, watchOf, reviewOf, cardOf, 
   const reviewed = new Map<string, PullStatus>();
   const merged = new Map<string, PullStatus>();
   /** Null: turned off. */
-  const auto = new Map<string, Pick<AutoMerge, 'by' | 'who'> | null>();
+  const auto = new Map<string, (Pick<AutoMerge, 'by' | 'who'> & { way?: Way; waitsFor?: WaitsFor }) | null>();
+  /** Where the user chose that the branch goes after the merge. */
+  const removes = new Set<string>();
+  /** Where it is gone, by address and side. */
+  const removed = new Set<string>();
+  const removeBoth = (url: string) => void removed.add(`${url} there`).add(`${url} here`);
+  /** Where the user made it ready for review, or updated its branch. */
+  const mended = new Set<string>();
   const leftReady = new Set<string>();
   const approved = new Set<string>();
   const solved = new Map<string, boolean>();
@@ -73,12 +101,29 @@ export function fakePulls({ host, me, list, problem, watchOf, reviewOf, cardOf, 
     return null;
   };
   const BLOCKED = 'The rules of the repository do not allow it yet.';
-  const mergeOf = ({ number }: { number: number }) => ({ commit: `${number}c0ffee`, base: 'main', way: 'squash' as const, approvedBy: ['noor'], ...(number === 36 && existsSync(MOVED) && (JSON.parse(readFileSync(MOVED, 'utf8')) as Partial<Merge>)), stops: existsSync(PROTECTED) ? [{ rule: 'allowed' as const, why: BLOCKED, about: null }] : existsSync(OPEN) ? [{ rule: 'comments' as const, why: 'A comment is still open.', about: null, isForUser: true }] : [] });
+  const notOf = ({ number, url }: { number: number; url?: string }): Standing['not'] => {
+    const word = number === 36 && !(url && mended.has(url)) && existsSync(NOT) ? readFileSync(NOT, 'utf8').trim() : '';
+    return Object.hasOwn(WHY_NOT, word) ? (word as Standing['not']) : number === 48 ? 'no-right' : existsSync(PROTECTED) ? 'rules' : null;
+  };
+  const stopsOf = (one: { number: number; url?: string }): Merge['stops'] => {
+    const not = one.number === 48 ? null : notOf(one);
+    return not ? [{ rule: 'allowed', why: not === 'rules' ? BLOCKED : WHY_NOT[not], about: null }] : existsSync(OPEN) ? [{ rule: 'comments', why: 'A comment is still open.', about: null, isForUser: true }] : [];
+  };
+  const mergeOf = (one: { number: number; url?: string }) => ({ commit: `${one.number}c0ffee`, base: 'main', way: 'squash' as Way, ways: WAYS, approvedBy: ['noor'], ...(one.number === 36 && existsSync(MOVED) && (JSON.parse(readFileSync(MOVED, 'utf8')) as Partial<Merge>)), stops: stopsOf(one) });
+  const afterOf = (url: string, number: number) => {
+    const not = number === 48 ? 'Its branch is in another repository, so Puffin does not remove it.' : null;
+    return { removes: not === null && removes.has(url), byGitHub: existsSync(DELETES), not };
+  };
+  /** It is merged now, so the branch goes when the user chose that. */
+  const landed = (url: string) => {
+    if (removes.has(url) && !isPaused()) removeBoth(url);
+  };
   /** What an agent does by itself needs it to be on. */
   const statusOf = ({ source: { url, number }, isMine, status, review: said }: Given, { isOn, approve }: PullSettings): PullStatus => {
     const watch = watchOf(url);
     const card = cardOf(url);
     if (merged.has(url)) return merged.get(url)!;
+    if (notOf({ number, url }) === 'draft') return { is: 'draft' };
     if (watch?.state === 'working') return { is: 'works', comments: saidIn(number).length, who: [...new Set(saidIn(number))], checks: 0, round: watch.rounds, of: MOST_ROUNDS };
     if (watch?.state === 'sending') return { is: 'sends' };
     if (watch?.state === 'needs-you' && card) return card.why === 'ready' ? { is: 'ready' } : card.why === 'left' ? { is: 'left', who: card.comments.map(({ author }) => author) } : { is: 'stopped', why: card.why };
@@ -108,14 +153,41 @@ export function fakePulls({ host, me, list, problem, watchOf, reviewOf, cardOf, 
   /** Number 37 waits for its checks, so GitHub can do it. In number 48 the user may not merge, and in number 36 nothing is in the way any more. The others are for Puffin. */
   const autoOf = (one: Given, settings: PullSettings): AutoMerge => {
     const { number, url } = one.source;
-    const { commit, base, way } = mergeOf(one.source);
-    const by = number === 37 ? 'github' : 'puffin';
-    const on = auto.get(url) ?? (number === 37 && existsSync(AUTO) && !auto.has(url) ? { by, who: 'kim' } : null);
+    const { commit, base, way, ways } = mergeOf(one.source);
+    const can: AutoMerge['can'] = number === 37 ? ['github', 'puffin'] : ['puffin'];
+    const about = { commit, base, ways, can, removes: afterOf(url, number).removes, who: null, not: null };
+    const on = auto.get(url) ?? (number === 37 && existsSync(AUTO) && !auto.has(url) ? { by: 'github' as const, who: 'kim' } : null);
     // With agents on and merging by itself, Puffin does it anyway, until the user turns it off for this one.
     const isByProject = settings.isOn && settings.merge === 'by-itself' && !auto.has(url) && !leftReady.has(url);
-    if (!on && isByProject) return { commit, base, way, isOn: true, by: 'puffin', who: null, not: null };
+    if (on) return { ...about, way: on.way ?? way, ...(on.by === 'github' && { ways: [on.way ?? way], can: ['github'] }), isOn: true, by: on.by, who: on.who, waitsFor: on.waitsFor ?? BOTH };
+    if (isByProject) return { ...about, way, isOn: true, by: 'puffin', waitsFor: BOTH };
     const not = number === 48 ? 'The repository does not allow you to merge it.' : mergeNow(one, settings)?.stops.length === 0 ? 'Nothing is in the way, so you can merge it now.' : null;
-    return { commit, base, way, ...(on ? { isOn: true, ...on, not: null } : { isOn: false, by, who: null, not }) };
+    return { ...about, way, isOn: false, by: can[0]!, waitsFor: BOTH, not };
+  };
+  const standingOf = (one: Given): Standing => {
+    const { commit, base } = mergeOf(one.source);
+    return { commit, base, not: notOf(one.source), approvedBy: one.review === 'approved' ? ['noor'] : [], earlierBy: one.review === 'approved' ? [] : ['ravi'], needsReview: true, onlyBot: false };
+  };
+  const countsOf = (checks: AnyPull['checks']) => ({ passed: checks === 'running' ? 8 : checks === 'failed' ? 11 : checks === 'none' ? 0 : 12, running: checks === 'running' ? 4 : 0, failed: checks === 'failed' ? 1 : 0 });
+  /** What ended of this chat: of the list what was merged, and in a chat for that each way in which a side can be. */
+  const endedIn = (chatId: string): { pulls: EndedPull[] } => {
+    const chat = host.chats.get(chatId);
+    const repositoryId = host.repositories()[0]?.id;
+    if (!chat || !repositoryId) return { pulls: [] };
+    const urls = new Set(chat.repositories.flatMap(({ branches }) => (branches ?? []).flatMap(({ pull }) => (pull ? [pull.url] : []))));
+    const ofList = list().flatMap(({ source }): EndedPull[] => {
+      const { url, number } = source;
+      const state = merged.get(url);
+      if (state?.is !== 'merged' || (!urls.has(url) && watchOf(url)?.chatId !== chatId)) return [];
+      const side = (where: 'here' | 'there'): Side => (removed.has(`${url} ${where}`) ? GONE : removes.has(url) ? { is: 'going', why: 'Waits while pull requests are paused.', canRemove: true } : stays(null, true));
+      return [{ source, repositoryId, state: 'merged', at: state.at ?? began, by: me, byPuffin: true, commit: `${number}ba5e`, base: 'main', branch: `work-${number}`, there: existsSync(DELETES) ? GONE : side('there'), here: side('here') }];
+    });
+    const played = !chat.title.toLowerCase().includes('ended pulls') ? [] : ENDED.map(([number, state, there, here]): EndedPull => {
+      const url = `https://github.com/garden/greenhouse/pull/${number}`;
+      const gone = (where: 'here' | 'there', side: Side) => (removed.has(`${url} ${where}`) && side.canRemove ? GONE : side);
+      return { source: { kind: 'pull-request', url, repository: 'garden/greenhouse', number, title: `Plant bed ${number}` }, repositoryId, state, at: began - (number - 60) * HOUR, by: state === 'merged' ? 'noor' : null, byPuffin: number === 61, commit: state === 'merged' ? `${number}ba5e` : null, base: 'main', branch: `work-${number}`, there: gone('there', there), here: gone('here', here) };
+    });
+    return { pulls: [...ofList, ...played] };
   };
   const value = () => {
     const repositories = host.repositories().slice(0, 1);
@@ -133,17 +205,19 @@ export function fakePulls({ host, me, list, problem, watchOf, reviewOf, cardOf, 
         const stops = !one.isMine && statusOf(one, settings).is === 'reviewed' && settings.isOn && settings.approve !== 'never' ? trial.value({ repositoryId: id }).pulls.find((it) => it.source.number === number)?.stops : undefined;
         const { source, author, isMine, isDraft, checks = 'passed', review = isMine ? 'none' : 'asked', asOf, before } = one;
         return {
-          source, author, isMine, isDraft, checks, review, repositoryId: id, status: statusOf(one, settings), state: statusOf(one, settings).is === 'merged' ? 'merged' : 'open', branch: `work-${number}`, base: 'main', updatedAt: began - number * 60_000 + (existsSync(REPLIED) ? 1 : 0), head: isMine ? mergeOf(source).commit : headOf(number),
+          source, author, isMine, isDraft: isDraft || notOf(source) === 'draft', checks, checkCounts: countsOf(checks), review, repositoryId: id, status: statusOf(one, settings), state: statusOf(one, settings).is === 'merged' ? 'merged' : 'open', branch: `work-${number}`, base: 'main', updatedAt: began - number * 60_000 + (existsSync(REPLIED) ? 1 : 0), head: isMine ? mergeOf(source).commit : headOf(number),
           openComments: ['to-merge', 'left-ready', 'merged'].includes(statusOf(one, settings).is) ? 0 : 1, lines: { added: number, removed: number % 7 }, files: 1 + (number % 4), asksYou: !isMine && one.status.is !== 'posted', since: began - number * 60_000, problem: watch?.problem ?? null,
           chat: watch ? { chatId: watch.chatId, turnId: card?.turnId ?? null, itemId: card?.id ?? null } : begun && { chatId: begun.chatId, turnId: begun.item?.turnId ?? null, itemId: begun.item?.id ?? null }, ...(begun && begun.commit !== headOf(number) && { isOfEarlier: true }), workId: watch?.workId ?? null, own: isMine ? { does: own.get(url)?.does ?? settings.own, isChosen: own.get(url)?.does !== undefined, agent: own.get(url)?.agent ?? null } : null, ...(stops && { stops }), ...(asOf && { asOf }),
-          ...(before && settings.isOn && !watch && !taken.has(url) && { before }), ...(isMine && mergeNow(one, settings) && { merge: mergeNow(one, settings) }), ...(isMine && statusOf(one, settings).is !== 'merged' && { autoMerge: autoOf(one, settings) }), ...(statusOf(one, settings).is === 'to-merge' && settings.isOn && existsSync(PROTECTED) && { blocked: BLOCKED }),
+          ...(before && settings.isOn && !watch && !taken.has(url) && { before }), ...(isMine && mergeNow(one, settings) && { merge: mergeNow(one, settings) }), ...(isMine && statusOf(one, settings).is !== 'merged' && { autoMerge: autoOf(one, settings), after: afterOf(url, number), standing: standingOf(one) }), ...(statusOf(one, settings).is === 'to-merge' && settings.isOn && existsSync(PROTECTED) && { blocked: BLOCKED }),
         };
       })),
     };
   };
   const all = new Followers(value);
+  const ended = new Followers(({ chatId }: { chatId: string }) => endedIn(chatId));
   const changed = () => {
     all.changed();
+    ended.changed();
     host.changed(); // For the Inbox.
   };
   /** Those of the list that wait for the user, where agents are on. */
@@ -168,6 +242,7 @@ export function fakePulls({ host, me, list, problem, watchOf, reviewOf, cardOf, 
         }
         if (merge === 'by-itself' && status.is === 'to-merge' && !merged.has(url) && !leftReady.has(url) && !existsSync(PROTECTED)) {
           merged.set(url, { is: 'merged', at: Date.now() });
+          landed(url);
           record('merge', id, source, 'itself', MERGED);
         }
       }
@@ -208,7 +283,7 @@ export function fakePulls({ host, me, list, problem, watchOf, reviewOf, cardOf, 
     changed();
     return {};
   };
-  type Calls = 'mergePull' | 'setAutoMerge' | 'leaveMerge' | 'setRules' | 'setPulls' | 'setPullsForAll' | 'setPull' | 'pausePulls' | 'takeBefore' | 'reviewPull' | 'reply' | 'solve';
+  type Calls = 'mergePull' | 'setAutoMerge' | 'setRemoves' | 'removeMerged' | 'readyPull' | 'updatePull' | 'refreshPull' | 'leaveMerge' | 'setRules' | 'setPulls' | 'setPullsForAll' | 'setPull' | 'pausePulls' | 'takeBefore' | 'reviewPull' | 'reply' | 'solve';
   const calls: { [K in Calls]: (params: CallParams<typeof contract, K>) => K extends 'reply' ? Promise<{ url: string }> : Record<string, never> } = {
     setPulls: ({ repositoryId, ...change }) => {
       host.store.write({ [`pulls:${repositoryId}`]: asKept(host.store.get(`pulls:${repositoryId}`), change), ...(change.approve && { [`back:${repositoryId}`]: undefined }) });
@@ -238,32 +313,67 @@ export function fakePulls({ host, me, list, problem, watchOf, reviewOf, cardOf, 
     },
     pausePulls: ({ isPaused: next }) => {
       host.store.write({ 'pulls-paused': next });
+      // What waited for it goes now.
+      if (!next) for (const url of removes) if (merged.has(url)) removeBoth(url);
       goByItself();
       goOnWith();
       return done();
     },
-    mergePull: ({ url, commit, base, way, over = [] }) => {
+    setRemoves: ({ url, removes: chosen }) => {
+      const source = list().find((one) => one.source.url === url)?.source;
+      if (!source) throw new ProblemError('invalid', 'This is not an open pull request of yours.');
+      const { not } = afterOf(url, source.number);
+      if (chosen && not) throw new ProblemError('invalid', not);
+      if (chosen) removes.add(url);
+      else removes.delete(url);
+      return done();
+    },
+    removeMerged: ({ url, sides }) => {
+      const number = Number(url.slice(url.lastIndexOf('/') + 1));
+      if (!merged.has(url) && !ENDED.some(([one, state]) => one === number && state === 'merged')) throw new ProblemError('invalid', 'It is not merged yet.');
+      if (wrong()) throw new ProblemError('github-unavailable', 'GitHub did not answer.', 'Look whether you are online, then try again.');
+      for (const where of sides) removed.add(`${url} ${where}`);
+      return done();
+    },
+    readyPull: ({ url, commit }) => {
+      known(url);
+      if (value().pulls.find(({ source }) => source.url === url)?.head !== commit) throw lookAgain();
+      mended.add(url);
+      return done();
+    },
+    updatePull: ({ url, commit }) => {
+      known(url);
+      if (value().pulls.find(({ source }) => source.url === url)?.head !== commit) throw lookAgain();
+      mended.add(url);
+      return done();
+    },
+    refreshPull: () => done(),
+    mergePull: ({ url, commit, base, way, over = [], removes: chosen }) => {
       known(url);
       const pull = value().pulls.find(({ source }) => source.url === url);
       const there = pull?.merge;
-      if (!there || !there.stops.every((stop) => stop.isForUser && over.some(({ why }) => why === stop.why)) || there.commit !== commit || there.base !== base || there.way !== way) throw lookAgain();
+      if (!there || !there.stops.every((stop) => stop.isForUser && over.some(({ why }) => why === stop.why)) || there.commit !== commit || there.base !== base || !there.ways.includes(way)) throw lookAgain();
+      if (chosen !== undefined) calls.setRemoves({ url, removes: chosen });
       merged.set(url, { is: 'merged' });
+      landed(url);
       dropCard(url);
       record('merge', pull.repositoryId, pull.source, 'yes', MERGED);
       return done();
     },
-    setAutoMerge: ({ url, commit, base, way, by, isOn }) => {
+    setAutoMerge: ({ url, commit, base, way, by, isOn, waitsFor = BOTH, removes: chosen }) => {
       known(url);
       const pull = value().pulls.find(({ source }) => source.url === url);
       const there = pull?.autoMerge;
       if (!there) throw lookAgain();
       if (isOn) {
         if (there.not) throw new ProblemError('invalid', there.not);
-        if (there.commit !== commit || there.base !== base || there.way !== way || there.by !== by) throw lookAgain();
+        if (there.commit !== commit || there.base !== base || !there.ways.includes(way) || !there.can.includes(by)) throw lookAgain();
+        if (chosen !== undefined) calls.setRemoves({ url, removes: chosen });
       }
-      if (there.isOn === isOn) return done();
+      // On by Puffin, it can be asked again with another way, or to wait for something else.
+      if (there.isOn === isOn && !(isOn && by === 'puffin')) return done();
       if (there.by === 'github' && wrong()) throw new ProblemError('github-unavailable', 'GitHub did not answer.', 'Look whether you are online, then try again.');
-      auto.set(url, isOn ? { by, who: by === 'github' ? me : null } : null);
+      auto.set(url, isOn ? { by, who: by === 'github' ? me : null, way, waitsFor: by === 'puffin' ? waitsFor : BOTH } : null);
       if (there.by === 'github') record(isOn ? 'auto-merge' : 'no-auto-merge', pull.repositoryId, pull.source, 'yes', [isOn ? 'GitHub merges it into main, as one commit, once the rules of the repository allow it.' : 'GitHub does not merge it by itself any more.', `It went out as ${me}.`]);
       return done();
     },
@@ -318,5 +428,5 @@ export function fakePulls({ host, me, list, problem, watchOf, reviewOf, cardOf, 
     reviewed.set(url, { is: 'posted' });
     changed();
   };
-  return { isOnIn, turnOff, posted, isPaused, topic: all.topic, trial: tried.topic, changed, forUser, calls, solved, repliesTo: (threadId: string) => [...sent].filter(([, one]) => one.threadId === threadId).map(([id, one]) => ({ id, text: one.text, at: one.at })), stop: () => clearInterval(timer) };
+  return { isOnIn, turnOff, posted, isPaused, topic: all.topic, ended: ended.topic, trial: tried.topic, changed, forUser, calls, solved, repliesTo: (threadId: string) => [...sent].filter(([, one]) => one.threadId === threadId).map(([id, one]) => ({ id, text: one.text, at: one.at })), stop: () => clearInterval(timer) };
 }

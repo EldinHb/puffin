@@ -57,7 +57,13 @@ export interface Pull {
   baseChangedAt?: string;
   /** The name of the last time that it was opened again. */
   reopened?: string;
+  /** When that was. */
+  reopenedAt?: string;
   mergedBy?: string;
+  /** The commit that was merged, which stays the head of it whatever the branch does after. */
+  mergedHead?: string;
+  /** When it was merged or closed. */
+  endedAt?: string;
   /** The commit that it became, and how. */
   merged?: { oid: string; way: string };
   /** Who pushed, the newest first, when that is not its author. */
@@ -99,6 +105,8 @@ export interface Repo {
   hasQueue?: boolean;
   /** Pull requests can be merged by GitHub itself there. */
   allowsAuto?: boolean;
+  /** GitHub removes the branch of a pull request by itself there after a merge. */
+  deletesBranch?: boolean;
   /** What the user may do there, when it is less than writing. */
   permission?: string;
   /** Numbers of open ones that are further down than Puffin reads. */
@@ -277,6 +285,22 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
       Object.assign(pull, { mergesItself: false, auto: name === 'AutoMerge' ? { by: this.me, way } : null });
       return done({ data: { [name]: { pullRequest: { url: urlOf(at, pull) } } } });
     }
+    if (name === 'Ready' || name === 'UpdateBranch') {
+      const { id, head } = given as unknown as { id: string; head: string };
+      const [at, repo, pull] = [...this.repos].flatMap(([at, repo]) => repo.pulls.filter(({ number }) => `PR_${number}` === id).map((pull) => [at, repo, pull] as const))[0]!;
+      const no = (message: string) => ({ code: 1, output: JSON.stringify({ data: { [name]: null }, errors: [{ type: 'UNPROCESSABLE', message }] }), said: `gh: ${message}\n` });
+      if (pull.state !== 'OPEN') return no('Pull request is closed');
+      if (name === 'Ready') pull.draft = false;
+      else {
+        if (head !== this.headOf(pull)) return no(`Expected head sha was ${head}`);
+        const [base, tip] = [pull.base, pull.head].map((branch) => gitIn(repo.git, 'rev-parse', `refs/heads/${branch}`)) as [string, string];
+        const tree = gitIn(repo.git, 'merge-tree', '--write-tree', tip, base);
+        const merged = gitIn(repo.git, '-c', 'user.name=GitHub', '-c', 'user.email=noreply@github.com', 'commit-tree', tree, '-p', tip, '-p', base, '-m', `Merge ${pull.base} into ${pull.head}`);
+        gitIn(repo.git, 'update-ref', `refs/heads/${pull.head}`, merged, tip);
+        pull.mergeState = 'CLEAN';
+      }
+      return done({ data: { [name]: { pullRequest: { url: urlOf(at, pull) } } } });
+    }
     if (name === 'Short') {
       const some = given as unknown as Record<string, string | number>;
       const count = Object.keys(some).length / 3;
@@ -291,6 +315,7 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
     const answer = (repository: object, more = {}) => done({ data: { ...more, repository: { nameWithOwner: at, ...repository } } });
     switch (name) {
       case 'Account': return answer({}, { viewer: { login: this.me } });
+      case 'Into': return answer({ pullRequests: { nodes: repo.pulls.filter(({ base, state }) => base === (given as unknown as { base: string }).base && state === 'OPEN').slice(0, 1).map(({ number }) => ({ number })) } });
       case 'Target': return answer({ isArchived: false, defaultBranchRef: { name: 'main' }, ref: branches.includes(given.ref.slice(11)) ? { name: given.ref.slice(11) } : null });
       case 'PullsOfBranches': {
         const some = Object.entries(given as unknown as Record<string, string>).filter(([key]) => /^b\d+$/.test(key));
@@ -323,8 +348,8 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
       case 'Now': {
         const ways = repo.ways ?? ['SQUASH'];
         return done({ data: { viewer: { login: this.me }, repository: {
-          nameWithOwner: at, defaultBranchRef: { name: 'main' }, viewerPermission: repo.permission ?? 'WRITE', viewerDefaultMergeMethod: 'SQUASH', autoMergeAllowed: repo.allowsAuto ?? false, mergeCommitAllowed: ways.includes('MERGE'), squashMergeAllowed: ways.includes('SQUASH'), rebaseMergeAllowed: ways.includes('REBASE'),
-          pullRequest: pull ? { ...this.about(at, pull), mergeStateStatus: pull.mergeState ?? 'CLEAN', isMergeQueueEnabled: repo.hasQueue ?? false, mergedBy: pull.mergedBy ? { login: pull.mergedBy } : null, mergeCommit: pull.merged ?? null, words: { nodes: pull.reviews.filter(({ event, dismissed }) => event === 'APPROVE' && !dismissed).map(({ url, body, author }) => ({ id: pull.verdicts?.find((it) => it.author === author && it.body === body)?.id ?? url, state: 'APPROVED', body, author: { login: author } })) }, timelineItems: { nodes: pull.baseChangedAt ? [{ createdAt: pull.baseChangedAt }] : [] }, reopened: { nodes: pull.reopened ? [{ id: pull.reopened }] : [] } } : null,
+          nameWithOwner: at, defaultBranchRef: { name: 'main' }, deleteBranchOnMerge: repo.deletesBranch ?? false, viewerPermission: repo.permission ?? 'WRITE', viewerDefaultMergeMethod: 'SQUASH', autoMergeAllowed: repo.allowsAuto ?? false, mergeCommitAllowed: ways.includes('MERGE'), squashMergeAllowed: ways.includes('SQUASH'), rebaseMergeAllowed: ways.includes('REBASE'),
+          pullRequest: pull ? { ...this.about(at, pull), mergeStateStatus: pull.mergeState ?? 'CLEAN', isMergeQueueEnabled: repo.hasQueue ?? false, mergedAt: pull.state === 'MERGED' ? (pull.endedAt ?? AT) : null, closedAt: pull.state === 'OPEN' ? null : (pull.endedAt ?? AT), mergedBy: pull.mergedBy ? { login: pull.mergedBy } : null, mergeCommit: pull.merged ?? null, words: { nodes: pull.reviews.filter(({ event, dismissed }) => event === 'APPROVE' && !dismissed).map(({ url, body, author }) => ({ id: pull.verdicts?.find((it) => it.author === author && it.body === body)?.id ?? url, state: 'APPROVED', body, author: { login: author } })) }, timelineItems: { nodes: pull.baseChangedAt ? [{ createdAt: pull.baseChangedAt }] : [] }, reopened: { nodes: pull.reopened ? [{ id: pull.reopened, createdAt: pull.reopenedAt ?? AT }] : [] } } : null,
         } } });
       }
       case 'One': return answer({ issueOrPullRequest: this.findables(at).find(({ number }) => number === given.number) ?? null });
@@ -384,7 +409,7 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
     const asks = all.flatMap(({ at, repo }) => (repo?.pulls ?? []).filter((one) => one.state === 'OPEN' && isAsked(one) && given.asks.includes(`repo:${at}`)).map((one) => ({ url: urlOf(at, one) })));
     return done({ data: { viewer: { login: this.me }, search: { nodes: asks }, ...Object.fromEntries(all.map(({ at, repo }, n) => {
       const { all: some, pageInfo } = page(n, repo?.pulls.filter(({ state, number }) => state === 'OPEN' && !repo.tooFar?.includes(number)) ?? []);
-      return [`r${n}`, repo ? { nameWithOwner: at, defaultBranchRef: { name: 'main' }, pullRequests: { pageInfo, nodes: some.map((one) => this.about(at, one)) } } : null];
+      return [`r${n}`, repo ? { nameWithOwner: at, deleteBranchOnMerge: repo.deletesBranch ?? false, defaultBranchRef: { name: 'main' }, pullRequests: { pageInfo, nodes: some.map((one) => this.about(at, one)) } } : null];
     })) } });
   }
 
@@ -415,7 +440,7 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
   }) } } : null });
 
   readonly resolved: string[] = [];
-  private headOf = ({ from, head, headOid }: Pull) => branchIn(this.repos.get(from)!.git, head) ?? headOid;
+  private headOf = ({ from, head, headOid, mergedHead }: Pull) => mergedHead ?? branchIn(this.repos.get(from)!.git, head) ?? headOid;
   /** Another one as soon as anything is different. */
   private changedAt = (one: Pull) => (this.moment ?? new Date(Date.parse(AT) - parseInt(createHash('sha256').update(JSON.stringify([one, this.headOf(one)])).digest('hex').slice(0, 9), 16))).toISOString();
 
@@ -473,7 +498,7 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
       const { sha, merge_method: way } = given as unknown as { sha: string; merge_method: string };
       if (pull!.state !== 'OPEN' || !['CLEAN', 'UNSTABLE'].includes(pull!.mergeState ?? 'CLEAN')) return refused(405, { message: 'Pull Request is not mergeable' });
       if (sha !== this.headOf(pull!)) return refused(409, { message: 'Head branch was modified. Review and try the merge again.' });
-      Object.assign(pull!, { state: 'MERGED', mergedBy: this.me, merged: { oid: 'e'.repeat(40), way } });
+      Object.assign(pull!, { state: 'MERGED', mergedBy: this.me, merged: { oid: 'e'.repeat(40), way }, mergedHead: sha });
       return done({ sha: 'e'.repeat(40), merged: true, message: 'Pull Request successfully merged' });
     }
     if (kind) {

@@ -142,7 +142,7 @@ test('what was there before agents were on is asked on its card in the Inbox, wi
   await card.getByRole('button', { name: 'Leave it' }).click();
   await expect(one).toHaveCount(0);
   await garden.openPull('Faster plant names');
-  await expect(view.getByText('Waits for a review of noor.')).toHaveCount(1);
+  await expect(view.getByText('Somebody asks for changes')).toHaveCount(1);
   await expect(card).toHaveCount(0);
 });
 
@@ -152,7 +152,7 @@ test('one pull request has its own choice, and what was there before waits for a
   await turnOn(garden);
   await garden.openPull('Faster plant names');
   const now = view.getByRole('region', { name: 'What the agent does here' });
-  await expect(view.getByText('Waits for a review of noor.')).toHaveCount(1); // The question stands beside that.
+  await expect(view.getByText('Somebody asks for changes')).toHaveCount(1); // The question stands beside that.
   await expect(view.getByRole('region', { name: OLDER })).toBeVisible();
   await now.getByRole('button', { name: 'On this pull request the agent works: Prepare, then ask me' }).press('Enter');
   await page.getByRole('menuitemradio', { name: 'Nothing' }).click();
@@ -174,14 +174,14 @@ test('in a project with agents on, a round goes from the comment to the answer, 
   await older.getByRole('button', { name: 'Let the agent work on it' }).click();
   const card = view.getByRole('region', { name: 'The agent is done, and waits for your yes' });
   await expect(card).toContainText('Nothing is sent before your yes.', { timeout: 20_000 });
-  await expect(view.getByText('It cannot be merged yetThe agent is done, and waits for your yes.')).toHaveCount(1);
+  await expect(view.getByRole('list', { name: 'What it needs before it can go in' })).toHaveCount(1);
   await garden.waits('The agent is done, and waits for your yes');
   await garden.openPull('Faster plant names');
   if (process.env.PUFFIN_SHOTS) await garden.page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/pulls round ready.png` });
   await garden.asked(card);
   await card.getByRole('button', { name: 'Push and answer 1 comment' }).click();
   await expect(card).toHaveCount(0);
-  await expect(view.getByText('Waits for a review of noor.')).toHaveCount(1);
+  await expect(view.getByText('Somebody asks for changes')).toHaveCount(1);
   await now.getByRole('button', { name: 'Open its chat' }).click();
   await expect(view.getByRole('button', { name: 'Round 1: Pushed and answered 1 comment' })).toBeVisible();
 });
@@ -293,6 +293,9 @@ test('what waits in the list and has no card in a chat is in the Inbox, and open
   const rows = garden.waiting.locator('.inrow');
   await expect(rows).toHaveText([/^“Sort the plants by thirst”Ready to merge/, /^“Faster plant names”Should the agent work on an older comment/, /^“Another way to count the leaves.*”Changed 3 times, so the agent waits for you/]);
   await rows.first().click();
+  const offered = view.getByRole('button', { name: 'Merge pull request 36', exact: true });
+  await garden.asked(offered); // A button that only just came takes no click yet.
+  await offered.click();
   await expect(view.getByRole('region', { name: 'Approval' })).toContainText('Merge pull request 36 into main?');
   await expect(view.getByRole('heading', { name: 'Your pull request 36' })).toBeVisible();
   await expect(view.locator('.where-from .quoted')).toHaveText('“Sort the plants by thirst”');

@@ -1,5 +1,5 @@
 import type { CallParams } from '../../../plugin-api/index.ts';
-import type { AutoMerge, git, Merge } from '../../../plugins/git/contract.ts';
+import type { AutoMerge, git, Merge, WaitsFor } from '../../../plugins/git/contract.ts';
 import { ProblemError } from '../../../protocol/index.ts';
 import { engineState } from '../../client.ts';
 import { isRecord } from '../../lib/check.ts';
@@ -30,11 +30,22 @@ export const takeBefore = (url: string, isYes: boolean) => act(url, () => link.c
 /** Apart from what else goes on with it, so that its card says what went wrong. */
 export const mergeKey = (url: string) => `${url} merge`;
 /** Names exactly what the card showed, also what the user goes over. */
-export const mergePull = (url: string, { commit, base, way, stops }: Merge) => act(mergeKey(url), () => link.call('mergePull', { url, commit, base, way, over: stops }));
+export const mergePull = (url: string, { commit, base, way, stops }: Merge, removes: boolean) => act(mergeKey(url), () => link.call('mergePull', { url, commit, base, way, over: stops, removes }));
 export const leaveMerge = (url: string, commit: string) => act(mergeKey(url), () => link.call('leaveMerge', { url, commit }));
 export const autoKey = (url: string) => `${url} auto merge`;
 /** `what` is what the user read. Turning it off needs no yes; Puffin's is off at once, and a problem says when GitHub's can still merge. */
-export const setAutoMerge = (url: string, { commit, base, way, by }: AutoMerge, isOn: boolean) => act(autoKey(url), () => link.call('setAutoMerge', { url, commit, base, way, by, isOn }));
+export const setAutoMerge = (url: string, { commit, base, way, by }: AutoMerge, isOn: boolean, chosen: { by?: AutoMerge['by']; waitsFor?: WaitsFor | undefined; removes?: boolean } = {}) =>
+  act(autoKey(url), () => link.call('setAutoMerge', { url, commit, base, way, by: chosen.by ?? by, isOn, ...(chosen.waitsFor && { waitsFor: chosen.waitsFor }), ...(chosen.removes !== undefined && { removes: chosen.removes }) }));
+/** Apart from merging, so that what went wrong with one of these is not taken for a merge. */
+export const readyKey = (url: string) => `${url} branch`;
+export const readyPull = (url: string, commit: string) => act(readyKey(url), () => link.call('readyPull', { url, commit }));
+export const updatePull = (url: string, commit: string) => act(readyKey(url), () => link.call('updatePull', { url, commit }));
+export const setRemoves = (url: string, removes: boolean) => act(readyKey(url), () => link.call('setRemoves', { url, removes }));
+export const removeKey = (url: string) => `${url} delete`;
+export const removeMerged = (url: string, sides: ('here' | 'there')[]) => act(removeKey(url), () => link.call('removeMerged', { url, sides }));
+export const lookKey = (url: string) => `${url} look`;
+export const refreshPull = (url: string) => act(lookKey(url), () => link.call('refreshPull', { url }));
+export const endedPulls = sharedTopic(link, 'endedPulls');
 export const reviewPull = (url: string) => act(url, () => link.call('reviewPull', { url }));
 
 // ---- Answers in a thread ----

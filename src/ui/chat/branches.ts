@@ -6,6 +6,8 @@ import { savedStore } from '../lib/saved.ts';
 import { createStore, useStore } from '../lib/store.ts';
 import { listed } from '../lib/text.ts';
 import { forgetUndo, showSnack, type Undo } from '../shell/state.ts';
+import { branchesNow, hasMerged } from './branch-words.ts';
+import { isAtWork } from './turns.ts';
 
 // The branches that the work of a chat can go to, on which one it goes on, and the name that the user typed for a new one.
 
@@ -110,6 +112,17 @@ export function chooseBranch(chatId: string, places: Places): Promise<Refusal | 
   moves.set(chatId, move);
   moving.set((now) => [...now, chatId]);
   return move;
+}
+
+/**
+ * Before a message of the user goes out in a chat whose branch is merged: it starts something separate first, as the user
+ * would by hand. When that is refused, `whenMoved` says so, and the message is not sent.
+ */
+export function leaveMerged(chatId: string): void {
+  const state = engineState().chats.get(chatId);
+  if (!state || isAtWork(state)) return;
+  const current = branchesNow(state.chat, knownBranches.get()[chatId]).rows.flatMap(({ all }) => all.filter(({ isCurrent }) => isCurrent));
+  if (current.length && current.every(hasMerged)) void goOnWith(chatId, null);
 }
 
 export const whyNot = ({ buildsOn, problem }: Refusal): Problem => problem ?? { code: 'invalid', message: `The work that is not accepted yet needs ${listed(buildsOn.map(visible))}, so this chat goes on there.`, fix: null };

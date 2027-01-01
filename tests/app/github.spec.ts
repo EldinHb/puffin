@@ -350,15 +350,12 @@ test('work that needs the commits of its branch cannot be separate, and can go i
 });
 
 test('when the pull request of its branch is merged, the work goes on from main', async ({ garden }) => {
-  const { view } = garden;
   await garden.say('A job with a merged pull');
   await acceptInNewBranch(garden, 'fix/one');
   await openPull(garden);
   await garden.say('More. Call the branch fix/two');
-  await expect(view.getByText('Pull request 50 of fix/one is merged already, so this work needs a new branch.')).toBeVisible();
-  await expect(main(garden)).toHaveText('Go on from main');
+  // The message started a new branch by itself, before the agent got it.
   await shoot(garden, 'merged');
-  await main(garden).click();
   await expect(main(garden)).toHaveText('Accept into a new branch');
   await expect(branchBox(garden)).toHaveValue('fix/two');
 });
@@ -516,7 +513,12 @@ test('of two pull requests the one that did not work can be tried again, and the
   await garden.view.getByRole('button', { name: 'Open 2 pull requests' }).click();
   await expect(garden.view).toContainText('The one for garden/greenhouse-api is not open yet.');
   await expect(garden.view.getByRole('button', { name: /^Pull request 50/ })).toBeVisible();
+  // The one that is open has its own card already in the chat, above what is left to open.
+  await garden.tab('A job for both, halfway').click();
+  await expect(garden.view.locator('.pullcard')).toHaveCount(1);
+  await expect(garden.view.getByRole('region', { name: 'Pull request to open' })).not.toContainText('This one is open');
   await garden.view.getByRole('button', { name: 'Put away' }).click();
+  await expect(garden.view.locator('.pullcard')).toHaveCount(1);
   await expect(garden.view).toContainText('You put the rest away. The work is still on frost.');
 });
 

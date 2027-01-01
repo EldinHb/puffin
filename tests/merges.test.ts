@@ -8,7 +8,8 @@ import type { Now } from '../src/plugins/git/pull-facts.ts';
 import { eventually, folder, online, stop, type TestClient } from './engine-client.ts';
 import { AT, last, opened, refusal } from './github-client.ts';
 import type { Pull } from './github.ts';
-import { github, held, plugin, pull, pushByOther, run, tip } from './watch-client.ts';
+import { github, held, plugin, pull, pushByOther, repo, run, tip } from './watch-client.ts';
+import { gitIn, project } from './worktree-client.ts';
 import { doneOf, wentOut } from './went-out.ts';
 
 // Merging the user's own: only what somebody else approved, exactly that commit, once, and never around a rule of the repository.
@@ -315,10 +316,10 @@ test('the project was removed while GitHub is asked: nothing is merged, and it i
 });
 
 const now: Now = {
-  id: 'PR_7', allowsAuto: false, words: [], login: 'sam', state: 'OPEN', mergedBy: null, merged: null, canWrite: true, way: 'squash', mergeState: 'CLEAN', hasQueue: false, baseChangedAt: null, reopened: null,
+  id: 'PR_7', allowsAuto: false, words: [], login: 'sam', state: 'OPEN', mergedBy: null, merged: null, endedAt: null, canWrite: true, way: 'squash', ways: ['squash'], mergeState: 'CLEAN', hasQueue: false, baseChangedAt: null, reopened: null, reopenedAt: null,
   facts: {
-    repository: AT, number: 7, url: URL, title: '', author: { login: 'sam', isBot: false }, isMine: true, isDraft: false, createdAt: 0, updatedAt: 0, branch: 'b', base: 'main', trunk: 'main', head: 'c', from: AT, lines: { added: 1, removed: 1 }, files: 1,
-    review: 'approved', checks: 'passed', hasRun: true, failedChecks: '', openThreads: 0, hasMoreThreads: false, asked: [], asksYou: false, yours: null, verdicts: [{ login: 'noor', isBot: false, isYes: true, canWrite: true, commit: 'c', at: 10 }], hasMoreVerdicts: false, mergesItself: false, auto: null,
+    repository: AT, number: 7, url: URL, title: '', author: { login: 'sam', isBot: false }, isMine: true, isDraft: false, createdAt: 0, updatedAt: 0, branch: 'b', base: 'main', trunk: 'main', deletesBranch: false, head: 'c', from: AT, lines: { added: 1, removed: 1 }, files: 1,
+    review: 'approved', checks: 'passed', hasRun: true, checkCounts: { passed: 0, running: 0, failed: 0 }, needsReview: false, failedChecks: '', openThreads: 0, hasMoreThreads: false, asked: [], asksYou: false, yours: null, verdicts: [{ login: 'noor', isBot: false, isYes: true, canWrite: true, commit: 'c', at: 10 }], hasMoreVerdicts: false, mergesItself: false, auto: null,
   },
 };
 const facts = (more: Partial<Now['facts']>): Partial<Now> => ({ facts: { ...now.facts, ...more } });
@@ -345,4 +346,54 @@ test.each<[string, Partial<Now>, string[]]>([
   ['a rule of the repository', { mergeState: 'BLOCKED' }, ['allowed']],
 ])('the rules of a merge: %s', (_, more, rules) => {
   expect(judgeMerge({ ...now, ...more }).stops.map(({ rule }) => rule)).toEqual(rules);
+});
+
+test('only what is not there yet can be gone over by auto merge, never a no, a comment or a rule of the repository', () => {
+  const waits = (more: Partial<Now>) => judgeMerge({ ...now, ...more }).stops.map((stop) => stop.waits ?? null);
+  expect(waits(facts({ verdicts: [], checks: 'failed' }))).toEqual(['approval', 'checks']);
+  expect(waits({ mergeState: 'UNSTABLE' })).toEqual(['checks']);
+  expect(waits(facts({ verdicts: [yes!, { ...yes!, login: 'kim', isYes: false }] }))).toEqual([null]);
+  expect(waits(facts({ openThreads: 1 }))).toEqual([null]);
+  expect(waits({ mergeState: 'BLOCKED' })).toEqual([null]);
+});
+
+test('the click takes any way that the repository allows, and its removal of the branch is stored before the merge goes', async () => {
+  repo.ways = ['SQUASH', 'MERGE'];
+  ready();
+  const on = await turnedOn({ merge: 'ask' });
+  const { client } = on;
+  await eventually(() => expect(on.one()?.merge).toMatchObject({ way: 'squash', ways: ['squash', 'merge'], stops: [] }));
+  expect(await click(on, { way: 'rebase' })).toBe('Look at it again, it changed.');
+  github.fail(PUT, { status: 405, body: { message: 'Pull Request is not mergeable' } });
+  expect(await click(on, { way: 'merge', removes: true })).toContain('not mergeable');
+  await eventually(() => expect(on.one()?.after).toMatchObject({ removes: false })); // It did not go, so the choice is as before.
+  expect(await click(on, { way: 'merge', removes: true })).toBe('It was done.');
+  expect(pull.merged!.way).toBe('merge');
+  const ended = await client.watch(plugin, 'endedPulls', { chatId: 'none' });
+  const left = () => [gitIn(repo.git, 'for-each-ref', '--format=%(refname:short)', 'refs/heads'), gitIn(project, 'for-each-ref', '--format=%(refname:short)', 'refs/heads')];
+  await eventually(() => expect(left()).toEqual(['main', 'main']));
+  expect(last(ended)).toEqual({ pulls: [] }); // Of another chat.
+});
+
+test('the card says how it stands, and a draft can be made ready and a branch that is behind updated', async () => {
+  Object.assign(pull, { draft: true, runs: [{ name: 'test', conclusion: 'SUCCESS' }, { name: 'lint', conclusion: 'FAILURE' }] });
+  const { client, repositoryId } = await opened();
+  const on = await follow(client, repositoryId);
+  await eventually(() => expect(on.one()).toMatchObject({ standing: { commit: tip(), base: 'main', not: 'draft', approvedBy: [], needsReview: false, onlyBot: false }, checkCounts: { passed: 1, running: 0, failed: 1 } }));
+  const call = (name: 'readyPull' | 'updatePull', commit = tip()) => refusal(client.call(plugin, name, { url: URL, commit }));
+  expect(await call('readyPull', 'a'.repeat(40))).toBe('Look at it again, it changed.');
+  expect(await call('readyPull')).toBe('It was done.');
+  expect(pull.draft).toBe(false);
+  // The default branch goes on.
+  const other = gitIn(repo.git, 'commit-tree', 'main^{tree}', '-p', 'main', '-m', 'Newer');
+  gitIn(repo.git, 'update-ref', 'refs/heads/main', other);
+  pull.mergeState = 'BEHIND';
+  await client.call(plugin, 'refreshPull', { url: URL });
+  await eventually(() => expect(on.one()?.standing).toMatchObject({ not: 'behind' }));
+  const before = tip();
+  expect(await call('updatePull')).toBe('It was done.');
+  expect(tip()).not.toBe(before);
+  expect(await call('updatePull', before)).toBe('Look at it again, it changed.');
+  await eventually(() => expect(on.one()?.standing).toMatchObject({ commit: tip(), not: null }));
+  expect((await doneOf(client)).map(({ what, by }) => `${by}: ${what}`)).toEqual(['user: ready', 'user: update-branch']);
 });

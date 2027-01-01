@@ -12,10 +12,10 @@ test('a branch says one thing, the first that is true', () => {
   const all: [Partial<BranchNow>, string | null][] = [
     [{ pull: pull('merged'), state: 'gone' }, 'Merged, so nothing more goes into it'],
     [{ isMerged: true }, 'Merged, so nothing more goes into it'],
-    [{ isMerged: true, state: 'gone', isCurrent: true }, 'Merged. Start something separate for new work'],
+    [{ isMerged: true, state: 'gone', isCurrent: true }, 'Merged. A new message starts a new branch'],
     [{ isMerged: true, state: 'diverged', toPush }, 'Merged, so nothing more goes into it'],
     [{ state: 'gone', pull: pull('closed') }, 'Not on this computer any more'],
-    [{ pull: pull('merged'), isCurrent: true }, 'Merged. Start something separate for new work'],
+    [{ pull: pull('merged'), isCurrent: true }, 'Merged. A new message starts a new branch'],
     [{ pull: pull('closed'), state: 'behind' }, 'Closed, so nothing more goes into it'],
     [{ pull: pull('closed'), isCurrent: true }, 'Closed. Start something separate, or open it again on GitHub'],
     [{ state: 'behind', pull: pull('open') }, 'GitHub has newer commits'],
@@ -96,4 +96,10 @@ test('the list shows four, and more than one finished one is one row', () => {
   expect(seen(6, 0)).toEqual([4, 2, false]);
   expect(shownInList(rows(3, 1)).shown.at(-1)!.name).toBe('m0');
   expect(usable(rows(2, 2))).toHaveLength(2);
+});
+
+test('a merged branch of a chat that goes on with other work too does not promise a new one', () => {
+  const repository = (repositoryId: string, name: string, isMerged: boolean) => ({ repositoryId, worktree: { target: name }, branches: [{ name, base: 'main', isMerged }] });
+  const { rows } = branchesNow({ repositories: [repository('a', 'fix/one', true), repository('b', 'fix/two', false)] } as unknown as Parameters<typeof branchesNow>[0], null);
+  expect(mostAbout(rows.find(({ name }) => name === 'fix/one')!.all[0]!)).toBe('Merged. The chat stays on it while other work of it is not merged');
 });

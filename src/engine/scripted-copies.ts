@@ -1,6 +1,7 @@
 import { basename, dirname } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ProblemError, type BranchesOf, type ChangedFile, type Chat, type ChatBranch, type FileDiff, type Kept, type OldBranches, type Params, type Problem, type Repository, type Result, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
+import type { BranchSide, Host, MergedBranch } from '../plugin-api/engine.ts';
 import { pullIn } from './branch-looks.ts';
 import type { BranchPlace } from './chat-branches.ts';
 import { HalfDoneError, type Accepted, type BranchChanges, type BranchFile, type Copies, type Finished, type Stands } from './copies.ts';
@@ -351,6 +352,12 @@ export class ScriptedCopies implements Copies {
     const isAway = this.said('remote away');
     const branches = [...this.oldIn(repositoryId).values()].sort((a, b) => b.last.at - a.last.at).map((one) => (isAway && one.there ? { ...one, there: { ...one.there, stays: one.there.stays ?? 'Puffin could not reach origin, so it stays there.' } } : { ...one }));
     return { repositoryId, trunk: 'main', remote: REMOTE, branches, more: 0, problem: isAway ? UNREACHABLE : null };
+  }
+
+  /** There are no folders here, so a side goes when asked, and stays until then. */
+  mergedBranch(_repositoryId: string, { remove }: MergedBranch): ReturnType<Host['mergedBranch']> {
+    const side = (where: 'here' | 'there'): BranchSide => (remove.includes(where) ? { is: 'removed', why: null, canRemove: false } : { is: 'stays', why: null, canRemove: true });
+    return Promise.resolve({ here: side('here'), there: side('there') });
   }
 
   async removeBranches({ repositoryId, address, branches }: Params<'removeBranches'>): Promise<Result<'removeBranches'>> {

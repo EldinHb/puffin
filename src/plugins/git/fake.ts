@@ -722,6 +722,7 @@ export const fakeGit = (pace = 15, onOthers: OnOthers = () => {}) => ({
         pulls: pulls.topic,
         watches: watches.topic,
         allPulls: played.topic,
+        endedPulls: played.ended,
         trial: played.trial,
       },
       running: () => {

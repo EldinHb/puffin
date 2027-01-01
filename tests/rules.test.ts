@@ -19,8 +19,8 @@ const URL = 'https://github.com/garden/greenhouse/pull/38';
 const rules = SafeRules.parse({});
 const known: Known = { login: 'sam', approved: [{ login: 'Noor', at: AT - 10 * DAY, url: 'other' }] };
 const facts: Facts = {
-  repository: 'garden/greenhouse', number: 38, url: URL, title: 'Glass', author: { login: 'noor', isBot: false }, isMine: false, isDraft: false, createdAt: AT, updatedAt: AT, branch: 'glass', base: 'main', trunk: 'main', head: 'c2', from: 'garden/greenhouse', lines: { added: 1, removed: 0 }, files: 1,
-  review: 'asked', checks: 'passed', hasRun: true, failedChecks: '', openThreads: 0, hasMoreThreads: false, asked: ['sam'], asksYou: true, yours: null, verdicts: [], hasMoreVerdicts: false, mergesItself: false, auto: null,
+  repository: 'garden/greenhouse', number: 38, url: URL, title: 'Glass', author: { login: 'noor', isBot: false }, isMine: false, isDraft: false, createdAt: AT, updatedAt: AT, branch: 'glass', base: 'main', trunk: 'main', deletesBranch: false, head: 'c2', from: 'garden/greenhouse', lines: { added: 1, removed: 0 }, files: 1,
+  review: 'asked', checks: 'passed', hasRun: true, checkCounts: { passed: 0, running: 0, failed: 0 }, needsReview: false, failedChecks: '', openThreads: 0, hasMoreThreads: false, asked: ['sam'], asksYou: true, yours: null, verdicts: [], hasMoreVerdicts: false, mergesItself: false, auto: null,
 };
 const file = (path: string, more: Partial<ReadFile> = {}): ReadFile => ({ path, oldPath: path, mode: '100644', oldMode: '100644', added: 5, removed: 1, isInLfs: false, sign: null, ...more });
 const accounts: Accounts = { commits: [{ commit: 'c1', author: 'noor', committer: 'noor', isSigned: false }, { commit: 'c2', author: 'noor', committer: 'web-flow', isSigned: true }], hasMore: false, pushes: [{ commit: 'c2', by: 'noor', at: AT }] };

@@ -19,8 +19,8 @@ const URL = `https://github.com/${AT}/pull/`;
 const thread = (id: string, resolved = false) => ({ id, resolved, path: 'a.txt', line: 1, comments: [{ id: `r${id.replace(/\D/g, '')}`, author: 'noor', body: 'Why?' }] });
 
 const facts: Facts = {
-  repository: AT, number: 1, url: '', title: '', author: { login: 'sam', isBot: false }, isMine: true, isDraft: false, createdAt: 0, updatedAt: 0, branch: 'b', base: 'main', trunk: 'main', head: 'c', from: AT, lines: { added: 1, removed: 1 }, files: 1,
-  review: 'none', checks: 'none', hasRun: false, failedChecks: '', openThreads: 0, hasMoreThreads: false, asked: [], asksYou: false, yours: null, verdicts: [], hasMoreVerdicts: false, mergesItself: false, auto: null,
+  repository: AT, number: 1, url: '', title: '', author: { login: 'sam', isBot: false }, isMine: true, isDraft: false, createdAt: 0, updatedAt: 0, branch: 'b', base: 'main', trunk: 'main', deletesBranch: false, head: 'c', from: AT, lines: { added: 1, removed: 1 }, files: 1,
+  review: 'none', checks: 'none', hasRun: false, checkCounts: { passed: 0, running: 0, failed: 0 }, needsReview: false, failedChecks: '', openThreads: 0, hasMoreThreads: false, asked: [], asksYou: false, yours: null, verdicts: [], hasMoreVerdicts: false, mergesItself: false, auto: null,
 };
 test.each<[string, Partial<Facts>, string]>([
   ['a draft', { isDraft: true, openThreads: 2 }, 'draft'],

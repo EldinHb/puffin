@@ -1,5 +1,5 @@
 {
-  "version": 31,
+  "version": 32,
   "values": {
     "Change(agent).agent.models[].strength": "everyday | strong",
     "Change(agent).agent.modes[].kind": "ask | auto | edits | full | guarded | plan",
@@ -102,7 +102,7 @@
     "Change(chat-restored).workers[].workersMode": "ask | auto | edits | full | guarded",
     "Change(done).done.by": "itself | user | yes",
     "Change(done).done.source.kind": "issue | pull-request",
-    "Change(done).done.what": "answer | approve | ask | ask-review | auto-merge | command | link | merge | no-auto-merge | open | push | read | reopen | reply | review | run | send | solve",
+    "Change(done).done.what": "answer | approve | ask | ask-review | auto-merge | command | link | merge | no-auto-merge | open | push | read | ready | reopen | reply | review | run | send | solve | update-branch",
     "Change(done).type": "done",
     "Change(item).type": "item",
     "Change(later).type": "later",

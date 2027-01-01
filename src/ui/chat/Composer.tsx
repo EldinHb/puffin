@@ -16,7 +16,7 @@ import { askingFull, attempt, closeAskingFull, modeOf, openFolder, problems, sen
 import { choices, choose, draftFrom, drafts, lastChoice, newChatLimit, resolve, setDraft, type Start } from './drafts.ts';
 import { canRead, linkIn } from '../plugins/git/github.ts';
 import { takeAlong, undoPaste } from '../plugins/git/linking.ts';
-import { PullLine, WhyItWaits } from '../plugins/git/PullPart.tsx';
+import { WhyItWaits } from '../plugins/git/PullPart.tsx';
 import { PluginLines } from '../plugins/outside/slots.tsx';
 import { addFiles, filesIn } from './add-files.ts';
 import { DraftFiles } from './Files.tsx';
@@ -207,7 +207,6 @@ export function ComposerNews({ tabId, chat }: { tabId: string; chat: ChatState |
       {from && <p className="dim from">Some of this text is from the plugin {listed(from)}. Read it before you send it.</p>}
       {chat && chat.chat.waiting.length > 0 && <Waiting tabId={tabId} chat={chat} />}
       {chat && <Programs tabId={tabId} chat={chat} />}
-      {chat && <PullLine chat={chat} />}
       <OnItsWay chatKey={chat?.chat.id ?? tabId} waiting={chat?.chat.waiting} />
     </>
   );

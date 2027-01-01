@@ -170,6 +170,8 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   update repository set body = json_set(body, '$.allowed', json((select json_group_array(json(value)) from json_each(repository.body, '$.allowed') where value ->> 'chatId' is null)))
     where exists (select 1 from json_each(repository.body, '$.allowed') where value ->> 'chatId' is not null);
   `,
+  // Nothing is different in the tables. The record of what was done can tell that a draft was marked ready or that a branch was updated, and an older app does not know those words.
+  '',
 ];
 
 /** An app with a lower one does not open the database. See "What an older version can read" in docs/development.md. */

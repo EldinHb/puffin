@@ -123,7 +123,7 @@ function Row({ pull, waitsForYou, isPaused }: { pull: AnyPull; waitsForYou: bool
           {asOf && ` · As of ${clock(asOf)}`}
           {/* Also while something else waits there, such as an answer of an agent. */}
           {status.is !== 'to-merge' && isFreeToMerge(pull) && ' · Approved, you can merge it'}
-          {pull.autoMerge?.isOn && ' · Merges by itself'}
+          {pull.autoMerge?.isOn && ' · Auto merge is on'}
         </small>
       </span>
       <span className={cx('says', waitsForYou && 'needed', works && 'working')}>{saysOf(pull, isPaused)}</span>
